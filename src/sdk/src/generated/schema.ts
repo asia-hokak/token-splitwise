@@ -435,7 +435,8 @@ export interface paths {
         put?: never;
         /**
          * @description Owner accepts the request as proposed, or requester accepts the owner's counter-proposal.
-         *     Creates the share; access becomes active only now.
+         *     Creates the share; access becomes active only now. The other party is notified with
+         *     `share_request_decided`.
          */
         post: operations["acceptShareRequest"];
         delete?: never;
@@ -474,7 +475,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Owner proposes different terms; the requester must accept them. */
+        /** @description Owner proposes different terms; the requester must accept them. The requester is notified with `share_request_decided`. */
         post: operations["counterShareRequest"];
         delete?: never;
         options?: never;
