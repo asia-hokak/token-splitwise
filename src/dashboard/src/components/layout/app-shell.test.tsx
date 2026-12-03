@@ -13,7 +13,7 @@ describe('app shell', () => {
     renderAt('/lend')
     await screen.findByRole('heading', { level: 1, name: 'Lend' })
 
-    expect(screen.getByRole('banner')).toBeDefined()
+    screen.getByRole('banner')
     const main = screen.getByRole('main')
     expect(main.id).toBe('content')
 
@@ -46,7 +46,7 @@ describe('app shell', () => {
   test('placeholder pages say they are not implemented yet', async () => {
     renderAt('/splitwise')
     await screen.findByRole('heading', { level: 1, name: 'Splitwise' })
-    expect(screen.getByText('Not implemented yet')).toBeDefined()
+    screen.getByText('Not implemented yet')
   })
 
   test('the index route redirects to Borrow', async () => {
@@ -83,6 +83,6 @@ describe('app shell', () => {
   test('an unknown route renders the 404 page inside the shell', async () => {
     renderAt('/does-not-exist')
     await screen.findByRole('heading', { level: 1, name: 'Page not found' })
-    expect(screen.getByRole('navigation', { name: 'Primary' })).toBeDefined()
+    screen.getByRole('navigation', { name: 'Primary' })
   })
 })

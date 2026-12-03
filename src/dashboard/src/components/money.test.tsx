@@ -86,11 +86,11 @@ describe('Money', () => {
 
   test('signed: zero has no sign and no icon', () => {
     render(<Money value='-0.00' signed />)
-    expect(screen.getByText('$0.00').querySelector('svg')).toBeNull()
+    expect(screen.getByText('$0.00').querySelector('svg') === null).toBe(true)
   })
 
   test('unsigned: no "+" and no icon', () => {
     render(<Money value='5' />)
-    expect(screen.getByText('$5.00').querySelector('svg')).toBeNull()
+    expect(screen.getByText('$5.00').querySelector('svg') === null).toBe(true)
   })
 })

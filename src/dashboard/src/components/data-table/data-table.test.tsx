@@ -117,7 +117,7 @@ describe('DataTable', () => {
     render(<SharesTable data={NO_SHARES} />)
     const cell = screen.getByText('No shares yet').closest('td')
     expect(cell?.getAttribute('colspan')).toBe('2')
-    expect(screen.getByText('Page 1 of 1')).toBeDefined()
+    screen.getByText('Page 1 of 1')
   })
 
   test('sortable header cycles sort and exposes it via aria-sort', () => {
@@ -147,13 +147,13 @@ describe('DataTable', () => {
 
   test('pagination moves through pages and writes the owned state', () => {
     render(<SharesTable />)
-    expect(screen.getByText('5 rows')).toBeDefined()
-    expect(screen.getByText('Page 1 of 3')).toBeDefined()
+    screen.getByText('5 rows')
+    screen.getByText('Page 1 of 3')
     const previous = screen.getByRole('button', { name: 'Go to previous page' })
     expect(previous.hasAttribute('disabled')).toBe(true)
 
     fireEvent.click(screen.getByRole('button', { name: 'Go to last page' }))
-    expect(screen.getByText('Page 3 of 3')).toBeDefined()
+    screen.getByText('Page 3 of 3')
     expect(bodyRows()).toEqual(['Echoactive'])
     expect(
       screen
@@ -165,7 +165,7 @@ describe('DataTable', () => {
     fireEvent.change(screen.getByLabelText('Rows per page'), {
       target: { value: '10' },
     })
-    expect(screen.getByText('Page 1 of 1')).toBeDefined()
+    screen.getByText('Page 1 of 1')
     expect(bodyRows()).toHaveLength(5)
   })
 })
@@ -182,7 +182,7 @@ describe('DataTableToolbar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
     expect(ownedState().globalFilter).toBe('')
     expect(bodyRows()).toHaveLength(2)
-    expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reset' }) === null).toBe(true)
   })
 
   test('search with no match shows the empty state', () => {
@@ -190,7 +190,7 @@ describe('DataTableToolbar', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search shares' }), {
       target: { value: 'zzz' },
     })
-    expect(screen.getByText('No shares yet')).toBeDefined()
+    screen.getByText('No shares yet')
   })
 
   test('faceted filter narrows rows by the checked values', () => {
@@ -204,17 +204,15 @@ describe('DataTableToolbar', () => {
     ).toBe('true')
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
 
-    expect(screen.getByText('2 rows')).toBeDefined()
+    screen.getByText('2 rows')
     expect(bodyRows()).toEqual(['alphapaused', 'Deltapaused'])
-    expect(
-      screen.getByRole('button', { name: 'Status 1 selected' })
-    ).toBeDefined()
+    screen.getByRole('button', { name: 'Status 1 selected' })
 
     openMenu('Status 1 selected')
     fireEvent.click(screen.getByRole('menuitem', { name: 'Clear filter' }))
-    expect(screen.queryByRole('menu')).toBeNull()
-    expect(screen.getByText('5 rows')).toBeDefined()
-    expect(screen.getByRole('button', { name: 'Status' })).toBeDefined()
+    expect(screen.queryByRole('menu') === null).toBe(true)
+    screen.getByText('5 rows')
+    screen.getByRole('button', { name: 'Status' })
   })
 
   test('view options hide a column', () => {
@@ -222,7 +220,9 @@ describe('DataTableToolbar', () => {
     openMenu('View')
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Status' }))
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
-    expect(screen.queryByRole('columnheader', { name: 'Status' })).toBeNull()
+    expect(
+      screen.queryByRole('columnheader', { name: 'Status' }) === null
+    ).toBe(true)
     expect(bodyRows()).toEqual(['Charlie', 'alpha'])
   })
 })

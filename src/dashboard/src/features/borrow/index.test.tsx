@@ -125,33 +125,30 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    expect(await screen.findByText('Loading shared providers…')).toBeDefined()
+    await screen.findByText('Loading shared providers…')
     release(page([usable, askable]))
 
     const table = await sharedTable()
     const rows = within(table).getAllByRole('row').slice(1)
-    expect(rows).toHaveLength(2)
+    expect(rows.length).toBe(2)
     expect(rows[0]?.textContent).toContain('Claude Team')
     expect(rows[0]?.textContent).toContain('Usable')
     expect(rows[0]?.textContent).toContain('$12.50 left')
     expect(rows[1]?.textContent).toContain('Not shared')
     expect(
-      within(rows[0] as HTMLElement).queryByRole('button', { name: /^Ask/ })
-    ).toBeNull()
-    expect(
-      within(rows[1] as HTMLElement).getByRole('button', {
-        name: 'Ask Ana for OpenAI Pro',
-      })
-    ).toBeDefined()
+      within(rows[0] as HTMLElement).queryByRole('button', { name: /^Ask/ }) ===
+        null
+    ).toBe(true)
+    within(rows[1] as HTMLElement).getByRole('button', {
+      name: 'Ask Ana for OpenAI Pro',
+    })
   })
 
   test('says when nothing is shared yet', async () => {
     serve({})
     renderPage(<Borrow />)
-    expect(
-      await screen.findByText('Nothing is shared with you yet')
-    ).toBeDefined()
-    expect(await screen.findByText('No requests yet')).toBeDefined()
+    await screen.findByText('Nothing is shared with you yet')
+    await screen.findByText('No requests yet')
   })
 
   test('shows the error and retries on request', async () => {
@@ -173,7 +170,7 @@ describe('Borrow page', () => {
 
     fail = false
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
-    expect(await sharedTable()).toBeDefined()
+    await sharedTable()
   })
 
   test('Ask posts the terms with an Idempotency-Key and refetches', async () => {
@@ -210,8 +207,8 @@ describe('Borrow page', () => {
       within(dialog).getByRole('button', { name: 'Send request' })
     )
 
-    expect(await screen.findByText('Request sent to Ana.')).toBeDefined()
-    expect(screen.queryByRole('dialog')).toBeNull()
+    await screen.findByText('Request sent to Ana.')
+    expect(screen.queryByRole('dialog') === null).toBe(true)
     expect(posts).toHaveLength(1)
     expect(posts[0]?.key).toMatch(/^[0-9a-f-]{36}$/)
     expect(posts[0]?.body).toEqual({
@@ -255,7 +252,7 @@ describe('Borrow page', () => {
     )
     fireEvent.click(send)
 
-    expect(await screen.findByText('Request sent to Ana.')).toBeDefined()
+    await screen.findByText('Request sent to Ana.')
     expect(keys).toHaveLength(2)
     expect(keys[1]).toBe(keys[0] as string)
   })
@@ -306,11 +303,9 @@ describe('Borrow page', () => {
       within(dialog).getByRole('button', { name: 'Send request' })
     )
 
-    expect(
-      await within(dialog).findByText(
-        'USD limit must be above zero, under one billion, with at most 9 decimals.'
-      )
-    ).toBeDefined()
+    await within(dialog).findByText(
+      'USD limit must be above zero, under one billion, with at most 9 decimals.'
+    )
     expect(api.calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
@@ -338,9 +333,7 @@ describe('Borrow page', () => {
     )
 
     const dialog = await screen.findByRole('alertdialog')
-    expect(
-      within(dialog).getByText("Accept Ana's counter-offer for OpenAI Pro?")
-    ).toBeDefined()
+    within(dialog).getByText("Accept Ana's counter-offer for OpenAI Pro?")
     expect(dialog.textContent).toContain('$5.00')
     expect(dialog.textContent).toContain('gpt-5-mini')
 
@@ -349,9 +342,7 @@ describe('Borrow page', () => {
       within(dialog).getByRole('button', { name: 'Accept counter-offer' })
     )
 
-    expect(
-      await screen.findByText("Accepted Ana's counter-offer.")
-    ).toBeDefined()
+    await screen.findByText("Accepted Ana's counter-offer.")
     expect(posted).toEqual(['/api/share-requests/r_1/accept'])
     await waitFor(() =>
       expect(api.gets('/share-requests')).toBe(outgoingGets + 1)
@@ -380,9 +371,7 @@ describe('Borrow page', () => {
       within(dialog).getByRole('button', { name: 'Decline counter-offer' })
     )
 
-    expect(
-      await screen.findByText("Declined Ana's counter-offer.")
-    ).toBeDefined()
+    await screen.findByText("Declined Ana's counter-offer.")
     expect(posted).toEqual(['/api/share-requests/r_1/decline'])
   })
 

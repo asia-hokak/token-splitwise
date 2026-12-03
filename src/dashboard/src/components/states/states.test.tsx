@@ -26,16 +26,14 @@ describe('EmptyState', () => {
         action={<Button>Lend credit</Button>}
       />
     )
-    expect(screen.getByText('No loans yet')).toBeDefined()
-    expect(
-      screen.getByText('Lend credit to a friend to see it here.')
-    ).toBeDefined()
-    expect(screen.getByRole('button', { name: 'Lend credit' })).toBeDefined()
+    screen.getByText('No loans yet')
+    screen.getByText('Lend credit to a friend to see it here.')
+    screen.getByRole('button', { name: 'Lend credit' })
   })
 
   test('renders no action slot when none is given', () => {
     render(<EmptyState title='Nothing here' />)
-    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('button') === null).toBe(true)
   })
 })
 

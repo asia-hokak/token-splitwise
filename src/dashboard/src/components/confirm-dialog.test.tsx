@@ -48,9 +48,9 @@ describe('ConfirmDialog', () => {
 
   test('moves focus into the dialog, onto Cancel', () => {
     render(<Harness onConfirm={() => {}} />)
-    expect(document.activeElement).toBe(
-      screen.getByRole('button', { name: 'Cancel' })
-    )
+    expect(
+      document.activeElement === screen.getByRole('button', { name: 'Cancel' })
+    ).toBe(true)
   })
 
   test('Cancel closes without confirming', () => {

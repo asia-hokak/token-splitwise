@@ -42,8 +42,6 @@ describe('ThemeSwitch', () => {
     renderSwitch()
     // happy-dom reports no dark preference, so system resolves to light.
     expect(root().classList.contains('dark')).toBe(false)
-    expect(
-      screen.getByRole('button', { name: 'Switch to dark theme' })
-    ).toBeDefined()
+    screen.getByRole('button', { name: 'Switch to dark theme' })
   })
 })

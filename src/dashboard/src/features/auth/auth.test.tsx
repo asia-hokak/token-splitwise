@@ -83,7 +83,7 @@ describe('sign in', () => {
     await screen.findByRole('heading', { level: 1, name: 'Lend' })
     expect(router.state.location.pathname).toBe('/lend')
     expect(queryClient.getQueryData(['me'])).toEqual(testUser)
-    expect(screen.getByText('@alice')).toBeDefined()
+    screen.getByText('@alice')
 
     const login = requests.find((r) => r.url.endsWith('/auth/login'))
     expect(await login?.json()).toEqual({
@@ -149,7 +149,7 @@ describe('sign in', () => {
 
     fillSignIn('alice', 'secret-password')
 
-    expect(await screen.findByText('Handle is not valid.')).toBeDefined()
+    await screen.findByText('Handle is not valid.')
   })
 
   test('submit stays disabled while the request is pending', async () => {
@@ -185,11 +185,9 @@ describe('sign in', () => {
 
     fillSignIn('Alice!', 'secret-password')
 
-    expect(
-      await screen.findByText(
-        'Handle must be 3 to 32 lowercase letters, digits or underscores.'
-      )
-    ).toBeDefined()
+    await screen.findByText(
+      'Handle must be 3 to 32 lowercase letters, digits or underscores.'
+    )
     expect(requests.some((r) => r.url.endsWith('/auth/login'))).toBe(false)
   })
 
@@ -229,11 +227,7 @@ describe('sign up', () => {
 
     fillSignUp()
 
-    expect(
-      await screen.findByText(
-        'That handle is already taken. Choose another one.'
-      )
-    ).toBeDefined()
+    await screen.findByText('That handle is already taken. Choose another one.')
   })
 
   test('creates the account with a cookie session and signs in', async () => {
@@ -310,11 +304,9 @@ describe('route guard', () => {
     expect(
       navigate.mock.calls.filter(([options]) => options.to === '/sign-in')
     ).toHaveLength(1)
-    expect(
-      await screen.findByText('Your session has expired. Sign in again.')
-    ).toBeDefined()
+    await screen.findByText('Your session has expired. Sign in again.')
     await waitFor(() =>
-      expect(queryClient.getQueryCache().getAll()).toHaveLength(0)
+      expect(queryClient.getQueryCache().getAll().length).toBe(0)
     )
   })
 })
@@ -394,7 +386,7 @@ describe('sign out', () => {
       await screen.findByRole('heading', { level: 1, name: 'Sign in' })
       expect(router.state.location.pathname).toBe('/sign-in')
       await waitFor(() =>
-        expect(queryClient.getQueryCache().getAll()).toHaveLength(0)
+        expect(queryClient.getQueryCache().getAll().length).toBe(0)
       )
       expect(toastError).not.toHaveBeenCalled()
       expect(requests.some((r) => r.url.endsWith('/auth/logout'))).toBe(true)
@@ -416,11 +408,9 @@ describe('sign out', () => {
     })
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
 
-    expect(
-      await screen.findByText(
-        'We could not sign you out. Check your connection and try again.'
-      )
-    ).toBeDefined()
+    await screen.findByText(
+      'We could not sign you out. Check your connection and try again.'
+    )
     expect(router.state.location.pathname).toBe('/lend')
     expect(queryClient.getQueryData(['me'])).toEqual(testUser)
   })
