@@ -14,6 +14,8 @@ const TIMESTAMP_PATTERN =
 // A Record keyed by the generated union fails to compile if the contract adds or drops a value.
 const NOTIFICATION_KINDS: Record<NotificationKind, true> = {
   friend_request: true,
+  friend_request_accepted: true,
+  password_changed: true,
   share_request: true,
   share_request_decided: true,
   share_created: true,

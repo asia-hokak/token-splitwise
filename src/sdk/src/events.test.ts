@@ -59,6 +59,20 @@ describe('parseEvent accepts', () => {
     // JSON.parse makes `__proto__` an own key; only rebuilding the object removes it.
     expect(Object.hasOwn(event, '__proto__')).toBe(false)
   })
+
+  test.each<Notification>([
+    { ...notification, kind: 'password_changed' },
+    {
+      ...notification,
+      kind: 'friend_request_accepted',
+      subject: { type: 'friend_request', id: 'fr_1' },
+    },
+  ])('a $kind notification', (accepted) => {
+    expect(
+      parseEvent(encode({ type: 'notification', notification: accepted }))
+        .notification
+    ).toEqual(accepted)
+  })
 })
 
 describe('parseEvent rejects', () => {
