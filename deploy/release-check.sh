@@ -140,6 +140,16 @@ db_private() {
 
 compose_services() { both_configs '.services | keys == ["db", "server"]'; }
 
+# Pinned by digest, a build or pull fetches only what this checkout names. go_test_race's
+# postgres must be compose's db image.
+pinned_images() {
+  local db
+  ! grep -iE '^(# *syntax=|FROM )' deploy/Dockerfile | grep -v '@sha256:' &&
+    both_configs '[.services[] | select(.build == null) | .image] | all(contains("@sha256:"))' &&
+    db=$(compose config --format json | jq -r .services.db.image) || return
+  grep -qF "$db" deploy/release-check.sh || { echo "go_test_race does not run $db" >&2; return 1; }
+}
+
 # The same stack plus compose.tls.yaml, as its own project with its own volume.
 tls_compose() {
   project=$tls_project TS_TLS_DIR=$secrets/tls TS_TLS_CERT_FILE=/run/tls/cert.pem \
@@ -170,7 +180,7 @@ tls() {
 }
 
 export -f compose prints_nothing go_test_race compose_smoke fetch dashboard backup_sh \
-  backup_restore both_configs db_private compose_services tls_compose tls_down tls
+  backup_restore both_configs db_private compose_services pinned_images tls_compose tls_down tls
 
 db_password=$(openssl rand -hex 16) && key=$(openssl rand -base64 32) || exit 1
 (
@@ -209,6 +219,7 @@ stop_containers
 
 gate db-private 60 db_private
 gate compose-services 60 compose_services
+gate pinned-images 60 pinned_images
 
 if gate image 1200 docker build -f deploy/Dockerfile -t "$image" .; then
   gate compose 300 compose_smoke
