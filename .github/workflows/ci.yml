@@ -99,6 +99,11 @@ jobs:
             echo "$name=${!name}"
           done >> "$GITHUB_ENV"
           docker compose -f deploy/compose.yaml config --quiet
+      - name: Validate deploy/compose.tls.yaml
+        # Throwaway paths: config checks the variables, not that the bind source exists.
+        run: |
+          TS_TLS_DIR="$RUNNER_TEMP/tls" TS_TLS_CERT_FILE=/run/tls/cert.pem TS_TLS_KEY_FILE=/run/tls/key.pem \
+            docker compose -f deploy/compose.yaml -f deploy/compose.tls.yaml config --quiet
       - name: Build image (not pushed)
         run: docker compose -f deploy/compose.yaml build
       - name: Smoke-test through Compose
