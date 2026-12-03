@@ -48,8 +48,10 @@ function isFirstDelivery(seen: Set<string>, id: string) {
 
 export function useEventStream() {
   const queryClient = useQueryClient()
-  // Outlives reconnects; the shell unmounts on sign-out, which resets it.
+  // Both outlive reconnects; the shell unmounts on sign-out, which resets them.
   const seenIds = useRef(new Set<string>())
+  // Last received, not highest, matching the Last-Event-ID a browser resends.
+  const lastEventId = useRef<string | undefined>(undefined)
 
   useEffect(() => {
     const seen = seenIds.current
@@ -66,14 +68,17 @@ export function useEventStream() {
       void queryClient.invalidateQueries({ queryKey: [key] })
 
     const connect = () => {
-      const current = new EventSource(`${apiBaseUrl}/events`, {
-        withCredentials,
-      })
+      // A new EventSource cannot send Last-Event-ID, so it resumes by query.
+      const resume = lastEventId.current
+      const url = resume
+        ? `${apiBaseUrl}/events?last_event_id=${encodeURIComponent(resume)}`
+        : `${apiBaseUrl}/events`
+      const current = new EventSource(url, { withCredentials })
       source = current
 
       current.onopen = () => {
-        // A new EventSource sends no Last-Event-ID, so events sent while it
-        // was down are caught only by refetching what they would have changed.
+        // The replay covers notifications; refetching also covers a stream
+        // that had received none, and whatever else changed while it was down.
         if (failures > 0) everyAffectedQuery.forEach(invalidate)
         failures = 0
       }
@@ -85,6 +90,7 @@ export function useEventStream() {
         } catch {
           return
         }
+        lastEventId.current = notification.id
         if (!isFirstDelivery(seen, notification.id)) return
         invalidate('notifications')
         affectedQueries[notification.kind].forEach(invalidate)

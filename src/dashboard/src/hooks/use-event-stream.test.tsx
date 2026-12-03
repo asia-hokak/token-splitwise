@@ -210,4 +210,63 @@ describe('deduplicating at-least-once delivery', () => {
     expect(invalidatedKeys()).toBe('notifications')
     unmount()
   })
+
+  describe('resuming after a hard close', () => {
+    const EVENTS_URL = 'http://dashboard.test/api/events'
+
+    async function reconnect(stream: FakeEventSource | undefined) {
+      const count = FakeEventSource.instances.length
+      if (stream) stream.readyState = FakeEventSource.CLOSED
+      act(() => stream?.onerror?.())
+      await waitFor(
+        () => expect(FakeEventSource.instances.length).toBe(count + 1),
+        { timeout: 3000 }
+      )
+      return FakeEventSource.instances[count]
+    }
+
+    test('the first connection asks for no replay', () => {
+      const { unmount } = renderStream()
+      expect(FakeEventSource.instances[0]?.url ?? '').toBe(EVENTS_URL)
+      unmount()
+    })
+
+    test('a replacement stream resumes after the last event received', async () => {
+      const { unmount } = renderStream()
+      const [first] = FakeEventSource.instances
+      emit(first, 'n_5')
+
+      const second = await reconnect(first)
+
+      expect(second?.url ?? '').toBe(`${EVENTS_URL}?last_event_id=n_5`)
+      unmount()
+    })
+
+    test('resumes from the last id received, not the highest', async () => {
+      const { unmount } = renderStream()
+      const [first] = FakeEventSource.instances
+      emit(first, 'n_7')
+      emit(first, 'n_5')
+
+      const second = await reconnect(first)
+
+      expect(second?.url ?? '').toBe(`${EVENTS_URL}?last_event_id=n_5`)
+      unmount()
+    })
+
+    test('a replayed event after the resume still toasts once', async () => {
+      const { unmount } = renderStream()
+      const [first] = FakeEventSource.instances
+      emit(first, 'n_5')
+      await waitFor(() => expect(toastCount('n_5')).toBe(1))
+
+      const second = await reconnect(first)
+      act(() => second?.onopen?.())
+      emit(second, 'n_5')
+
+      await settle()
+      expect(toastCount('n_5')).toBe(1)
+      unmount()
+    })
+  })
 })
