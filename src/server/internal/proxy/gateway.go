@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -130,21 +131,23 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	userID := api.UserID(r.Context())
 	if !h.slots.acquire(userID) {
-		api.RateLimited(w, time.Second)
+		w.Header().Set("Retry-After", "1")
+		fail(w, http.StatusTooManyRequests, v1Error{Code: "rate_limited",
+			Message: "Too many requests are in progress; wait for one to finish, then try again."})
 		return
 	}
 	defer h.slots.release(userID)
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-		fail(w, http.StatusBadRequest, v1Error{"validation_failed", "request validation failed", map[string]string{"body": "Content-Type must be application/json"}})
+		invalidBody(w, "The request body must be JSON, sent with Content-Type: application/json.", "Content-Type must be application/json")
 		return
 	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			fail(w, http.StatusBadRequest, v1Error{"validation_failed", "request validation failed", map[string]string{"body": "must be at most 10 MiB"}})
+			invalidBody(w, "The request body is too large; the limit is 10 MiB.", "must be at most 10 MiB")
 		} else {
-			fail(w, http.StatusBadRequest, v1Error{"validation_failed", "request validation failed", map[string]string{"body": "could not be read"}})
+			invalidBody(w, "The request body could not be read.", "could not be read")
 		}
 		return
 	}
@@ -199,15 +202,15 @@ func writeAdmitError(w http.ResponseWriter, r *http.Request, err error) {
 		status       int
 		code, reason string
 	}{
-		{resource.ErrSharePaused, http.StatusForbidden, "share_paused", "the share is paused"},
-		{resource.ErrShareRevoked, http.StatusForbidden, "share_revoked", "the share is revoked"},
-		{resource.ErrShareExpired, http.StatusForbidden, "share_expired", "the share has expired"},
-		{resource.ErrShareScheduled, http.StatusForbidden, "share_scheduled", "the share has not started"},
-		{resource.ErrShareRequiresApproval, http.StatusForbidden, "share_requires_approval", "the share must be requested first"},
-		{resource.ErrModelNotAllowed, http.StatusForbidden, "model_not_allowed", "the model is not allowed"},
-		{resource.ErrPricingUnavailable, http.StatusForbidden, "pricing_unavailable", "the model has no price for this share's USD limit"},
-		{resource.ErrLimitExhausted, http.StatusPaymentRequired, "limit_exhausted", "the share's limit cannot cover this request"},
-		{resource.ErrCredentialUnavailable, http.StatusBadGateway, "credential_unavailable", "the provider's credential cannot be used; ask its owner to re-enter it"},
+		{resource.ErrSharePaused, http.StatusForbidden, "share_paused", "This share is paused; ask the lender to resume it."},
+		{resource.ErrShareRevoked, http.StatusForbidden, "share_revoked", "This share was revoked."},
+		{resource.ErrShareExpired, http.StatusForbidden, "share_expired", "This share has expired."},
+		{resource.ErrShareScheduled, http.StatusForbidden, "share_scheduled", "This share has not started yet."},
+		{resource.ErrShareRequiresApproval, http.StatusForbidden, "share_requires_approval", "This share needs the lender's approval; request access in the dashboard."},
+		{resource.ErrModelNotAllowed, http.StatusForbidden, "model_not_allowed", "This share does not include that model; pick another from the model list."},
+		{resource.ErrPricingUnavailable, http.StatusForbidden, "pricing_unavailable", "This model has no known price, so it can't be used on a share with a dollar limit."},
+		{resource.ErrLimitExhausted, http.StatusPaymentRequired, "limit_exhausted", "This share's limit is used up."},
+		{resource.ErrCredentialUnavailable, http.StatusBadGateway, "credential_unavailable", "The lender's credential for this provider can't be used; ask them to re-enter it in the dashboard."},
 	}
 	if errors.Is(err, resource.ErrNotFound) {
 		fail(w, http.StatusNotFound, errNotFound)
@@ -228,7 +231,11 @@ type v1Error struct {
 	Fields  map[string]string `json:"fields,omitempty"`
 }
 
-var errNotFound = v1Error{Code: "not_found", Message: "not found"}
+var errNotFound = v1Error{Code: "not_found", Message: "No model with that ID is available to you; pick one from the model list."}
+
+func invalidBody(w http.ResponseWriter, message, detail string) {
+	fail(w, http.StatusBadRequest, v1Error{"validation_failed", message, map[string]string{"body": detail}})
+}
 
 // fail writes a /v1 error. One a retry cannot fix carries x-should-retry: false, which
 // OpenAI-compatible clients honour instead of retrying.
@@ -245,15 +252,17 @@ func writeError(w http.ResponseWriter, r *http.Request, res Result, err error) {
 	var ve *ValidationError
 	switch {
 	case errors.As(err, &ve):
-		fail(w, http.StatusBadRequest, v1Error{"validation_failed", "request validation failed", map[string]string{ve.Field: ve.Message}})
+		fail(w, http.StatusBadRequest, v1Error{"validation_failed",
+			fmt.Sprintf("Invalid %s: %s.", ve.Field, strings.TrimSuffix(ve.Message, ".")), map[string]string{ve.Field: ve.Message}})
 	case r.Context().Err() != nil: // the client is gone
 	case errors.Is(err, ErrUpstreamRateLimited):
 		w.Header().Set("Retry-After", strconv.Itoa(max(res.RetryAfter, 1)))
-		fail(w, http.StatusTooManyRequests, v1Error{Code: "upstream_rate_limited", Message: "the upstream provider is rate limiting"})
+		fail(w, http.StatusTooManyRequests, v1Error{Code: "upstream_rate_limited", Message: "The provider is limiting requests right now; try again shortly."})
 	case errors.Is(err, resource.ErrUnsafeDial):
-		fail(w, http.StatusBadGateway, v1Error{Code: "upstream_blocked", Message: "the upstream address is not public"})
+		fail(w, http.StatusBadGateway, v1Error{Code: "upstream_blocked",
+			Message: "This provider's address is not on the public internet, so it can't be called; ask its owner to correct it."})
 	case errors.Is(err, ErrUpstream), errors.Is(err, context.Canceled):
-		fail(w, http.StatusBadGateway, v1Error{Code: "upstream_error", Message: "the upstream provider failed"})
+		fail(w, http.StatusBadGateway, v1Error{Code: "upstream_error", Message: msgUpstreamError})
 	default:
 		api.Internal(w, r, err)
 	}

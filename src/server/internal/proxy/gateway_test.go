@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -1016,6 +1017,14 @@ func TestPromptTokenBound(t *testing.T) {
 	}
 }
 
+// assertSentence: clients show the message as is, so it is a plain sentence.
+func assertSentence(t *testing.T, code, msg string) {
+	t.Helper()
+	if msg == "" || !unicode.IsUpper([]rune(msg)[0]) || !strings.HasSuffix(msg, ".") {
+		t.Errorf("%s message %q is not a sentence", code, msg)
+	}
+}
+
 // decodeErrorCode also checks what every /v1 error carries: a message, and
 // x-should-retry: false exactly when a retry cannot fix it.
 func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
@@ -1023,8 +1032,15 @@ func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	m := decode(t, rec.Body.String())
 	e, _ := m["error"].(map[string]any)
 	code, _ := e["code"].(string)
-	if msg, _ := e["message"].(string); msg == "" {
-		t.Errorf("%s: empty message in %s", code, rec.Body.String())
+	msg, _ := e["message"].(string)
+	assertSentence(t, code, msg)
+	if want, pinned := map[string]string{
+		"share_revoked":          "This share was revoked.",
+		"share_expired":          "This share has expired.",
+		"limit_exhausted":        "This share's limit is used up.",
+		"credential_unavailable": "The lender's credential for this provider can't be used; ask them to re-enter it in the dashboard.",
+	}[code]; pinned && msg != want {
+		t.Errorf("%s message = %q, want %q", code, msg, want)
 	}
 	final, known := map[string]bool{
 		"validation_failed": true, "not_found": true, "share_paused": true, "share_revoked": true,

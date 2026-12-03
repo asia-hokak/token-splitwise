@@ -100,8 +100,10 @@ func stopCode(cause error) (code, reason string) {
 	case errors.Is(cause, resource.ErrLimitExhausted):
 		return "limit_exhausted", "This share's limit is used up; the request was stopped."
 	}
-	return "request_cancelled", "request cancelled"
+	return "request_cancelled", "The request was cancelled."
 }
+
+const msgUpstreamError = "The provider failed to answer; try again."
 
 var errStreamEvent = fmt.Errorf("%w: error event in stream", ErrUpstream)
 
@@ -130,7 +132,7 @@ func pump(ctx context.Context, in *sseReader, out *sseWriter, handle func(data [
 		case errors.Is(err, io.EOF):
 			err = fmt.Errorf("%w: stream ended early", ErrUpstream)
 		}
-		out.sendError("upstream_error", "upstream error")
+		out.sendError("upstream_error", msgUpstreamError)
 		return OutcomeUpstreamError, err
 	}
 }
