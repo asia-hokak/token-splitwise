@@ -42,6 +42,14 @@ const MAX_RETRY_AFTER_S = 3600;
 const UPSTREAM_MESSAGE = "Incorrect API key provided";
 const REJECTIONS = 3;
 const RELEASE_WITHIN_MS = 2_000;
+const HEADER_LIMIT_BYTES = 64 * 1024;
+const HEADER_SLACK_BYTES = 4 * 1024;
+const OVER_HEADER_CASES: [string, number[]][] = [
+  ["one 68 KiB header", [HEADER_LIMIT_BYTES + HEADER_SLACK_BYTES]],
+  ["17 headers of 4 KiB", Array(17).fill(HEADER_SLACK_BYTES)],
+];
+// The mock's status line and own headers add well under 1 KiB to this.
+const UNDER_HEADER_BYTES = HEADER_LIMIT_BYTES - HEADER_SLACK_BYTES;
 
 const M = (slug: string) => `e2e-uperr-${slug}`;
 const STATUS_CASES: [string, number, "json" | "html" | "huge", boolean][] = [
@@ -59,7 +67,8 @@ const RATE_LIMIT_CASES: [number | undefined, string][] = [
   [undefined, "1"],
 ];
 const RATE_LIMIT_MODELS = RATE_LIMIT_CASES.map((_, i) => M(`rate-limit-${i}`));
-const [M_HANG, M_SLOW] = [M("hang"), M("slow")];
+const [M_HANG, M_SLOW, M_HEADERS_UNDER] = [M("hang"), M("slow"), M("headers-under")];
+const HEADERS_OVER_MODELS = OVER_HEADER_CASES.map((_, i) => M(`headers-over-${i}`));
 const STREAM_FAULTS: [string, Scenario][] = [
   ["a non-JSON data frame", { malformedFrameAfterChunks: 1 }],
   ["a clean end of body and no terminator", { endAfterChunks: 1 }],
@@ -134,7 +143,7 @@ function modelCalls(mock: MockUpstream, model: string): number {
 describe.skipIf(!BASE)("upstream failures through the proxy", () => {
   const setup = once(async () => {
     const pair = await friendsPair();
-    const models = [...STATUS_MODELS, ...RATE_LIMIT_MODELS, M_HANG, M_SLOW];
+    const models = [...STATUS_MODELS, ...RATE_LIMIT_MODELS, M_HANG, M_SLOW, ...HEADERS_OVER_MODELS, M_HEADERS_UNDER];
     const lent = await lend(pair, models, { models });
     const limited = await lend(pair, [PRICED_MODEL], { models: [PRICED_MODEL], usd_limit: usd(1_000_000_000_000n) });
     return { pair, lent, limited, mock: await mockUpstream() };
@@ -245,6 +254,40 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
       const res = await proxy(pair.borrower.key, await shareModel(M_SLOW), false);
       expect(res.status).toBe(200);
       expect(JSON.parse(res.text).choices[0].message.content).toBe(DEFAULT_CONTENT);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each(OVER_HEADER_CASES.flatMap(([name, sizes], i) => [false, true].map((stream) => [name, stream, sizes, HEADERS_OVER_MODELS[i]] as const)))(
+    "upstream response headers totalling over 64 KiB as %s (stream %p): 502 upstream_error, recorded as unresolved usage",
+    async (_name, stream, sizes, model) => {
+      const { pair, mock } = await setup();
+      mock.setScenario(model, { paddingHeaders: sizes });
+      const [seen, before] = await Promise.all([usageIds(pair.borrower), balances(pair.borrower)]);
+
+      const res = await proxy(pair.borrower.key, await shareModel(model), stream);
+
+      expectError(res, "oversized upstream headers");
+      const ev = await newUsageEvent(pair.borrower, seen);
+      expect(ev).toMatchObject({ resolution: "unresolved_usage" });
+      expect(ev.tokens).toBeUndefined();
+      expect(ev.cost).toBeUndefined();
+      await expectNotCountedAsZero(pair.borrower, ev, before);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each([false, true])(
+    "upstream response headers totalling under 64 KiB (stream %p) still succeed",
+    async (stream) => {
+      const { pair, mock } = await setup();
+      mock.setScenario(M_HEADERS_UNDER, { paddingHeaders: [UNDER_HEADER_BYTES] });
+
+      const res = await proxy(pair.borrower.key, await shareModel(M_HEADERS_UNDER), stream);
+
+      if (res.status !== 200) throw new Error(`headers totalling under 64 KiB: expected HTTP 200, got ${res.status}: ${res.text.slice(0, 300)}`);
+      if (stream) expect(res.text).toContain("data: [DONE]");
+      else expect(JSON.parse(res.text).choices[0].message.content).toBe(DEFAULT_CONTENT);
     },
     TEST_TIMEOUT_MS,
   );

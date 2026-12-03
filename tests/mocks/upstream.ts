@@ -17,6 +17,7 @@ export type Scenario = {
   status?: number;
   errorBody?: string; // with status: sent verbatim as application/json, parseable or not
   retryAfter?: number; // with status: sent as the Retry-After header, in seconds
+  paddingHeaders?: number[]; // without status: one more response header per entry, `${PADDING_HEADER}-<index>`, with a value that long
   content?: string;
 };
 
@@ -41,6 +42,7 @@ export interface MockUpstream {
 export const DEFAULT_CONTENT = "hello from mock";
 export const DEFAULT_USAGE: MockUsage = { prompt_tokens: 10, completion_tokens: 5 };
 export const MALFORMED_FRAME = "data: {not json\n\n";
+export const PADDING_HEADER = "x-mock-padding";
 const DEFAULT_WAIT_MS = 10_000;
 
 type Api = "openai" | "anthropic";
@@ -125,11 +127,13 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
     const usage = s.usage === undefined ? DEFAULT_USAGE : s.usage;
     const content = s.content ?? DEFAULT_CONTENT;
     const id = nextId++;
+    const padding = Object.fromEntries((s.paddingHeaders ?? []).map((n, i) => [`${PADDING_HEADER}-${i}`, "x".repeat(n)]));
 
     if (body.stream !== true) {
       finished = true;
       return Response.json(
         api === "openai" ? openaiCompletion(id, model, content, usage) : anthropicMessage(id, model, content, usage),
+        { headers: padding },
       );
     }
 
@@ -142,7 +146,7 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
     const malformedAt = afterChunks(s.malformedFrameAfterChunks);
     if (malformedAt !== null) frames.splice(malformedAt, 0, MALFORMED_FRAME);
     const endAt = afterChunks(s.endAfterChunks);
-    return sseResponse(endAt === null ? frames : frames.slice(0, endAt), afterChunks(s.stallAfterChunks), {
+    return sseResponse(endAt === null ? frames : frames.slice(0, endAt), afterChunks(s.stallAfterChunks), padding, {
       onStall: () => stalls.emit(model, rec),
       onCancel: markAborted,
       onDone: () => {
@@ -294,6 +298,8 @@ function checkScenario(s: Scenario): Scenario {
   if (s.endAbruptly !== undefined && s.endAfterChunks === undefined) fail("endAbruptly needs endAfterChunks");
   if (s.errorBody !== undefined && s.status === undefined) fail("errorBody needs status");
   if (s.retryAfter !== undefined && s.status === undefined) fail("retryAfter needs status");
+  if (s.paddingHeaders !== undefined && !s.paddingHeaders.every(isCount)) fail("paddingHeaders must be non-negative integers");
+  if (s.paddingHeaders !== undefined && s.status !== undefined) fail("paddingHeaders cannot be combined with status");
   const u = s.usage;
   if (u) {
     for (const k of ["prompt_tokens", "completion_tokens", "cached_tokens", "cache_write_tokens", "reasoning_tokens"] as const) {
@@ -427,6 +433,7 @@ function anthropicFrames(id: number, model: string, content: string, usage: Mock
 function sseResponse(
   frames: string[],
   stallAt: number | null,
+  headers: Record<string, string>,
   // onDone returns false to leave the stream open after the last frame.
   hooks: { onStall(): void; onCancel(): void; onDone(): boolean },
 ): Response {
@@ -454,6 +461,6 @@ function sseResponse(
     },
   });
   return new Response(stream, {
-    headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
+    headers: { ...headers, "content-type": "text/event-stream", "cache-control": "no-cache" },
   });
 }

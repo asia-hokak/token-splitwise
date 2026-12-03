@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { DEFAULT_CONTENT, MALFORMED_FRAME, type MockUpstream, type Scenario, startMockUpstream } from "./upstream";
+import { DEFAULT_CONTENT, MALFORMED_FRAME, type MockUpstream, PADDING_HEADER, type Scenario, startMockUpstream } from "./upstream";
 
 let mock: MockUpstream;
 beforeEach(async () => {
@@ -180,6 +180,15 @@ test("retryAfter is sent as the Retry-After header with the forced status", asyn
   expect(typeof (await res.json()).error.message).toBe("string");
 });
 
+test.each([false, true])("paddingHeaders adds one header of each length to a success response (stream %p)", async (stream) => {
+  mock.setScenario("m", { paddingHeaders: [70_000, 3] });
+  const res = await post("/v1/chat/completions", { model: "m", messages: [], stream });
+  expect(res.status).toBe(200);
+  expect(res.headers.get(`${PADDING_HEADER}-0`)).toBe("x".repeat(70_000));
+  expect(res.headers.get(`${PADDING_HEADER}-1`)).toBe("xxx");
+  expect(await res.text()).toContain(stream ? "[DONE]" : DEFAULT_CONTENT);
+});
+
 test("headerDelayMs holds the response headers for that long", async () => {
   mock.setScenario("m", { headerDelayMs: 300 });
   const started = performance.now();
@@ -263,6 +272,8 @@ test.each<[Scenario, string]>([
   [{ errorBody: "x" }, "errorBody needs status"],
   [{ retryAfter: 7 }, "retryAfter needs status"],
   [{ status: 429, retryAfter: -1 }, "retryAfter must be a non-negative integer"],
+  [{ status: 500, paddingHeaders: [1] }, "paddingHeaders cannot be combined with status"],
+  [{ paddingHeaders: [1.5] }, "paddingHeaders must be non-negative integers"],
 ])("setScenario rejects %j", (scenario, message) => {
   expect(() => mock.setScenario("m", scenario)).toThrow(message);
 });
