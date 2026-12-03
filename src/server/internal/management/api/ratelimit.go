@@ -100,7 +100,16 @@ func ClientIP(r *http.Request) string {
 
 // RateLimited writes 429 with Retry-After in whole seconds, at least 1.
 func RateLimited(w http.ResponseWriter, retryAfter time.Duration) {
+	rateLimited(w, retryAfter, "too many requests; retry later")
+}
+
+// ProxyRateLimited is RateLimited for the per-key limit on /v1 routes.
+func ProxyRateLimited(w http.ResponseWriter, retryAfter time.Duration) {
+	rateLimited(w, retryAfter, "Too many requests with this API key; wait a moment and try again.")
+}
+
+func rateLimited(w http.ResponseWriter, retryAfter time.Duration, message string) {
 	secs := max(int(math.Ceil(retryAfter.Seconds())), 1)
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
-	Error(w, http.StatusTooManyRequests, "rate_limited", "too many requests; retry later")
+	Error(w, http.StatusTooManyRequests, "rate_limited", message)
 }

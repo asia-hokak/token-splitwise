@@ -718,6 +718,22 @@ func TestGatewayRejections(t *testing.T) {
 	}
 }
 
+func TestGatewayInternalErrorIsWordedForV1(t *testing.T) {
+	g := newGateway(t)
+	g.mu.Lock()
+	g.admitErr = errors.New("admission query failed")
+	g.mu.Unlock()
+	if rec := g.chat(g.shareID, modelPriced, false); rec.Code != http.StatusInternalServerError || decodeErrorCode(t, rec) != "internal" {
+		t.Errorf("admission failure: %d %s", rec.Code, rec.Body.String())
+	}
+
+	g = newGateway(t)
+	g.h.d.Resources.(*fakeResources).baseURL = ""
+	if rec := g.chat(g.shareID, modelPriced, false); rec.Code != http.StatusInternalServerError || decodeErrorCode(t, rec) != "internal" {
+		t.Errorf("upstream setup failure: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestGatewayUnaddressableModelIsNotFound(t *testing.T) {
 	g := newGateway(t)
 	for _, model := range []string{"no-slash", "not-a-uuid/" + modelPriced, g.shareID + "/", "/" + modelPriced} {
@@ -1039,6 +1055,7 @@ func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 		"share_expired":          "This share has expired.",
 		"limit_exhausted":        "This share's limit is used up.",
 		"credential_unavailable": "The lender's credential for this provider can't be used; ask them to re-enter it in the dashboard.",
+		"internal":               "The server hit an unexpected error; try again.",
 	}[code]; pinned && msg != want {
 		t.Errorf("%s message = %q, want %q", code, msg, want)
 	}
@@ -1046,7 +1063,7 @@ func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 		"validation_failed": true, "not_found": true, "share_paused": true, "share_revoked": true,
 		"share_expired": true, "share_scheduled": true, "share_requires_approval": true, "model_not_allowed": true,
 		"pricing_unavailable": true, "limit_exhausted": true, "credential_unavailable": true, "upstream_blocked": true,
-		"upstream_error": false, "upstream_rate_limited": false, "rate_limited": false,
+		"upstream_error": false, "upstream_rate_limited": false, "rate_limited": false, "internal": false,
 	}[code]
 	if got := rec.Header().Get("x-should-retry"); !known || final != (got == "false") || !final && got != "" {
 		t.Errorf("%d %s: x-should-retry %q", rec.Code, code, got)

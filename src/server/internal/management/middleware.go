@@ -74,7 +74,11 @@ func (d *handlerDeps) base(next http.Handler) http.Handler {
 					"panic", p, "stack", string(debug.Stack()))
 			}
 			if p != nil && !abort {
-				api.Error(sw, http.StatusInternalServerError, "internal", "internal server error")
+				msg := "internal server error"
+				if strings.HasPrefix(r.URL.Path, "/v1/") {
+					msg = api.ProxyInternalMessage
+				}
+				api.Error(sw, http.StatusInternalServerError, "internal", msg)
 			}
 			// Allow-listed fields only: never query strings, headers, cookies or bodies.
 			slog.LogAttrs(r.Context(), slog.LevelInfo, "request",
@@ -135,7 +139,11 @@ func (d *handlerDeps) cors(w http.ResponseWriter, r *http.Request) (handled bool
 func (d *handlerDeps) route(rt api.Route) http.Handler {
 	var next http.Handler = rt.Handler
 	if lim := d.limiters[rt.RateLimit]; lim != nil {
-		next = withRateLimit(lim, perIP(rt.RateLimit), next)
+		limited := api.RateLimited
+		if rt.Auth == api.ProxyKey {
+			limited = api.ProxyRateLimited
+		}
+		next = withRateLimit(lim, perIP(rt.RateLimit), limited, next)
 	}
 	// Outside the limit, so a replayed duplicate spends no token and a 429 releases its key.
 	if rt.Idempotent {
@@ -156,14 +164,14 @@ func (d *handlerDeps) route(rt api.Route) http.Handler {
 	})
 }
 
-func withRateLimit(lim api.Limiter, byIP bool, next http.Handler) http.Handler {
+func withRateLimit(lim api.Limiter, byIP bool, limited func(http.ResponseWriter, time.Duration), next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := api.UserID(r.Context())
 		if byIP {
 			key = api.ClientIP(r)
 		}
 		if allowed, retryAfter := lim.Allow(key); !allowed {
-			api.RateLimited(w, retryAfter)
+			limited(w, retryAfter)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -186,11 +194,11 @@ func (d *handlerDeps) authenticate(w http.ResponseWriter, r *http.Request, mode 
 	case api.ProxyKey:
 		// Cookies are ignored so a browser page can never spend a user's quota.
 		if !hasBearer || !strings.HasPrefix(bearer, api.ProxyKeyPrefix) {
-			unauthorized(w)
+			unauthorized(w, mode)
 			return r, false
 		}
 		userID, err := d.proxyKeyAuth(r.Context(), bearer)
-		if !d.authOK(w, r, userID, err) {
+		if !authOK(w, r, mode, userID, err) {
 			return r, false
 		}
 		return r.WithContext(api.WithPrincipal(r.Context(), userID, "")), true
@@ -203,7 +211,7 @@ func (d *handlerDeps) authenticate(w http.ResponseWriter, r *http.Request, mode 
 			}
 		}
 		if token == "" || strings.HasPrefix(token, api.ProxyKeyPrefix) {
-			unauthorized(w)
+			unauthorized(w, mode)
 			return r, false
 		}
 		// CSRF. Bearer requests are exempt: Authorization forces a preflight unlisted origins fail.
@@ -212,7 +220,7 @@ func (d *handlerDeps) authenticate(w http.ResponseWriter, r *http.Request, mode 
 			return r, false
 		}
 		userID, sessionID, err := d.sessionAuth(r.Context(), token)
-		if !d.authOK(w, r, userID, err) {
+		if !authOK(w, r, mode, userID, err) {
 			return r, false
 		}
 		return r.WithContext(api.WithPrincipal(r.Context(), userID, sessionID)), true
@@ -221,19 +229,19 @@ func (d *handlerDeps) authenticate(w http.ResponseWriter, r *http.Request, mode 
 	return r, false
 }
 
-func (d *handlerDeps) authOK(w http.ResponseWriter, r *http.Request, userID string, err error) bool {
+func authOK(w http.ResponseWriter, r *http.Request, mode api.Auth, userID string, err error) bool {
+	if err == nil && userID == "" {
+		err = errors.New("authenticator returned no user")
+	}
 	switch {
 	case errors.Is(err, api.ErrUnauthenticated):
-		unauthorized(w)
-		return false
+		unauthorized(w, mode)
+	case err != nil && mode == api.ProxyKey:
+		api.ProxyInternal(w, r, err)
 	case err != nil:
 		api.Internal(w, r, err)
-		return false
-	case userID == "":
-		api.Internal(w, r, errors.New("authenticator returned no user"))
-		return false
 	}
-	return true
+	return err == nil
 }
 
 // present is true for any Authorization header, so a malformed one never falls back to the
@@ -254,8 +262,12 @@ func stateChanging(method string) bool {
 	return method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
 }
 
-func unauthorized(w http.ResponseWriter) {
-	api.Error(w, http.StatusUnauthorized, "unauthorized", "missing or invalid credentials")
+func unauthorized(w http.ResponseWriter, mode api.Auth) {
+	msg := "missing or invalid credentials"
+	if mode == api.ProxyKey {
+		msg = "This API key is missing or invalid. Create a new key in the dashboard."
+	}
+	api.Error(w, http.StatusUnauthorized, "unauthorized", msg)
 }
 
 func forbidden(w http.ResponseWriter) {

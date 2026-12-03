@@ -107,7 +107,7 @@ type modelEntry struct {
 func (h *handler) models(w http.ResponseWriter, r *http.Request) {
 	usable, err := h.d.Resources.UsableModels(r.Context(), api.UserID(r.Context()))
 	if err != nil {
-		api.Internal(w, r, err)
+		api.ProxyInternal(w, r, err)
 		return
 	}
 	data := make([]modelEntry, 0, len(usable))
@@ -222,7 +222,7 @@ func writeAdmitError(w http.ResponseWriter, r *http.Request, err error) {
 			return
 		}
 	}
-	api.Internal(w, r, err)
+	api.ProxyInternal(w, r, err)
 }
 
 type v1Error struct {
@@ -264,7 +264,7 @@ func writeError(w http.ResponseWriter, r *http.Request, res Result, err error) {
 	case errors.Is(err, ErrUpstream), errors.Is(err, context.Canceled):
 		fail(w, http.StatusBadGateway, v1Error{Code: "upstream_error", Message: msgUpstreamError})
 	default:
-		api.Internal(w, r, err)
+		api.ProxyInternal(w, r, err)
 	}
 }
 

@@ -57,9 +57,21 @@ func NotFound(w http.ResponseWriter) {
 // count a hang-up as a server error.
 const statusClientClosed = 499
 
+// ProxyInternalMessage is the 500 message on /v1, whose clients show it to people.
+const ProxyInternalMessage = "The server hit an unexpected error; try again."
+
 // Internal logs err with the request id; the client gets a generic 500. A failure caused by
 // the client hanging up is not a server fault and is logged at Info instead.
 func Internal(w http.ResponseWriter, r *http.Request, err error) {
+	internal(w, r, err, "internal server error")
+}
+
+// ProxyInternal is Internal for /v1 routes.
+func ProxyInternal(w http.ResponseWriter, r *http.Request, err error) {
+	internal(w, r, err, ProxyInternalMessage)
+}
+
+func internal(w http.ResponseWriter, r *http.Request, err error, message string) {
 	ctx := r.Context()
 	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 		slog.InfoContext(ctx, "request cancelled by client",
@@ -69,7 +81,7 @@ func Internal(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	slog.ErrorContext(ctx, "internal error",
 		"request_id", RequestID(ctx), "method", r.Method, "route", r.Pattern, "error", err)
-	Error(w, http.StatusInternalServerError, "internal", "internal server error")
+	Error(w, http.StatusInternalServerError, "internal", message)
 }
 
 // fieldName limits which unknown field names are echoed; nothing else from the body is.

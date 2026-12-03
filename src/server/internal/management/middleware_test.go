@@ -458,3 +458,70 @@ func TestBodyDeadlineSparesStreams(t *testing.T) {
 		}
 	}
 }
+
+const (
+	v1Unauthorized = "This API key is missing or invalid. Create a new key in the dashboard."
+	v1RateLimited  = "Too many requests with this API key; wait a moment and try again."
+	v1Internal     = "The server hit an unexpected error; try again."
+)
+
+func assertError(t *testing.T, name string, rec *httptest.ResponseRecorder, status int, code, message string) {
+	t.Helper()
+	var body struct {
+		Error struct{ Code, Message string } `json:"error"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if rec.Code != status || body.Error.Code != code || body.Error.Message != message {
+		t.Errorf("%s = %d %s, want %d %s %q", name, rec.Code, rec.Body, status, code, message)
+	}
+	if got := rec.Header().Get("x-should-retry"); got != "" {
+		t.Errorf("%s: x-should-retry %q", name, got)
+	}
+}
+
+func TestUnauthorizedWordingByRoute(t *testing.T) {
+	h := newTestHandler(t, testDeps(), testRoutes())
+	assertError(t, "no key", do(h, "POST", "/v1/chat/completions"), 401, "unauthorized", v1Unauthorized)
+	assertError(t, "wrong key", do(h, "POST", "/v1/chat/completions", withHeader("Authorization", "Bearer tsk_wrong")),
+		401, "unauthorized", v1Unauthorized)
+	assertError(t, "management", do(h, "GET", "/api/me"), 401, "unauthorized", "missing or invalid credentials")
+}
+
+func TestRateLimitedWordingByRoute(t *testing.T) {
+	d := testDeps()
+	d.limiters[api.ProxyLimit] = api.NewLimiter(1, time.Minute)
+	d.limiters[api.ShareLimit] = api.NewLimiter(1, time.Minute)
+	h := newTestHandler(t, d, []api.Route{
+		{Pattern: "POST /v1/chat/completions", Auth: api.ProxyKey, RateLimit: api.ProxyLimit, Handler: whoami},
+		{Pattern: "POST /shares", Auth: api.Session, RateLimit: api.ShareLimit, Handler: whoami},
+	})
+	for _, tt := range []struct{ path, token, message string }{
+		{"/v1/chat/completions", proxyKey, v1RateLimited},
+		{"/api/shares", sessionToken, "too many requests; retry later"},
+	} {
+		do(h, "POST", tt.path, withHeader("Authorization", "Bearer "+tt.token))
+		rec := do(h, "POST", tt.path, withHeader("Authorization", "Bearer "+tt.token))
+		assertError(t, tt.path, rec, 429, "rate_limited", tt.message)
+		if rec.Header().Get("Retry-After") != "60" {
+			t.Errorf("%s: Retry-After %q", tt.path, rec.Header().Get("Retry-After"))
+		}
+	}
+}
+
+func TestInternalWordingByRoute(t *testing.T) {
+	d := testDeps()
+	d.proxyKeyAuth = func(_ context.Context, key string) (string, error) {
+		if key == "tsk_db-down" {
+			return "", errors.New("connection refused")
+		}
+		return "", nil
+	}
+	h := newTestHandler(t, d, append(testRoutes(),
+		api.Route{Pattern: "GET /v1/panic", Auth: api.Public, Handler: func(http.ResponseWriter, *http.Request) { panic("boom") }}))
+	bearer := func(tok string) reqOpt { return withHeader("Authorization", "Bearer "+tok) }
+	assertError(t, "proxy key authenticator failure", do(h, "POST", "/v1/chat/completions", bearer("tsk_db-down")), 500, "internal", v1Internal)
+	assertError(t, "proxy key authenticator without user", do(h, "POST", "/v1/chat/completions", bearer("tsk_nobody")), 500, "internal", v1Internal)
+	assertError(t, "panic on /v1", do(h, "GET", "/v1/panic"), 500, "internal", v1Internal)
+	assertError(t, "session authenticator failure", do(h, "GET", "/api/me", bearer("tss_db-down")), 500, "internal", "internal server error")
+	assertError(t, "management panic", do(h, "GET", "/api/panic"), 500, "internal", "internal server error")
+}
