@@ -156,6 +156,31 @@ describe.skipIf(!BASE)("share_changed notices", () => {
   );
 
   test(
+    "a lending member an owner removes is told once for each group share they lent, and the owner gets nothing",
+    async () => {
+      const g = await groupWithLendingMember("removed-lender");
+      const model = "e2e-notice-removed-lender";
+      const { provider } = await createMockProvider(g.lender, [model]);
+      const second = await createShare(g.lender, provider.id, { groupId: g.group.id }, { models: [model] });
+      must(await call("DELETE", `/groups/${g.group.id}/members/${g.lender.id}`, { session: g.owner.session }), 204, "owner removes the lender");
+
+      const ended = (providerName: string) => ({
+        title: "Removed from group",
+        body: `You were removed from the group "${g.group.name}", so your share of ${providerName} with it ended.`,
+      });
+      await expectTold(g.share.id, [
+        [g.lender, [ended(g.provider)]],
+        [g.owner, []],
+      ]);
+      await expectTold(second.id, [
+        [g.lender, [ended(provider.display_name)]],
+        [g.owner, []],
+      ]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "a member an owner removes is told once for each group share they could use, and the owner gets nothing",
     async () => {
       const g = await groupWithLendingMember("removed");
