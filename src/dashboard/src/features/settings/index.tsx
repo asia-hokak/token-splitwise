@@ -1,7 +1,12 @@
-import { ComingSoon } from '@/components/coming-soon'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { ThemeSwitch } from '@/components/theme-switch'
+import { ApiKeysSection } from './components/api-keys-section'
+import { FriendRequests } from './components/friend-requests'
+import { FriendsList } from './components/friends-list'
+import { GroupsSection } from './components/groups-section'
+import { ProfileCard } from './components/profile-card'
 
 export function Settings() {
   return (
@@ -14,10 +19,30 @@ export function Settings() {
         <div>
           <h1 className='text-2xl font-bold tracking-tight'>Settings</h1>
           <p className='text-muted-foreground'>
-            Your account and dashboard preferences.
+            Your profile, API keys, friends and groups.
           </p>
         </div>
-        <ComingSoon />
+        <Tabs defaultValue='profile' className='gap-4'>
+          <TabsList>
+            <TabsTrigger value='profile'>Profile</TabsTrigger>
+            <TabsTrigger value='api-keys'>API keys</TabsTrigger>
+            <TabsTrigger value='friends'>Friends</TabsTrigger>
+            <TabsTrigger value='groups'>Groups</TabsTrigger>
+          </TabsList>
+          <TabsContent value='profile'>
+            <ProfileCard />
+          </TabsContent>
+          <TabsContent value='api-keys'>
+            <ApiKeysSection />
+          </TabsContent>
+          <TabsContent value='friends' className='flex flex-col gap-4'>
+            <FriendRequests />
+            <FriendsList />
+          </TabsContent>
+          <TabsContent value='groups'>
+            <GroupsSection />
+          </TabsContent>
+        </Tabs>
       </Main>
     </>
   )

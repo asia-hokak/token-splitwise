@@ -1,0 +1,65 @@
+import type {
+  InfiniteData,
+  UseInfiniteQueryResult,
+} from '@tanstack/react-query'
+import { LoaderCircle } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { ErrorState } from '@/components/states/error-state'
+import { LoadingState } from '@/components/states/loading-state'
+import { describeError } from '../utils'
+
+type Page<T> = { items: T[]; next_cursor?: string | null }
+
+type PagedListProps<T> = {
+  query: UseInfiniteQueryResult<InfiniteData<Page<T>>>
+  loadingLabel: string
+  errorTitle: string
+  empty: React.ReactNode
+  children: (items: T[]) => React.ReactNode
+}
+
+export function PagedList<T>({
+  query,
+  loadingLabel,
+  errorTitle,
+  empty,
+  children,
+}: PagedListProps<T>) {
+  if (query.isPending) return <LoadingState label={loadingLabel} rows={3} />
+  if (!query.data) {
+    return (
+      <ErrorState
+        title={errorTitle}
+        description={describeError(query.error)}
+        onRetry={() => void query.refetch()}
+      />
+    )
+  }
+
+  const items = query.data.pages.flatMap((page) => page.items)
+  if (items.length === 0) return empty
+
+  return (
+    <div className='flex flex-col gap-3'>
+      {children(items)}
+      {query.isFetchNextPageError && (
+        <p role='alert' className='text-sm text-destructive'>
+          {describeError(query.error)}
+        </p>
+      )}
+      {query.hasNextPage && (
+        <Button
+          variant='outline'
+          className='self-center'
+          disabled={query.isFetchingNextPage}
+          onClick={() => void query.fetchNextPage()}
+        >
+          {query.isFetchingNextPage && (
+            <LoaderCircle aria-hidden className='animate-spin' />
+          )}
+          Load more
+        </Button>
+      )}
+    </div>
+  )
+}
