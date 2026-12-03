@@ -53,9 +53,6 @@ const KEYWORDS = new Set([
   "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "format", "allOf", "oneOf",
   "unevaluatedProperties", ...ANNOTATIONS,
 ]);
-// Unquoted commas in two flow-mapping descriptions (ApiKey.prefix, UsageEvent.own_resource) split
-// them into null-valued keys. Drop each entry once the contract quotes that description.
-const KNOWN_CONTRACT_DEFECTS = new Set(["for recognition.", "creates no debt."]);
 const TYPES = new Set(["null", "boolean", "string", "number", "integer", "object", "array"]);
 const FORMATS: Record<string, (s: string) => boolean> = { "date-time": isDateTime, uri: (s) => URL.canParse(s) };
 
@@ -63,9 +60,8 @@ function checkKeywords(schema: Schema, at: string): void {
   if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
     throw new Error(`${at}: schema must be an object, got ${show(schema)}`);
   }
-  for (const [key, value] of Object.entries(schema)) {
-    if (KEYWORDS.has(key) || (KNOWN_CONTRACT_DEFECTS.has(key) && value === null)) continue;
-    throw new Error(`${at}: unsupported schema keyword "${key}"`);
+  for (const key of Object.keys(schema)) {
+    if (!KEYWORDS.has(key)) throw new Error(`${at}: unsupported schema keyword "${key}"`);
   }
   for (const t of schema.type === undefined ? [] : [schema.type].flat()) {
     if (!TYPES.has(t)) throw new Error(`${at}: unsupported type "${t}"`);

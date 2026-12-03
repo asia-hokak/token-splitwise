@@ -61,7 +61,7 @@ describe("schema validator", () => {
 
   test("unsupported keywords, types, formats and refs fail loudly", () => {
     expect(() => validate({ anyOf: [] }, 1)).toThrow('unsupported schema keyword "anyOf"');
-    expect(() => validate({ "creates no debt.": "x" }, 1)).toThrow('unsupported schema keyword "creates no debt."');
+    expect(() => validate({ "creates no debt.": null }, 1)).toThrow('unsupported schema keyword "creates no debt."');
     expect(() => validate({ type: "int" }, 1)).toThrow('unsupported type "int"');
     expect(() => validate({ format: "email" }, "a")).toThrow('unsupported format "email"');
     expect(() => validate({ unevaluatedProperties: { type: "string" } }, {})).toThrow("only unevaluatedProperties: false");
