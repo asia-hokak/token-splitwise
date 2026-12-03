@@ -408,7 +408,7 @@ describe('Friends', () => {
     )
   })
 
-  test('removing a friend confirms, then deletes', async () => {
+  test('removing a friend confirms, deletes, and refreshes every page', async () => {
     let friends: Schemas['Friend'][] = [
       {
         user: ANA,
@@ -422,16 +422,29 @@ describe('Friends', () => {
         friends = []
         return noContent()
       },
+      'GET /api/me/api-keys': () => Response.json(page([KEY])),
     })
-    renderWithProviders(<FriendsList />)
+    renderWithProviders(
+      <>
+        <FriendsList />
+        <ApiKeysSection />
+      </>
+    )
 
     expect(await screen.findByText('-$1.50')).toBeDefined()
+    await screen.findByText('Laptop')
+    const unrelatedFetches = callsTo('GET', '/api/me/api-keys').length
     await click(screen.getByRole('button', { name: 'Remove Ana' }))
     const confirm = screen.getByRole('alertdialog', { name: 'Remove Ana?' })
     await click(within(confirm).getByRole('button', { name: 'Remove friend' }))
 
     expect(callsTo('DELETE', '/api/friends/u_ana')).toHaveLength(1)
     expect(await screen.findByText('No friends yet')).toBeDefined()
+    await waitFor(() =>
+      expect(callsTo('GET', '/api/me/api-keys').length).toBeGreaterThan(
+        unrelatedFetches
+      )
+    )
   })
 })
 
@@ -554,17 +567,26 @@ describe('Groups', () => {
     })
   })
 
-  test('a plain member can only leave', async () => {
-    serveGroup({ ...GROUP, my_role: 'member' })
+  test('a plain member can only leave, which returns to the list', async () => {
+    serveGroup(
+      { ...GROUP, my_role: 'member' },
+      { 'DELETE /api/groups/g_1/members/u_me': noContent }
+    )
     renderWithProviders(<GroupsSection />)
     await openGroup('GPU pool')
 
-    expect(
-      await screen.findByRole('button', { name: 'Leave GPU pool' })
-    ).toBeDefined()
+    const leave = await screen.findByRole('button', { name: 'Leave GPU pool' })
     expect(screen.queryByRole('button', { name: 'Edit group' })).toBeNull()
     expect(screen.queryByLabelText('Friend to add')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Remove Bob' })).toBeNull()
+
+    await click(leave)
+    const confirm = screen.getByRole('alertdialog', { name: 'Leave GPU pool?' })
+    await click(within(confirm).getByRole('button', { name: 'Leave group' }))
+    expect(callsTo('DELETE', '/api/groups/g_1/members/u_me')).toHaveLength(1)
+    expect(
+      await screen.findByRole('button', { name: 'Open GPU pool' })
+    ).toBeDefined()
   })
 
   test('a 403 on add reports it and refetches the role', async () => {

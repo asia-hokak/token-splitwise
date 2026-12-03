@@ -344,7 +344,10 @@ export function GroupDetail({
           confirmLabel={dialog.leaving ? 'Leave group' : 'Remove member'}
           destructive
           onConfirm={async () => {
-            await removeMember.mutateAsync(dialog.member.user.id)
+            await removeMember.mutateAsync({
+              userId: dialog.member.user.id,
+              leaving: dialog.leaving,
+            })
             if (dialog.leaving) {
               toast.success(`You left ${current.name}.`)
               onBack()

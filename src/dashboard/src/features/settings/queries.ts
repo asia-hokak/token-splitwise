@@ -151,7 +151,9 @@ export function useRemoveFriend() {
   return useMutation({
     mutationFn: (userId: string) =>
       unwrap(api.DELETE('/friends/{userId}', { params: { path: { userId } } })),
-    onSettled: () =>
+    // The server revokes shares too, so every page's data may be stale.
+    onSuccess: () => queryClient.invalidateQueries(),
+    onError: () =>
       queryClient.invalidateQueries({ queryKey: settingsKeys.friends }),
   })
 }
@@ -233,13 +235,16 @@ export function useAddGroupMember(groupId: string) {
 export function useRemoveGroupMember(groupId: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (userId: string) =>
+    mutationFn: ({ userId }: { userId: string; leaving: boolean }) =>
       unwrap(
         api.DELETE('/groups/{groupId}/members/{userId}', {
           params: { path: { groupId, userId } },
         })
       ),
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: settingsKeys.groups }),
+    // Leaving revokes our group shares, which other pages show.
+    onSettled: (_data, error, { leaving }) =>
+      queryClient.invalidateQueries(
+        leaving && !error ? undefined : { queryKey: settingsKeys.groups }
+      ),
   })
 }
