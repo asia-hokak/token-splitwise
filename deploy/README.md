@@ -148,7 +148,7 @@ The server reads the certificate once at startup. After renewing it, restart the
 
 ## Upgrade
 
-### From a checkout with `compose.yaml` at the repository root
+### From a checkout older than v0.1.0, with `compose.yaml` at the repository root
 
 Compose names a stack after the directory holding its Compose file. With the file at the root
 that was the checkout directory, so the database volume is `<checkout-dir>_pgdata`. From
