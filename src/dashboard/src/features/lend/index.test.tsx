@@ -421,6 +421,35 @@ describe('Providers', () => {
     expect(within(dialog).queryByRole('alert') === null).toBe(true)
   })
 
+  test('a rate-limited create says how long to wait', async () => {
+    serve({
+      mutate: () =>
+        Response.json(
+          {
+            error: {
+              code: 'rate_limited',
+              message: 'too many requests; retry later',
+            },
+          },
+          { status: 429, headers: { 'Retry-After': '60' } }
+        ),
+    })
+    renderPage(<Lend />)
+
+    await table('Your providers')
+    fireEvent.click(screen.getByRole('button', { name: 'Add provider' }))
+    const dialog = await screen.findByRole('dialog')
+    change(dialog, 'Name', 'Claude Two')
+    change(dialog, 'API key', secret)
+    change(dialog, 'Models', 'claude-opus')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Add provider' })
+    )
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toBe('Too many requests. Try again in 1 minute.')
+  })
+
   test('editing without a new key leaves the credential out of the patch', async () => {
     const api = serve({ mutate: () => Response.json(claude) })
     renderPage(<Lend />)

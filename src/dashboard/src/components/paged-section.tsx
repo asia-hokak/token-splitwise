@@ -4,6 +4,7 @@ import type {
 } from '@tanstack/react-query'
 import { ApiError } from '@token-splitwise/sdk'
 import { LoaderCircle } from 'lucide-react'
+import { formatWait } from '@/lib/format-wait'
 import { Button } from '@/components/ui/button'
 import { ErrorState } from '@/components/states/error-state'
 import { LoadingState } from '@/components/states/loading-state'
@@ -32,6 +33,11 @@ function fieldErrors(fields: Readonly<Record<string, string>>) {
 export function errorMessage(error: unknown) {
   if (error instanceof ApiError && error.code === 'idempotency_conflict') {
     return 'This request was already sent with different data. Close the dialog and try again.'
+  }
+  if (error instanceof ApiError && error.status === 429) {
+    return error.retryAfterSeconds
+      ? `Too many requests. Try again in ${formatWait(error.retryAfterSeconds)}.`
+      : 'Too many requests. Wait a moment and try again.'
   }
   if (error instanceof ApiError && Object.keys(error.fields).length > 0) {
     return fieldErrors(error.fields)

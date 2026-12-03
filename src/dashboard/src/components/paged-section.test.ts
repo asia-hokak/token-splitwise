@@ -43,6 +43,29 @@ describe('errorMessage', () => {
     )
   })
 
+  test.each([
+    [60, 'Too many requests. Try again in 1 minute.'],
+    [180, 'Too many requests. Try again in 3 minutes.'],
+    [30, 'Too many requests. Try again in 30 seconds.'],
+  ])('a 429 with Retry-After %i says how long to wait', (seconds, message) => {
+    const error = new ApiError(
+      429,
+      'rate_limited',
+      'too many requests; retry later',
+      {},
+      seconds
+    )
+    expect(errorMessage(error)).toBe(message)
+  })
+
+  test('a 429 without Retry-After still reads as a sentence', () => {
+    expect(
+      errorMessage(
+        new ApiError(429, 'rate_limited', 'too many requests; retry later')
+      )
+    ).toBe('Too many requests. Wait a moment and try again.')
+  })
+
   test('anything else falls back to a generic message', () => {
     expect(errorMessage('boom')).toBe('Something went wrong. Try again.')
   })
