@@ -803,7 +803,7 @@ export interface components {
         };
         /**
          * @description `cookie` (default, browsers): the session is set as an httpOnly; Secure;
-         *     SameSite=Strict `ts_session` cookie and `token` is omitted from the body.
+         *     SameSite=Strict `__Host-ts_session` cookie and `token` is omitted from the body.
          *     `bearer` (plugin, CLI): `token` is returned in the body and no cookie is set.
          * @default cookie
          * @enum {string}

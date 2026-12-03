@@ -16,7 +16,7 @@ info:
     - Missing upstream usage or missing official pricing is `unresolved`, never zero.
     - Every list endpoint uses cursor pagination (`limit`, `cursor` -> `next_cursor`).
     - Management endpoints authenticate with a session: the dashboard uses the httpOnly
-      `ts_session` cookie (JavaScript never sees the token); the plugin and other non-browser
+      `__Host-ts_session` cookie (JavaScript never sees the token); the plugin and other non-browser
       clients use a bearer token. Proxy endpoints (`/v1/*`) authenticate only with a proxy API
       key (`tsk_...`). A session is never accepted on the proxy, nor a proxy key on management.
     - Upstream provider credentials are write-only: accepted on create/update, never returned.
@@ -1147,9 +1147,10 @@ components:
     sessionCookie:
       type: apiKey
       in: cookie
-      name: ts_session
+      name: __Host-ts_session
       description: |
-        httpOnly; Secure; SameSite=Strict cookie set by /auth/login or /auth/register.
+        httpOnly; Secure; SameSite=Strict; Path=/ cookie with no Domain, set by /auth/login or
+        /auth/register. A cookie named `ts_session` is not a credential.
         State-changing requests authenticated by this cookie must carry an Origin header that
         is on the server's allow-list, otherwise 403.
     proxyKey:
@@ -1326,7 +1327,7 @@ components:
       type: string
       description: |
         `cookie` (default, browsers): the session is set as an httpOnly; Secure;
-        SameSite=Strict `ts_session` cookie and `token` is omitted from the body.
+        SameSite=Strict `__Host-ts_session` cookie and `token` is omitted from the body.
         `bearer` (plugin, CLI): `token` is returned in the body and no cookie is set.
       enum: [cookie, bearer]
       default: cookie
