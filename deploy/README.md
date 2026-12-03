@@ -219,8 +219,9 @@ Also new since 0.1.3:
   `TS_CREDENTIAL_ENCRYPTION_KEY`; see [The encryption key](#the-encryption-key).
 - `TS_UPSTREAM_ALLOW_INSECURE_HOSTS` entries the upstream guard cannot parse now stop the
   server at startup.
-- `deploy/release-check.sh` adds the `black-box`, `db-private` and `backup-restore` gates
-  and now needs `jq`. CI fails when a Go test is skipped.
+- `deploy/release-check.sh` adds the `black-box`, `db-private`, `compose-services`,
+  `pinned-images`, `dashboard`, `backup-restore` and `tls` gates and now needs `jq`. CI fails
+  when a Go test is skipped.
 
 ### Every upgrade
 
