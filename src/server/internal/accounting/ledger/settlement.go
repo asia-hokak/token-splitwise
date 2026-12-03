@@ -129,8 +129,10 @@ func (s *Service) RespondSettlement(ctx context.Context, actorID, settlementID s
 			return fmt.Errorf("ledger: lock settlement: %w", err)
 		case fromID == actorID:
 			return ErrForbidden
+		case current == SettlementConfirmed:
+			return conflict("You already confirmed this payment.")
 		case current != SettlementPending:
-			return ErrConflict
+			return conflict("You already rejected this payment.")
 		}
 
 		if _, err := tx.Exec(ctx, `UPDATE settlements SET status = $2, resolved_at = now() WHERE id = $1`,

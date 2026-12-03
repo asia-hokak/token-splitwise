@@ -36,6 +36,14 @@ func invalid(field, message string) error {
 	return &ValidationError{Fields: map[string]string{field: message}}
 }
 
+// conflictError is ErrConflict with a message the handler shows the caller as is.
+type conflictError struct{ message string }
+
+func (e *conflictError) Error() string        { return "ledger: conflict: " + e.message }
+func (e *conflictError) Is(target error) bool { return target == ErrConflict }
+
+func conflict(message string) error { return &conflictError{message} }
+
 // List methods return up to p.Limit+1 rows for api.NewPage, which turns the extra row into
 // next_cursor.
 func checkPage(p api.PageParams) error {

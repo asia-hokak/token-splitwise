@@ -28,6 +28,7 @@ func (h *Handler) Routes() []api.Route {
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var v *ValidationError
+	var ce *conflictError
 	switch {
 	case errors.As(err, &v):
 		api.Validation(w, v.Fields)
@@ -35,8 +36,10 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		api.NotFound(w)
 	case errors.Is(err, ErrForbidden):
 		api.Error(w, http.StatusForbidden, "forbidden", "only the recipient may decide this settlement")
+	case errors.As(err, &ce):
+		api.Error(w, http.StatusConflict, "conflict", ce.message)
 	case errors.Is(err, ErrConflict):
-		api.Error(w, http.StatusConflict, "conflict", "the settlement is no longer pending")
+		api.Error(w, http.StatusConflict, "conflict", "This conflicts with the current state; reload and try again.")
 	default:
 		api.Internal(w, r, err)
 	}

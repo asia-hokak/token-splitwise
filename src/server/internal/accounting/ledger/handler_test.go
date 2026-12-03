@@ -274,6 +274,31 @@ func TestHandlerSettlementsAndExpenses(t *testing.T) {
 	}
 }
 
+func TestHandlerConflictMessages(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.friends(alice, bob)
+	settle := func() string {
+		created := f.ok(201, alice, "POST", "/settlements", `{"to_user_id":"`+bob+`","amount":{"amount":"1","currency":"USD"}}`)
+		return created["id"].(string)
+	}
+	confirmed, rejected := settle(), settle()
+	f.ok(200, bob, "POST", "/settlements/"+confirmed+"/confirm", "")
+	f.ok(200, bob, "POST", "/settlements/"+rejected+"/reject", "")
+
+	for _, c := range []struct{ state, id, decision, want string }{
+		{"confirmed", confirmed, "confirm", "You already confirmed this payment."},
+		{"confirmed", confirmed, "reject", "You already confirmed this payment."},
+		{"rejected", rejected, "confirm", "You already rejected this payment."},
+		{"rejected", rejected, "reject", "You already rejected this payment."},
+	} {
+		status, out := f.do(bob, "POST", "/settlements/"+c.id+"/"+c.decision, "")
+		if e, _ := out["error"].(obj); status != http.StatusConflict || e["code"] != "conflict" || e["message"] != c.want {
+			t.Errorf("%s a %s settlement = %d %v, want 409 conflict %q", c.decision, c.state, status, out, c.want)
+		}
+	}
+}
+
 func TestHandlerRoutes(t *testing.T) {
 	f := newFixture(t)
 	idempotent := map[string]bool{}
