@@ -6,7 +6,6 @@ export type Notification = components['schemas']['Notification']
 type NotificationKind = components['schemas']['NotificationKind']
 type SubjectType = NonNullable<Notification['subject']>['type']
 
-/** Internal: not exported from the package. */
 export const ID_PATTERN = /^[0-9A-Za-z_-]{1,64}$/
 // RFC 3339 minus leap second 60, which a JS Date cannot hold.
 const TIMESTAMP_PATTERN =
