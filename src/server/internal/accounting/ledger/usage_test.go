@@ -1,6 +1,8 @@
 package ledger_test
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"slices"
 	"sync"
@@ -102,7 +104,7 @@ func TestRecordUsageOwnResourceCreatesNoDebt(t *testing.T) {
 
 	withShare := f.usage(provider, f.share(provider, owner, f.user("other"), ""), owner, owner, "", 1)
 	err := storage.WithTx(f.ctx, f.pool, func(tx pgx.Tx) error {
-		_, _, _, err := ledger.RecordUsage(f.ctx, tx, withShare)
+		_, _, _, err := f.svc.RecordUsage(f.ctx, tx, withShare)
 		return err
 	})
 	if err == nil {
@@ -325,7 +327,7 @@ func TestRecordUsageConcurrentlyOnOneShare(t *testing.T) {
 		wg.Go(func() {
 			errs[i] = storage.WithTx(f.ctx, f.pool, func(tx pgx.Tx) error {
 				var err error
-				ids[i], _, _, err = ledger.RecordUsage(f.ctx, tx, inputs[i])
+				ids[i], _, _, err = f.svc.RecordUsage(f.ctx, tx, inputs[i])
 				return err
 			})
 		})
@@ -344,5 +346,30 @@ func TestRecordUsageConcurrentlyOnOneShare(t *testing.T) {
 	}
 	if got := net(f.balances(borrower), lender); got != -wantDebt {
 		t.Fatalf("borrower's net = %d, want %d", got, -wantDebt)
+	}
+}
+
+// The proxy's recorder interface; RecordUsage must keep satisfying it.
+type usageRecorder interface {
+	RecordUsage(ctx context.Context, tx pgx.Tx, in ledger.UsageInput) (eventID string, cost *accounting.Money, created bool, err error)
+}
+
+func TestRecordUsageWritesOnlyThroughTheCallersTx(t *testing.T) {
+	f := newFixture(t)
+	borrower, lender := f.user("borrower"), f.user("lender")
+	provider := f.provider(lender, "anthropic")
+	var rec usageRecorder = f.svc
+	errSettle := errors.New("settle failed")
+
+	in := f.usage(provider, f.share(provider, lender, borrower, ""), borrower, lender, "", 1000)
+	err := storage.WithTx(f.ctx, f.pool, func(tx pgx.Tx) error {
+		if _, cost, _, err := rec.RecordUsage(f.ctx, tx, in); err != nil || cost == nil {
+			t.Fatalf("record = %v, %v", cost, err)
+		}
+		return errSettle
+	})
+	wantErr(t, err, errSettle)
+	if n := f.count(`SELECT count(*) FROM usage_events`) + f.ledgerRows(); n != 0 {
+		t.Fatalf("%d usage or ledger rows survived the rollback", n)
 	}
 }

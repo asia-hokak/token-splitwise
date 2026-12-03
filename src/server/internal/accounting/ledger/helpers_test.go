@@ -133,7 +133,7 @@ func (f *fixture) record(in ledger.UsageInput) recorded {
 	var r recorded
 	err := storage.WithTx(f.ctx, f.pool, func(tx pgx.Tx) error {
 		var err error
-		r.id, r.cost, r.created, err = ledger.RecordUsage(f.ctx, tx, in)
+		r.id, r.cost, r.created, err = f.svc.RecordUsage(f.ctx, tx, in)
 		return err
 	})
 	if err != nil {

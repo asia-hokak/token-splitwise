@@ -31,8 +31,9 @@ type UsageInput struct {
 
 // RecordUsage is idempotent by RequestID: a replay posts nothing and returns the stored id
 // and cost with created == false. Only resolved, non-own-resource usage with a positive
-// cost posts a ledger entry (borrower owes lender), in the caller's transaction.
-func RecordUsage(ctx context.Context, tx pgx.Tx, in UsageInput) (eventID string, cost *accounting.Money, created bool, err error) {
+// cost posts a ledger entry (borrower owes lender). It writes only through tx, so the caller
+// commits it atomically with settling the share's reservation.
+func (*Service) RecordUsage(ctx context.Context, tx pgx.Tx, in UsageInput) (eventID string, cost *accounting.Money, created bool, err error) {
 	own := in.BorrowerID == in.LenderID
 	switch {
 	case in.OccurredAt.IsZero():
