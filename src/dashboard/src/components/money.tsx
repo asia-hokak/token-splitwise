@@ -3,9 +3,9 @@ import { cn } from '@/lib/utils'
 
 export type MoneyValue = { amount: string; currency: 'USD' }
 
-// contracts/openapi.yaml `Money.amount`: at most 9 integer and 9 fractional
-// digits, so every amount fits int64 nano-USD.
-const MONEY_AMOUNT = /^(-?)(0|[1-9][0-9]{0,8})(?:\.([0-9]{1,9}))?$/
+// Mirrors contracts/openapi.yaml `Money.amount`: response aggregates reach 10
+// integer digits (int64 nano-USD), beyond the 9-digit request cap.
+const MONEY_AMOUNT = /^(-?)(0|[1-9][0-9]{0,9})(?:\.([0-9]{1,9}))?$/
 
 // String operations only: up to 9 fraction digits would round through a float.
 export function formatUsd(amount: string): string | null {
