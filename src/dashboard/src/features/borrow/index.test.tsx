@@ -91,6 +91,7 @@ type Api = {
   outgoing?: () => Response
   post?: (request: Request) => Response | Promise<Response>
   groups?: (query: URLSearchParams) => Response
+  members?: (groupId: string) => Response
 }
 
 function serve(api: Api) {
@@ -106,6 +107,10 @@ function serve(api: Api) {
     }
     if (pathname === '/api/groups') {
       return api.groups?.(searchParams) ?? page([lab])
+    }
+    const members = pathname.match(/^\/api\/groups\/([^/]+)\/members$/)
+    if (members?.[1]) {
+      return api.members?.(members[1]) ?? new Response(null, { status: 404 })
     }
     if (
       pathname === '/api/share-requests' &&
@@ -693,6 +698,76 @@ describe('using a provider shared with you', () => {
     fireEvent.click(link)
     await screen.findByRole('tab', { name: 'API keys', selected: true })
     expect(router.state.location.pathname).toBe('/settings')
+  })
+})
+
+describe('group members on Borrow', () => {
+  const member = (user: typeof ana, role: string) => ({
+    user,
+    role,
+    joined_at: '2026-10-01T00:00:00Z',
+  })
+
+  test('a group row lists its members only when opened, and Escape returns focus', async () => {
+    const { gets } = serve({
+      borrow: () => page([usable, askable]),
+      members: (groupId) =>
+        groupId === 'g_lab'
+          ? page([member(ana, 'owner'), member(me, 'member')])
+          : new Response(null, { status: 404 }),
+    })
+    renderPage(<Borrow />)
+
+    const table = await sharedTable()
+    expect(
+      within(table).queryAllByRole('button', { name: /^Members of/ }).length
+    ).toBe(1)
+    const trigger = within(table).getByRole('button', {
+      name: 'Members of Lab',
+    })
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(gets('/groups/g_lab/members')).toBe(0)
+
+    fireEvent.click(trigger)
+    const popover = await screen.findByRole('dialog', {
+      name: 'Members of Lab',
+    })
+    await within(popover).findByText('Ana')
+    within(popover).getByText('@ana')
+    within(popover).getByText('Me')
+    expect(wrapsText(popover, 'Ana')).toBe(true)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(gets('/groups/g_lab/members')).toBe(1)
+
+    fireEvent.keyDown(popover, { key: 'Escape' })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Members of Lab' }) === null
+      ).toBe(true)
+    )
+    expect(document.activeElement === trigger).toBe(true)
+  })
+
+  test('says so when the members cannot be loaded', async () => {
+    serve({
+      borrow: () => page([askable]),
+      members: () =>
+        Response.json(
+          { error: { code: 'not_found', message: 'Group not found.' } },
+          { status: 404 }
+        ),
+    })
+    renderPage(<Borrow />)
+
+    fireEvent.click(
+      within(await sharedTable()).getByRole('button', {
+        name: 'Members of Lab',
+      })
+    )
+    const popover = await screen.findByRole('dialog', {
+      name: 'Members of Lab',
+    })
+    await within(popover).findByText("Couldn't load members.")
   })
 })
 

@@ -13,6 +13,7 @@ import { StatusBadge } from '@/components/share-status'
 import { formatPeriod } from '@/components/share-terms'
 import { accessStatus, canAsk } from '../data/data'
 import { useBorrow } from './borrow-provider'
+import { GroupMembers } from './group-members'
 
 type Borrowable = components['schemas']['Borrowable']
 
@@ -83,14 +84,21 @@ const columns = helper.columns([
     cell: ({ row }) => {
       const { via } = row.original
       const Icon = via.type === 'group' ? Users : User
+      const name =
+        via.display_name ?? (via.type === 'group' ? 'A group' : 'Friend')
       return (
-        <span className='inline-flex w-max max-w-56 items-center gap-1.5 wrap-anywhere whitespace-normal'>
-          <Icon aria-hidden className='size-4 text-muted-foreground' />
-          <span className='sr-only'>
-            {via.type === 'group' ? 'Group' : 'Friend'}:
+        <div className='flex flex-col items-start gap-0.5'>
+          <span className='inline-flex w-max max-w-56 items-center gap-1.5 wrap-anywhere whitespace-normal'>
+            <Icon aria-hidden className='size-4 text-muted-foreground' />
+            <span className='sr-only'>
+              {via.type === 'group' ? 'Group' : 'Friend'}:
+            </span>
+            {name}
           </span>
-          {via.display_name ?? (via.type === 'group' ? 'A group' : 'Friend')}
-        </span>
+          {via.type === 'group' && (
+            <GroupMembers groupId={via.id} name={name} />
+          )}
+        </div>
       )
     },
   }),

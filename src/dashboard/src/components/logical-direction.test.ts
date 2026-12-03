@@ -9,6 +9,8 @@ const ALLOWED = new Set([
   // Radix's data-side is physical; these slides are correct in RTL too.
   'ui/tooltip.tsx: data-[side=left]:slide-in-from-right-2',
   'ui/tooltip.tsx: data-[side=right]:slide-in-from-left-2',
+  'ui/popover.tsx: data-[side=left]:slide-in-from-right-2',
+  'ui/popover.tsx: data-[side=right]:slide-in-from-left-2',
   // Centring with -translate-x-1/2 is symmetric, so correct in RTL too.
   'ui/alert-dialog.tsx: left-1/2',
 ])
