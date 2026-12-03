@@ -145,6 +145,30 @@ describe('theme token contrast', () => {
     expect(variants.size).toBe(10)
   })
 
+  test('every theme block keeps its exact selector list', () => {
+    const selectorLists = [...variants.keys()].map((name) =>
+      name.split(',').map((selector) => selector.trim())
+    )
+    expect(selectorLists).toEqual([
+      [':root'],
+      ['.dark'],
+      [
+        "[data-theme='catppuccin-frappe']",
+        "[data-theme='catppuccin-frappe'].dark",
+      ],
+      [
+        "[data-theme='catppuccin-macchiato']",
+        "[data-theme='catppuccin-macchiato'].dark",
+      ],
+      ["[data-theme='mono']"],
+      ["[data-theme='mono'].dark"],
+      ["[data-theme='one-dark']", "[data-theme='one-dark'].dark"],
+      ["[data-theme='nord']", "[data-theme='nord'].dark"],
+      ["[data-theme='dracula']", "[data-theme='dracula'].dark"],
+      ["[data-theme='tokyo-night']", "[data-theme='tokyo-night'].dark"],
+    ])
+  })
+
   test('every variant defines every colour token, including the overlay', () => {
     expect(colourKeys).toContain('overlay')
     for (const [name, tokens] of variants) {
