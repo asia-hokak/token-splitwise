@@ -93,7 +93,14 @@ export function ChangePasswordDialog({
       const fields = error instanceof ApiError ? error.fields : {}
       const matched = serverFields.filter((name) => fields[name])
       for (const name of matched) {
-        form.setError(name, { message: fields[name] })
+        const message = fields[name]
+        form.setError(name, {
+          // Exact wording from src/server/internal/auth/password.go.
+          message:
+            name === 'current_password' && message === 'is incorrect'
+              ? 'Your current password is incorrect.'
+              : message,
+        })
       }
       if (matched.length === 0) {
         form.setError('root', { message: describeError(error) })

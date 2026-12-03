@@ -1,3 +1,4 @@
+import { describedText } from '@/test/aria'
 import { type Handler, serveRoutes } from '@/test/fetch-mock'
 import { renderPage } from '@/test/render'
 import { cell, wraps, wrapsText } from '@/test/wrap'
@@ -887,6 +888,36 @@ describe('Security', () => {
     expect(field('Current password').getAttribute('aria-invalid')).toBe('true')
     expect(field('New password').getAttribute('aria-invalid')).toBe('false')
     expect(within(dialog).queryByRole('alert') === null).toBe(true)
+  })
+
+  test("the server's wrong current password reads as a plain sentence on that field", async () => {
+    serve({
+      'POST /api/me/password': () =>
+        Response.json(
+          {
+            error: {
+              code: 'validation_failed',
+              message: 'Some fields are invalid.',
+              fields: { current_password: 'is incorrect' },
+            },
+          },
+          { status: 400 }
+        ),
+    })
+    renderPage(<SecurityCard />)
+    const { dialog, field } = await openPasswordDialog()
+
+    type(field('Current password'), CURRENT)
+    type(field('New password'), NEXT)
+    type(field('Confirm new password'), NEXT)
+    await click(within(dialog).getByRole('button', { name: 'Change password' }))
+
+    await within(dialog).findByText('Your current password is incorrect.')
+    expect(within(dialog).queryByText('is incorrect') === null).toBe(true)
+    expect(field('Current password').getAttribute('aria-invalid')).toBe('true')
+    expect(describedText(field('Current password'))).toContain(
+      'Your current password is incorrect.'
+    )
   })
 
   test('a password change posts both values once and closes with a toast', async () => {
