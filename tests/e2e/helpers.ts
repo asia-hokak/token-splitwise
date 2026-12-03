@@ -178,14 +178,14 @@ export type ShareTerms = {
   max_output_tokens?: number;
 };
 
-export async function createShare(lender: User, providerId: string, grantee: User, terms: ShareTerms): Promise<Json> {
+export async function createShare(lender: User, providerId: string, grantee: User | { groupId: string }, terms: ShareTerms): Promise<Json> {
   return must(
     await call("POST", "/shares", {
       session: lender.session,
       headers: { "idempotency-key": crypto.randomUUID() },
       body: {
         provider_id: providerId,
-        grantee: { type: "user", id: grantee.id },
+        grantee: "groupId" in grantee ? { type: "group", id: grantee.groupId } : { type: "user", id: grantee.id },
         approval_mode: "auto",
         ends_at: new Date(Date.now() + 3_600_000).toISOString(),
         ...terms,
