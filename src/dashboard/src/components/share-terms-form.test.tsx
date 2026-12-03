@@ -1,6 +1,12 @@
+import { zodResolver } from '@hookform/resolvers/zod'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, test } from 'bun:test'
+import { useForm } from 'react-hook-form'
 import { z } from '@/lib/zod'
+import { Form } from '@/components/ui/form'
 import {
+  ShareTermsFields,
+  type ShareTermsValues,
   checkSharePeriod,
   defaultShareTermsValues,
   shareTermsShape,
@@ -90,5 +96,49 @@ describe('share period dates', () => {
       []
     )
     expect(issuesFor({ startsOn: '' })).toEqual([])
+  })
+})
+
+function ModelsHarness() {
+  const form = useForm<ShareTermsValues>({
+    resolver: zodResolver(z.object(shareTermsShape)),
+    defaultValues: defaultShareTermsValues([]),
+  })
+  return (
+    <Form {...form}>
+      <form onSubmit={form.handleSubmit(() => {})}>
+        <ShareTermsFields
+          control={form.control}
+          models={[{ id: 'claude-sonnet' }, { id: 'claude-haiku' }]}
+        />
+        <button type='submit'>Save</button>
+      </form>
+    </Form>
+  )
+}
+
+describe('model checkboxes', () => {
+  test('no model chosen: the error is on each checkbox and the first is focused', async () => {
+    render(<ModelsHarness />)
+    const save = screen.getByRole('button', { name: 'Save' })
+    save.focus()
+
+    await act(async () => {
+      fireEvent.click(save)
+    })
+
+    const message = screen.getByText('Choose at least one model.')
+    const checkboxes = screen.getAllByRole('checkbox')
+    expect(checkboxes).toHaveLength(2)
+    expect(document.activeElement === checkboxes[0]).toBe(true)
+    for (const checkbox of checkboxes) {
+      expect(checkbox.getAttribute('aria-invalid')).toBe('true')
+      expect(checkbox.getAttribute('aria-describedby')?.split(' ')).toContain(
+        message.id
+      )
+    }
+    expect(
+      screen.getByRole('group', { name: 'Models' }).hasAttribute('aria-invalid')
+    ).toBe(false)
   })
 })

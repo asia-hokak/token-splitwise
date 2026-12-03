@@ -1,5 +1,10 @@
 import { type components, parsePositiveAmount } from '@token-splitwise/sdk'
-import { type Control, type FieldValues, type Path } from 'react-hook-form'
+import {
+  type Control,
+  type FieldValues,
+  type Path,
+  type RefCallBack,
+} from 'react-hook-form'
 import { z } from '@/lib/zod'
 import {
   FormControl,
@@ -8,6 +13,7 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
+  useFormField,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 
@@ -259,48 +265,68 @@ export function ShareTermsFields<T extends FieldValues>({
       <FormField
         control={control}
         name={name('models')}
-        render={({ field }) => {
-          const selected: string[] = field.value
-          const toggle = (id: string, checked: boolean) =>
-            field.onChange(
-              checked
-                ? models
-                    .map((model) => model.id)
-                    .filter(
-                      (modelId) => modelId === id || selected.includes(modelId)
-                    )
-                : selected.filter((modelId) => modelId !== id)
-            )
-          return (
-            <FormItem>
-              <FormControl>
-                <fieldset className='grid gap-2 sm:grid-cols-2'>
-                  <legend className='mb-2 text-sm font-medium'>Models</legend>
-                  {models.map((model) => (
-                    <label
-                      key={model.id}
-                      className='flex min-h-9 items-center gap-2 rounded-md border px-3 py-2 text-sm'
-                    >
-                      <input
-                        type='checkbox'
-                        className='size-4 accent-primary'
-                        checked={selected.includes(model.id)}
-                        onChange={(event) =>
-                          toggle(model.id, event.target.checked)
-                        }
-                      />
-                      <span className='break-all'>
-                        {model.display_name ?? model.id}
-                      </span>
-                    </label>
-                  ))}
-                </fieldset>
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )
-        }}
+        render={({ field }) => (
+          <FormItem>
+            <ModelCheckboxes
+              models={models}
+              selected={field.value}
+              onChange={field.onChange}
+              firstRef={field.ref}
+            />
+            <FormMessage />
+          </FormItem>
+        )}
       />
     </>
+  )
+}
+
+type ModelCheckboxesProps = {
+  models: readonly Model[]
+  selected: string[]
+  onChange: (models: string[]) => void
+  firstRef: RefCallBack
+}
+
+// The error goes on each checkbox, not the fieldset, which cannot carry
+// aria-invalid. firstRef lets react-hook-form focus a checkbox on a failed
+// submit.
+function ModelCheckboxes({
+  models,
+  selected,
+  onChange,
+  firstRef,
+}: ModelCheckboxesProps) {
+  const { error, formMessageId } = useFormField()
+  const toggle = (id: string, checked: boolean) =>
+    onChange(
+      checked
+        ? models
+            .map((model) => model.id)
+            .filter((modelId) => modelId === id || selected.includes(modelId))
+        : selected.filter((modelId) => modelId !== id)
+    )
+
+  return (
+    <fieldset className='grid gap-2 sm:grid-cols-2'>
+      <legend className='mb-2 text-sm font-medium'>Models</legend>
+      {models.map((model, index) => (
+        <label
+          key={model.id}
+          className='flex min-h-9 items-center gap-2 rounded-md border px-3 py-2 text-sm'
+        >
+          <input
+            ref={index === 0 ? firstRef : undefined}
+            type='checkbox'
+            className='size-4 accent-primary'
+            checked={selected.includes(model.id)}
+            onChange={(event) => toggle(model.id, event.target.checked)}
+            aria-invalid={!!error}
+            aria-describedby={error ? formMessageId : undefined}
+          />
+          <span className='break-all'>{model.display_name ?? model.id}</span>
+        </label>
+      ))}
+    </fieldset>
   )
 }
