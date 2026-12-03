@@ -432,6 +432,14 @@ export async function resolvedUsageEvent(user: User, seen: Set<string>, model: s
   }
 }
 
+export function firstPage(path: string): string {
+  return `${path}${path.includes("?") ? "&" : "?"}limit=100`;
+}
+
+export async function listed(user: User, path: string): Promise<Json[]> {
+  return must(await call("GET", firstPage(path), { session: user.session }), 200, `GET ${path}`).items;
+}
+
 export async function balances(user: User): Promise<Json> {
   return must(await call("GET", "/balances", { session: user.session }), 200, "get balances");
 }

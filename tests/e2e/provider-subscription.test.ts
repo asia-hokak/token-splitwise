@@ -15,6 +15,7 @@ import {
   createMockProvider,
   createShare,
   friendsPair,
+  listed,
   mockUpstream,
   must,
   nano,
@@ -34,8 +35,7 @@ describe.skipIf(!BASE)("provider subscription", () => {
   }
 
   async function listedProvider(owner: User, id: string): Promise<Json> {
-    const items = must(await call("GET", "/providers?limit=100", { session: owner.session }), 200, "list providers").items;
-    return items.find((p: Json) => p.id === id);
+    return (await listed(owner, "/providers")).find((p: Json) => p.id === id);
   }
 
   async function patchProvider(owner: User, id: string, body: Json): Promise<Json> {

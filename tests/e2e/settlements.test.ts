@@ -9,6 +9,7 @@ import {
   call,
   expectRejected,
   friendsPair,
+  listed,
   moneyView,
   must,
   nano,
@@ -38,10 +39,6 @@ function propose(payer: User, to: User, amount: string, key = `e2e-settle-${rand
 
 function decide(user: User, id: string, decision: Decision): Promise<HttpResult> {
   return call("POST", `/settlements/${id}/${decision}`, { session: user.session });
-}
-
-async function listed(user: User, path: string): Promise<Json[]> {
-  return must(await call("GET", `${path}?limit=100`, { session: user.session }), 200, `GET ${path}`).items;
 }
 
 async function settlementAs(user: User, id: string): Promise<Json> {

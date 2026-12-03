@@ -1,14 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, type Json, TEST_TIMEOUT_MS, type User, call, createMockProvider, expectRejected, friendsPair, must, randomHex } from "./helpers";
+import { BASE, TEST_TIMEOUT_MS, type User, call, createMockProvider, expectRejected, friendsPair, listed, must, randomHex } from "./helpers";
 
 const MODEL = "e2e-idem-model";
 
 function post(user: User, path: string, key: string, body: unknown) {
   return call("POST", path, { session: user.session, headers: { "idempotency-key": key }, body });
-}
-
-async function listed(user: User, path: string): Promise<Json[]> {
-  return must(await call("GET", `${path}${path.includes("?") ? "&" : "?"}limit=100`, { session: user.session }), 200, `GET ${path}`).items;
 }
 
 describe.skipIf(!BASE)("Idempotency-Key reused with a different body", () => {
