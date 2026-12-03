@@ -2,7 +2,8 @@ import { mockFetch } from '@/test/fetch-mock'
 import { renderPage } from '@/test/render'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { components } from '@token-splitwise/sdk'
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
+import { toast } from 'sonner'
 import { Borrow } from './index'
 
 type Borrowable = components['schemas']['Borrowable']
@@ -76,6 +77,11 @@ const lab = {
 }
 
 const page = <T,>(items: T[]) => Response.json({ items, next_cursor: null })
+
+// Sonner keeps toasts in module state and replays them to a new Toaster.
+afterEach(() => {
+  toast.dismiss()
+})
 
 type Api = {
   borrow?: (query: URLSearchParams) => Response | Promise<Response>
@@ -176,7 +182,7 @@ describe('Borrow page', () => {
     await sharedTable()
   })
 
-  test('Ask posts the terms with an Idempotency-Key and refetches', async () => {
+  test('Ask through a group posts its group_id and terms with an Idempotency-Key, then refetches', async () => {
     const posts: { body: unknown; key: string | null }[] = []
     const api = serve({
       borrow: () => page([askable]),
@@ -195,6 +201,9 @@ describe('Borrow page', () => {
       screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
     )
     const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain(
+      'If accepted, the share goes to the whole group Lab, not only to you: every member can use OpenAI Pro.'
+    )
     fireEvent.change(within(dialog).getByLabelText('Ends on'), {
       target: { value: '2099-03-31' },
     })
@@ -216,6 +225,7 @@ describe('Borrow page', () => {
     expect(posts[0]?.key).toMatch(/^[0-9a-f-]{36}$/)
     expect(posts[0]?.body).toEqual({
       provider_id: 'p_openai',
+      group_id: 'g_lab',
       terms: {
         ends_at: new Date('2099-03-31T23:59:59.999').toISOString(),
         usd_limit: { amount: '20', currency: 'USD' },
@@ -224,6 +234,38 @@ describe('Borrow page', () => {
       message: 'For the hackathon',
     })
     await waitFor(() => expect(api.gets('/borrow')).toBe(borrowGets + 1))
+  })
+
+  test('Ask through a friendship sends no group_id and no group wording', async () => {
+    const bodies: unknown[] = []
+    serve({
+      borrow: () =>
+        page([
+          {
+            ...askable,
+            via: { type: 'user', id: 'u_ana', display_name: 'Ana' },
+          },
+        ]),
+      post: async (request) => {
+        bodies.push(await request.json())
+        return Response.json(countered, { status: 201 })
+      },
+    })
+    renderPage(<Borrow />)
+
+    await sharedTable()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).not.toContain('whole group')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Send request' })
+    )
+
+    await screen.findByText('Request sent to Ana.')
+    expect(bodies).toHaveLength(1)
+    expect(Object.keys(bodies[0] as object)).toEqual(['provider_id', 'terms'])
   })
 
   test('a retried Ask reuses its Idempotency-Key', async () => {
