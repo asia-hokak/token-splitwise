@@ -433,6 +433,62 @@ describe('/borrow', () => {
     ])
   })
 
+  test('a provider with no models cannot be asked for', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Bob Anthropic'])
+    const { fetchImpl, requests } = server([
+      item({ provider: { ...item().provider, models: [] } }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown).toHaveLength(1)
+    expect(posts(requests)).toEqual([])
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'This provider lists no models that can be shared.',
+    ])
+  })
+
+  test('offers no All models row above 100 models', async () => {
+    const many = Array.from({ length: 101 }, (_, i) => ({ id: `m-${i}` }))
+    const { ctx, shown } = fakeContext(['Bob Anthropic', undefined])
+    const { fetchImpl } = server([
+      item({ provider: { ...item().provider, models: many } }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    const titles = shown[1]?.options?.map((option) => option.title) ?? []
+    expect(titles).toHaveLength(101)
+    expect(titles).not.toContain('All models')
+  })
+
+  test('leaves out model ids the contract rejects', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '',
+      true,
+    ])
+    const { fetchImpl, requests } = server([
+      item({
+        provider: {
+          ...item().provider,
+          models: [{ id: 'm-ok' }, { id: '' }, { id: 'x'.repeat(129) }],
+        },
+      }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[1]?.options?.map((option) => option.title)).toEqual([
+      'All models',
+      'm-ok',
+    ])
+    const { terms } = await posts(requests)[0]!.json()
+    expect(terms.models).toEqual(['m-ok'])
+  })
+
   test('Ask through a group sends its group_id and names the group', async () => {
     const { ctx, shown } = fakeContext([
       'Bob Anthropic',

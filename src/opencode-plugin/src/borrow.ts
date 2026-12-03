@@ -14,14 +14,15 @@ import { MODELS_REFRESH_MS, modelName } from './server'
 import type { SelectOption, Ui } from './tui'
 
 type Borrowable = components['schemas']['Borrowable']
+type Model = components['schemas']['Model']
 type Share = components['schemas']['Share']
 type ShareRequest = components['schemas']['ShareRequest']
 type ShareTerms = components['schemas']['ShareTerms']
 
 export const PAGE_LIMIT = 100
-export const TERMS_DAYS = [1, 7, 30] as const
+const TERMS_DAYS = [1, 7, 30] as const
 const DAY_MS = 86_400_000
-export const MAX_TERMS_MODELS = 100
+const MAX_TERMS_MODELS = 100
 const MAX_MODEL_ID_LENGTH = 128
 // The statuses that set Borrowable.pending_request_id.
 const OPEN_REQUEST_STATUSES = ['pending', 'countered'] as const
@@ -125,7 +126,7 @@ function readyNotice(
 }
 
 // JSON Schema maxLength counts code points, not UTF-16 units.
-export function fitsModelId(id: string): boolean {
+function fitsModelId(id: string): boolean {
   return [...id].length <= MAX_MODEL_ID_LENGTH
 }
 
@@ -156,27 +157,37 @@ export function askTerms(
   return { ...terms, usd_limit: limit }
 }
 
-async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
-  const available = item.provider.models.map((model) => model.id)
-  if (available.length === 0)
-    throw new CommandError(`${providerName(item)} lists no models to ask for.`)
-  const owner = ownerName(item)
-  // Server rejects a non-friend ask without group_id; with it, an accepted share goes to the group.
-  const group =
-    item.via.type === 'group'
-      ? { id: item.via.id, name: plain(item.via.display_name, item.via.id) }
-      : undefined
+export async function pickTerms(
+  ui: Ui,
+  available: readonly Model[],
+  title: string,
+  limitHint: string
+): Promise<ShareTerms | undefined> {
+  // ShareTerms.models bounds: a server list outside them would only earn a 400.
+  const usable = available.filter(
+    (model) => model.id !== '' && fitsModelId(model.id)
+  )
+  if (usable.length === 0) {
+    throw new CommandError('This provider lists no models that can be shared.')
+  }
+  const ids = usable.map((model) => model.id)
+  const all: SelectOption<readonly string[]>[] =
+    ids.length <= MAX_TERMS_MODELS
+      ? [
+          {
+            title: 'All models',
+            value: ids,
+            description: count(ids.length, 'model'),
+          },
+        ]
+      : []
   const models = await ui.dialog.select<readonly string[]>({
-    title: `Ask ${owner} for access to ${providerName(item)}`,
+    title,
     options: [
-      {
-        title: 'All models',
-        value: available,
-        description: count(available.length, 'model'),
-      },
-      ...item.provider.models.map((model) => {
+      ...all,
+      ...usable.map((model) => {
         const id = plain(model.id)
-        const name = plain(model.display_name, id)
+        const name = label(model.display_name, model.id)
         return {
           title: name,
           value: [model.id],
@@ -185,7 +196,7 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
       }),
     ],
   })
-  if (models === undefined) return
+  if (models === undefined) return undefined
   const days = await ui.dialog.select({
     title: 'For how long?',
     options: TERMS_DAYS.map((days) => ({
@@ -193,18 +204,33 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
       value: days,
     })),
   })
-  if (days === undefined) return
+  if (days === undefined) return undefined
   const usdLimit = await ui.dialog.prompt({
     title: 'USD limit',
-    description:
-      'Most you may spend on this share. Leave blank to ask without a cap.',
+    description: limitHint,
     placeholder: '5.00',
   })
-  if (usdLimit === undefined) return
-  const terms = askTerms(models, days, usdLimit)
+  if (usdLimit === undefined) return undefined
+  return askTerms(models, days, usdLimit)
+}
+
+async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
+  const owner = ownerName(item)
+  // Server rejects a non-friend ask without group_id; with it, an accepted share goes to the group.
+  const group =
+    item.via.type === 'group'
+      ? { id: item.via.id, name: plain(item.via.display_name, item.via.id) }
+      : undefined
+  const terms = await pickTerms(
+    ui,
+    item.provider.models,
+    `Ask ${owner} for access to ${providerName(item)}`,
+    'Most you may spend on this share. Leave blank to ask without a cap.'
+  )
+  if (terms === undefined) return
   const confirmed = await ui.dialog.confirm({
     title: 'Send request?',
-    message: `Ask ${owner}${forGroup(group?.name)} for ${models.map((model) => plain(model)).join(', ')} until ${day(terms.ends_at)}, ${
+    message: `Ask ${owner}${forGroup(group?.name)} for ${terms.models.map((model) => plain(model)).join(', ')} until ${day(terms.ends_at)}, ${
       terms.usd_limit ? `up to ${usd(terms.usd_limit)}` : 'with no USD cap'
     }?`,
     label: { confirm: 'Ask' },

@@ -1,14 +1,5 @@
 import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
-import {
-  MAX_TERMS_MODELS,
-  PAGE_LIMIT,
-  TERMS_DAYS,
-  askTerms,
-  firstPage,
-  fitsModelId,
-  forGroup,
-} from './borrow'
-import { CommandError } from './errors'
+import { PAGE_LIMIT, firstPage, forGroup, pickTerms } from './borrow'
 import {
   count,
   day,
@@ -23,7 +14,6 @@ import {
 import type { SelectOption, Ui } from './tui'
 
 type Provider = components['schemas']['Provider']
-type Model = components['schemas']['Model']
 type Grantee = components['schemas']['Grantee']
 type ApprovalMode = components['schemas']['ApprovalMode']
 type Share = components['schemas']['Share']
@@ -51,6 +41,7 @@ const ACTION_LABELS: Record<ShareAction, string> = {
 const REQUEST_ROW_PROVIDER_WIDTH = 24
 // OpenCode shows about 60 title columns: provider + " for group " + group + " · asked by" = 60.
 const REQUEST_ROW_NAMES_WIDTH = 38
+const LIMIT_HINT = 'Most they may spend. Leave blank for no cap.'
 const CREDENTIAL_MISSING = 'credential missing — re-enter it in the dashboard'
 
 interface Page<Item> {
@@ -139,7 +130,8 @@ async function shareProvider(
   const terms = await pickTerms(
     ui,
     provider.models,
-    `Share ${providerName(provider)} with ${recipient.name}`
+    `Share ${providerName(provider)} with ${recipient.name}`,
+    LIMIT_HINT
   )
   if (terms === undefined) return
   const approval = await ui.dialog.select<ApprovalMode>({
@@ -233,62 +225,6 @@ async function pickRecipient(
     placeholder: 'Search friends and groups',
     options,
   })
-}
-
-async function pickTerms(
-  ui: Ui,
-  available: readonly Model[],
-  title: string
-): Promise<ShareTerms | undefined> {
-  // ShareTerms.models bounds: a server list outside them would only earn a 400.
-  const usable = available.filter(
-    (model) => model.id !== '' && fitsModelId(model.id)
-  )
-  if (usable.length === 0) {
-    throw new CommandError('This provider lists no models that can be shared.')
-  }
-  const ids = usable.map((model) => model.id)
-  const all: SelectOption<readonly string[]>[] =
-    ids.length <= MAX_TERMS_MODELS
-      ? [
-          {
-            title: 'All models',
-            value: ids,
-            description: count(ids.length, 'model'),
-          },
-        ]
-      : []
-  const models = await ui.dialog.select<readonly string[]>({
-    title,
-    options: [
-      ...all,
-      ...usable.map((model) => {
-        const id = plain(model.id)
-        const name = label(model.display_name, model.id)
-        return {
-          title: name,
-          value: [model.id],
-          ...(name !== id && { description: id }),
-        }
-      }),
-    ],
-  })
-  if (models === undefined) return undefined
-  const days = await ui.dialog.select({
-    title: 'For how long?',
-    options: TERMS_DAYS.map((days) => ({
-      title: count(days, 'day'),
-      value: days,
-    })),
-  })
-  if (days === undefined) return undefined
-  const usdLimit = await ui.dialog.prompt({
-    title: 'USD limit',
-    description: 'Most they may spend. Leave blank for no cap.',
-    placeholder: '5.00',
-  })
-  if (usdLimit === undefined) return undefined
-  return askTerms(models, days, usdLimit)
 }
 
 async function manageShare(
@@ -440,7 +376,12 @@ async function answerRequest(
     const models =
       providerById.get(request.provider_id)?.models ??
       request.terms.models.map((id) => ({ id }))
-    const terms = await pickTerms(ui, models, `Your terms for ${requester}`)
+    const terms = await pickTerms(
+      ui,
+      models,
+      `Your terms for ${requester}`,
+      LIMIT_HINT
+    )
     if (terms === undefined) return
     await unwrap(
       client.POST('/share-requests/{requestId}/counter', {
