@@ -391,8 +391,8 @@ export async function balances(user: User): Promise<Json> {
 }
 
 // A missing entry reads as zero.
-export function netWith(summary: Json, userId: string): bigint {
-  const entry = summary.entries.find((e: Json) => e.counterparty.type === "user" && e.counterparty.id === userId);
+export function netWith(summary: Json, counterpartyId: string, type: "user" | "group" = "user"): bigint {
+  const entry = summary.entries.find((e: Json) => e.counterparty.type === type && e.counterparty.id === counterpartyId);
   return entry ? nano(entry.net) : 0n;
 }
 

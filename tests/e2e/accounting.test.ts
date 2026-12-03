@@ -12,6 +12,7 @@ import {
   call,
   chat,
   createMockProvider,
+  createShare,
   friendsPair,
   lend,
   mockUpstream,
@@ -213,6 +214,44 @@ describe.skipIf(!BASE)("accounting", () => {
       must(await call("POST", `/settlements/${proposed.id}/confirm`, { session: a.session }), 200, "recipient confirms");
       expect(netWith(await balances(a), b.id)).toBe(0n);
       expect(netWith(await balances(b), a.id)).toBe(0n);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "usage on a group share is owed within that group only, apart from the pair's direct and other-group balances",
+    async () => {
+      const { lender: owner, borrower: member } = await friendsPair();
+      const [g1, g2] = await Promise.all(
+        [1, 2].map(async (i) => {
+          const group = must(await call("POST", "/groups", { session: owner.session, body: { name: `e2e g${i}` } }), 201, "create group");
+          must(await call("POST", `/groups/${group.id}/members`, { session: owner.session, body: { user_id: member.id } }), 201, "add member");
+          return group.id as string;
+        }),
+      );
+      const { provider } = await createMockProvider(owner, [PRICED_MODEL]);
+      const direct = await createShare(owner, provider.id, member, { models: [PRICED_MODEL] });
+      const viaG1 = await createShare(owner, provider.id, { groupId: g1 }, { models: [PRICED_MODEL] });
+      const directCost = await borrowPriced(member, direct.id, SMALL_USAGE);
+      const groupCost = await borrowPriced(member, viaG1.id, MIXED_USAGE);
+      expect([directCost, groupCost]).toEqual([380_000n, 1_900_000n]);
+
+      for (const [user, other, sign] of [
+        [member, owner, -1n],
+        [owner, member, 1n],
+      ] as const) {
+        const summary = await balances(user);
+        expect(netWith(summary, other.id)).toBe(sign * directCost);
+        expect(netWith(summary, g1, "group")).toBe(sign * groupCost);
+        expect(netWith(summary, g2, "group")).toBe(0n);
+      }
+
+      const inGroup = async (groupId: string) =>
+        must(await call("GET", `/expenses?group_id=${groupId}&limit=100`, { session: member.session }), 200, "list group expenses").items;
+      expect((await inGroup(g1)).map((e: Json) => [e.kind, e.group_id, e.debtor.id, e.creditor.id, nano(e.amount)])).toEqual([
+        ["usage", g1, member.id, owner.id, groupCost],
+      ]);
+      expect(await inGroup(g2)).toEqual([]);
     },
     TEST_TIMEOUT_MS,
   );
