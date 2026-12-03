@@ -734,6 +734,53 @@ describe('Incoming share requests', () => {
     await waitFor(() => expect(api.countGets('/shares')).toBe(shareGets + 1))
   })
 
+  test('accepting a request already decided elsewhere refreshes the row', async () => {
+    let decided = false
+    serve({
+      incoming: () =>
+        page([
+          decided ? { ...pendingRequest, status: 'declined' } : pendingRequest,
+        ]),
+      mutate: () => {
+        decided = true
+        return Response.json(
+          {
+            error: {
+              code: 'conflict',
+              message: 'This request is no longer open.',
+            },
+          },
+          { status: 409 }
+        )
+      },
+    })
+    renderPage(<Lend />)
+
+    const row = await requestRow()
+    fireEvent.click(
+      within(row).getByRole('button', {
+        name: 'Accept request from Bob for Claude Team',
+      })
+    )
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Accept request' })
+    )
+    await within(dialog).findByRole('alert')
+
+    const requests = screen.getByRole('table', {
+      name: 'Requests for your providers',
+      hidden: true,
+    })
+    await waitFor(() => expect(requests.textContent).toContain('Declined'))
+    expect(
+      within(requests).queryByRole('button', {
+        name: 'Accept request from Bob for Claude Team',
+        hidden: true,
+      }) === null
+    ).toBe(true)
+  })
+
   test('a group request says the whole group gets the share', async () => {
     serve({
       incoming: () =>

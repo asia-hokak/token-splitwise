@@ -201,7 +201,7 @@ export function useChangeShareState() {
 }
 
 export function useAcceptRequest() {
-  const onSuccess = useInvalidate(lendKeys.incoming, lendKeys.shares)
+  const onSettled = useInvalidate(lendKeys.incoming, lendKeys.shares)
   return useMutation({
     mutationFn: (requestId: string) =>
       unwrap(
@@ -209,12 +209,12 @@ export function useAcceptRequest() {
           params: { path: { requestId } },
         })
       ),
-    onSuccess,
+    onSettled,
   })
 }
 
 export function useDeclineRequest() {
-  const onSuccess = useInvalidate(lendKeys.incoming)
+  const onSettled = useInvalidate(lendKeys.incoming)
   return useMutation({
     mutationFn: (requestId: string) =>
       unwrap(
@@ -222,12 +222,12 @@ export function useDeclineRequest() {
           params: { path: { requestId } },
         })
       ),
-    onSuccess,
+    onSettled,
   })
 }
 
 export function useCounterRequest() {
-  const onSuccess = useInvalidate(lendKeys.incoming)
+  const onSettled = useInvalidate(lendKeys.incoming)
   return useMutation({
     mutationFn: ({
       requestId,
@@ -242,6 +242,6 @@ export function useCounterRequest() {
           body: terms,
         })
       ),
-    onSuccess,
+    onSettled,
   })
 }
