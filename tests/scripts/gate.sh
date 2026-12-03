@@ -7,6 +7,7 @@ readonly SCRIPT_DIR ROOT
 readonly E2E=$SCRIPT_DIR/e2e-env.sh
 readonly LIVE_PATTERN='TS_E2E_BASE_URL|from "[^"]*/helpers"'
 readonly RUN_TIMEOUT=${GATE_RUN_TIMEOUT:-900}
+readonly TRUSTED_PROXIES=127.0.0.1/32
 readonly MAX_DURATION_ENV=(TS_UPSTREAM_MAX_DURATION=4s TS_UPSTREAM_HEADER_TIMEOUT=30s TS_UPSTREAM_IDLE_TIMEOUT=30s)
 
 usage() {
@@ -26,6 +27,9 @@ Release gate: runs every tests/**/*.test.ts, one run per file and mode, from $RO
   dns-stub      tests/security/rebinding.test.ts only this way: e2e-env.sh --dns-stub
   max-duration  tests/e2e/max-duration.test.ts only this way, with these in the environment:
                 ${MAX_DURATION_ENV[*]}
+  trusted-proxies
+                tests/security/trusted-proxies.test.ts again after its live run, with
+                e2e-env.sh --trusted-proxies $TRUSTED_PROXIES
   new-key       tests/e2e/credential-key.test.ts only this way: e2e-env.sh --restart-with-new-key;
                 its counts add up the before and after runs
 
@@ -137,6 +141,9 @@ for file in tests/**/*.test.ts; do
       fi
       if [[ $file == tests/security/hsts.test.ts ]]; then
         run "$file" https-public-url "$E2E" --https-public-url "$worktree" -- bun test "./$file"
+      fi
+      if [[ $file == tests/security/trusted-proxies.test.ts ]]; then
+        run "$file" trusted-proxies "$E2E" --trusted-proxies "$TRUSTED_PROXIES" "$worktree" -- bun test "./$file"
       fi
       ;;
   esac

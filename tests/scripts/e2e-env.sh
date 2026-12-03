@@ -19,7 +19,8 @@ readonly DEFAULT_MAX_DURATION=15m
 usage() {
   cat <<EOF
 Usage: tests/scripts/e2e-env.sh [--with-rate-limit] [--no-dashboard | --dns-stub] [--restart-with-new-key]
-                               [--https-public-url] <server-worktree> -- <command...>
+                               [--https-public-url] [--trusted-proxies <list>]
+                               <server-worktree> -- <command...>
 
 Builds <server-worktree>/src/server (go build ./cmd/server), starts a throwaway $PG_IMAGE
 container and the server on 127.0.0.1, applies $FIXTURE, runs the command, and
@@ -58,6 +59,10 @@ Command and working directory:
   --https-public-url  set the server's TS_PUBLIC_URL to the base URL with https in place of
                       http, as behind a TLS-terminating proxy; the server still serves plain
                       http and TS_E2E_BASE_URL stays http. TS_E2E_HTTPS_PUBLIC_URL=1 exported
+  --trusted-proxies <list>
+                      start the server with TS_TRUSTED_PROXIES=<list> (IPs or CIDRs,
+                      comma-separated) and export it as TS_E2E_TRUSTED_PROXIES; without it the
+                      server gets TS_TRUSTED_PROXIES empty, whatever your environment holds
 
 Exported to the command:
   TS_E2E_BASE_URL         http://127.0.0.1:<port> of the server (http://<ip>:8080 with --dns-stub)
@@ -77,6 +82,7 @@ Exported to the command:
                           the server's TS_UPSTREAM_HEADER_TIMEOUT, TS_UPSTREAM_IDLE_TIMEOUT and
                           TS_UPSTREAM_MAX_DURATION in whole seconds
   TS_E2E_HTTPS_PUBLIC_URL 1 with --https-public-url, else unset
+  TS_E2E_TRUSTED_PROXIES  with --trusted-proxies, its <list>; else unset
   TS_E2E_KEY_PHASE        with --restart-with-new-key, before or after; else unset
   TS_E2E_STATE_FILE       with --restart-with-new-key, a path in the runtime dir (not created) for
                           the before run to hand state to the after run; else unset
@@ -129,6 +135,7 @@ no_dashboard=0
 dns_stub=0
 new_key=0
 https_public_url=0
+trusted_proxies=""
 worktree=""
 cmd=()
 while (($#)); do
@@ -157,6 +164,12 @@ while (($#)); do
     --https-public-url)
       https_public_url=1
       shift
+      ;;
+    --trusted-proxies)
+      (($# >= 2)) || usage_error "--trusted-proxies needs a <list>"
+      [[ $2 =~ ^[0-9A-Fa-f.:/,]+$ ]] || usage_error "--trusted-proxies must be IPs or CIDRs, comma-separated, got '$2'"
+      trusted_proxies=$2
+      shift 2
       ;;
     --)
       shift
@@ -396,7 +409,8 @@ start_server() {
       TS_UPSTREAM_ALLOW_INSECURE_HOSTS=${mock_port:+127.0.0.1:$mock_port} \
       TS_UPSTREAM_HEADER_TIMEOUT=$upstream_header_timeout \
       TS_UPSTREAM_IDLE_TIMEOUT=$upstream_idle_timeout \
-      TS_UPSTREAM_MAX_DURATION=$upstream_max_duration
+      TS_UPSTREAM_MAX_DURATION=$upstream_max_duration \
+      TS_TRUSTED_PROXIES=$trusted_proxies
     if ((dns_stub)); then
       env_args=()
       while IFS= read -r name; do env_args+=(-e "$name"); done < <(compgen -e -X '!TS_*')
@@ -417,7 +431,7 @@ start_server() {
   done
   log "server healthy"
 }
-log "starting server on $base_url${mock_port:+ (mock upstream port $mock_port)}, upstream header timeout $upstream_header_timeout, idle timeout $upstream_idle_timeout, max duration $upstream_max_duration"
+log "starting server on $base_url${mock_port:+ (mock upstream port $mock_port)}, upstream header timeout $upstream_header_timeout, idle timeout $upstream_idle_timeout, max duration $upstream_max_duration, trusted proxies '${trusted_proxies}'"
 start_server
 
 if ((skip_fixtures)); then
@@ -430,7 +444,9 @@ else
   log "applied $FIXTURE: $psql_out"
 fi
 
-unset TS_E2E_MOCK_PORT TS_E2E_DASHBOARD_MARKER TS_E2E_NO_DASHBOARD TS_E2E_DNS_STUB_URL TS_E2E_KEY_PHASE TS_E2E_STATE_FILE
+unset TS_E2E_MOCK_PORT TS_E2E_DASHBOARD_MARKER TS_E2E_NO_DASHBOARD TS_E2E_DNS_STUB_URL TS_E2E_KEY_PHASE TS_E2E_STATE_FILE \
+  TS_E2E_TRUSTED_PROXIES
+[[ -z $trusted_proxies ]] || export TS_E2E_TRUSTED_PROXIES=$trusted_proxies
 export TS_E2E_BASE_URL=$base_url TS_E2E_ALLOWED_ORIGIN=$ALLOWED_ORIGIN TS_E2E_DB_CONTAINER=$CONTAINER \
   TS_E2E_UPSTREAM_HEADER_TIMEOUT_S=$header_timeout_s TS_E2E_UPSTREAM_IDLE_TIMEOUT_S=$idle_timeout_s \
   TS_E2E_UPSTREAM_MAX_DURATION_S=$max_duration_s
