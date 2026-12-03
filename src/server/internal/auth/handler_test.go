@@ -1,0 +1,500 @@
+package auth
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
+)
+
+type principal struct{ userID, sessionID string }
+
+type httpFixture struct {
+	*fixture
+	mux *http.ServeMux
+}
+
+func newHTTPFixture(t *testing.T) *httpFixture {
+	t.Helper()
+	f := newFixture(t)
+	mux := http.NewServeMux()
+	for _, rt := range Routes(f.svc) {
+		mux.HandleFunc(rt.Pattern, rt.Handler)
+	}
+	return &httpFixture{fixture: f, mux: mux}
+}
+
+func (h *httpFixture) do(p principal, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req = req.WithContext(api.WithPrincipal(req.Context(), p.userID, p.sessionID))
+	rec := httptest.NewRecorder()
+	h.mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func (h *httpFixture) signUp(handle string) principal {
+	h.t.Helper()
+	rec := h.do(principal{}, "POST", "/auth/register",
+		`{"handle":"`+handle+`","display_name":"`+handle+`","password":"`+testPassword+`","session_mode":"bearer"}`)
+	want(h.t, rec, http.StatusCreated)
+	var s struct{ Token string }
+	decode(h.t, rec, &s)
+	uid, sid, err := h.svc.AuthenticateSession(h.ctx, s.Token)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return principal{uid, sid}
+}
+
+func want(t *testing.T, rec *httptest.ResponseRecorder, status int) {
+	t.Helper()
+	if rec.Code != status {
+		t.Fatalf("status = %d, want %d: %s", rec.Code, status, rec.Body)
+	}
+}
+
+func wantError(t *testing.T, rec *httptest.ResponseRecorder, status int, code string) map[string]string {
+	t.Helper()
+	want(t, rec, status)
+	var b struct {
+		Error struct {
+			Code   string
+			Fields map[string]string
+		}
+	}
+	decode(t, rec, &b)
+	if b.Error.Code != code {
+		t.Fatalf("error code = %q, want %q: %s", b.Error.Code, code, rec.Body)
+	}
+	return b.Error.Fields
+}
+
+func decode(t *testing.T, rec *httptest.ResponseRecorder, dst any) {
+	t.Helper()
+	if err := json.Unmarshal(rec.Body.Bytes(), dst); err != nil {
+		t.Fatalf("decode %s: %v", rec.Body, err)
+	}
+}
+
+func sessionCookie(rec *httptest.ResponseRecorder) *http.Cookie {
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == api.SessionCookie {
+			return c
+		}
+	}
+	return nil
+}
+
+func TestRoutesMatchContract(t *testing.T) {
+	type policy struct {
+		auth  api.Auth
+		limit api.RateLimit
+	}
+	session := policy{api.Session, api.NoLimit}
+	wantRoutes := map[string]policy{
+		"POST /auth/register":                          {api.Public, api.RegisterLimit},
+		"POST /auth/login":                             {api.Public, api.LoginIPLimit},
+		"POST /auth/logout":                            session,
+		"GET /me":                                      session,
+		"GET /me/api-keys":                             session,
+		"POST /me/api-keys":                            session,
+		"DELETE /me/api-keys/{keyId}":                  session,
+		"GET /friends":                                 session,
+		"DELETE /friends/{userId}":                     session,
+		"GET /friend-requests":                         session,
+		"POST /friend-requests":                        {api.Session, api.FriendRequestLimit},
+		"POST /friend-requests/{requestId}/{decision}": session,
+		"GET /groups":                                  session,
+		"POST /groups":                                 session,
+		"GET /groups/{groupId}":                        session,
+		"PATCH /groups/{groupId}":                      session,
+		"GET /groups/{groupId}/members":                session,
+		"POST /groups/{groupId}/members":               session,
+		"DELETE /groups/{groupId}/members/{userId}":    session,
+	}
+	routes := (&handler{}).routes()
+	if len(routes) != len(wantRoutes) {
+		t.Fatalf("%d routes, want %d", len(routes), len(wantRoutes))
+	}
+	for _, rt := range routes {
+		p, ok := wantRoutes[rt.Pattern]
+		if !ok || rt.Auth != p.auth || rt.RateLimit != p.limit || rt.Idempotent || rt.Handler == nil {
+			t.Errorf("route %q = auth %v limit %v, want %+v (known %v)", rt.Pattern, rt.Auth, rt.RateLimit, p, ok)
+		}
+	}
+}
+
+func TestErrorMapping(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{invalid("name", "bad"), 400, "validation_failed"},
+		{ErrUnauthenticated, 401, "unauthorized"},
+		{ErrForbidden, 403, "forbidden"},
+		{ErrNotFound, 404, "not_found"},
+		{ErrConflict, 409, "conflict"},
+		{errors.New("pq: relation users at 10.0.0.5"), 500, "internal"},
+	} {
+		rec := httptest.NewRecorder()
+		writeError(rec, httptest.NewRequest("GET", "/x", nil), tc.err)
+		wantError(t, rec, tc.status, tc.code)
+		if strings.Contains(rec.Body.String(), "10.0.0.5") {
+			t.Errorf("internal error leaked: %s", rec.Body)
+		}
+	}
+	if ErrUnauthenticated != api.ErrUnauthenticated {
+		t.Error("auth.ErrUnauthenticated is not api.ErrUnauthenticated")
+	}
+}
+
+func TestRegisterAndLoginHTTP(t *testing.T) {
+	h := newHTTPFixture(t)
+	body := func(handle, mode string) string {
+		b := `{"handle":"` + handle + `","display_name":"Alice","password":"` + testPassword + `"`
+		if mode != "" {
+			b += `,"session_mode":"` + mode + `"`
+		}
+		return b + "}"
+	}
+
+	rec := h.do(principal{}, "POST", "/auth/register", body("alice", ""))
+	want(t, rec, http.StatusCreated)
+	c := sessionCookie(rec)
+	if c == nil || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/" {
+		t.Fatalf("cookie = %+v", c)
+	}
+	if ttl := time.Duration(c.MaxAge) * time.Second; ttl < SessionTTL-time.Minute || ttl > SessionTTL {
+		t.Fatalf("cookie Max-Age = %v", ttl)
+	}
+	if _, _, err := h.svc.AuthenticateSession(h.ctx, c.Value); err != nil {
+		t.Fatalf("cookie value does not authenticate: %v", err)
+	}
+	var raw map[string]json.RawMessage
+	decode(t, rec, &raw)
+	if _, ok := raw["token"]; ok || strings.Contains(rec.Body.String(), c.Value) || strings.Contains(rec.Body.String(), testPassword) {
+		t.Fatalf("cookie-mode body leaks a secret: %s", rec.Body)
+	}
+	var sess struct {
+		ExpiresAt string `json:"expires_at"`
+		User      struct {
+			ID, Handle, DisplayName string
+			CreatedAt               string `json:"created_at"`
+		}
+	}
+	decode(t, rec, &sess)
+	if sess.User.Handle != "alice" || !strings.HasSuffix(sess.User.CreatedAt, "Z") || !strings.HasSuffix(sess.ExpiresAt, "Z") {
+		t.Fatalf("session body = %s", rec.Body)
+	}
+
+	rec = h.do(principal{}, "POST", "/auth/register", body("bob", "bearer"))
+	want(t, rec, http.StatusCreated)
+	var bearer struct{ Token string }
+	decode(t, rec, &bearer)
+	if !strings.HasPrefix(bearer.Token, "tss_") || sessionCookie(rec) != nil || len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("bearer register: token %d chars, cookies %v", len(bearer.Token), rec.Result().Cookies())
+	}
+
+	rec = h.do(principal{}, "POST", "/auth/login", `{"handle":"bob","password":"`+testPassword+`","session_mode":"bearer"}`)
+	want(t, rec, http.StatusOK)
+	decode(t, rec, &bearer)
+	if !strings.HasPrefix(bearer.Token, "tss_") || len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("bearer login = %s", rec.Body)
+	}
+	rec = h.do(principal{}, "POST", "/auth/login", `{"handle":"bob","password":"`+testPassword+`"}`)
+	want(t, rec, http.StatusOK)
+	if sessionCookie(rec) == nil || strings.Contains(rec.Body.String(), `"token"`) {
+		t.Fatalf("default login should set a cookie and omit the token: %s", rec.Body)
+	}
+
+	wrong := h.do(principal{}, "POST", "/auth/login", `{"handle":"bob","password":"wrong-password-1"}`)
+	unknown := h.do(principal{}, "POST", "/auth/login", `{"handle":"nobody","password":"wrong-password-1"}`)
+	wantError(t, wrong, http.StatusUnauthorized, "unauthorized")
+	if wrong.Body.String() != unknown.Body.String() || unknown.Code != wrong.Code {
+		t.Fatalf("login failures differ: %s vs %s", wrong.Body, unknown.Body)
+	}
+
+	wantError(t, h.do(principal{}, "POST", "/auth/register", body("alice", "bearer")), http.StatusConflict, "conflict")
+	if f := wantError(t, h.do(principal{}, "POST", "/auth/register", body("carol", "jwt")), 400, "validation_failed"); f["session_mode"] == "" {
+		t.Errorf("fields = %v", f)
+	}
+	if f := wantError(t, h.do(principal{}, "POST", "/auth/register", `{"handle":"carol","display_name":"C","password":"short"}`), 400, "validation_failed"); f["password"] == "" {
+		t.Errorf("fields = %v", f)
+	}
+	if f := wantError(t, h.do(principal{}, "POST", "/auth/register", `{"handle":"carol","password":"`+testPassword+`"}`), 400, "validation_failed"); f["display_name"] == "" {
+		t.Errorf("fields = %v", f)
+	}
+	if f := wantError(t, h.do(principal{}, "POST", "/auth/login", `{"handle":"bob","password":"x","is_admin":true}`), 400, "validation_failed"); f["is_admin"] == "" {
+		t.Errorf("fields = %v", f)
+	}
+	wantError(t, h.do(principal{}, "POST", "/auth/login", `{"handle":`), 400, "validation_failed")
+}
+
+func TestLogoutAndMeHTTP(t *testing.T) {
+	h := newHTTPFixture(t)
+	p := h.signUp("alice")
+
+	rec := h.do(p, "GET", "/me", "")
+	want(t, rec, http.StatusOK)
+	var me map[string]any
+	decode(t, rec, &me)
+	if me["id"] != p.userID || me["handle"] != "alice" || me["password_hash"] != nil {
+		t.Fatalf("me = %v", me)
+	}
+
+	rec = h.do(p, "POST", "/auth/logout", "")
+	want(t, rec, http.StatusNoContent)
+	if c := sessionCookie(rec); c == nil || c.Value != "" || c.MaxAge >= 0 {
+		t.Fatalf("logout cookie = %+v", c)
+	}
+	if !strings.Contains(rec.Header().Get("Set-Cookie"), "Max-Age=0") {
+		t.Fatalf("Set-Cookie = %q", rec.Header().Get("Set-Cookie"))
+	}
+	var revoked bool
+	if err := h.pool.QueryRow(h.ctx, `SELECT revoked_at IS NOT NULL FROM sessions WHERE id = $1`, p.sessionID).Scan(&revoked); err != nil || !revoked {
+		t.Fatalf("session revoked = %v, %v", revoked, err)
+	}
+}
+
+func TestAPIKeysHTTP(t *testing.T) {
+	h := newHTTPFixture(t)
+	alice, bob := h.signUp("alice"), h.signUp("bob")
+
+	var ids []string
+	for _, name := range []string{"one", "two", "three"} {
+		rec := h.do(alice, "POST", "/me/api-keys", `{"name":"`+name+`"}`)
+		want(t, rec, http.StatusCreated)
+		var k map[string]any
+		decode(t, rec, &k)
+		secret, _ := k["secret"].(string)
+		if !strings.HasPrefix(secret, "tsk_") || k["prefix"] != secret[:12] || k["name"] != name {
+			t.Fatalf("created key = %v", k)
+		}
+		if v, ok := k["last_used_at"]; !ok || v != nil {
+			t.Fatalf("last_used_at = %v, %v; want explicit null", v, ok)
+		}
+		ids = append(ids, k["id"].(string))
+	}
+	wantError(t, h.do(alice, "POST", "/me/api-keys", `{"name":""}`), 400, "validation_failed")
+	wantError(t, h.do(alice, "POST", "/me/api-keys", `{"name":"x","scopes":["admin"]}`), 400, "validation_failed")
+
+	type page struct {
+		Items []struct {
+			ID     string
+			Secret *string
+		}
+		NextCursor *string `json:"next_cursor"`
+	}
+	var p page
+	rec := h.do(alice, "GET", "/me/api-keys?limit=2", "")
+	want(t, rec, http.StatusOK)
+	decode(t, rec, &p)
+	if len(p.Items) != 2 || p.Items[0].ID != ids[2] || p.NextCursor == nil || *p.NextCursor != ids[1] {
+		t.Fatalf("page 1 = %s", rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "secret") {
+		t.Fatalf("list exposes secrets: %s", rec.Body)
+	}
+	rec = h.do(alice, "GET", "/me/api-keys?limit=2&cursor="+*p.NextCursor, "")
+	decode(t, rec, &p)
+	if len(p.Items) != 1 || p.Items[0].ID != ids[0] || p.NextCursor != nil {
+		t.Fatalf("page 2 = %s", rec.Body)
+	}
+	for _, q := range []string{"limit=0", "limit=101", "limit=x", "cursor=nope"} {
+		wantError(t, h.do(alice, "GET", "/me/api-keys?"+q, ""), 400, "validation_failed")
+	}
+	rec = h.do(bob, "GET", "/me/api-keys", "")
+	if want(t, rec, http.StatusOK); rec.Body.String() != "{\"items\":[],\"next_cursor\":null}\n" {
+		t.Fatalf("bob's keys = %s", rec.Body)
+	}
+
+	wantError(t, h.do(bob, "DELETE", "/me/api-keys/"+ids[0], ""), 404, "not_found")
+	wantError(t, h.do(alice, "DELETE", "/me/api-keys/sec_unknown_id", ""), 404, "not_found")
+	want(t, h.do(alice, "DELETE", "/me/api-keys/"+strings.ToUpper(ids[0]), ""), http.StatusNoContent)
+	wantError(t, h.do(alice, "DELETE", "/me/api-keys/"+ids[0], ""), 404, "not_found")
+}
+
+func TestFriendsHTTP(t *testing.T) {
+	h := newHTTPFixture(t)
+	alice, bob, carol := h.signUp("alice"), h.signUp("bob"), h.signUp("carol")
+
+	wantError(t, h.do(alice, "POST", "/friend-requests", `{"handle":"nobody"}`), 404, "not_found")
+	wantError(t, h.do(alice, "POST", "/friend-requests", `{"handle":"alice"}`), 400, "validation_failed")
+	wantError(t, h.do(alice, "POST", "/friend-requests", `{}`), 400, "validation_failed")
+	rec := h.do(alice, "POST", "/friend-requests", `{"handle":"bob"}`)
+	want(t, rec, http.StatusCreated)
+	var fr struct {
+		ID        string
+		From, To  api.UserRef
+		Status    string
+		CreatedAt string `json:"created_at"`
+	}
+	decode(t, rec, &fr)
+	if fr.From.ID != alice.userID || fr.To.Handle != "bob" || fr.To.DisplayName != "bob" || fr.Status != "pending" || fr.CreatedAt == "" {
+		t.Fatalf("friend request = %s", rec.Body)
+	}
+	wantError(t, h.do(bob, "POST", "/friend-requests", `{"handle":"alice"}`), 409, "conflict")
+
+	type page struct{ Items []struct{ ID string } }
+	var p page
+	decode(t, h.do(bob, "GET", "/friend-requests", ""), &p)
+	if len(p.Items) != 1 || p.Items[0].ID != fr.ID {
+		t.Fatalf("bob incoming (default) = %+v", p)
+	}
+	decode(t, h.do(alice, "GET", "/friend-requests?direction=outgoing", ""), &p)
+	if len(p.Items) != 1 {
+		t.Fatalf("alice outgoing = %+v", p)
+	}
+	wantError(t, h.do(alice, "GET", "/friend-requests?direction=both", ""), 400, "validation_failed")
+
+	wantError(t, h.do(bob, "POST", "/friend-requests/"+fr.ID+"/maybe", ""), 404, "not_found")
+	wantError(t, h.do(bob, "POST", "/friend-requests/sec_unknown_id/accept", ""), 404, "not_found")
+	wantError(t, h.do(carol, "POST", "/friend-requests/"+fr.ID+"/accept", ""), 404, "not_found")
+	rec = h.do(bob, "POST", "/friend-requests/"+fr.ID+"/accept", "")
+	want(t, rec, http.StatusOK)
+	decode(t, rec, &fr)
+	if fr.Status != "accepted" {
+		t.Fatalf("accepted = %s", rec.Body)
+	}
+	wantError(t, h.do(bob, "POST", "/friend-requests/"+fr.ID+"/decline", ""), 409, "conflict")
+
+	rec = h.do(alice, "GET", "/friends", "")
+	want(t, rec, http.StatusOK)
+	var friends struct {
+		Items []struct {
+			User  api.UserRef
+			Since string
+			Net   api.Money
+		}
+	}
+	decode(t, rec, &friends)
+	if len(friends.Items) != 1 || friends.Items[0].User.ID != bob.userID || friends.Items[0].Net != (api.Money{Amount: "0", Currency: "USD"}) || friends.Items[0].Since == "" {
+		t.Fatalf("friends = %s", rec.Body)
+	}
+
+	wantError(t, h.do(alice, "DELETE", "/friends/"+carol.userID, ""), 404, "not_found")
+	wantError(t, h.do(alice, "DELETE", "/friends/sec_unknown_id", ""), 404, "not_found")
+	want(t, h.do(alice, "DELETE", "/friends/"+bob.userID, ""), http.StatusNoContent)
+	if calls := h.revoker.takeCalls(); !slices.Equal(calls, []string{"direct:" + alice.userID + ":" + bob.userID}) {
+		t.Fatalf("revoker calls = %v", calls)
+	}
+	wantError(t, h.do(bob, "DELETE", "/friends/"+alice.userID, ""), 404, "not_found")
+}
+
+func TestGroupsHTTP(t *testing.T) {
+	h := newHTTPFixture(t)
+	owner, member, outsider := h.signUp("owner"), h.signUp("member"), h.signUp("outsider")
+	u := func(p principal) User {
+		return User{ID: p.userID, Handle: map[string]string{owner.userID: "owner", member.userID: "member", outsider.userID: "outsider"}[p.userID]}
+	}
+	h.befriend(u(owner), u(member))
+
+	rec := h.do(owner, "POST", "/groups", `{"name":"Hackers","description":"weekend"}`)
+	want(t, rec, http.StatusCreated)
+	var g map[string]any
+	decode(t, rec, &g)
+	gid, _ := g["id"].(string)
+	if g["name"] != "Hackers" || g["description"] != "weekend" || g["member_count"] != 1.0 || g["my_role"] != "owner" || g["created_at"] == nil {
+		t.Fatalf("group = %s", rec.Body)
+	}
+	wantError(t, h.do(owner, "POST", "/groups", `{"description":"no name"}`), 400, "validation_failed")
+	wantError(t, h.do(owner, "POST", "/groups", `{"name":"x","__proto__":{}}`), 400, "validation_failed")
+	wantError(t, h.do(owner, "POST", "/groups", `null`), 400, "validation_failed")
+
+	wantError(t, h.do(owner, "POST", "/groups/"+gid+"/members", `{"user_id":"not-an-id"}`), 400, "validation_failed")
+	wantError(t, h.do(owner, "POST", "/groups/"+gid+"/members", `{"user_id":"`+outsider.userID+`"}`), 404, "not_found")
+	rec = h.do(owner, "POST", "/groups/"+gid+"/members", `{"user_id":"`+member.userID+`"}`)
+	want(t, rec, http.StatusCreated)
+	var m struct {
+		User     api.UserRef
+		Role     string
+		JoinedAt string `json:"joined_at"`
+	}
+	decode(t, rec, &m)
+	if m.User.ID != member.userID || m.Role != "member" || m.JoinedAt == "" {
+		t.Fatalf("member = %s", rec.Body)
+	}
+	wantError(t, h.do(owner, "POST", "/groups/"+gid+"/members", `{"user_id":"`+member.userID+`"}`), 409, "conflict")
+
+	rec = h.do(member, "GET", "/groups/"+gid+"/members?limit=1", "")
+	want(t, rec, http.StatusOK)
+	var members struct {
+		Items      []struct{ User api.UserRef }
+		NextCursor *string `json:"next_cursor"`
+	}
+	decode(t, rec, &members)
+	if len(members.Items) != 1 || members.NextCursor == nil || *members.NextCursor != members.Items[0].User.ID {
+		t.Fatalf("members page = %s", rec.Body)
+	}
+
+	wantError(t, h.do(member, "PATCH", "/groups/"+gid, `{"name":"pwned"}`), 403, "forbidden")
+	wantError(t, h.do(member, "DELETE", "/groups/"+gid+"/members/"+owner.userID, ""), 403, "forbidden")
+	wantError(t, h.do(owner, "DELETE", "/groups/"+gid+"/members/"+owner.userID, ""), 409, "conflict")
+	rec = h.do(owner, "PATCH", "/groups/"+gid, `{"name":"Renamed"}`)
+	want(t, rec, http.StatusOK)
+	decode(t, rec, &g)
+	if g["name"] != "Renamed" || g["description"] != "weekend" || g["member_count"] != 2.0 {
+		t.Fatalf("patched = %s", rec.Body)
+	}
+	wantError(t, h.do(owner, "PATCH", "/groups/"+gid, `{"description":"x"}`), 400, "validation_failed")
+
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/groups/" + gid, ""},
+		{"GET", "/groups/" + gid + "/members", ""},
+		{"PATCH", "/groups/" + gid, `{"name":"pwned"}`},
+		{"POST", "/groups/" + gid + "/members", `{"user_id":"` + outsider.userID + `"}`},
+		{"DELETE", "/groups/" + gid + "/members/" + member.userID, ""},
+		{"GET", "/groups/sec_unknown_id", ""},
+		{"GET", "/groups/has.dot", ""},
+	} {
+		wantError(t, h.do(outsider, tc.method, tc.path, tc.body), 404, "not_found")
+	}
+	var list struct{ Items []struct{ ID string } }
+	decode(t, h.do(outsider, "GET", "/groups", ""), &list)
+	if len(list.Items) != 0 {
+		t.Fatalf("outsider groups = %+v", list)
+	}
+
+	want(t, h.do(member, "DELETE", "/groups/"+gid+"/members/"+member.userID, ""), http.StatusNoContent)
+	if calls := h.revoker.takeCalls(); !slices.Equal(calls, []string{"group:" + gid + ":" + member.userID}) {
+		t.Fatalf("revoker calls = %v", calls)
+	}
+	wantError(t, h.do(member, "GET", "/groups/"+gid, ""), 404, "not_found")
+}
+
+func TestLoginLimitedPerHandleAndIP(t *testing.T) {
+	h := newHTTPFixture(t)
+	h.register("alice")
+	h.register("bob")
+	limited := &handler{svc: h.svc, loginLimit: api.NewLimiter(2, time.Hour)}
+	login := func(handle, ip string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/auth/login", strings.NewReader(`{"handle":"`+handle+`","password":"wrong-password-1"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = ip + ":1234"
+		rec := httptest.NewRecorder()
+		limited.login(rec, req)
+		return rec
+	}
+
+	wantError(t, login("alice", "192.0.2.1"), 401, "unauthorized")
+	wantError(t, login("alice", "192.0.2.1"), 401, "unauthorized")
+	rec := login("alice", "192.0.2.1")
+	wantError(t, rec, 429, "rate_limited")
+	if ra := rec.Header().Get("Retry-After"); ra == "" || strings.ContainsAny(ra, ".-") {
+		t.Fatalf("Retry-After = %q", ra)
+	}
+	wantError(t, login("bob", "192.0.2.1"), 401, "unauthorized")
+	wantError(t, login("alice", "192.0.2.2"), 401, "unauthorized")
+
+	wantError(t, login("NOT VALID", "192.0.2.9"), 400, "validation_failed")
+}
