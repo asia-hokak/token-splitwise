@@ -69,7 +69,7 @@ func register(t *testing.T, h http.Handler, handle string) (id, token string) {
 func TestWiredRoutesAreServed(t *testing.T) {
 	h, _ := wiredHandler(t)
 	// Drives the real auth service: an invalid credential must be a 401, never a 500.
-	for _, path := range []string{"/api/events", "/api/me", "/api/balances"} {
+	for _, path := range []string{"/api/events", "/api/me", "/api/balances", "/v1/models"} {
 		for name, set := range map[string]func(*http.Request){
 			"none":   func(*http.Request) {},
 			"bearer": func(r *http.Request) { r.Header.Set("Authorization", "Bearer tss_invalid") },

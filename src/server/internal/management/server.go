@@ -16,6 +16,7 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting/ledger"
 	"github.com/asia-hokak/token-splitwise/server/internal/auth"
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
+	"github.com/asia-hokak/token-splitwise/server/internal/proxy"
 	"github.com/asia-hokak/token-splitwise/server/internal/resource"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
@@ -86,12 +87,13 @@ func wire(ctx context.Context, cfg Config, pool *pgxpool.Pool, deps *handlerDeps
 	if err != nil {
 		return nil, nil, err
 	}
-	resources := resource.New(pool, sealer, resource.NewGuard(cfg.UpstreamAllowInsecureHosts))
+	// One guard for both: the base_url check at provider creation and the proxy's dial-time check.
+	guard := resource.NewGuard(cfg.UpstreamAllowInsecureHosts)
+	resources := resource.New(pool, sealer, guard)
 	// Reservations held by requests that died with the previous process would block shares forever.
 	if err := resource.ResetReservations(ctx, pool); err != nil {
 		return nil, nil, err
 	}
-	go resources.RunSweeper(ctx, shareSweepInterval)
 
 	authService := auth.New(pool, resources)
 	deps.sessionAuth = authService.AuthenticateSession
@@ -101,8 +103,31 @@ func wire(ctx context.Context, cfg Config, pool *pgxpool.Pool, deps *handlerDeps
 	routes := []api.Route{healthRoute, hub.route()}
 	routes = append(routes, notificationRoutes(pool)...)
 	routes = append(routes, auth.Routes(authService)...)
-	routes = append(routes, ledger.NewHandler(ledger.New(pool)).Routes()...)
+	ledgerSvc := ledger.New(pool)
+	routes = append(routes, ledger.NewHandler(ledgerSvc).Routes()...)
+
+	proxyRoutes, cancelShares := proxy.Routes(ctx, proxy.Deps{
+		Pool:          pool,
+		Resources:     resources,
+		Settle:        resource.Settle,
+		StoppedShares: resources.StoppedShares,
+		Usage:         ledgerSvc,
+		RateCard:      rateCard,
+		Dial:          guard.DialContext,
+	})
+	resources.OnSharesStopped = cancelShares
+	routes = append(routes, proxyRoutes...)
+	// Started only now: the sweeper reads OnSharesStopped.
+	go resources.RunSweeper(ctx, shareSweepInterval)
 	return routes, hub, nil
+}
+
+func rateCard(ctx context.Context, q storage.Querier, kind, model string, at time.Time) (*accounting.RateCard, error) {
+	card, _, ok, err := ledger.LookupRateCard(ctx, q, kind, model, at)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return card, nil
 }
 
 func serve(ctx context.Context, cfg Config, handler http.Handler, onShutdown func()) error {
