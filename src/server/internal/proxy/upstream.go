@@ -257,7 +257,7 @@ func (u Upstream) send(ctx context.Context, res *Result, endpoint string, body [
 		if errors.As(err, &ue) {
 			err = ue.Err // drop the URL from the message
 		}
-		return nil, fmt.Errorf("%w: %v", ErrUpstream, err)
+		return nil, fmt.Errorf("%w: %w", ErrUpstream, err)
 	}
 	res.UpstreamStatus = resp.StatusCode
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {

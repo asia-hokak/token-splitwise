@@ -515,6 +515,22 @@ func TestGatewayUpstreamFailureIsGeneric(t *testing.T) {
 	}
 }
 
+func TestGatewayRefusedDialIsBlockedAndReleases(t *testing.T) {
+	g := newGateway(t)
+	g.h.client = NewClient(resource.NewGuard(nil).DialContext) // the mock listens on loopback
+
+	rec := g.chat(g.shareID, modelPriced, false)
+	if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "upstream_blocked" {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+	if len(g.events()) != 0 || g.releases != 1 {
+		t.Fatalf("events %d releases %d; want 0 and 1", len(g.events()), g.releases)
+	}
+	if _, reserved := g.spentReserved(); reserved != 0 {
+		t.Fatalf("reserved = %d, want 0", reserved)
+	}
+}
+
 func TestGatewayUncontactedUpstreamReleasesWithoutEvent(t *testing.T) {
 	g := newGateway(t)
 	closed := httptest.NewServer(http.NotFoundHandler())
@@ -522,8 +538,8 @@ func TestGatewayUncontactedUpstreamReleasesWithoutEvent(t *testing.T) {
 	g.h.d.Resources.(*fakeResources).baseURL = closed.URL
 
 	rec := g.chat(g.shareID, modelPriced, false)
-	if rec.Code != http.StatusBadGateway {
-		t.Fatalf("status %d", rec.Code)
+	if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "upstream_error" {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
 	}
 	if len(g.events()) != 0 || g.releases != 1 {
 		t.Fatalf("events %d releases %d; want 0 and 1", len(g.events()), g.releases)

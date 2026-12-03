@@ -199,6 +199,8 @@ func writeError(w http.ResponseWriter, r *http.Request, res Result, err error) {
 	case r.Context().Err() != nil: // the client is gone
 	case errors.Is(err, ErrUpstreamRateLimited):
 		api.RateLimited(w, time.Duration(res.RetryAfter)*time.Second)
+	case errors.Is(err, resource.ErrUnsafeDial):
+		api.Error(w, http.StatusBadGateway, "upstream_blocked", "the upstream address is not public")
 	case errors.Is(err, ErrUpstream), errors.Is(err, context.Canceled):
 		api.Error(w, http.StatusBadGateway, "upstream_error", "the upstream provider failed")
 	default:
