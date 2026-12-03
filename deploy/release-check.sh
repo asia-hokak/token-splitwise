@@ -74,7 +74,28 @@ compose_smoke() {
   curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "http://$(compose port server 8080)/healthz"
 }
 
-export -f compose prints_nothing go_test_race compose_smoke
+backup_sh() {
+  COMPOSE_PROJECT_NAME=$project COMPOSE_FILE=deploy/compose.yaml:$secrets/override.yaml \
+    COMPOSE_ENV_FILES=$secrets/env deploy/backup.sh "$@"
+}
+
+# The marker user must survive a dump, a volume wipe and a restore.
+backup_restore() {
+  local pw dump creds
+  pw=$(openssl rand -hex 16) || return
+  creds="\"handle\":\"restore_$$\",\"password\":\"$pw\""
+  compose_smoke || return
+  curl -fsS -H 'Content-Type: application/json' -d "{$creds,\"display_name\":\"restore\"}" \
+    "http://$(compose port server 8080)/api/auth/register" || return
+  dump=$(backup_sh backup "$secrets") || return
+  compose down --volumes || return
+  backup_sh restore "$dump" || return
+  compose_smoke || return
+  curl -fsS -H 'Content-Type: application/json' -d "{$creds}" \
+    "http://$(compose port server 8080)/api/auth/login"
+}
+
+export -f compose prints_nothing go_test_race compose_smoke backup_sh backup_restore
 
 db_password=$(openssl rand -hex 16) && key=$(openssl rand -base64 32) || exit 1
 (
@@ -113,9 +134,10 @@ stop_containers
 
 if gate image 1200 docker build -f deploy/Dockerfile -t "$image" .; then
   gate compose 300 compose_smoke
+  gate backup-restore 600 backup_restore
   stop_containers
 else
-  skip compose
+  skip compose backup-restore
 fi
 
 exit "$failed"
