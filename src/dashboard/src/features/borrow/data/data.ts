@@ -1,5 +1,5 @@
 import type { components } from '@token-splitwise/sdk'
-import { CircleCheck, CircleDashed, Lock } from 'lucide-react'
+import { CircleCheck, CircleDashed, Hand, Lock } from 'lucide-react'
 import { type StatusDisplay, shareStatuses } from '@/components/share-status'
 
 type Borrowable = components['schemas']['Borrowable']
@@ -11,7 +11,12 @@ export function accessStatus(borrowable: Borrowable): StatusDisplay {
   if (borrowable.pending_request_id) {
     return { label: 'Requested', icon: CircleDashed, tone: 'text-info' }
   }
-  if (borrowable.share) return shareStatuses[borrowable.share.status]
+  const { share } = borrowable
+  // An ask-first share is active but unusable until a request is accepted.
+  if (share?.approval_mode === 'ask' && share.status === 'active') {
+    return { label: 'On request', icon: Hand, tone: 'text-info' }
+  }
+  if (share) return shareStatuses[share.status]
   return { label: 'Not shared', icon: Lock, tone: 'text-muted-foreground' }
 }
 

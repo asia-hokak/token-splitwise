@@ -161,6 +161,28 @@ describe('Borrow page', () => {
     })
   })
 
+  test('an ask-first active share shows On request with Ask, not Active', async () => {
+    const { share } = usable
+    if (!share) throw new Error('the usable fixture has a share')
+    const onRequest: Borrowable = {
+      ...usable,
+      usable: false,
+      share: { ...share, approval_mode: 'ask' },
+    }
+    serve({ borrow: () => page([onRequest, usable]) })
+    renderPage(<Borrow />)
+
+    const rows = within(await sharedTable())
+      .getAllByRole('row')
+      .slice(1)
+    expect(rows).toHaveLength(2)
+    const [askRow, autoRow] = rows as [HTMLElement, HTMLElement]
+    expect(askRow.textContent).toContain('On request')
+    expect(askRow.textContent).not.toContain('Active')
+    within(askRow).getByRole('button', { name: 'Ask Ana for Claude Team' })
+    expect(autoRow.textContent).toContain('Usable')
+  })
+
   test('says when nothing is shared yet', async () => {
     serve({})
     renderPage(<Borrow />)
