@@ -243,6 +243,45 @@ func TestSchemaConstraints(t *testing.T) {
 		}
 	})
 
+	t.Run("settlement posting requires a confirmed settlement", func(t *testing.T) {
+		const post = `INSERT INTO ledger_entries (kind, debtor_id, creditor_id, amount_nano, settlement_id)
+			VALUES ('settlement', $1, $2, 800, $3)`
+		pending := f.id(t, `INSERT INTO settlements (from_id, to_id, amount_nano)
+			VALUES ($1, $2, 800) RETURNING id`, f.alice, f.bob)
+		rejected := f.id(t, `INSERT INTO settlements (from_id, to_id, amount_nano, status, resolved_at)
+			VALUES ($1, $2, 800, 'rejected', now()) RETURNING id`, f.alice, f.bob)
+		for _, id := range []string{pending, rejected} {
+			requireViolation(t, f.exec(post, f.bob, f.alice, id), checkViolation, "ledger_entries_settlement_confirmed")
+		}
+
+		if err := f.exec(`UPDATE settlements SET status = 'confirmed', resolved_at = now() WHERE id = $1`, pending); err != nil {
+			t.Fatalf("confirm pending settlement: %v", err)
+		}
+		if err := f.exec(post, f.bob, f.alice, pending); err != nil {
+			t.Fatalf("post confirmed settlement: %v", err)
+		}
+	})
+
+	t.Run("a decided settlement cannot change", func(t *testing.T) {
+		const insert = `INSERT INTO settlements (from_id, to_id, amount_nano, status, resolved_at)
+			VALUES ($1, $2, 900, $3, now()) RETURNING id`
+		confirmed := f.id(t, insert, f.alice, f.bob, "confirmed")
+		rejected := f.id(t, insert, f.alice, f.bob, "rejected")
+		for _, tc := range []struct{ id, set string }{
+			{confirmed, "status = 'pending', resolved_at = NULL"},
+			{confirmed, "status = 'rejected'"},
+			{confirmed, "amount_nano = 901"},
+			{confirmed, "note = 'edited'"},
+			{rejected, "status = 'confirmed'"},
+		} {
+			err := f.exec("UPDATE settlements SET "+tc.set+" WHERE id = $1", tc.id)
+			requireViolation(t, err, restrictViolation, "settlements_decided_immutable")
+		}
+		if err := f.exec("UPDATE settlements SET note = note WHERE id = $1", confirmed); err != nil {
+			t.Fatalf("no-op update of a decided settlement: %v", err)
+		}
+	})
+
 	t.Run("other unit rates accept an object of non-negative bigint integers", func(t *testing.T) {
 		for _, rates := range []string{
 			`{}`,
