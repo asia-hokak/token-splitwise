@@ -621,6 +621,33 @@ describe('Borrow page', () => {
     await waitFor(() => expect(groupIds).toContain('g_lab'))
     expect(groupIds[0]).toBeNull()
   })
+
+  test('a filtered group that drops out of the options shows every group again', async () => {
+    let left = false
+    const groupIds: (string | null)[] = []
+    serve({
+      borrow: (query) => {
+        groupIds.push(query.get('group_id'))
+        return page(query.get('group_id') ? [] : [usable])
+      },
+      groups: () => page(left ? [] : [lab]),
+    })
+    const { queryClient } = renderPage(<Borrow />)
+
+    await sharedTable()
+    const filter = screen.getByLabelText('Shared through') as HTMLSelectElement
+    await waitFor(() => expect(filter.hasAttribute('disabled')).toBe(false))
+    fireEvent.change(filter, { target: { value: 'g_lab' } })
+    await screen.findByText('Nothing is shared with you yet')
+
+    left = true
+    const before = groupIds.length
+    void queryClient.invalidateQueries({ queryKey: ['groups'] })
+
+    await waitFor(() => expect(filter.value).toBe(''))
+    await screen.findByText('Claude Team')
+    expect(groupIds.slice(before)).not.toContain('g_lab')
+  })
 })
 
 describe('using a provider shared with you', () => {

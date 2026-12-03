@@ -1,5 +1,6 @@
 import { Suspense, useMemo, useState } from 'react'
 import { Inbox, Share2 } from 'lucide-react'
+import { useGroupOptions } from '@/hooks/use-options'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { PagedSection } from '@/components/paged-section'
@@ -13,7 +14,13 @@ import { GroupFilter } from './components/group-filter'
 import { OutgoingRequestsTable } from './components/outgoing-requests-table'
 
 export function Borrow() {
-  const [groupId, setGroupId] = useState<string | null>(null)
+  const [chosenGroupId, setGroupId] = useState<string | null>(null)
+  // A group the caller has left drops out of the options; keeping it would
+  // filter to its empty result while the select shows every group.
+  const groups = useGroupOptions()
+  const groupId = groups.data?.some((group) => group.id === chosenGroupId)
+    ? chosenGroupId
+    : null
   const borrowable = useBorrowable(groupId)
   const outgoing = useOutgoingRequests()
   // ShareRequest carries only provider_id; names come from the unfiltered
