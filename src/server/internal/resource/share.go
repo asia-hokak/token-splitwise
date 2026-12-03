@@ -349,6 +349,30 @@ func (s *Service) ListShares(ctx context.Context, lenderID, status string, limit
 	return out, nil
 }
 
+// lockShareProvider locks the provider before the share, the order DeleteProvider and UpdateProvider
+// take them in, so the two cannot deadlock. It returns the provider's models, none if it is deleted.
+func lockShareProvider(ctx context.Context, tx pgx.Tx, lenderID, shareID string) ([]string, error) {
+	if !isID(shareID) {
+		return nil, ErrNotFound
+	}
+	var models []string
+	var deleted bool
+	err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id),
+			p.deleted_at IS NOT NULL
+		FROM providers p WHERE p.id = (SELECT s.provider_id FROM shares s WHERE s.id = $1 AND s.lender_id = $2)
+		FOR SHARE OF p`, shareID, lenderID).Scan(&models, &deleted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("resource: lock share provider: %w", err)
+	}
+	if deleted {
+		return nil, nil
+	}
+	return models, nil
+}
+
 // Grantees get ErrNotFound too: only the lender may change a share.
 func lockLenderShare(ctx context.Context, tx pgx.Tx, lenderID, id string) (Share, error) {
 	if !isID(id) {
@@ -389,6 +413,10 @@ func (s *Service) UpdateShare(ctx context.Context, lenderID, id string, in Share
 	}
 
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		providerModels, err := lockShareProvider(ctx, tx, lenderID, id)
+		if err != nil {
+			return err
+		}
 		cur, err := lockLenderShare(ctx, tx, lenderID, id)
 		if err != nil {
 			return err
@@ -420,11 +448,7 @@ func (s *Service) UpdateShare(ctx context.Context, lenderID, id string, in Share
 			mode = *in.ApprovalMode
 		}
 		if in.Models != nil {
-			models, err := liveProviderModels(ctx, tx, cur.Provider.ID, lenderID)
-			if err != nil {
-				return err
-			}
-			checkModelSubset(f, in.Models, models)
+			checkModelSubset(f, in.Models, providerModels)
 			next.Models = in.Models
 		}
 		if err := f.err(); err != nil {

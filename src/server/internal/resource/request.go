@@ -227,12 +227,30 @@ func notifyRequestParty(ctx context.Context, q storage.Querier, userID string, r
 	})
 }
 
+// lockRequest locks the request's provider before the request, the order DeleteProvider takes them
+// in, and returns the provider's models. A deleted provider is ErrConflict.
+func lockRequest(ctx context.Context, tx pgx.Tx, userID, id string) (ShareRequest, []string, error) {
+	r, err := getRequest(ctx, tx, userID, id, false)
+	if err != nil {
+		return ShareRequest{}, nil, err
+	}
+	models, err := liveProviderModels(ctx, tx, r.ProviderID, r.Owner.ID)
+	if errors.Is(err, ErrNotFound) {
+		return ShareRequest{}, nil, conflict("the provider no longer exists")
+	}
+	if err != nil {
+		return ShareRequest{}, nil, err
+	}
+	r, err = getRequest(ctx, tx, userID, id, true)
+	return r, models, err
+}
+
 func isOpen(status string) bool { return status == RequestPending || status == RequestCountered }
 
 // AcceptShareRequest re-checks the terms; ones that no longer hold are ErrConflict.
 func (s *Service) AcceptShareRequest(ctx context.Context, userID, id string) (ShareRequest, error) {
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		r, err := getRequest(ctx, tx, userID, id, true)
+		r, models, err := lockRequest(ctx, tx, userID, id)
 		if err != nil {
 			return err
 		}
@@ -245,14 +263,6 @@ func (s *Service) AcceptShareRequest(ctx context.Context, userID, id string) (Sh
 			terms, other = *r.CounterTerms, r.Owner.ID
 		default:
 			return conflict("you cannot accept a request that is " + r.Status)
-		}
-
-		models, err := liveProviderModels(ctx, tx, r.ProviderID, r.Owner.ID)
-		if errors.Is(err, ErrNotFound) {
-			return conflict("the provider no longer exists")
-		}
-		if err != nil {
-			return err
 		}
 		grantee := Grantee{Type: GranteeUser, ID: r.Requester.ID}
 		if r.GroupID != "" {
@@ -331,19 +341,12 @@ func (s *Service) CounterShareRequest(ctx context.Context, ownerID, id string, t
 		return ShareRequest{}, fmt.Errorf("resource: encode terms: %w", err)
 	}
 	err = storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		r, err := getRequest(ctx, tx, ownerID, id, true)
+		r, models, err := lockRequest(ctx, tx, ownerID, id)
 		if err != nil {
 			return err
 		}
 		if ownerID != r.Owner.ID || !isOpen(r.Status) {
 			return conflict("only the owner can counter an open request")
-		}
-		models, err := liveProviderModels(ctx, tx, r.ProviderID, r.Owner.ID)
-		if errors.Is(err, ErrNotFound) {
-			return conflict("the provider no longer exists")
-		}
-		if err != nil {
-			return err
 		}
 		checkModelSubset(f, terms.Models, models)
 		if err := f.err(); err != nil {

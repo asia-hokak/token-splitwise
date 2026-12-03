@@ -353,3 +353,76 @@ func TestShareRemaining(t *testing.T) {
 		t.Error("uncapped share reports a remaining amount")
 	}
 }
+
+// DeleteProvider and UpdateProvider lock the provider, then its shares and requests. While another
+// transaction holds the provider, every path must wait for it without already holding the row.
+func TestProviderIsLockedBeforeItsSharesAndRequests(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.provider(alice, VisibilityFriends)
+	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, f.terms())
+	req, err := f.s.CreateShareRequest(f.ctx, bob, ShareRequestCreate{ProviderID: p.ID, Terms: f.terms()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	steps := []struct {
+		name, table, row string
+		run              func() error
+	}{
+		{"UpdateShare", "shares", sh.ID, func() error {
+			_, err := f.s.UpdateShare(f.ctx, alice, sh.ID, ShareUpdate{Models: []string{"model-b"}})
+			return err
+		}},
+		{"CounterShareRequest", "share_requests", req.ID, func() error {
+			_, err := f.s.CounterShareRequest(f.ctx, alice, req.ID, f.terms("model-b"))
+			return err
+		}},
+		{"AcceptShareRequest", "share_requests", req.ID, func() error {
+			_, err := f.s.AcceptShareRequest(f.ctx, bob, req.ID)
+			return err
+		}},
+	}
+	for _, step := range steps {
+		holder, err := f.pool.Begin(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := holder.Exec(f.ctx, `SELECT 1 FROM providers WHERE id = $1 FOR NO KEY UPDATE`, p.ID); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- step.run() }()
+		f.waitForLockWaiter()
+
+		probe, err := f.pool.Begin(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, held := probe.Exec(f.ctx, `SELECT 1 FROM `+step.table+` WHERE id = $1 FOR NO KEY UPDATE NOWAIT`, step.row)
+		_ = probe.Rollback(f.ctx)
+		_ = holder.Rollback(f.ctx)
+		if err := <-done; err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if held != nil {
+			t.Fatalf("%s held its %s row while waiting for the provider: %v", step.name, step.table, held)
+		}
+	}
+}
+
+func (f *fixture) waitForLockWaiter() {
+	f.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var n int
+		if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			f.t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+	}
+	f.t.Fatal("no transaction started waiting for the provider lock")
+}
