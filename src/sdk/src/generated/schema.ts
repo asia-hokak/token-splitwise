@@ -605,8 +605,11 @@ export interface paths {
          *     notification id. With `Last-Event-ID` the server first replays the caller's
          *     notifications with a later id, oldest first (ids are time-ordered), then streams live
          *     ones; an id the caller never received still orders correctly, a well-formed id that was
-         *     never issued by this server replays nothing, and a malformed id is a 400. Without it, only live events are sent. Browsers authenticate with the session
-         *     cookie (EventSource cannot send headers).
+         *     never issued by this server replays nothing, and a malformed id is a 400. Without it,
+         *     only live events are sent. Delivery is at least once: a notification may arrive up to
+         *     10 seconds out of id order, and after a reconnect one already received may arrive
+         *     again, so clients deduplicate by id. Browsers authenticate with the session cookie
+         *     (EventSource cannot send headers).
          */
         get: operations["streamEvents"];
         put?: never;
