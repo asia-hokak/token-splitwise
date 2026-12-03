@@ -10,14 +10,16 @@ info:
       (up to 9 fractional digits); the server stores integer nano-USD.
     - Missing upstream usage or missing official pricing is `unresolved`, never zero.
     - Every list endpoint uses cursor pagination (`limit`, `cursor` -> `next_cursor`).
-    - Management endpoints authenticate with a session bearer token. Proxy endpoints
-      (`/v1/*`) authenticate with a proxy API key (`tsk_...`). Neither is accepted in place
-      of the other.
+    - Management endpoints authenticate with a session: the dashboard uses the httpOnly
+      `ts_session` cookie (JavaScript never sees the token); the plugin and other non-browser
+      clients use a bearer token. Proxy endpoints (`/v1/*`) authenticate only with a proxy API
+      key (`tsk_...`). A session is never accepted on the proxy, nor a proxy key on management.
     - Upstream provider credentials are write-only: accepted on create/update, never returned.
 servers:
   - url: http://localhost:8080
 security:
   - session: []
+  - sessionCookie: []
 tags:
   - name: system
   - name: auth
@@ -91,7 +93,7 @@ paths:
       tags: [auth]
       operationId: logout
       responses:
-        "204": { description: Session revoked. }
+        "204": { description: Current session revoked; the session cookie is cleared. }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /me:
     get:
@@ -876,7 +878,8 @@ paths:
       operationId: streamEvents
       description: |
         Server-Sent Events. Each `data:` line is one `Event` JSON object; the SSE `id` is the
-        notification id. Reconnect with `Last-Event-ID` to receive what was missed.
+        notification id. Reconnect with `Last-Event-ID` to receive what was missed. Browsers
+        authenticate with the session cookie (EventSource cannot send headers).
       parameters:
         - name: Last-Event-ID
           in: header
@@ -959,7 +962,15 @@ components:
     session:
       type: http
       scheme: bearer
-      description: Session token from /auth/login or /auth/register.
+      description: Session token from /auth/login or /auth/register with session_mode bearer.
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: ts_session
+      description: |
+        httpOnly; Secure; SameSite=Strict cookie set by /auth/login or /auth/register.
+        State-changing requests authenticated by this cookie must carry an Origin header that
+        is on the server's allow-list, otherwise 403.
     proxyKey:
       type: http
       scheme: bearer
@@ -1096,6 +1107,7 @@ components:
         handle: { $ref: "#/components/schemas/Handle" }
         display_name: { type: string, minLength: 1, maxLength: 64 }
         password: { type: string, minLength: 12, maxLength: 256, writeOnly: true }
+        session_mode: { $ref: "#/components/schemas/SessionMode" }
     LoginRequest:
       type: object
       required: [handle, password]
@@ -1103,11 +1115,20 @@ components:
       properties:
         handle: { $ref: "#/components/schemas/Handle" }
         password: { type: string, minLength: 1, maxLength: 256, writeOnly: true }
+        session_mode: { $ref: "#/components/schemas/SessionMode" }
+    SessionMode:
+      type: string
+      description: |
+        `cookie` (default, browsers): the session is set as an httpOnly; Secure;
+        SameSite=Strict `ts_session` cookie and `token` is omitted from the body.
+        `bearer` (plugin, CLI): `token` is returned in the body and no cookie is set.
+      enum: [cookie, bearer]
+      default: cookie
     Session:
       type: object
-      required: [token, expires_at, user]
+      required: [expires_at, user]
       properties:
-        token: { type: string, description: Opaque bearer token. Stored hashed server-side. }
+        token: { type: string, description: "Opaque bearer token, only when session_mode is bearer. Stored hashed server-side." }
         expires_at: { $ref: "#/components/schemas/Timestamp" }
         user: { $ref: "#/components/schemas/User" }
     ApiKey:
@@ -1241,7 +1262,7 @@ components:
       properties:
         starts_at: { $ref: "#/components/schemas/Timestamp" }
         ends_at: { $ref: "#/components/schemas/Timestamp" }
-        usd_limit: { $ref: "#/components/schemas/NonNegativeMoney", description: Absent means no USD cap. }
+        usd_limit: { $ref: "#/components/schemas/NonNegativeMoney", description: "Greater than zero. Absent means no USD cap." }
         request_limit: { type: integer, minimum: 1 }
         max_output_tokens: { type: integer, minimum: 1, description: Per-request output cap; reduces limit overshoot. }
         models: { type: array, minItems: 1, items: { type: string } }
