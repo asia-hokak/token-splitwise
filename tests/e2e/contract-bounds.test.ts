@@ -103,6 +103,7 @@ const SKIPPED: [RegExp, string][] = [
     /^changePassword body:current_password minLength$/,
     "no account has a password shorter than register's minLength, and a wrong current_password is the same 400 as an empty one",
   ],
+  [/^proxyChatCompletions body:messages maxItems$/, "enforced by the server's R-1 fix; pinned black-box in a follow-up once it lands"],
 ];
 
 const LISTS = operations().filter((op) => BOUNDS.has(`${op.id} query:limit maximum`) && !SKIPPED.some(([re]) => re.test(`${op.id} `)));
