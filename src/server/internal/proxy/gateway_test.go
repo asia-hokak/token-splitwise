@@ -1,11 +1,13 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -585,11 +587,20 @@ func (failingRecorder) RecordUsage(context.Context, pgx.Tx, ledger.UsageInput) (
 func TestGatewayFailedBookingKeepsReservation(t *testing.T) {
 	g := newGateway(t)
 	g.h.d.Usage = failingRecorder{}
-	if rec := g.chat(g.shareID, modelPriced, false); rec.Code != http.StatusOK {
+	var logs bytes.Buffer
+	defer slog.SetDefault(slog.Default())
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	ctx := api.WithRequestID(g.ctx, "req-held")
+	body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}]}`, g.shareID+"/"+modelPriced)
+	if rec := g.chatAs(ctx, g.borrower, body); rec.Code != http.StatusOK {
 		t.Fatalf("status %d", rec.Code)
 	}
 	if _, reserved := g.spentReserved(); reserved == 0 || g.releases != 0 {
 		t.Fatalf("reserved %d releases %d; want the reservation still held", reserved, g.releases)
+	}
+	if out := logs.String(); !strings.Contains(out, `"level":"ERROR"`) || !strings.Contains(out, `"share_id":"`+g.shareID+`"`) ||
+		!strings.Contains(out, `"request_id":"req-held"`) {
+		t.Fatalf("log %q lacks an ERROR with share_id and request_id", out)
 	}
 }
 

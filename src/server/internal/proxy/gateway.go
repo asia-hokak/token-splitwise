@@ -335,7 +335,8 @@ func (h *handler) record(reqCtx context.Context, userID, model string, start tim
 	if err != nil {
 		// The reservation stays held: the upstream may have billed, and releasing it unbooked
 		// would let new admissions spend past the USD limit.
-		slog.ErrorContext(ctx, "proxy: record usage failed", "request_id", api.RequestID(ctx), "error", err)
+		slog.ErrorContext(ctx, "proxy: record usage failed; reservation stays held", "request_id", api.RequestID(ctx),
+			"share_id", adm.ShareID, "reserved_nano", adm.ReservedNano, "error", err)
 		return
 	}
 	if stop {
