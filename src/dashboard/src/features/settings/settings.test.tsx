@@ -21,6 +21,7 @@ import { FriendsList } from './components/friends-list'
 import { GroupsSection } from './components/groups-section'
 import { SecurityCard } from './components/security-card'
 import { Settings } from './index'
+import { validateSettingsSearch } from './search'
 
 type Schemas = components['schemas']
 type Handler = (request: Request) => Response | Promise<Response>
@@ -139,6 +140,14 @@ describe('Settings page', () => {
       button: 0,
     })
     await screen.findByText('Laptop')
+  })
+
+  test('the tab search param picks a known tab and ignores anything else', () => {
+    expect(validateSettingsSearch({ tab: 'api-keys' })).toEqual({
+      tab: 'api-keys',
+    })
+    expect(validateSettingsSearch({ tab: 'billing' })).toEqual({})
+    expect(validateSettingsSearch({})).toEqual({})
   })
 
   test('profile error offers a retry that refetches', async () => {

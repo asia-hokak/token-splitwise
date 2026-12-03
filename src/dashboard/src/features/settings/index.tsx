@@ -1,3 +1,4 @@
+import { getRouteApi } from '@tanstack/react-router'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
@@ -9,8 +10,15 @@ import { FriendsList } from './components/friends-list'
 import { GroupsSection } from './components/groups-section'
 import { ProfileCard } from './components/profile-card'
 import { SecurityCard } from './components/security-card'
+import type { SettingsTab } from './search'
 
-export function Settings() {
+const route = getRouteApi('/_authenticated/settings')
+
+export function SettingsPage() {
+  return <Settings tab={route.useSearch().tab} />
+}
+
+export function Settings({ tab = 'profile' }: { tab?: SettingsTab }) {
   return (
     <>
       <Header fixed>
@@ -24,7 +32,7 @@ export function Settings() {
             Your profile, security, API keys, friends and groups.
           </p>
         </div>
-        <Tabs defaultValue='profile' className='gap-4'>
+        <Tabs defaultValue={tab} className='gap-4'>
           <TabsList>
             <TabsTrigger value='profile'>Profile</TabsTrigger>
             <TabsTrigger value='api-keys'>API keys</TabsTrigger>

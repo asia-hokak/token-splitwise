@@ -1,10 +1,11 @@
 import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
 import { renderPage } from '@/test/render'
+import { renderApp, testUser } from '@/test/render-app'
 import { cell, wrapsText } from '@/test/wrap'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { components } from '@token-splitwise/sdk'
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, mock, test } from 'bun:test'
 import { toast } from 'sonner'
 import { Borrow } from './index'
 
@@ -614,6 +615,84 @@ describe('Borrow page', () => {
 
     await waitFor(() => expect(groupIds).toContain('g_lab'))
     expect(groupIds[0]).toBeNull()
+  })
+})
+
+describe('using a provider shared with you', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'clipboard')
+  })
+
+  const twoModels: Borrowable = {
+    ...usable,
+    share: {
+      ...usable.share!,
+      terms: {
+        ...usable.share!.terms,
+        models: ['claude-sonnet', 'claude-haiku'],
+      },
+    },
+  }
+
+  function serveApp() {
+    mockFetch((request) => {
+      const { pathname } = new URL(request.url)
+      if (pathname === '/api/me') return Response.json(testUser)
+      if (pathname === '/api/borrow') return page([twoModels, askable])
+      return page([])
+    })
+  }
+
+  test('only a usable row offers Use', async () => {
+    serve({ borrow: () => page([usable, askable]) })
+    renderPage(<Borrow />)
+
+    const table = await sharedTable()
+    within(table).getByRole('button', { name: 'Use Claude Team' })
+    expect(
+      within(table).queryByRole('button', { name: 'Use OpenAI Pro' }) === null
+    ).toBe(true)
+  })
+
+  test('Use lists the model ids and names OpenCode shows, copies an id and links to Connect OpenCode', async () => {
+    const writeText = mock(async (_text: string) => {})
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    serveApp()
+    const { router } = renderApp('/borrow')
+
+    fireEvent.click(
+      within(await sharedTable()).getByRole('button', {
+        name: 'Use Claude Team',
+      })
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Use Claude Team in OpenCode',
+    })
+    expect(
+      [...dialog.querySelectorAll('code')].map((code) => code.textContent)
+    ).toEqual(['s_1/claude-sonnet', 's_1/claude-haiku'])
+    within(dialog).getByText("claude-sonnet · ana's Claude Team")
+    within(dialog).getByText("claude-haiku · ana's Claude Team")
+    expect(wrapsText(dialog, "claude-haiku · ana's Claude Team")).toBe(true)
+    expect(wrapsText(dialog, 's_1/claude-haiku')).toBe(true)
+
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Copy s_1/claude-haiku' })
+    )
+    await waitFor(() => expect(writeText.mock.calls.length).toBe(1))
+    expect(writeText.mock.calls[0]?.[0]).toBe('s_1/claude-haiku')
+    await screen.findByText('Model id copied.')
+
+    const link = within(dialog).getByRole('link', {
+      name: 'Connect OpenCode in Settings',
+    })
+    expect(link.getAttribute('href')).toBe('/settings?tab=api-keys')
+    fireEvent.click(link)
+    await screen.findByRole('tab', { name: 'API keys', selected: true })
+    expect(router.state.location.pathname).toBe('/settings')
   })
 })
 

@@ -6,6 +6,7 @@ type ShareRequest = components['schemas']['ShareRequest']
 
 type BorrowDialog =
   | { type: 'ask'; borrowable: Borrowable }
+  | { type: 'use'; borrowable: Borrowable }
   | {
       type: 'accept-counter' | 'decline-counter'
       request: ShareRequest

@@ -9,6 +9,10 @@ const AskDialog = lazy(() =>
   import('./ask-dialog').then((m) => ({ default: m.AskDialog }))
 )
 
+const UseDialog = lazy(() =>
+  import('./use-dialog').then((m) => ({ default: m.UseDialog }))
+)
+
 export function BorrowDialogs() {
   const { dialog, setDialog } = useBorrow()
   const respond = useRespondToCounterOffer()
@@ -26,6 +30,12 @@ export function BorrowDialogs() {
         open
         onOpenChange={close}
       />
+    )
+  }
+
+  if (dialog.type === 'use') {
+    return (
+      <UseDialog borrowable={dialog.borrowable} open onOpenChange={close} />
     )
   }
 

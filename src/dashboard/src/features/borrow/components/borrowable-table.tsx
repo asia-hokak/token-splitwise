@@ -35,6 +35,21 @@ function AskButton({ borrowable }: { borrowable: Borrowable }) {
   )
 }
 
+function UseButton({ borrowable }: { borrowable: Borrowable }) {
+  const { setDialog } = useBorrow()
+  if (!borrowable.usable || !borrowable.share) return null
+  return (
+    <Button
+      size='sm'
+      variant='outline'
+      aria-label={`Use ${borrowable.provider.display_name}`}
+      onClick={() => setDialog({ type: 'use', borrowable })}
+    >
+      Use
+    </Button>
+  )
+}
+
 const columns = helper.columns([
   helper.display({
     id: 'provider',
@@ -142,7 +157,12 @@ const columns = helper.columns([
   helper.display({
     id: 'actions',
     header: () => <span className='sr-only'>Actions</span>,
-    cell: ({ row }) => <AskButton borrowable={row.original} />,
+    cell: ({ row }) => (
+      <>
+        <AskButton borrowable={row.original} />
+        <UseButton borrowable={row.original} />
+      </>
+    ),
   }),
 ])
 
