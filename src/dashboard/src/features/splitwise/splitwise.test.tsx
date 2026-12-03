@@ -391,7 +391,7 @@ describe('Splitwise settlements', () => {
   test('keeps the dialog open with the reason when the decision conflicts', async () => {
     serve({
       'POST /api/settlements/s_in/confirm': () =>
-        apiError(409, 'This settlement is already resolved.'),
+        apiError(409, 'You already confirmed this payment.'),
     })
     renderSplitwise()
     openTab('Settlements')
@@ -403,7 +403,7 @@ describe('Splitwise settlements', () => {
       within(dialog).getByRole('button', { name: 'Confirm payment' })
     )
 
-    await within(dialog).findByText('This settlement is already resolved.')
+    await within(dialog).findByText('You already confirmed this payment.')
   })
 
   test('shows the empty state with Settle up', async () => {
