@@ -105,6 +105,19 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **OpenCode plugin:** a notification the event stream delivers again, for example after a
   reconnect, is toasted once.
 
+## [0.1.2] - 2026-12-04
+
+### Fixed
+
+- **Deploy:** Compose caps the server's container log at five 10 MB files. The server logs
+  one line per request, and Docker's `json-file` default never rotates, so the log could
+  grow until the disk filled. The server now always uses `json-file`, overriding the Docker
+  daemon's default log driver, as `deploy/README.md` notes.
+- **OpenCode plugin:** asking in `/borrow` for a provider shared with you through a group no
+  longer fails with 400 `validation_failed`, or, if you are also the owner's friend, sends a
+  request for you alone. The ask now sends the group, and its confirmation names the group.
+  Asking through a friend is unchanged.
+
 ## [0.1.1] - 2026-12-04
 
 ### Fixed
