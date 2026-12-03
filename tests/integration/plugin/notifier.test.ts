@@ -68,13 +68,13 @@ describe.skipIf(!process.env.TS_E2E_BASE_URL)("the plugin's notifier against the
   });
 
   test(
-    "summarises the unread share on start, then toasts the lender's accept as it happens",
+    "summarises the unread friend accept and share on start, then toasts the lender's accept as it happens",
     async () => {
       const created = await newest();
       expect(created.kind).toBe("share_created");
       start();
       await toastCount(1);
-      expect(tui.toasts[0]).toEqual({ title: "Token Splitwise", message: "1 unread notification", variant: "info" });
+      expect(tui.toasts[0]).toEqual({ title: "Token Splitwise", message: "2 unread notifications", variant: "info" });
       await poll(
         "the summary's id to be saved",
         async () => savedId(),
