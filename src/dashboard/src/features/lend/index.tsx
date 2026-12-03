@@ -156,7 +156,7 @@ function IncomingRequestsSection() {
 export function Lend() {
   return (
     <LendProvider>
-      <Header fixed>
+      <Header>
         <ThemeSwitch className='ms-auto' />
       </Header>
 

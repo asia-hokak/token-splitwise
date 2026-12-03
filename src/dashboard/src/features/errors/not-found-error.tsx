@@ -7,7 +7,7 @@ import { ThemeSwitch } from '@/components/theme-switch'
 export function NotFoundError() {
   return (
     <>
-      <Header fixed>
+      <Header>
         <ThemeSwitch className='ms-auto' />
       </Header>
 

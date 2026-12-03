@@ -35,7 +35,7 @@ export function Borrow() {
 
   return (
     <BorrowProvider>
-      <Header fixed>
+      <Header>
         <ThemeSwitch className='ms-auto' />
       </Header>
 

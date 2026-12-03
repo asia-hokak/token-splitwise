@@ -5,7 +5,7 @@ import { ThemeSwitch } from '@/components/theme-switch'
 export function PageErrorShell({ children }: { children: React.ReactNode }) {
   return (
     <>
-      <Header fixed>
+      <Header>
         <ThemeSwitch className='ms-auto' />
       </Header>
 

@@ -27,7 +27,7 @@ function SettleUpButton() {
 export function Splitwise() {
   return (
     <SplitwiseProvider>
-      <Header fixed>
+      <Header>
         <ThemeSwitch className='ms-auto' />
       </Header>
 

@@ -21,7 +21,7 @@ export function SettingsPage() {
 export function Settings({ tab = 'profile' }: { tab?: SettingsTab }) {
   return (
     <>
-      <Header fixed>
+      <Header>
         <ThemeSwitch className='ms-auto' />
       </Header>
 

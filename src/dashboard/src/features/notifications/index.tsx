@@ -10,7 +10,7 @@ export function Notifications() {
 
   return (
     <>
-      <Header fixed>
+      <Header>
         <ThemeSwitch className='ms-auto' />
       </Header>
 

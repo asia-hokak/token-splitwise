@@ -3,11 +3,11 @@ import { cn } from '@/lib/utils'
 import { Separator } from '@/components/ui/separator'
 import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 
-type HeaderProps = React.HTMLAttributes<HTMLElement> & {
-  fixed?: boolean
-}
-
-export function Header({ className, fixed, children, ...props }: HeaderProps) {
+export function Header({
+  className,
+  children,
+  ...props
+}: React.HTMLAttributes<HTMLElement>) {
   const [offset, setOffset] = useState(0)
 
   useEffect(() => {
@@ -26,13 +26,12 @@ export function Header({ className, fixed, children, ...props }: HeaderProps) {
     wasOpen.current = openMobile
   }, [openMobile])
 
-  const scrolled = fixed && offset > 10
+  const scrolled = offset > 10
 
   return (
     <header
       className={cn(
-        'z-50 h-16',
-        fixed && 'sticky top-0 w-[inherit]',
+        'sticky top-0 z-50 h-16 w-[inherit]',
         scrolled ? 'shadow' : 'shadow-none',
         className
       )}
