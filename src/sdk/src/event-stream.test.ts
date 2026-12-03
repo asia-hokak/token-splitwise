@@ -371,6 +371,17 @@ describe('resuming', () => {
     expect(sleep.delays).toEqual([7000, 2000])
   })
 
+  test('caps a 429 Retry-After at 5 minutes; a shorter one is honoured exactly', async () => {
+    const mock = mockFetch([
+      new Response(null, { status: 429, headers: { 'Retry-After': '86400' } }),
+      new Response(null, { status: 429, headers: { 'Retry-After': '30' } }),
+      ok(body([message('n_1')]).stream),
+    ])
+    const sleep = fakeSleep()
+    await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 1)
+    expect(sleep.delays).toEqual([300_000, 30_000])
+  })
+
   test('a 400 for a rejected Last-Event-ID stops with ApiError and does not reconnect', async () => {
     const mock = mockFetch([
       new Response(

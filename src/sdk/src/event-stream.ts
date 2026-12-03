@@ -25,6 +25,8 @@ export interface StreamEventsOptions extends ClientOptions {
 
 const INITIAL_DELAY_MS = 1_000
 const MAX_DELAY_MS = 30_000
+// A proxy's day-long Retry-After would otherwise silence notifications for that day.
+const MAX_RETRY_AFTER_MS = 300_000
 // An Event is a few hundred chars; this bounds memory if a wrong baseUrl streams a whole file.
 export const MAX_MESSAGE_CHARS = 1 << 20
 
@@ -95,7 +97,9 @@ export async function* streamEvents(
         status === 429
           ? parseRetryAfter(response.headers.get('Retry-After'))
           : undefined
-      if (retryAfter !== undefined) delayMs = retryAfter * 1000
+      if (retryAfter !== undefined) {
+        delayMs = Math.min(MAX_RETRY_AFTER_MS, retryAfter * 1000)
+      }
     }
 
     if (signal?.aborted) return
