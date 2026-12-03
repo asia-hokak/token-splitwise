@@ -73,6 +73,8 @@ export function CounterDialog({
           <DialogDescription>
             Propose different terms. Access starts only after {requester}{' '}
             accepts them.
+            {request.group &&
+              ` The share then goes to the whole group ${request.group.name}, and every member can use it.`}
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>

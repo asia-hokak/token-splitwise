@@ -62,6 +62,11 @@ const columns = helper.columns([
         <span className='text-xs text-muted-foreground'>
           @{row.original.requester.handle}
         </span>
+        {row.original.group && (
+          <span className='text-xs text-muted-foreground'>
+            for group {row.original.group.name}
+          </span>
+        )}
       </div>
     ),
   }),

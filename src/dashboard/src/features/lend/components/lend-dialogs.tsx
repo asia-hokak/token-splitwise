@@ -77,17 +77,24 @@ export function LendDialogs() {
       const { request } = dialog
       const providerName =
         providers.get(request.provider_id)?.display_name ?? 'your provider'
+      const { group } = request
       return (
         <ConfirmDialog
           open
           onOpenChange={close}
           title={`Accept ${request.requester.display_name}'s request for ${providerName}?`}
-          description='Access starts now on these terms.'
+          description={
+            group
+              ? `Access starts now on these terms. The share goes to the whole group ${group.name}: every member can use ${providerName}, not only ${request.requester.display_name}.`
+              : 'Access starts now on these terms.'
+          }
           confirmLabel='Accept request'
           onConfirm={async () => {
             await accept.mutateAsync(request.id)
             toast.success(
-              `${request.requester.display_name} can now use ${providerName}.`
+              group
+                ? `Every member of ${group.name} can now use ${providerName}.`
+                : `${request.requester.display_name} can now use ${providerName}.`
             )
           }}
         >

@@ -605,8 +605,10 @@ describe('Incoming share requests', () => {
     })
     renderPage(<Lend />)
 
+    const row = await requestRow()
+    expect(row.textContent).not.toContain('for group')
     fireEvent.click(
-      within(await requestRow()).getByRole('button', {
+      within(row).getByRole('button', {
         name: 'Accept request from Bob for Claude Team',
       })
     )
@@ -615,6 +617,7 @@ describe('Incoming share requests', () => {
       "Accept Bob's request for Claude Team?"
     )
     expect(dialog.textContent).toContain('$50.00')
+    expect(dialog.textContent).not.toContain('whole group')
     const shareGets = api.countGets('/shares')
     fireEvent.click(
       within(dialog).getByRole('button', { name: 'Accept request' })
@@ -630,6 +633,39 @@ describe('Incoming share requests', () => {
       },
     ])
     await waitFor(() => expect(api.countGets('/shares')).toBe(shareGets + 1))
+  })
+
+  test('a group request says the whole group gets the share', async () => {
+    serve({
+      incoming: () =>
+        page([{ ...pendingRequest, group: { id: 'g_lab', name: 'Lab' } }]),
+    })
+    renderPage(<Lend />)
+
+    const row = await requestRow()
+    expect(row.textContent).toContain('for group Lab')
+
+    fireEvent.click(
+      within(row).getByRole('button', {
+        name: 'Accept request from Bob for Claude Team',
+      })
+    )
+    const accept = await screen.findByRole('alertdialog')
+    expect(accept.textContent).toContain(
+      'The share goes to the whole group Lab: every member can use Claude Team, not only Bob.'
+    )
+    fireEvent.click(within(accept).getByRole('button', { name: 'Cancel' }))
+    await closed('alertdialog')
+
+    fireEvent.click(
+      within(row).getByRole('button', {
+        name: 'Counter request from Bob for Claude Team',
+      })
+    )
+    const counter = await screen.findByRole('dialog')
+    expect(counter.textContent).toContain(
+      'The share then goes to the whole group Lab, and every member can use it.'
+    )
   })
 
   test('decline confirms and posts decline with no body', async () => {
