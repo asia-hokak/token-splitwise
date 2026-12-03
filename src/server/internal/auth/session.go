@@ -25,6 +25,8 @@ const (
 
 	// SessionTTL is fixed: sessions are not extended on use.
 	SessionTTL = 14 * 24 * time.Hour
+
+	maxSessions = 50
 )
 
 // 256 bits of entropy make an unsalted SHA-256 sufficient for storage.
@@ -117,24 +119,49 @@ func (s *Service) Login(ctx context.Context, handle, password string) (User, Ses
 	if !ok || !known {
 		return User{}, Session{}, ErrUnauthenticated
 	}
-	sess, err := createSession(ctx, s.pool, u.ID)
+	var sess Session
+	err = storage.WithTx(ctx, s.pool, func(tx pgx.Tx) (err error) {
+		sess, err = createSession(ctx, tx, u.ID)
+		return err
+	})
 	if err != nil {
 		return User{}, Session{}, err
 	}
 	return u, sess, nil
 }
 
-func createSession(ctx context.Context, q storage.Querier, userID string) (Session, error) {
+// createSession keeps the user's maxSessions newest live sessions and deletes the rest,
+// dead ones included, so the cap also bounds the rows a user can accumulate.
+func createSession(ctx context.Context, tx pgx.Tx, userID string) (Session, error) {
+	if err := lockUser(ctx, tx, userID); err != nil {
+		return Session{}, err
+	}
 	token, digest := newToken(sessionPrefix)
 	sess := Session{Token: token}
-	err := q.QueryRow(ctx, `INSERT INTO sessions (user_id, token_hash, expires_at)
+	err := tx.QueryRow(ctx, `INSERT INTO sessions (user_id, token_hash, expires_at)
 		VALUES ($1, $2, now() + make_interval(secs => $3)) RETURNING id, expires_at`,
 		userID, digest, SessionTTL.Seconds(),
 	).Scan(&sess.ID, &sess.ExpiresAt)
 	if err != nil {
 		return Session{}, fmt.Errorf("auth: insert session: %w", err)
 	}
+	// uuidv7 ids are time-ordered; created_at is the transaction start, which a lock wait skews.
+	_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id NOT IN (
+			SELECT id FROM sessions WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
+			ORDER BY id DESC LIMIT $2)`, userID, maxSessions)
+	if err != nil {
+		return Session{}, fmt.Errorf("auth: evict sessions: %w", err)
+	}
 	return sess, nil
+}
+
+// lockUser serialises a user's capped inserts so two of them cannot both see room. NO KEY
+// UPDATE leaves inserts that only reference the user unblocked.
+func lockUser(ctx context.Context, tx pgx.Tx, userID string) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+		return fmt.Errorf("auth: lock user: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) AuthenticateSession(ctx context.Context, token string) (userID, sessionID string, err error) {

@@ -3,7 +3,9 @@ package auth
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"sync"
@@ -12,8 +14,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/argon2"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
 )
 
@@ -259,6 +263,107 @@ func TestSessionExpiryAndRevocation(t *testing.T) {
 		if _, _, err := f.svc.AuthenticateSession(f.ctx, bad); !errors.Is(err, ErrUnauthenticated) {
 			t.Errorf("AuthenticateSession(%d-char input) err = %v", len(bad), err)
 		}
+	}
+}
+
+func (f *fixture) countSessions(userID string) (rows, live int) {
+	f.t.Helper()
+	err := f.pool.QueryRow(f.ctx, `SELECT count(*), count(*) FILTER (WHERE revoked_at IS NULL AND expires_at > now())
+		FROM sessions WHERE user_id = $1`, userID).Scan(&rows, &live)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return rows, live
+}
+
+func (f *fixture) sessionExists(id string) bool {
+	f.t.Helper()
+	var ok bool
+	if err := f.pool.QueryRow(f.ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1)`, id).Scan(&ok); err != nil {
+		f.t.Fatal(err)
+	}
+	return ok
+}
+
+func TestSessionCapEvictsOldest(t *testing.T) {
+	f := newFixture(t)
+	alice, first, err := f.svc.Register(f.ctx, "alice", "Alice", testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob := f.register("bob")
+	var second string
+	for i := range maxSessions - 1 {
+		err := storage.WithTx(f.ctx, f.pool, func(tx pgx.Tx) error {
+			s, err := createSession(f.ctx, tx, alice.ID)
+			if i == 0 {
+				second = s.ID
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rows, live := f.countSessions(alice.ID); rows != maxSessions || live != maxSessions {
+		t.Fatalf("before login: rows = %d, live = %d", rows, live)
+	}
+
+	if err := f.svc.Logout(f.ctx, alice.ID, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.svc.Login(f.ctx, "alice", testPassword); err != nil {
+		t.Fatal(err)
+	}
+	if rows, live := f.countSessions(alice.ID); rows != maxSessions || live != maxSessions {
+		t.Fatalf("after replacing a revoked session: rows = %d, live = %d", rows, live)
+	}
+	if f.sessionExists(second) || !f.sessionExists(first.ID) {
+		t.Fatal("the revoked session should go before any live one")
+	}
+
+	_, newest, err := f.svc.Login(f.ctx, "alice", testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows, live := f.countSessions(alice.ID); rows != maxSessions || live != maxSessions {
+		t.Fatalf("after eviction: rows = %d, live = %d", rows, live)
+	}
+	if f.sessionExists(first.ID) || !f.sessionExists(newest.ID) {
+		t.Fatal("the oldest session was not the one evicted")
+	}
+	if _, live := f.countSessions(bob.ID); live != 1 {
+		t.Fatalf("bob's live sessions = %d, want 1", live)
+	}
+}
+
+// cheapHash is a valid argon2id hash at minimal cost, so many logins can run at once.
+func cheapHash(password string) string {
+	salt := make([]byte, argonSaltLen)
+	key := argon2.IDKey([]byte(password), salt, 1, 64, 1, argonKeyLen)
+	b64 := base64.RawStdEncoding
+	return fmt.Sprintf("$argon2id$v=%d$m=64,t=1,p=1$%s$%s", argon2.Version, b64.EncodeToString(salt), b64.EncodeToString(key))
+}
+
+func TestConcurrentLoginsRespectSessionCap(t *testing.T) {
+	f := newFixture(t)
+	alice := f.register("alice")
+	f.exec(`UPDATE users SET password_hash = $1 WHERE id = $2`, cheapHash(testPassword), alice.ID)
+
+	const n = maxSessions + 10
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { _, _, errs[i] = f.svc.Login(f.ctx, "alice", testPassword) })
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatalf("login: %v", err)
+		}
+	}
+	if rows, live := f.countSessions(alice.ID); rows != maxSessions || live != maxSessions {
+		t.Fatalf("rows = %d, live = %d; want %d", rows, live, maxSessions)
 	}
 }
 
