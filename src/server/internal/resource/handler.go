@@ -257,9 +257,15 @@ type shareRequestJSON struct {
 	Terms        termsJSON   `json:"terms"`
 	CounterTerms *termsJSON  `json:"counter_terms,omitempty"`
 	Message      string      `json:"message,omitempty"`
+	Group        *groupJSON  `json:"group,omitempty"`
 	ShareID      string      `json:"share_id,omitempty"`
 	CreatedAt    time.Time   `json:"created_at"`
 	UpdatedAt    time.Time   `json:"updated_at"`
+}
+
+type groupJSON struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 func shareRequestOf(r ShareRequest) shareRequestJSON {
@@ -269,6 +275,9 @@ func shareRequestOf(r ShareRequest) shareRequestJSON {
 	if r.CounterTerms != nil {
 		ct := termsOf(*r.CounterTerms)
 		out.CounterTerms = &ct
+	}
+	if r.GroupID != "" {
+		out.Group = &groupJSON{r.GroupID, r.GroupName}
 	}
 	return out
 }

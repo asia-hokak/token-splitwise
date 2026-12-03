@@ -335,3 +335,40 @@ func TestShareRequestRoutes(t *testing.T) {
 		t.Fatalf("declined status = %v", got)
 	}
 }
+
+func TestGroupShareRequestShowsTheGroup(t *testing.T) {
+	f := newFixture(t)
+	owner, asker := f.user("owner"), f.user("asker")
+	g := f.group("Night Shift", owner, asker)
+	p := f.provider(owner, VisibilityGroups, g)
+	body := `{"provider_id":"` + p.ID + `","group_id":"` + g + `","terms":{"ends_at":"` + inADay() + `","models":["model-a"]}}`
+
+	req := f.want(http.StatusCreated, asker, "POST", "/share-requests", body)
+	if fmt.Sprint(req["group"]) != fmt.Sprintf("map[id:%s name:Night Shift]", g) {
+		t.Fatalf("group = %v", req["group"])
+	}
+	id := req["id"].(string)
+	for _, list := range []obj{
+		f.want(http.StatusOK, owner, "GET", "/share-requests", ""),
+		f.want(http.StatusOK, asker, "GET", "/share-requests?direction=outgoing", ""),
+	} {
+		if items := itemsOf(list); len(items) != 1 || items[0]["group"].(obj)["id"] != g {
+			t.Fatalf("listed = %v", items)
+		}
+	}
+	accepted := f.want(http.StatusOK, owner, "POST", "/share-requests/"+id+"/accept", "")
+	if accepted["group"].(obj)["name"] != "Night Shift" {
+		t.Fatalf("accepted = %v", accepted)
+	}
+
+	var asked, decided string
+	if err := f.pool.QueryRow(f.ctx, `SELECT
+			(SELECT body FROM notifications WHERE user_id = $1 AND kind = 'share_request'),
+			(SELECT body FROM notifications WHERE user_id = $2 AND kind = 'share_request_decided')`,
+		owner, asker).Scan(&asked, &decided); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked, `"Night Shift"`) || !strings.Contains(decided, `"Night Shift"`) {
+		t.Fatalf("notification bodies = %q, %q", asked, decided)
+	}
+}

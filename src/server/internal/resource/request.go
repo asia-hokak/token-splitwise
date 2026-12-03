@@ -26,6 +26,7 @@ type ShareRequest struct {
 	ID           string
 	ProviderID   string
 	GroupID      string
+	GroupName    string
 	Requester    UserRef
 	Owner        UserRef
 	Status       string
@@ -85,17 +86,18 @@ func decodeTerms(b []byte) (ShareTerms, error) {
 	return t, nil
 }
 
-const requestColumns = `r.id::text, r.provider_id::text, COALESCE(r.group_id::text, ''),
+const requestColumns = `r.id::text, r.provider_id::text, COALESCE(r.group_id::text, ''), COALESCE(g.name, ''),
 	ru.id::text, ru.handle, ru.display_name, ou.id::text, ou.handle, ou.display_name,
 	r.status, r.terms, r.counter_terms, r.message, COALESCE(r.share_id::text, ''), r.created_at, r.updated_at
-	FROM share_requests r JOIN users ru ON ru.id = r.requester_id JOIN users ou ON ou.id = r.owner_id `
+	FROM share_requests r JOIN users ru ON ru.id = r.requester_id JOIN users ou ON ou.id = r.owner_id
+	LEFT JOIN groups g ON g.id = r.group_id `
 
 func scanRequest(row pgx.Row) (ShareRequest, error) {
 	var (
 		r              ShareRequest
 		terms, counter []byte
 	)
-	err := row.Scan(&r.ID, &r.ProviderID, &r.GroupID, &r.Requester.ID, &r.Requester.Handle, &r.Requester.DisplayName,
+	err := row.Scan(&r.ID, &r.ProviderID, &r.GroupID, &r.GroupName, &r.Requester.ID, &r.Requester.Handle, &r.Requester.DisplayName,
 		&r.Owner.ID, &r.Owner.Handle, &r.Owner.DisplayName, &r.Status, &terms, &counter, &r.Message, &r.ShareID,
 		&r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
@@ -153,9 +155,9 @@ func (s *Service) CreateShareRequest(ctx context.Context, requesterID string, in
 		return ShareRequest{}, fmt.Errorf("resource: encode terms: %w", err)
 	}
 
-	var id string
+	var created ShareRequest
 	err = storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var ownerID string
+		var ownerID, id string
 		var models []string
 		err := tx.QueryRow(ctx, `SELECT p.owner_id::text, ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id)
 			FROM providers p WHERE p.id = $3 AND `+visibleProvider+` FOR SHARE OF p`,
@@ -195,20 +197,33 @@ func (s *Service) CreateShareRequest(ctx context.Context, requesterID string, in
 		if err != nil {
 			return fmt.Errorf("resource: insert share request: %w", err)
 		}
+		if created, err = getRequest(ctx, tx, requesterID, id, false); err != nil {
+			return err
+		}
+		body := "Someone asked to use one of your providers."
+		if created.GroupID != "" {
+			body = fmt.Sprintf("Someone asked to use one of your providers for the group %q. "+
+				"Accepting shares it with every member of that group.", created.GroupName)
+		}
 		return storage.InsertNotification(ctx, tx, storage.Notification{
 			UserID: ownerID, Kind: "share_request", Title: "Share request",
-			Body: "Someone asked to use one of your providers.", SubjectType: "share_request", SubjectID: id,
+			Body: body, SubjectType: "share_request", SubjectID: id,
 		})
 	})
 	if err != nil {
 		return ShareRequest{}, err
 	}
-	return getRequest(ctx, s.pool, requesterID, id, false)
+	return created, nil
 }
 
-func notifyRequestParty(ctx context.Context, q storage.Querier, userID, requestID, title string) error {
+func notifyRequestParty(ctx context.Context, q storage.Querier, userID string, r ShareRequest, title string) error {
+	body := ""
+	if r.GroupID != "" {
+		body = fmt.Sprintf("The request is for the group %q.", r.GroupName)
+	}
 	return storage.InsertNotification(ctx, q, storage.Notification{
-		UserID: userID, Kind: "share_request_decided", Title: title, SubjectType: "share_request", SubjectID: requestID,
+		UserID: userID, Kind: "share_request_decided", Title: title, Body: body,
+		SubjectType: "share_request", SubjectID: r.ID,
 	})
 }
 
@@ -270,7 +285,7 @@ func (s *Service) AcceptShareRequest(ctx context.Context, userID, id string) (Sh
 			WHERE id = $1`, r.ID, shareID, now); err != nil {
 			return fmt.Errorf("resource: accept share request: %w", err)
 		}
-		return notifyRequestParty(ctx, tx, other, r.ID, "Share request accepted")
+		return notifyRequestParty(ctx, tx, other, r, "Share request accepted")
 	})
 	if err != nil {
 		return ShareRequest{}, err
@@ -297,7 +312,7 @@ func (s *Service) DeclineShareRequest(ctx context.Context, userID, id string) (S
 			r.ID, s.clock()); err != nil {
 			return fmt.Errorf("resource: decline share request: %w", err)
 		}
-		return notifyRequestParty(ctx, tx, other, r.ID, title)
+		return notifyRequestParty(ctx, tx, other, r, title)
 	})
 	if err != nil {
 		return ShareRequest{}, err
@@ -338,7 +353,7 @@ func (s *Service) CounterShareRequest(ctx context.Context, ownerID, id string, t
 			WHERE id = $1`, r.ID, encoded, s.clock()); err != nil {
 			return fmt.Errorf("resource: counter share request: %w", err)
 		}
-		return notifyRequestParty(ctx, tx, r.Requester.ID, r.ID, "Share request countered")
+		return notifyRequestParty(ctx, tx, r.Requester.ID, r, "Share request countered")
 	})
 	if err != nil {
 		return ShareRequest{}, err
