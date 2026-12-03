@@ -56,6 +56,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		api.NotFound(w)
 	case errors.Is(err, ErrConflict):
 		api.Error(w, http.StatusConflict, "conflict", "this conflicts with the current state")
+	case errors.Is(err, errKDFBusy):
+		api.RateLimited(w, kdfWait)
 	default:
 		api.Internal(w, r, err)
 	}

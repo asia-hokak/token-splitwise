@@ -1,8 +1,11 @@
 package auth
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPasswordHashRoundTrip(t *testing.T) {
@@ -50,6 +53,31 @@ func TestVerifyPasswordRejectsUnparseableHash(t *testing.T) {
 				t.Errorf("hash %q verified", h)
 			}
 		})
+	}
+}
+
+func shortKDFWait(t *testing.T) {
+	old := kdfWait
+	kdfWait = 50 * time.Millisecond
+	t.Cleanup(func() { kdfWait = old })
+}
+
+func TestKDFWaitIsBounded(t *testing.T) {
+	shortKDFWait(t)
+	s := &Service{kdfSlots: make(chan struct{}, 1)}
+	if err := s.acquireKDF(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := s.acquireKDF(context.Background()); !errors.Is(err, errKDFBusy) {
+		t.Fatalf("acquire with every slot held = %v, want errKDFBusy", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("waited %v for a slot", elapsed)
+	}
+	s.releaseKDF()
+	if err := s.acquireKDF(context.Background()); err != nil {
+		t.Fatalf("acquire after release = %v", err)
 	}
 }
 

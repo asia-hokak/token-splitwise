@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -24,6 +25,12 @@ const (
 	// Caps memory held by password hashing at 4 * 64 MiB.
 	maxConcurrentKDF = 4
 )
+
+// Under a flood a prompt 429 beats a queue that holds every real login until its client
+// gives up. The contract has no 503 for login or register; 429 with Retry-After fits both.
+var kdfWait = 2 * time.Second
+
+var errKDFBusy = errors.New("auth: every password hashing slot is busy")
 
 func hashPassword(password string) (string, error) {
 	salt := make([]byte, argonSaltLen)
@@ -81,9 +88,13 @@ var dummyHash = sync.OnceValue(func() string {
 })
 
 func (s *Service) acquireKDF(ctx context.Context) error {
+	wait := time.NewTimer(kdfWait)
+	defer wait.Stop()
 	select {
 	case s.kdfSlots <- struct{}{}:
 		return nil
+	case <-wait.C:
+		return errKDFBusy
 	case <-ctx.Done():
 		return ctx.Err()
 	}

@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -144,11 +145,15 @@ func TestErrorMapping(t *testing.T) {
 		{ErrForbidden, 403, "forbidden"},
 		{ErrNotFound, 404, "not_found"},
 		{ErrConflict, 409, "conflict"},
+		{fmt.Errorf("auth: %w", errKDFBusy), 429, "rate_limited"},
 		{errors.New("pq: relation users at 10.0.0.5"), 500, "internal"},
 	} {
 		rec := httptest.NewRecorder()
 		writeError(rec, httptest.NewRequest("GET", "/x", nil), tc.err)
 		wantError(t, rec, tc.status, tc.code)
+		if tc.status == 429 && rec.Header().Get("Retry-After") != "2" {
+			t.Errorf("Retry-After = %q, want 2", rec.Header().Get("Retry-After"))
+		}
 		if strings.Contains(rec.Body.String(), "10.0.0.5") {
 			t.Errorf("internal error leaked: %s", rec.Body)
 		}
@@ -497,4 +502,16 @@ func TestLoginLimitedPerHandleAndIP(t *testing.T) {
 	wantError(t, login("alice", "192.0.2.2"), 401, "unauthorized")
 
 	wantError(t, login("NOT VALID", "192.0.2.9"), 400, "validation_failed")
+}
+
+func TestPasswordRoutesRefuseWhenKDFBusy(t *testing.T) {
+	h := newHTTPFixture(t)
+	h.register("alice")
+	shortKDFWait(t)
+	for range maxConcurrentKDF {
+		h.svc.kdfSlots <- struct{}{}
+	}
+	wantError(t, h.do(principal{}, "POST", "/auth/login", `{"handle":"alice","password":"`+testPassword+`"}`), 429, "rate_limited")
+	wantError(t, h.do(principal{}, "POST", "/auth/register",
+		`{"handle":"bob","display_name":"Bob","password":"`+testPassword+`"}`), 429, "rate_limited")
 }
