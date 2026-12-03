@@ -2,6 +2,7 @@ package resource
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 )
@@ -279,5 +280,42 @@ func TestRevokerAndProviderDelete(t *testing.T) {
 	}
 	if f.notifications(carol, "share_changed") != 1 || f.notifications(carol, "share_request_decided") != 1 {
 		t.Fatal("carol not notified of the deletion")
+	}
+}
+
+func TestLeavingAGroupHidesTheLendersProviders(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
+	g := f.group("g", carol, alice, bob)
+	p := f.provider(alice, VisibilityGroups, g)
+	visible := func() bool {
+		list, err := f.s.Borrow(f.ctx, bob, "", 50, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(list, func(b Borrowable) bool { return b.Provider.ID == p.ID })
+	}
+	if !visible() {
+		t.Fatal("control: bob does not see the group provider")
+	}
+
+	tx, err := f.pool.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(f.ctx, `DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`, g, alice); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.RevokeGroupShares(f.ctx, tx, g, alice); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if visible() {
+		t.Fatal("bob still sees the provider of a lender who left the group")
+	}
+	if got, err := f.s.GetProvider(f.ctx, alice, p.ID); err != nil || len(got.VisibleGroupIDs) != 0 {
+		t.Fatalf("provider after leaving = %+v, %v", got, err)
 	}
 }

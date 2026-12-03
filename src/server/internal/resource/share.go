@@ -565,7 +565,12 @@ func (s *Service) RevokeDirectShares(ctx context.Context, tx pgx.Tx, a, b string
 	return err
 }
 
+// RevokeGroupShares also hides the lender's providers from the group they left.
 func (s *Service) RevokeGroupShares(ctx context.Context, tx pgx.Tx, groupID, lenderID string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM provider_visible_groups v USING providers p
+		WHERE v.provider_id = p.id AND v.group_id = $1 AND p.owner_id = $2`, groupID, lenderID); err != nil {
+		return fmt.Errorf("resource: hide providers from group: %w", err)
+	}
 	_, err := s.revokeShares(ctx, tx, `s.grantee_group_id = $1 AND s.lender_id = $2`,
 		[]any{groupID, lenderID}, "Share revoked", "A group share ended because its lender left the group.")
 	return err
