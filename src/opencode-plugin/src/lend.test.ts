@@ -19,6 +19,7 @@ const PROVIDER = {
   display_name: 'Work Claude',
   models: [{ id: 'claude-a', display_name: 'Claude A' }, { id: 'claude-b' }],
   visibility: 'friends',
+  subscription: false,
   credential_set: true,
   created_at: '2026-12-01T00:00:00Z',
 }
@@ -280,6 +281,27 @@ describe('lend: share a provider', () => {
 
     const texts = [shown[1]?.options?.[0]?.description, shown.at(-1)?.message]
     expect(texts.join('\n')).not.toContain('credential')
+  })
+
+  test('marks only subscription providers in the share picker', async () => {
+    const { ctx, shown } = fakeContext(['Share a provider', undefined])
+    const { fetchImpl } = server({
+      providers: [
+        PROVIDER,
+        { ...PROVIDER, id: 'p-2', subscription: true },
+        { ...PROVIDER, id: 'p-3', subscription: true, credential_set: false },
+        { ...PROVIDER, id: 'p-4', subscription: 'true' },
+      ],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown[1]?.options?.map((option) => option.description)).toEqual([
+      'anthropic · Claude A, claude-b',
+      'subscription · anthropic · Claude A, claude-b',
+      'credential missing — re-enter it in the dashboard · subscription',
+      'anthropic · Claude A, claude-b',
+    ])
   })
 
   test('points to the dashboard when there is no provider to share', async () => {

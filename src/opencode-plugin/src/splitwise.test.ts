@@ -72,6 +72,7 @@ function usage(overrides: Partial<UsageEvent> = {}): UsageEvent {
     pricing: { source: 'anthropic.com/pricing', version: '2026-11-01' },
     resolution: 'resolved',
     own_resource: false,
+    subscription_equivalent: false,
     outcome: 'completed',
     ...overrides,
   }
