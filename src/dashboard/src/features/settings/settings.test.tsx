@@ -17,6 +17,7 @@ import { ApiKeysSection } from './components/api-keys-section'
 import { FriendRequests } from './components/friend-requests'
 import { FriendsList } from './components/friends-list'
 import { GroupsSection } from './components/groups-section'
+import { SecurityCard } from './components/security-card'
 import { Settings } from './index'
 
 type Schemas = components['schemas']
@@ -278,6 +279,29 @@ describe('API keys', () => {
     )
     await click(await screen.findByRole('button', { name: 'Copy API key' }))
     await screen.findByText(/copy it manually/)
+  })
+
+  test('explains the 25-key limit from the conflict code', async () => {
+    serve({
+      'GET /api/me/api-keys': () => Response.json(page([KEY])),
+      'POST /api/me/api-keys': () =>
+        Response.json(
+          { error: { code: 'conflict', message: 'api key limit reached' } },
+          { status: 409 }
+        ),
+    })
+    renderWithProviders(<ApiKeysSection />)
+    await screen.findByText('Laptop')
+
+    await click(screen.getByRole('button', { name: 'Create key' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create API key' })
+    type(within(dialog).getByLabelText('Name'), 'Spare')
+    await click(within(dialog).getByRole('button', { name: 'Create key' }))
+
+    await screen.findByText(
+      'You can have at most 25 API keys. Revoke one to create another.'
+    )
+    expect(screen.queryByText('api key limit reached') === null).toBe(true)
   })
 
   test('revoke asks first, then deletes the key and refreshes', async () => {
@@ -613,5 +637,102 @@ describe('Groups', () => {
     await waitFor(() =>
       expect(callsTo('GET', '/api/groups/g_1').length).toBeGreaterThan(before)
     )
+  })
+})
+
+describe('Security', () => {
+  const CURRENT = 'synthetic-current-value'
+  const NEXT = 'synthetic-next-value-0001'
+
+  async function openPasswordDialog() {
+    await click(screen.getByRole('button', { name: 'Change password' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Change password',
+    })
+    const field = (label: string) =>
+      within(dialog).getByLabelText(label) as HTMLInputElement
+    return { dialog, field }
+  }
+
+  test('logs out other sessions only after confirming, keeping this one', async () => {
+    serve({ 'POST /api/auth/logout-all': noContent })
+    renderWithProviders(<SecurityCard />)
+
+    await click(screen.getByRole('button', { name: 'Log out other sessions' }))
+    const confirm = await screen.findByRole('alertdialog')
+    expect(callsTo('POST', '/api/auth/logout-all').length).toBe(0)
+
+    await click(within(confirm).getByRole('button', { name: 'Log out others' }))
+    await screen.findByText('Signed out of every other session.')
+    expect(
+      JSON.stringify(callsTo('POST', '/api/auth/logout-all')[0]?.body)
+    ).toBe('{"keep_current":true}')
+    await waitFor(() =>
+      expect(screen.queryByRole('alertdialog') === null).toBe(true)
+    )
+  })
+
+  test('password form validates, then maps server field errors onto inputs', async () => {
+    serve({
+      'POST /api/me/password': () =>
+        Response.json(
+          {
+            error: {
+              code: 'validation_failed',
+              message: 'Some fields are invalid.',
+              fields: { current_password: 'Current password is wrong.' },
+            },
+          },
+          { status: 400 }
+        ),
+    })
+    renderWithProviders(<SecurityCard />)
+    const { dialog, field } = await openPasswordDialog()
+
+    expect(field('Current password').autocomplete).toBe('current-password')
+    expect(field('New password').autocomplete).toBe('new-password')
+    expect(field('Confirm new password').type).toBe('password')
+
+    type(field('Current password'), CURRENT)
+    type(field('New password'), 'too-short')
+    type(field('Confirm new password'), 'different')
+    await click(within(dialog).getByRole('button', { name: 'Change password' }))
+    within(dialog).getByText('Password must be at least 12 characters.')
+    within(dialog).getByText('Passwords do not match.')
+    expect(callsTo('POST', '/api/me/password').length).toBe(0)
+
+    type(field('New password'), NEXT)
+    type(field('Confirm new password'), NEXT)
+    await click(within(dialog).getByRole('button', { name: 'Change password' }))
+
+    await within(dialog).findByText('Current password is wrong.')
+    expect(field('Current password').getAttribute('aria-invalid')).toBe('true')
+    expect(field('New password').getAttribute('aria-invalid')).toBe('false')
+    expect(within(dialog).queryByRole('alert') === null).toBe(true)
+  })
+
+  test('a password change posts both values once and closes with a toast', async () => {
+    serve({ 'POST /api/me/password': noContent })
+    const queryClient = renderWithProviders(<SecurityCard />)
+    const { dialog, field } = await openPasswordDialog()
+
+    type(field('Current password'), CURRENT)
+    type(field('New password'), NEXT)
+    type(field('Confirm new password'), NEXT)
+    await click(within(dialog).getByRole('button', { name: 'Change password' }))
+
+    await screen.findByText(
+      'Password changed. Your other sessions were signed out.'
+    )
+    expect(JSON.stringify(callsTo('POST', '/api/me/password')[0]?.body)).toBe(
+      JSON.stringify({ current_password: CURRENT, new_password: NEXT })
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog') === null).toBe(true)
+    )
+    await waitFor(() =>
+      expect(queryClient.getMutationCache().getAll().length).toBe(0)
+    )
+    expect(document.body.innerHTML.includes(NEXT)).toBe(false)
   })
 })

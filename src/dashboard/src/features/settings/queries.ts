@@ -121,6 +121,28 @@ export function useGroupMembers(groupId: string) {
   })
 }
 
+export type PasswordChange = {
+  current_password: string
+  new_password: string
+}
+
+// The current session survives both calls, so nothing cached is stale.
+export function useLogoutOtherSessions() {
+  return useMutation({
+    mutationFn: () =>
+      unwrap(api.POST('/auth/logout-all', { body: { keep_current: true } })),
+  })
+}
+
+// gcTime 0 drops the passwords held in the mutation variables on unmount.
+export function useChangePassword() {
+  return useMutation({
+    gcTime: 0,
+    mutationFn: (body: PasswordChange) =>
+      unwrap(api.POST('/me/password', { body })),
+  })
+}
+
 // The secret lives only in this mutation's state: gcTime 0 drops it from the
 // mutation cache as soon as the dialog resets the observer.
 export function useCreateApiKey() {

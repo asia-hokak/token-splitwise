@@ -7,6 +7,7 @@ import { FriendRequests } from './components/friend-requests'
 import { FriendsList } from './components/friends-list'
 import { GroupsSection } from './components/groups-section'
 import { ProfileCard } from './components/profile-card'
+import { SecurityCard } from './components/security-card'
 
 export function Settings() {
   return (
@@ -19,7 +20,7 @@ export function Settings() {
         <div>
           <h1 className='text-2xl font-bold tracking-tight'>Settings</h1>
           <p className='text-muted-foreground'>
-            Your profile, API keys, friends and groups.
+            Your profile, security, API keys, friends and groups.
           </p>
         </div>
         <Tabs defaultValue='profile' className='gap-4'>
@@ -29,8 +30,9 @@ export function Settings() {
             <TabsTrigger value='friends'>Friends</TabsTrigger>
             <TabsTrigger value='groups'>Groups</TabsTrigger>
           </TabsList>
-          <TabsContent value='profile'>
+          <TabsContent value='profile' className='flex flex-col gap-4'>
             <ProfileCard />
+            <SecurityCard />
           </TabsContent>
           <TabsContent value='api-keys'>
             <ApiKeysSection />

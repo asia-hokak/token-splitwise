@@ -7,6 +7,6 @@ export function describeError(error: unknown) {
     : errorMessage(error)
 }
 
-export function isStatus(error: unknown, status: number) {
+export function isStatus(error: unknown, status: number): error is ApiError {
   return error instanceof ApiError && error.status === status
 }
