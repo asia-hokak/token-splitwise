@@ -140,14 +140,17 @@ db_private() {
 
 compose_services() { both_configs '.services | keys == ["db", "server"]'; }
 
-# Pinned by digest, a build or pull fetches only what this checkout names. go_test_race's
-# postgres must be compose's db image.
+# Pinned by digest, a build or pull fetches only what this checkout names, including the
+# postgres that go_test_race, CI, the e2e script and install.md run.
 pinned_images() {
-  local db
+  local refs
   ! grep -iE '^(# *syntax=|FROM )' deploy/Dockerfile | grep -v '@sha256:' &&
-    both_configs '[.services[] | select(.build == null) | .image] | all(contains("@sha256:"))' &&
-    db=$(compose config --format json | jq -r .services.db.image) || return
-  grep -qF "$db" deploy/release-check.sh || { echo "go_test_race does not run $db" >&2; return 1; }
+    both_configs '[.services[] | select(.build == null) | .image] | all(contains("@sha256:"))' ||
+    return
+  # A tag starts with a digit, which skips postgres:// URLs and the ci.yml `postgres:` key.
+  refs=$(grep -nE 'postgres:[0-9]' deploy/release-check.sh .github/workflows/ci.yml \
+    tests/scripts/e2e-env.sh docs/install.md) || return
+  ! grep -v '@sha256:' <<<"$refs" >&2
 }
 
 # The same stack plus compose.tls.yaml, as its own project with its own volume.

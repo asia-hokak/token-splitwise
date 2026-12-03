@@ -253,7 +253,8 @@ that bumps the pin. To bump one, pull the new tag, read its digest with
 `docker buildx imagetools inspect <image:tag>`, and replace the `@sha256:` part everywhere
 it appears: `deploy/Dockerfile` (the `FROM` lines and the `# syntax=` line),
 `deploy/compose.yaml`, `deploy/release-check.sh`, `.github/workflows/ci.yml`,
-`PG_IMAGE` in `tests/scripts/e2e-env.sh`, and `docs/install.md`. Bumping
+`PG_IMAGE` in `tests/scripts/e2e-env.sh`, and `docs/install.md`. The `pinned-images` gate
+fails on any of these left without a digest. Bumping
 `postgres:18-alpine` within 18 brings minor and security releases only. A major PostgreSQL
 upgrade cannot reuse the data volume. Instead: dump, stop, point `deploy/compose.yaml` at the
 new major, start on a new empty volume, restore.
