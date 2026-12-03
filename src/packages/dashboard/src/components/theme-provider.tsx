@@ -45,7 +45,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return () => media.removeEventListener('change', onChange)
   }, [])
 
-  // Latte is :root, Mocha is .dark (see styles/theme.css).
   useEffect(() => {
     const root = document.documentElement
     root.classList.toggle('dark', resolvedTheme === 'dark')
