@@ -19,24 +19,24 @@ func (u Upstream) doOpenAI(ctx context.Context, w http.ResponseWriter, req ChatR
 	if err != nil {
 		return Result{}, err
 	}
-	resp, err := u.send(ctx, endpoint, body, func(h http.Header) {
+	var res Result
+	resp, err := u.send(ctx, &res, endpoint, body, func(h http.Header) {
 		h.Set("Authorization", "Bearer "+string(u.Credential))
 	})
 	if err != nil {
-		return failed(ctx, Result{}, err)
+		return failed(ctx, res, err)
 	}
 	defer resp.Body.Close()
 
 	if !req.Stream {
 		raw, err := readBody(resp.Body)
 		if err != nil {
-			return failed(ctx, Result{}, err)
+			return failed(ctx, res, err)
 		}
 		var obj map[string]json.RawMessage
 		if json.Unmarshal(raw, &obj) != nil || obj == nil {
-			return failed(ctx, Result{}, fmt.Errorf("%w: response is not a JSON object", ErrUpstream))
+			return failed(ctx, res, fmt.Errorf("%w: response is not a JSON object", ErrUpstream))
 		}
-		var res Result
 		res.Usage, res.UsageInconsistent = openAIUsage(obj["usage"])
 		res.UnmodelledPricing = openAITierUnmodelled(obj["service_tier"])
 		obj["model"] = mustJSON(req.Model)
@@ -45,7 +45,6 @@ func (u Upstream) doOpenAI(ctx context.Context, w http.ResponseWriter, req ChatR
 		return res, nil
 	}
 
-	var res Result
 	out := newSSEWriter(w)
 	res.Outcome, err = pump(ctx, newSSEReader(resp.Body), out, func(data []byte) (bool, error) {
 		if string(data) == "[DONE]" {

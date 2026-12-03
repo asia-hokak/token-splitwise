@@ -11,7 +11,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
+	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
@@ -84,6 +87,10 @@ type Result struct {
 	Outcome           string
 	// The status is committed: the gateway must not write an error envelope.
 	WroteResponse bool
+	// The request was fully written: the upstream may have done, and billed, work.
+	Contacted      bool
+	UpstreamStatus int // 0 when no response arrived
+	RetryAfter     int // seconds, from an upstream 429; 0 when absent
 }
 
 // NewClient never follows redirects and ignores proxy env; dial must re-check SSRF
@@ -207,14 +214,21 @@ func (u Upstream) endpoint(path string) (string, error) {
 }
 
 // A non-2xx body is discarded so it can never reach the client or a log.
-func (u Upstream) send(ctx context.Context, endpoint string, body []byte, setAuth func(http.Header)) (*http.Response, error) {
-	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+func (u Upstream) send(ctx context.Context, res *Result, endpoint string, body []byte, setAuth func(http.Header)) (*http.Response, error) {
+	var wrote atomic.Bool
+	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+		if info.Err == nil {
+			wrote.Store(true)
+		}
+	}}
+	hr, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("%w: cannot build request", ErrUpstream)
 	}
 	hr.Header.Set("Content-Type", "application/json")
 	setAuth(hr.Header)
 	resp, err := u.Client.Do(hr)
+	res.Contacted = wrote.Load() || resp != nil
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
@@ -222,10 +236,14 @@ func (u Upstream) send(ctx context.Context, endpoint string, body []byte, setAut
 		}
 		return nil, fmt.Errorf("%w: %v", ErrUpstream, err)
 	}
+	res.UpstreamStatus = resp.StatusCode
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusTooManyRequests {
+			if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
+				res.RetryAfter = min(n, 3600)
+			}
 			return nil, ErrUpstreamRateLimited
 		}
 		return nil, fmt.Errorf("%w: status %d", ErrUpstream, resp.StatusCode)

@@ -138,6 +138,7 @@ func TestUpstreamErrorBodyNeverReachesClient(t *testing.T) {
 		for _, kind := range []string{KindOpenAI, KindAnthropic} {
 			t.Run(fmt.Sprintf("%s %d", kind, tc.status), func(t *testing.T) {
 				srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Retry-After", "7")
 					w.WriteHeader(tc.status)
 					fmt.Fprintf(w, `{"error":{"message":%q}}`, leak)
 				})
@@ -153,8 +154,11 @@ func TestUpstreamErrorBodyNeverReachesClient(t *testing.T) {
 				if res.WroteResponse || rec.Body.Len() != 0 {
 					t.Fatalf("wrote %q to the client", rec.Body.String())
 				}
-				if res.Outcome != OutcomeUpstreamError || res.Usage != nil {
+				if res.Outcome != OutcomeUpstreamError || res.Usage != nil || !res.Contacted || res.UpstreamStatus != tc.status {
 					t.Fatalf("result = %+v", res)
+				}
+				if wantRetry := map[bool]int{true: 7}[tc.status == http.StatusTooManyRequests]; res.RetryAfter != wantRetry {
+					t.Fatalf("RetryAfter = %d, want %d", res.RetryAfter, wantRetry)
 				}
 			})
 		}
@@ -177,6 +181,16 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("redirect target was contacted %d times", hits.Load())
+	}
+}
+
+func TestUnreachableUpstreamIsNotContacted(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	res, err := testUpstream(KindOpenAICompatible, srv.URL).Do(context.Background(), httptest.NewRecorder(),
+		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16))
+	if !errors.Is(err, ErrUpstream) || res.Contacted || res.UpstreamStatus != 0 || res.WroteResponse {
+		t.Fatalf("err %v, result %+v; want an uncontacted upstream error", err, res)
 	}
 }
 

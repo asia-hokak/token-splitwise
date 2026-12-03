@@ -21,25 +21,25 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 	if err != nil {
 		return Result{}, err
 	}
-	resp, err := u.send(ctx, endpoint, body, func(h http.Header) {
+	var res Result
+	resp, err := u.send(ctx, &res, endpoint, body, func(h http.Header) {
 		h.Set("x-api-key", string(u.Credential))
 		h.Set("anthropic-version", anthropicVersion)
 	})
 	if err != nil {
-		return failed(ctx, Result{}, err)
+		return failed(ctx, res, err)
 	}
 	defer resp.Body.Close()
 
 	if !req.Stream {
 		raw, err := readBody(resp.Body)
 		if err != nil {
-			return failed(ctx, Result{}, err)
+			return failed(ctx, res, err)
 		}
 		var msg anthropicMessage
 		if json.Unmarshal(raw, &msg) != nil {
-			return failed(ctx, Result{}, fmt.Errorf("%w: response is not a message", ErrUpstream))
+			return failed(ctx, res, fmt.Errorf("%w: response is not a message", ErrUpstream))
 		}
-		var res Result
 		res.Usage, res.UsageInconsistent = msg.Usage.tokenUsage()
 		res.UnmodelledPricing = msg.pricingFlags.unmodelled() || (msg.Usage != nil && msg.Usage.pricingFlags.unmodelled())
 		var text strings.Builder
@@ -82,7 +82,6 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 	}
 
 	var (
-		res                  Result
 		id                   string
 		usage                *anthropicUsage
 		flags                pricingFlags
