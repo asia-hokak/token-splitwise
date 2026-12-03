@@ -3,8 +3,8 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { unwrap } from '@token-splitwise/sdk'
 import { Copy, LoaderCircle, TriangleAlert } from 'lucide-react'
 import { useForm } from 'react-hook-form'
-import { toast } from 'sonner'
 import { api, isUnauthorized } from '@/lib/api'
+import { copyText } from '@/lib/copy'
 import { z } from '@/lib/zod'
 import { useMe } from '@/hooks/use-me'
 import { useReturnFocus } from '@/hooks/use-return-focus'
@@ -82,16 +82,6 @@ export function ConnectOpenCodeDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
-  const copyToken = async () => {
-    if (!issued) return
-    try {
-      await navigator.clipboard.writeText(issued.token)
-      toast.success('Session token copied.')
-    } catch {
-      toast.error("Couldn't copy. Select the token and copy it manually.")
-    }
-  }
-
   return (
     <Dialog open onOpenChange={handleOpenChange}>
       <DialogContent
@@ -140,7 +130,9 @@ export function ConnectOpenCodeDialog({ onClose }: { onClose: () => void }) {
                   variant='outline'
                   size='icon'
                   aria-label='Copy session token'
-                  onClick={() => void copyToken()}
+                  onClick={() =>
+                    void copyText(issued.token, 'Session token', 'token')
+                  }
                 >
                   <Copy aria-hidden />
                 </Button>

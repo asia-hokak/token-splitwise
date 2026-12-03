@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import type { components } from '@token-splitwise/sdk'
 import { Copy } from 'lucide-react'
-import { toast } from 'sonner'
+import { copyText } from '@/lib/copy'
 import { useReturnFocus } from '@/hooks/use-return-focus'
 import { Button } from '@/components/ui/button'
 import {
@@ -19,15 +19,6 @@ type UseDialogProps = {
   borrowable: Borrowable
   open: boolean
   onOpenChange: (open: boolean) => void
-}
-
-async function copy(id: string) {
-  try {
-    await navigator.clipboard.writeText(id)
-    toast.success('Model id copied.')
-  } catch {
-    toast.error("Couldn't copy. Select the id and copy it manually.")
-  }
 }
 
 // Ids and names match GET /v1/models and the plugin's /models list:
@@ -65,7 +56,7 @@ export function UseDialog({ borrowable, open, onOpenChange }: UseDialogProps) {
                     variant='outline'
                     size='icon-sm'
                     aria-label={`Copy ${id}`}
-                    onClick={() => void copy(id)}
+                    onClick={() => void copyText(id, 'Model id', 'id')}
                   >
                     <Copy aria-hidden />
                   </Button>

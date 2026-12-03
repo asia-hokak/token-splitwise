@@ -3,6 +3,7 @@ import { Copy, LoaderCircle, TriangleAlert } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 import { isStatus } from '@/lib/api'
+import { copyText } from '@/lib/copy'
 import { z } from '@/lib/zod'
 import { useReturnFocus } from '@/hooks/use-return-focus'
 import { Button } from '@/components/ui/button'
@@ -75,16 +76,6 @@ export function CreateApiKeyDialog({
     }
   }
 
-  const copySecret = async () => {
-    if (!secret) return
-    try {
-      await navigator.clipboard.writeText(secret)
-      toast.success('API key copied.')
-    } catch {
-      toast.error("Couldn't copy. Select the key and copy it manually.")
-    }
-  }
-
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
@@ -132,7 +123,7 @@ export function CreateApiKeyDialog({
                   variant='outline'
                   size='icon'
                   aria-label='Copy API key'
-                  onClick={() => void copySecret()}
+                  onClick={() => void copyText(secret, 'API key', 'key')}
                 >
                   <Copy aria-hidden />
                 </Button>
