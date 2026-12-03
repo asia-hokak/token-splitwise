@@ -1154,6 +1154,9 @@ components:
         `upstream_error`: the provider failed, timed out or sent an invalid response.
         `upstream_blocked`: the provider address resolved to a non-public address at connect
         time (DNS rebinding); nothing was sent.
+        `credential_unavailable`: the provider's stored credential cannot be decrypted with the
+        server's current key; nothing was sent and the reservation is released. Its owner must
+        re-enter the credential.
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   schemas:
@@ -1382,7 +1385,7 @@ components:
         models: { type: array, items: { $ref: "#/components/schemas/Model" } }
         visibility: { $ref: "#/components/schemas/ProviderVisibility" }
         visible_group_ids: { type: array, items: { $ref: "#/components/schemas/Id" } }
-        credential_set: { type: boolean, description: Whether a credential is stored. The credential itself is never returned. }
+        credential_set: { type: boolean, description: False when no credential is stored or the stored one cannot be decrypted with the server's current key (re-enter it with PATCH). The credential itself is never returned. }
         created_at: { $ref: "#/components/schemas/Timestamp" }
 
     # ---- sharing

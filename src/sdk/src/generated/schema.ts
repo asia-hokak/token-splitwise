@@ -861,7 +861,7 @@ export interface components {
             models: components["schemas"]["Model"][];
             visibility: components["schemas"]["ProviderVisibility"];
             visible_group_ids?: components["schemas"]["Id"][];
-            /** @description Whether a credential is stored. The credential itself is never returned. */
+            /** @description False when no credential is stored or the stored one cannot be decrypted with the server's current key (re-enter it with PATCH). The credential itself is never returned. */
             credential_set: boolean;
             created_at: components["schemas"]["Timestamp"];
         };
@@ -1160,6 +1160,9 @@ export interface components {
          *     `upstream_error`: the provider failed, timed out or sent an invalid response.
          *     `upstream_blocked`: the provider address resolved to a non-public address at connect
          *     time (DNS rebinding); nothing was sent.
+         *     `credential_unavailable`: the provider's stored credential cannot be decrypted with the
+         *     server's current key; nothing was sent and the reservation is released. Its owner must
+         *     re-enter the credential.
          */
         UpstreamError: {
             headers: {
