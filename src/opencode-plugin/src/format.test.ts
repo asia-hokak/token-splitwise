@@ -123,15 +123,39 @@ describe('selectWide', () => {
       title: 'Pick',
       options: [
         {
-          title: 'Alexandra Northwood-Lindqvist paid you $0.02',
+          title:
+            '$0.02 from Alexandra Northwood-Lindqvist, Platform Engineering Team Lead EU',
           value: 1,
           description: 'confirm or reject · lunch money',
           footer: '2026-12-03 20:59 UTC',
-          category: 'Waiting for your confirmation',
         },
       ],
     })
 
     expect(shown[0]?.options?.[0]?.description).toBeUndefined()
+  })
+
+  test('leaves the category out of the room, as OpenCode draws it as a group header', async () => {
+    const { ctx, shown } = fakeContext([undefined])
+
+    await selectWide(
+      ctx.ui,
+      {
+        title: 'Settlements',
+        options: [
+          {
+            title:
+              '$0.03 from Alexandra Northwood-Lindqvist, Platform Engineering Team Lead EU',
+            value: 1,
+            description: 'confirm or reject · team coffee',
+            footer: '2026-12-03 21:15 UTC',
+            category: 'Waiting for your confirmation',
+          },
+        ],
+      },
+      'xlarge'
+    )
+
+    expect(shown[0]?.options?.[0]?.description).toBe('confirm or reject')
   })
 })

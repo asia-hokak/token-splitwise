@@ -67,8 +67,8 @@ function fitDescription<Value>(
   rowWidth: number
 ): SelectOption<Value> {
   if (option.description === undefined) return option
-  // While a search is typed, OpenCode shows the category in the footer's place.
-  const footer = Math.max(width(option.footer), width(option.category))
+  // OpenCode shows a category in the footer's place only for a select given `search`; ours is not.
+  const footer = width(option.footer)
   const room =
     rowWidth -
     Math.min(width(option.title), TITLE_WIDTH) -

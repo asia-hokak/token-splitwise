@@ -137,7 +137,8 @@ describe('/borrow', () => {
     ).toEqual([
       {
         title: 'Bob Anthropic',
-        description: 'from Bob · $4.25 left · until 2026-12-31 00:00 UTC',
+        description:
+          'from Bob · $4.25 left · until 2026-12-31 00:00 UTC · Claude Sonnet 4.5, Claude Haiku 4.5',
         footer: 'ready',
         category: 'Friends',
       },
