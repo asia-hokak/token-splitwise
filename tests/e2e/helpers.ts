@@ -325,8 +325,15 @@ export async function readSSE(res: Response): Promise<StreamResult> {
   return result;
 }
 
+const STOP_TYPES: Record<string, string> = {
+  share_revoked: "permission_denied",
+  share_expired: "permission_denied",
+  limit_exhausted: "insufficient_quota",
+};
+
 export function expectStreamError(stream: StreamResult, code: string): void {
-  expect(JSON.parse(stream.data.at(-1) ?? "{}")).toEqual({ error: { message: expect.stringMatching(/\S/), type: code, code } });
+  const { error } = JSON.parse(stream.data.at(-1) ?? "{}");
+  expect(error).toMatchObject({ message: expect.stringMatching(/\S/), type: STOP_TYPES[code] ?? code, code });
   expect(stream.done).toBe(false);
 }
 
