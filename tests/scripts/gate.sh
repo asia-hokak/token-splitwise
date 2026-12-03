@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd -P)
+readonly SCRIPT_DIR ROOT
+readonly E2E=$SCRIPT_DIR/e2e-env.sh
+readonly LIVE_PATTERN='TS_E2E_BASE_URL|from "[^"]*/helpers"'
+readonly RUN_TIMEOUT=${GATE_RUN_TIMEOUT:-900}
+
+usage() {
+  cat <<EOF
+Usage: tests/scripts/gate.sh <server-worktree>
+
+Release gate: runs every tests/**/*.test.ts, one run per file and mode, from $ROOT.
+  offline       a file that neither mentions TS_E2E_BASE_URL nor imports a */helpers module:
+                bun test ./<file>, no server
+  live          every other file: e2e-env.sh <server-worktree> -- bun test ./<file>, a fresh
+                server per file, so the server's per-IP registration limit is never reached
+  no-dashboard  tests/security/routing.test.ts again, with e2e-env.sh --no-dashboard
+  rate-limit    tests/security/rate-limit.test.ts only this way: TS_E2E_RATE_LIMIT=1, the
+                separate-session form of e2e-env.sh --with-rate-limit
+  dns-stub      tests/security/rebinding.test.ts only this way: e2e-env.sh --dns-stub
+
+Runs are sequential: at most one harness server and its containers exist at a time, and the
+gate stops if a finished run left a container behind. Each run is limited to
+GATE_RUN_TIMEOUT seconds (default 900), then sent SIGTERM so e2e-env.sh cleans up; exit 124.
+
+Prints one line per run (verdict, file, mode, counts, exit code, server log or run log) and a
+total. A run fails if it exits non-zero, times out, reports a failure, or neither passes nor
+fails a test.
+
+Files: each run's output is kept at \$ROOT/tmp/logs/gate-<id>/<n>.log.
+Exit status: 0 if every run passed; 1 otherwise; 2 on a usage error; 130/143 on INT/TERM.
+EOF
+}
+
+usage_error() {
+  printf 'gate: error: %s\nrun with --help for usage\n' "$1" >&2
+  exit 2
+}
+
+case ${1:-} in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  -* | "") usage_error "expected <server-worktree>" ;;
+esac
+(($# == 1)) || usage_error "expected exactly one argument"
+[[ -f $1/src/server/go.mod ]] || usage_error "not a server worktree (no src/server/go.mod): $1"
+worktree=$(cd -- "$1" && pwd -P)
+
+unset TS_E2E_BASE_URL TS_E2E_RATE_LIMIT
+LOG_DIR=$ROOT/tmp/logs/gate-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+mkdir -p -- "$LOG_DIR"
+
+runs=0 failed=0 total_pass=0 total_skip=0 total_fail=0
+
+count() { # <pass|skip|fail> <log>: bun's last summary line of that kind
+  local n
+  n=$(sed -nE "s/^ *([0-9]+) $1\$/\\1/p" "$2" | tail -n 1)
+  echo "${n:-0}"
+}
+
+run() { # <file> <mode> <command...>
+  local file=$1 mode=$2 rc=0 pass skip fail where id verdict=ok
+  shift 2
+  runs=$((runs + 1))
+  local log=$LOG_DIR/$runs.log
+  # --foreground keeps Ctrl-C reaching the run; e2e-env.sh stops its own children.
+  timeout --foreground -k 60 "$RUN_TIMEOUT" "$@" >"$log" 2>&1 || rc=$?
+  ((rc != 130 && rc != 143)) || exit "$rc"
+  id=$(sed -nE 's/^e2e-env: starting .* as ts-test-e2e-([0-9a-f]+)$/\1/p' "$log")
+  if [[ -n $id && -n $(docker ps -aq --filter "name=$id") ]]; then
+    printf 'gate: error: run %d (%s) left containers named *%s*; stopping\n' "$runs" "$file" "$id" >&2
+    exit 1
+  fi
+  pass=$(count pass "$log") skip=$(count skip "$log") fail=$(count fail "$log")
+  where=$(sed -n 's/^e2e-env: server log: //p' "$log" | tail -n 1)
+  where=${where:-$log}
+  ((rc != 124)) || where="TIMED OUT after ${RUN_TIMEOUT}s; $where"
+  if ((rc != 0 || fail != 0 || pass + fail == 0)); then
+    verdict=FAIL
+    failed=$((failed + 1))
+  fi
+  total_pass=$((total_pass + pass)) total_skip=$((total_skip + skip)) total_fail=$((total_fail + fail))
+  printf '%-4s %-48s %-12s pass=%-3d skip=%-3d fail=%-3d exit=%-3d %s\n' \
+    "$verdict" "$file" "$mode" "$pass" "$skip" "$fail" "$rc" "$where"
+}
+
+cd -- "$ROOT"
+shopt -s globstar nullglob
+for file in tests/**/*.test.ts; do
+  case $file in
+    tests/security/rate-limit.test.ts)
+      run "$file" rate-limit "$E2E" "$worktree" -- env TS_E2E_RATE_LIMIT=1 bun test "./$file"
+      ;;
+    tests/security/rebinding.test.ts)
+      run "$file" dns-stub "$E2E" --dns-stub "$worktree" -- bun test "./$file"
+      ;;
+    *)
+      if ! grep -qE "$LIVE_PATTERN" "$file"; then
+        run "$file" offline bun test "./$file"
+        continue
+      fi
+      run "$file" live "$E2E" "$worktree" -- bun test "./$file"
+      if [[ $file == tests/security/routing.test.ts ]]; then
+        run "$file" no-dashboard "$E2E" --no-dashboard "$worktree" -- bun test "./$file"
+      fi
+      ;;
+  esac
+done
+
+((runs)) || failed=1
+printf 'total: %d runs, %d failed; pass=%d skip=%d fail=%d; %ds; logs in %s\n' \
+  "$runs" "$failed" "$total_pass" "$total_skip" "$total_fail" "$SECONDS" "$LOG_DIR"
+((failed == 0))
