@@ -214,7 +214,7 @@ export function parseModelList(body: unknown): ModelList {
 }
 
 // Bounds follow the database: provider display names <= 64 chars, handles <= 32.
-function modelName(item: Record<string, unknown>, id: string): string {
+export function modelName(item: Record<string, unknown>, id: string): string {
   const provider = plain(item.provider_display_name, '', 64)
   const model = id.slice(id.indexOf('/') + 1)
   if (provider === '' || model === '' || typeof item.own !== 'boolean')

@@ -175,7 +175,7 @@ describe('/borrow', () => {
     expect(option?.footer).toBe('ready')
   })
 
-  test('says which token-splitwise model to pick for a usable share, without asking', async () => {
+  test('names the model to pick for a usable share as /models shows it, without asking', async () => {
     const { ctx, shown, toasts } = fakeContext(['Bob Anthropic'])
     const { fetchImpl, requests } = server([usable])
 
@@ -188,11 +188,52 @@ describe('/borrow', () => {
       title: 'Bob Anthropic is ready to use',
       message: [
         'Shared by Bob: $4.25 left, until 2026-12-31 00:00 UTC.',
-        'Pick one of these in /models:',
-        '  token-splitwise/sh_1/claude-sonnet-4-5',
+        'Pick it in /models:',
+        "  claude-sonnet-4-5 · bob's Bob Anthropic",
         'Not listed? It appears in /models within 30 seconds.',
       ].join('\n'),
     })
+  })
+
+  test('lists every shared model by its /models name', async () => {
+    const { ctx, shown } = fakeContext(['Bob Anthropic'])
+    const terms = {
+      ...share().terms,
+      models: ['claude-sonnet-4-5', 'claude-haiku-4-5'],
+    }
+    const { fetchImpl } = server([{ ...usable, share: share({ terms }) }])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[1]?.message).toBe(
+      [
+        'Shared by Bob: $4.25 left, until 2026-12-31 00:00 UTC.',
+        'Pick one of these in /models:',
+        "  claude-sonnet-4-5 · bob's Bob Anthropic",
+        "  claude-haiku-4-5 · bob's Bob Anthropic",
+        'Not listed? It appears in /models within 30 seconds.',
+      ].join('\n')
+    )
+  })
+
+  test('shortens a long provider name in the model name as /models does', async () => {
+    const long = 'P'.repeat(70)
+    const { ctx, shown } = fakeContext([long])
+    const { fetchImpl } = server([
+      {
+        ...usable,
+        provider: { ...usable.provider, display_name: long },
+        share: share({
+          provider: { id: 'prov_1', kind: 'anthropic', display_name: long },
+        }),
+      },
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[1]?.message?.split('\n')[2]).toBe(
+      `  claude-sonnet-4-5 · bob's ${'P'.repeat(63)}…`
+    )
   })
 
   test('does not ask again while a request is pending', async () => {

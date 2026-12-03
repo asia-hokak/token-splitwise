@@ -10,7 +10,7 @@ import {
   selectWide,
   usd,
 } from './format'
-import { MODELS_REFRESH_MS, PROVIDER_ID } from './server'
+import { MODELS_REFRESH_MS, modelName } from './server'
 import type { SelectOption, Ui } from './tui'
 
 type Borrowable = components['schemas']['Borrowable']
@@ -98,19 +98,26 @@ export function toOption(
   }
 }
 
-// The provider plugin lists borrowed models as `<share_id>/<model>` (GET /v1/models).
+// GET /v1/models sends the lender's handle as owned_by.
 function readyNotice(
   item: Borrowable,
   share: Share
 ): { title: string; message: string } {
+  const listed = {
+    owned_by: share.lender.handle,
+    provider_display_name: share.provider.display_name,
+    own: false,
+  }
   const choices = share.terms.models.map(
-    (model) => `  ${PROVIDER_ID}/${share.id}/${plain(model)}`
+    (model) => `  ${modelName(listed, `${share.id}/${plain(model)}`)}`
   )
   return {
     title: `${providerName(item)} is ready to use`,
     message: [
       `Shared by ${ownerName(item)}: ${limits(item, share).join(', ')}.`,
-      'Pick one of these in /models:',
+      choices.length === 1
+        ? 'Pick it in /models:'
+        : 'Pick one of these in /models:',
       ...choices,
       `Not listed? It appears in /models within ${MODELS_REFRESH_MS / 1000} seconds.`,
     ].join('\n'),

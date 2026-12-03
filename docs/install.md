@@ -126,7 +126,7 @@ key or with an invalid setting it is not added, and a `[token-splitwise]` warnin
 
 | Command | Does |
 |---|---|
-| `/borrow` | Lists providers shared with you. A ready one shows its model ids for `/models`; for another, asks the owner for models, 1, 7 or 30 days and an optional USD limit |
+| `/borrow` | Lists providers shared with you. A ready one names its models as `/models` shows them; for another, asks the owner for models, 1, 7 or 30 days and an optional USD limit |
 | `/lend` | Shares a provider with a friend or group, pauses, resumes or revokes a share, and accepts, declines or counters a request. Providers are registered on the dashboard |
 | `/splitwise` | Shows balances and recent expenses, records a payment to a friend, and confirms or rejects one to you |
 
