@@ -84,7 +84,7 @@ describe.skipIf(!process.env.TS_E2E_BASE_URL)("/splitwise against the server", (
   test(
     "the lender confirms it under Settlements and both balances end at zero",
     async () => {
-      const tui = await slash(pair.lender, "splitwise", ["Settlements", `${borrowerName} paid you ${COST_TEXT}`, "Confirm"]);
+      const tui = await slash(pair.lender, "splitwise", ["Settlements", `${COST_TEXT} from ${borrowerName}`, "Confirm"]);
       expect(tui.toasts.map((t) => t.message)).toEqual([`Confirmed: ${borrowerName} paid you ${COST_TEXT}.`]);
       const settlements = must(await call("GET", "/settlements", { session: pair.lender.session }), 200, "list settlements").items;
       expect(settlements.map((s: Json) => [s.id, s.status])).toEqual([[settlement.id, "confirmed"]]);

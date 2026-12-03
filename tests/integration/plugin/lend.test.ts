@@ -82,7 +82,7 @@ describe.skipIf(!process.env.TS_E2E_BASE_URL)("/lend against the server", () => 
 
       const answered = await slash(pair.lender, "lend", [
         "Requests for access",
-        `${borrowerName} asks for ${provider.display_name}`,
+        `${provider.display_name} · asked by ${borrowerName}`,
         "Accept",
       ]);
       expect(answered.toasts.map((t) => t.title)).toEqual(["Request accepted"]);
