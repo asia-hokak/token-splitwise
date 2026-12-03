@@ -40,7 +40,7 @@ const (
 	defaultAnthropicBaseURL = "https://api.anthropic.com/v1"
 	anthropicVersion        = "2023-06-01"
 
-	maxModelChars   = 128
+	maxModelChars   = 64 + 1 + 128 // an id, a slash and a model name
 	maxOutputTokens = 1_000_000
 
 	maxResponseBytes = 10 << 20
@@ -128,7 +128,7 @@ func ParseChatRequest(body []byte) (ChatRequest, error) {
 	req := ChatRequest{Fields: fields}
 
 	if json.Unmarshal(fields["model"], &req.Model) != nil || req.Model == "" || utf8.RuneCountInString(req.Model) > maxModelChars {
-		return ChatRequest{}, invalid("model", "must be a string of 1 to 128 characters")
+		return ChatRequest{}, invalid("model", "must be a string of 1 to 193 characters")
 	}
 	var messages []json.RawMessage
 	if json.Unmarshal(fields["messages"], &messages) != nil || len(messages) == 0 {

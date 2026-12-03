@@ -104,7 +104,7 @@ func TestParseChatRequest(t *testing.T) {
 		"zero max_tokens":     `{"model":"m",` + msgs + `,"max_tokens":0}`,
 		"max_tokens over 1e6": `{"model":"m",` + msgs + `,"max_tokens":1000001}`,
 		"max_completion over": `{"model":"m",` + msgs + `,"max_completion_tokens":1000001}`,
-		"model over 128":      `{"model":"` + strings.Repeat("é", 129) + `",` + msgs + `}`,
+		"model over 193":      `{"model":"` + strings.Repeat("é", 194) + `",` + msgs + `}`,
 		"fractional max":      `{"model":"m",` + msgs + `,"max_completion_tokens":1.5}`,
 		"priority tier":       `{"model":"m",` + msgs + `,"service_tier":"priority"}`,
 		"stream_options list": `{"model":"m",` + msgs + `,"stream":true,"stream_options":[]}`,
@@ -129,7 +129,7 @@ func TestParseChatRequest(t *testing.T) {
 	if req.Model != "s/m" || !req.Stream || req.MaxTokens != 200 {
 		t.Fatalf("got model %q stream %v max %d; want s/m true 200", req.Model, req.Stream, req.MaxTokens)
 	}
-	if _, err := ParseChatRequest([]byte(`{"model":"` + strings.Repeat("é", 128) + `",` + msgs + `,"max_tokens":1000000}`)); err != nil {
+	if _, err := ParseChatRequest([]byte(`{"model":"` + strings.Repeat("é", 193) + `",` + msgs + `,"max_tokens":1000000}`)); err != nil {
 		t.Fatalf("request at the bounds rejected: %v", err)
 	}
 }
