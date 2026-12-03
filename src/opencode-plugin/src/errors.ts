@@ -27,8 +27,15 @@ function apiErrorMessage(error: ApiError): string {
       : `Too many requests. Try again in ${error.retryAfterSeconds} s.`
   }
   if (status === 400)
-    return `The server rejected the request: ${plain(error.message, 'invalid input')}`
+    return `The server rejected the request: ${plain(validationDetail(error), 'invalid input')}`
   if (status >= 500)
     return `The Token Splitwise server failed (HTTP ${status}). Try again later.`
   return `The request failed (HTTP ${status}).`
+}
+
+// `validation_failed` carries a generic message; the reason the user can act on is per field.
+function validationDetail(error: ApiError): string {
+  const fields = Object.entries(error.fields)
+  if (fields.length === 0) return error.message
+  return fields.map(([field, reason]) => `${field} ${reason}`).join('; ')
 }

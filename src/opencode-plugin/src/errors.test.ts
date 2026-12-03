@@ -28,6 +28,29 @@ describe('failureMessage', () => {
     }
   )
 
+  test('a 400 shows the per-field reasons, not the generic validation message', () => {
+    const error = new ApiError(
+      400,
+      'validation_failed',
+      'request validation failed',
+      {
+        models: 'must be models of the provider',
+        group_id: "required unless you are friends with the provider's owner",
+      }
+    )
+    expect(failureMessage(error)).toBe(
+      "The server rejected the request: models must be models of the provider; group_id required unless you are friends with the provider's owner"
+    )
+  })
+
+  test('a 400 without fields shows the message as bounded plain text', () => {
+    const error = new ApiError(400, 'bad', `line\none\u0007${'x'.repeat(300)}`)
+    const message = failureMessage(error)
+    expect(message).toStartWith('The server rejected the request: line one x')
+    expect(message).not.toContain('\n')
+    expect(message).toEndWith('…')
+  })
+
   test('passes a CommandError message through unchanged', () => {
     expect(failureMessage(new CommandError('Pick a model first.'))).toBe(
       'Pick a model first.'
