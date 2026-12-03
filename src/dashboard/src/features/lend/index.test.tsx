@@ -467,6 +467,33 @@ describe('Providers', () => {
     await waitFor(() => expect(api.countGets('/shares')).toBe(shareGets + 1))
   })
 
+  test('deleting the last provider leaves focus on the page content, not body', async () => {
+    let providers = [claude]
+    serve({
+      providers: () => page(providers),
+      mutate: () => {
+        providers = []
+        return new Response(null, { status: 204 })
+      },
+    })
+    renderPage(<Lend />)
+
+    await table('Your providers')
+    const opener = screen.getByRole('button', { name: 'Delete Claude Team' })
+    opener.focus()
+    fireEvent.click(opener)
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete provider' })
+    )
+    await closed('alertdialog')
+    await waitFor(() => expect(opener.isConnected).toBe(false))
+
+    await waitFor(() =>
+      expect(document.activeElement?.id ?? '').toBe('content')
+    )
+  })
+
   test('deleting a provider refreshes the requests the server declined with it', async () => {
     let deleted = false
     serve({

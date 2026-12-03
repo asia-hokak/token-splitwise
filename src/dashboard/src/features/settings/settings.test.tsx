@@ -369,6 +369,36 @@ describe('API keys', () => {
     expect(callsTo('DELETE', '/api/me/api-keys/k_1')).toHaveLength(1)
     await screen.findByText('No API keys yet')
   })
+
+  test('revoking the last key leaves focus on its tab panel, not body', async () => {
+    let keys = [KEY]
+    serve({
+      'GET /api/me': () => Response.json(ME),
+      'GET /api/me/api-keys': () => Response.json(page(keys)),
+      'DELETE /api/me/api-keys/k_1': () => {
+        keys = []
+        return noContent()
+      },
+    })
+    renderWithProviders(<Settings />)
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'API keys' }), {
+      button: 0,
+    })
+
+    const opener = await screen.findByRole('button', { name: 'Revoke Laptop' })
+    opener.focus()
+    await click(opener)
+    const confirm = screen.getByRole('alertdialog', { name: 'Revoke API key?' })
+    await click(within(confirm).getByRole('button', { name: 'Revoke' }))
+    await screen.findByText('No API keys yet')
+
+    await waitFor(() =>
+      expect(
+        document.activeElement ===
+          screen.getByRole('tabpanel', { name: 'API keys' })
+      ).toBe(true)
+    )
+  })
 })
 
 describe('Friends', () => {
