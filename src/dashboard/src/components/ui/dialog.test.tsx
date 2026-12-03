@@ -25,4 +25,27 @@ describe('DialogContent', () => {
     })
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
+
+  test('Tab and Shift+Tab wrap inside the dialog', () => {
+    render(
+      <>
+        <button type='button'>Outside</button>
+        <Dialog open>
+          <DialogContent>
+            <DialogTitle>Settle up</DialogTitle>
+            <DialogDescription>Record a payment.</DialogDescription>
+            <input aria-label='Amount' />
+          </DialogContent>
+        </Dialog>
+      </>
+    )
+    const first = screen.getByLabelText('Amount')
+    const last = screen.getByRole('button', { name: 'Close' })
+    expect(document.activeElement === first).toBe(true)
+
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement === last).toBe(true)
+    fireEvent.keyDown(last, { key: 'Tab' })
+    expect(document.activeElement === first).toBe(true)
+  })
 })

@@ -239,11 +239,11 @@ describe('Providers', () => {
     expect(within(ok!).queryByRole('button', { name: flag }) === null).toBe(
       true
     )
-    fireEvent.click(
-      within(missing!).getByRole('button', {
-        name: 'Credential missing or unreadable — re-enter it for Broken Key',
-      })
-    )
+    const opener = within(missing!).getByRole('button', {
+      name: 'Credential missing or unreadable — re-enter it for Broken Key',
+    })
+    opener.focus()
+    fireEvent.click(opener)
 
     const dialog = await screen.findByRole('dialog')
     const credential = within(dialog).getByLabelText('API key')
@@ -251,6 +251,15 @@ describe('Providers', () => {
       expect(document.activeElement === credential).toBe(true)
     )
     expect((credential as HTMLInputElement).value).toBe('')
+
+    fireEvent.keyDown(credential, { key: 'Escape' })
+    await closed('dialog')
+    await waitFor(() =>
+      expect(
+        document.activeElement ===
+          within(missing!).getByRole('button', { name: flag })
+      ).toBe(true)
+    )
   })
 
   test('creates a provider and never renders the API key back', async () => {

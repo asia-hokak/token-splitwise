@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 import { z } from '@/lib/zod'
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key'
+import { useReturnFocus } from '@/hooks/use-return-focus'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -53,6 +54,7 @@ type AskDialogProps = {
 }
 
 export function AskDialog({ borrowable, open, onOpenChange }: AskDialogProps) {
+  const returnFocus = useReturnFocus()
   const { provider, owner, via } = borrowable
   // Each row has one via; asking through a group makes the share the group's.
   const group =
@@ -87,7 +89,7 @@ export function AskDialog({ borrowable, open, onOpenChange }: AskDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='sm:max-w-2xl'>
+      <DialogContent {...returnFocus} className='sm:max-w-2xl'>
         <DialogHeader className='text-start'>
           <DialogTitle>
             Ask {owner.display_name} for {provider.display_name}

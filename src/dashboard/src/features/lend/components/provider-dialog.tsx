@@ -5,6 +5,7 @@ import { useForm, useWatch } from 'react-hook-form'
 import { toast } from 'sonner'
 import { z } from '@/lib/zod'
 import { useGroupOptions } from '@/hooks/use-options'
+import { useReturnFocus } from '@/hooks/use-return-focus'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -136,6 +137,7 @@ export function ProviderDialog({
   focusCredential = false,
   onOpenChange,
 }: ProviderDialogProps) {
+  const returnFocus = useReturnFocus()
   const isEdit = provider !== null
   const save = useSaveProvider()
   const groups = useGroupOptions()
@@ -210,8 +212,10 @@ export function ProviderDialog({
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
+        onCloseAutoFocus={returnFocus.onCloseAutoFocus}
         className='sm:max-w-xl'
         onOpenAutoFocus={(event) => {
+          returnFocus.onOpenAutoFocus()
           if (!focusCredential) return
           event.preventDefault()
           form.setFocus('credential')

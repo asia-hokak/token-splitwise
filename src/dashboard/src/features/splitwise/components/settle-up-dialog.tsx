@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { z } from '@/lib/zod'
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key'
 import { useFriendOptions, useGroupOptions } from '@/hooks/use-options'
+import { useReturnFocus } from '@/hooks/use-return-focus'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -73,6 +74,7 @@ type SettleUpDialogProps = {
 }
 
 export function SettleUpDialog({ defaults, onClose }: SettleUpDialogProps) {
+  const returnFocus = useReturnFocus()
   const friends = useFriendOptions()
   const groups = useGroupOptions()
   const createSettlement = useCreateSettlement()
@@ -125,7 +127,7 @@ export function SettleUpDialog({ defaults, onClose }: SettleUpDialogProps) {
 
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
-      <DialogContent>
+      <DialogContent {...returnFocus}>
         <DialogHeader className='text-start'>
           <DialogTitle>Settle up</DialogTitle>
           <DialogDescription>

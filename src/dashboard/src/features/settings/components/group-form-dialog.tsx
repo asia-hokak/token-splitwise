@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { LoaderCircle } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { z } from '@/lib/zod'
+import { useReturnFocus } from '@/hooks/use-return-focus'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -47,6 +48,7 @@ export function GroupFormDialog({
   onOpenChange,
   onSubmit,
 }: GroupFormDialogProps) {
+  const returnFocus = useReturnFocus()
   const form = useForm<GroupForm>({
     resolver: zodResolver(formSchema),
     defaultValues: {
@@ -58,7 +60,7 @@ export function GroupFormDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !pending && onOpenChange(open)}>
-      <DialogContent>
+      <DialogContent {...returnFocus}>
         <DialogHeader className='text-start'>
           <DialogTitle>{group ? 'Edit group' : 'Create group'}</DialogTitle>
           <DialogDescription>

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useReturnFocus } from '@/hooks/use-return-focus'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -38,6 +39,7 @@ export function ConfirmDialog({
   disabled = false,
   children,
 }: ConfirmDialogProps) {
+  const returnFocus = useReturnFocus()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -70,7 +72,7 @@ export function ConfirmDialog({
 
   return (
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
-      <AlertDialogContent>
+      <AlertDialogContent {...returnFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>

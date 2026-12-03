@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { z } from '@/lib/zod'
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key'
 import { useFriendOptions, useGroupOptions } from '@/hooks/use-options'
+import { useReturnFocus } from '@/hooks/use-return-focus'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -75,6 +76,7 @@ type ShareDialogProps = {
 }
 
 export function ShareDialog({ share, onOpenChange }: ShareDialogProps) {
+  const returnFocus = useReturnFocus()
   const providers = useProviderIndex()
   const friends = useFriendOptions()
   const groups = useGroupOptions()
@@ -138,7 +140,7 @@ export function ShareDialog({ share, onOpenChange }: ShareDialogProps) {
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className='sm:max-w-2xl'>
+      <DialogContent {...returnFocus} className='sm:max-w-2xl'>
         <DialogHeader className='text-start'>
           <DialogTitle>
             {share

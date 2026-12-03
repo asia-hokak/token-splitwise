@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, mock, test } from 'bun:test'
 import { ConfirmDialog } from './confirm-dialog'
 
@@ -102,4 +102,35 @@ describe('ConfirmDialog', () => {
       screen.getByRole('button', { name: 'Revoke' }).hasAttribute('disabled')
     ).toBe(false)
   })
+})
+
+test('closing returns focus to the button that opened it', async () => {
+  function Opener() {
+    const [open, setOpen] = useState(false)
+    return (
+      <>
+        <button type='button' onClick={() => setOpen(true)}>
+          Revoke
+        </button>
+        <ConfirmDialog
+          open={open}
+          onOpenChange={setOpen}
+          title='Revoke share?'
+          description='This revokes the share.'
+          confirmLabel='Revoke'
+          onConfirm={() => {}}
+        />
+      </>
+    )
+  }
+  render(<Opener />)
+  const trigger = screen.getByRole('button', { name: 'Revoke' })
+  trigger.focus()
+  fireEvent.click(trigger)
+  expect(
+    document.activeElement === screen.getByRole('button', { name: 'Cancel' })
+  ).toBe(true)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(document.activeElement === trigger).toBe(true))
 })

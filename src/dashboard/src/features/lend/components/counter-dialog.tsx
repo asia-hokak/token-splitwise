@@ -4,6 +4,7 @@ import { LoaderCircle } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 import { z } from '@/lib/zod'
+import { useReturnFocus } from '@/hooks/use-return-focus'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -43,6 +44,7 @@ export function CounterDialog({
   models,
   onOpenChange,
 }: CounterDialogProps) {
+  const returnFocus = useReturnFocus()
   const counter = useCounterRequest()
   const form = useForm<ShareTermsValues>({
     resolver: zodResolver(formSchema),
@@ -65,7 +67,7 @@ export function CounterDialog({
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className='sm:max-w-2xl'>
+      <DialogContent {...returnFocus} className='sm:max-w-2xl'>
         <DialogHeader className='text-start'>
           <DialogTitle>
             Counter {requester}&apos;s request for {providerName}

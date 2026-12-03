@@ -3,6 +3,7 @@ import { Copy, LoaderCircle, TriangleAlert } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 import { z } from '@/lib/zod'
+import { useReturnFocus } from '@/hooks/use-return-focus'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -43,6 +44,7 @@ export function CreateApiKeyDialog({
   open,
   onOpenChange,
 }: CreateApiKeyDialogProps) {
+  const returnFocus = useReturnFocus()
   const createKey = useCreateApiKey()
   const form = useForm<ApiKeyForm>({
     resolver: zodResolver(formSchema),
@@ -85,6 +87,7 @@ export function CreateApiKeyDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
+        {...returnFocus}
         onInteractOutside={(event) => {
           if (secret) event.preventDefault()
         }}
@@ -124,6 +127,7 @@ export function CreateApiKeyDialog({
                   onFocus={(event) => event.currentTarget.select()}
                 />
                 <Button
+                  autoFocus
                   variant='outline'
                   size='icon'
                   aria-label='Copy API key'

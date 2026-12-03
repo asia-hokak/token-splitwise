@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { Separator } from '@/components/ui/separator'
-import { SidebarTrigger } from '@/components/ui/sidebar'
+import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 
 type HeaderProps = React.HTMLAttributes<HTMLElement> & {
   fixed?: boolean
@@ -15,6 +15,16 @@ export function Header({ className, fixed, children, ...props }: HeaderProps) {
     document.addEventListener('scroll', onScroll, { passive: true })
     return () => document.removeEventListener('scroll', onScroll)
   }, [])
+
+  // The mobile sidebar is a Sheet with no SheetTrigger, so Radix cannot
+  // return focus to this button when it closes.
+  const { openMobile } = useSidebar()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(openMobile)
+  useEffect(() => {
+    if (wasOpen.current && !openMobile) trigger.current?.focus()
+    wasOpen.current = openMobile
+  }, [openMobile])
 
   const scrolled = fixed && offset > 10
 
@@ -35,7 +45,11 @@ export function Header({ className, fixed, children, ...props }: HeaderProps) {
             'after:absolute after:inset-0 after:-z-10 after:bg-background/20 after:backdrop-blur-lg'
         )}
       >
-        <SidebarTrigger variant='outline' className='max-md:scale-125' />
+        <SidebarTrigger
+          ref={trigger}
+          variant='outline'
+          className='max-md:scale-125'
+        />
         <Separator orientation='vertical' className='h-6' />
         {children}
       </div>

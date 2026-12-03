@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { api, isUnauthorized } from '@/lib/api'
 import { z } from '@/lib/zod'
 import { useMe } from '@/hooks/use-me'
+import { useReturnFocus } from '@/hooks/use-return-focus'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -42,6 +43,7 @@ type IssuedToken = { token: string; expiresAt: string }
 // Not a mutation: the token stays out of the query client, and a wrong
 // password's 401 never reaches the session-expiry listener.
 export function ConnectOpenCodeDialog({ onClose }: { onClose: () => void }) {
+  const returnFocus = useReturnFocus()
   const handle = useMe().data?.handle
   const [issued, setIssued] = useState<IssuedToken | null>(null)
   const form = useForm<PasswordForm>({
@@ -93,6 +95,7 @@ export function ConnectOpenCodeDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog open onOpenChange={handleOpenChange}>
       <DialogContent
+        {...returnFocus}
         onInteractOutside={(event) => {
           if (issued) event.preventDefault()
         }}
@@ -133,6 +136,7 @@ export function ConnectOpenCodeDialog({ onClose }: { onClose: () => void }) {
                   onFocus={(event) => event.currentTarget.select()}
                 />
                 <Button
+                  autoFocus
                   variant='outline'
                   size='icon'
                   aria-label='Copy session token'

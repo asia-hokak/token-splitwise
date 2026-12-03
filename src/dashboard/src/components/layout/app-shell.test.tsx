@@ -1,6 +1,12 @@
 import { mockFetch } from '@/test/fetch-mock'
 import { renderApp, testUser } from '@/test/render-app'
-import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { describe, expect, test } from 'bun:test'
 
 class FakeEventSource {
@@ -113,6 +119,35 @@ describe('app shell', () => {
       expect(document.cookie).toBe('')
     } finally {
       happyDOM.setURL(previousUrl)
+    }
+  })
+
+  test('the mobile sidebar takes focus and returns it to its trigger', async () => {
+    const { happyDOM } = window as unknown as {
+      happyDOM: { setViewport: (size: { width: number }) => void }
+    }
+    const previousWidth = window.innerWidth
+    happyDOM.setViewport({ width: 500 })
+    try {
+      renderAt('/lend')
+      await screen.findByRole('heading', { level: 1, name: 'Lend' })
+      const trigger = within(screen.getByRole('banner')).getByRole('button', {
+        name: 'Toggle Sidebar',
+      })
+      trigger.focus()
+      fireEvent.click(trigger)
+      const sheet = await screen.findByRole('dialog', { name: 'Sidebar' })
+      await waitFor(() =>
+        expect(sheet.contains(document.activeElement)).toBe(true)
+      )
+
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog') === null).toBe(true)
+      )
+      await waitFor(() => expect(document.activeElement === trigger).toBe(true))
+    } finally {
+      happyDOM.setViewport({ width: previousWidth })
     }
   })
 

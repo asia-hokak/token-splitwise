@@ -237,6 +237,10 @@ describe('API keys', () => {
     })
     within(reveal).getByText(/won't see this key again/)
     expect(
+      document.activeElement ===
+        within(reveal).getByRole('button', { name: 'Copy API key' })
+    ).toBe(true)
+    expect(
       (within(reveal).getByLabelText('API key') as HTMLInputElement).value
     ).toBe(SECRET)
     expect(
@@ -925,5 +929,74 @@ describe('Connect OpenCode', () => {
       local.mockRestore()
       session.mockRestore()
     }
+  })
+})
+
+describe('dialog focus', () => {
+  const focusIsInside = (dialog: HTMLElement) =>
+    dialog.contains(document.activeElement)
+
+  async function openFrom(name: string, dialogName: string) {
+    const trigger = await screen.findByRole('button', { name })
+    trigger.focus()
+    await click(trigger)
+    const dialog = await screen.findByRole('dialog', { name: dialogName })
+    await waitFor(() => expect(focusIsInside(dialog)).toBe(true))
+    return { trigger, dialog }
+  }
+
+  const focusReturnsTo = (trigger: HTMLElement) =>
+    waitFor(() => expect(document.activeElement === trigger).toBe(true))
+
+  test('Escape returns focus from the lazy Connect OpenCode dialog', async () => {
+    serve({ 'GET /api/me': () => Response.json(ME) })
+    renderWithProviders(<ConnectOpenCodeCard />)
+
+    const { trigger } = await openFrom('Connect OpenCode', 'Connect OpenCode')
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+
+    await focusReturnsTo(trigger)
+  })
+
+  test('Done returns focus after the token is shown', async () => {
+    serve({
+      'GET /api/me': () => Response.json(ME),
+      'POST /api/auth/login': () =>
+        Response.json({
+          token: 'tss_fake_session_for_tests_only',
+          expires_at: '2026-12-18T10:00:00Z',
+          user: ME,
+        }),
+    })
+    renderWithProviders(<ConnectOpenCodeCard />)
+
+    const { trigger, dialog } = await openFrom(
+      'Connect OpenCode',
+      'Connect OpenCode'
+    )
+    type(within(dialog).getByLabelText('Password'), 'correct horse battery')
+    await click(within(dialog).getByRole('button', { name: 'Get token' }))
+    const reveal = await screen.findByRole('dialog', {
+      name: 'Copy your session token',
+    })
+    expect(
+      document.activeElement ===
+        within(reveal).getByRole('button', { name: 'Copy session token' })
+    ).toBe(true)
+    await click(within(reveal).getByRole('button', { name: 'Done' }))
+
+    await focusReturnsTo(trigger)
+  })
+
+  test('the close button returns focus from the change-password dialog', async () => {
+    renderWithProviders(<SecurityCard />)
+
+    const { trigger, dialog } = await openFrom(
+      'Change password',
+      'Change password'
+    )
+    await click(within(dialog).getByRole('button', { name: 'Close' }))
+
+    await focusReturnsTo(trigger)
   })
 })
