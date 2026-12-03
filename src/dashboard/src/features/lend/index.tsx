@@ -160,7 +160,7 @@ export function Lend() {
         <ThemeSwitch className='ms-auto' />
       </Header>
 
-      <Main className='flex flex-1 flex-col gap-6 sm:gap-8'>
+      <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
         <div>
           <h1 className='text-2xl font-bold tracking-tight'>Lend</h1>
           <p className='text-muted-foreground'>
