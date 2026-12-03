@@ -66,9 +66,9 @@ func TestIdempotency(t *testing.T) {
 		}
 	})
 
-	t.Run("same key different request is 422", func(t *testing.T) {
+	t.Run("same key different body is 409", func(t *testing.T) {
 		rec := post("key-replay-1", `{"name":"b"}`)
-		if rec.Code != 422 || errorCode(t, rec) != "idempotency_conflict" || calls.Load() != 1 {
+		if rec.Code != 409 || errorCode(t, rec) != "idempotency_conflict" || calls.Load() != 1 {
 			t.Fatalf("status=%d calls=%d %s", rec.Code, calls.Load(), rec.Body)
 		}
 	})
@@ -247,5 +247,25 @@ func TestIdempotencyStaleClaim(t *testing.T) {
 	rec := post("key-holder-gone", `{}`)
 	if rec.Code != 409 || errorCode(t, rec) != "conflict" || time.Since(start) > 2*time.Second || calls.Load() != 1 {
 		t.Fatalf("fresh in-flight claim: %d after %v, calls=%d", rec.Code, time.Since(start), calls.Load())
+	}
+}
+
+func TestIdempotencyKeyIsScopedToCaller(t *testing.T) {
+	pool := storagetest.NewDB(t)
+	var calls atomic.Int32
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		api.WriteJSON(w, http.StatusCreated, map[string]any{"call": calls.Add(1)})
+	}
+	alice := idempotentPost(t, pool, newUserID(t, pool, "idem_alice"), handler)
+	bob := idempotentPost(t, pool, newUserID(t, pool, "idem_bob"), handler)
+
+	if rec := alice("key-shared-1", `{"name":"a"}`); rec.Code != 201 || callOf(t, rec) != 1 {
+		t.Fatalf("alice = %d %s", rec.Code, rec.Body)
+	}
+	if rec := bob("key-shared-1", `{"name":"a"}`); rec.Code != 201 || callOf(t, rec) != 2 || rec.Header().Get("Idempotent-Replayed") != "" {
+		t.Fatalf("bob got alice's response: %d %s", rec.Code, rec.Body)
+	}
+	if rec := bob("key-shared-1", `{"name":"b"}`); rec.Code != 409 || errorCode(t, rec) != "idempotency_conflict" {
+		t.Fatalf("bob's own key reused with another body = %d %s", rec.Code, rec.Body)
 	}
 }

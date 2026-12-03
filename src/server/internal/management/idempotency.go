@@ -85,7 +85,7 @@ func awaitClaim(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, user
 		case claimed:
 			return at, true
 		case !bytes.Equal(prev.hash, hash):
-			api.Error(w, http.StatusUnprocessableEntity, "idempotency_conflict",
+			api.Error(w, http.StatusConflict, "idempotency_conflict",
 				"this Idempotency-Key was used for a different request")
 		case prev.status != nil:
 			replay(w, prev)
