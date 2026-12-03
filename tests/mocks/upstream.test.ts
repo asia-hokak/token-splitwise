@@ -26,20 +26,14 @@ function post(path: string, body: unknown, headers: Record<string, string> = {},
   });
 }
 
-function parseSse(text: string): { event?: string; data: string }[] {
+function parseSse(text: string): { data: string }[] {
   return text
     .split("\n\n")
     .filter((f) => f.trim() !== "")
-    .map((frame) => {
-      const lines = frame.split("\n");
-      return {
-        event: lines.find((l) => l.startsWith("event: "))?.slice(7),
-        data: lines.find((l) => l.startsWith("data: "))?.slice(6) ?? "",
-      };
-    });
+    .map((frame) => ({ data: frame.split("\n").find((l) => l.startsWith("data: "))?.slice(6) ?? "" }));
 }
 
-const usage = { prompt_tokens: 100, completion_tokens: 40, cached_tokens: 30, cache_write_tokens: 20, reasoning_tokens: 10 };
+const usage = { prompt_tokens: 100, completion_tokens: 40, cached_tokens: 30, reasoning_tokens: 10 };
 
 test("OpenAI non-stream returns usage with totals, cached and reasoning details", async () => {
   mock.setScenario("m", { usage });
@@ -85,54 +79,11 @@ test("OpenAI stream sends no usage when include_usage is absent", async () => {
   expect(chunks.some((c) => "usage" in c)).toBe(false);
 });
 
-test("Anthropic non-stream input_tokens excludes cache reads and writes", async () => {
-  mock.setScenario("m", { usage });
-  const res = await post("/v1/messages", { model: "m", max_tokens: 10, messages: [] });
-  const body = await res.json();
-  expect(body.type).toBe("message");
-  expect(body.usage).toEqual({
-    input_tokens: 50,
-    output_tokens: 40,
-    cache_read_input_tokens: 30,
-    cache_creation_input_tokens: 20,
-  });
-});
-
-test("Anthropic stream follows the Messages event sequence with usage at start and delta", async () => {
-  mock.setScenario("m", { usage, content: "x y" });
-  const res = await post("/v1/messages", { model: "m", max_tokens: 10, messages: [], stream: true });
-  const events = parseSse(await res.text());
-  expect(events.map((e) => e.event)).toEqual([
-    "message_start",
-    "content_block_start",
-    "content_block_delta",
-    "content_block_delta",
-    "content_block_stop",
-    "message_delta",
-    "message_stop",
-  ]);
-  expect(JSON.parse(events[0].data).message.usage).toEqual({
-    input_tokens: 50,
-    output_tokens: 1,
-    cache_read_input_tokens: 30,
-    cache_creation_input_tokens: 20,
-  });
-  expect(JSON.parse(events[5].data).usage).toEqual({ output_tokens: 40 });
-});
-
 test("usage null omits usage from an OpenAI completion", async () => {
   mock.setScenario("m", { usage: null });
   const body = await (await post("/v1/chat/completions", { model: "m", messages: [] })).json();
   expect(body.choices[0].message.content).toBe(DEFAULT_CONTENT);
   expect("usage" in body).toBe(false);
-});
-
-test("usage null omits usage from every Anthropic stream event", async () => {
-  mock.setScenario("m", { usage: null });
-  const res = await post("/v1/messages", { model: "m", max_tokens: 10, messages: [], stream: true });
-  const events = parseSse(await res.text());
-  expect(events.at(-1)?.event).toBe("message_stop");
-  expect(events.filter((e) => e.data.includes('"usage"'))).toEqual([]);
 });
 
 test("client abort during a stall marks the request aborted and resolves waitForAbort", async () => {
@@ -255,7 +206,7 @@ test("endAfterChunks ends the body cleanly with no finish, usage or [DONE]", asy
 
 test("endAbruptly drops the connection after the kept chunks and is not a client abort", async () => {
   mock.setScenario("m", { content: "a b c", endAfterChunks: 2, endAbruptly: true });
-  const res = await post("/v1/messages", { model: "m", max_tokens: 10, messages: [], stream: true });
+  const res = await post("/v1/chat/completions", { model: "m", messages: [], stream: true });
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
   let received = "";
@@ -267,12 +218,7 @@ test("endAbruptly drops the connection after the kept chunks and is not a client
     }
   })().catch((err: unknown) => String(err));
   expect(failure).toContain("ECONNRESET");
-  expect(parseSse(received).map((e) => e.event)).toEqual([
-    "message_start",
-    "content_block_start",
-    "content_block_delta",
-    "content_block_delta",
-  ]);
+  expect(parseSse(received).map((e) => JSON.parse(e.data).choices[0].delta.content)).toEqual(["", "a", " b"]);
   expect(mock.requests[0].aborted).toBe(false);
 });
 
@@ -310,10 +256,10 @@ test.each<[Scenario, string]>([
 });
 
 test("unprefixed path is served and recorded verbatim with lower-cased headers", async () => {
-  const res = await post("/messages", { model: "m", max_tokens: 10, messages: [] }, { "X-Api-Key": "mock-forwarded-cred" });
+  const res = await post("/chat/completions", { model: "m", messages: [] }, { "X-Api-Key": "mock-forwarded-cred" });
   expect(res.status).toBe(200);
   expect(mock.requests).toHaveLength(1);
-  expect(mock.requests[0].path).toBe("/messages");
+  expect(mock.requests[0].path).toBe("/chat/completions");
   expect(mock.requests[0].headers["x-api-key"]).toBe("mock-forwarded-cred");
   expect(mock.requests[0].body).toMatchObject({ model: "m" });
 });

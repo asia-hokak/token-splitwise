@@ -1,8 +1,7 @@
 export type MockUsage = {
-  prompt_tokens: number; // includes cached_tokens and cache_write_tokens
+  prompt_tokens: number; // includes cached_tokens
   completion_tokens: number; // includes reasoning_tokens
   cached_tokens?: number;
-  cache_write_tokens?: number; // Anthropic only
   reasoning_tokens?: number;
 };
 
@@ -47,8 +46,6 @@ export const KEEP_ALIVE_FRAME = ": keep-alive\n\n";
 export const PADDING_HEADER = "x-mock-padding";
 const DEFAULT_WAIT_MS = 10_000;
 
-type Api = "openai" | "anthropic";
-
 export async function startMockUpstream(opts: { port?: number } = {}): Promise<MockUpstream> {
   const scenarios = new Map<string, Scenario>();
   const requests: RecordedRequest[] = [];
@@ -86,20 +83,14 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
       const data = [...scenarios.keys()].map((id) => ({ id, object: "model", created: 0, owned_by: "mock" }));
       return Response.json({ object: "list", data });
     }
-    const api: Api | null =
-      req.method === "POST" && route === "/chat/completions"
-        ? "openai"
-        : req.method === "POST" && route === "/messages"
-          ? "anthropic"
-          : null;
-    if (api === null) {
+    if (req.method !== "POST" || route !== "/chat/completions") {
       return Response.json(
         { error: { message: `mock upstream: no route for ${req.method} ${path}`, type: "not_found" } },
         { status: 404 },
       );
     }
     if (!isRecord(body) || typeof body.model !== "string") {
-      return Response.json(errorBody(api, "request body must be a JSON object with a string model"), {
+      return Response.json(errorBody("request body must be a JSON object with a string model"), {
         status: 400,
       });
     }
@@ -123,7 +114,7 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
         status: s.status,
         headers: { "content-type": "application/json", ...(s.retryAfter === undefined ? {} : { "retry-after": String(s.retryAfter) }) },
       };
-      return new Response(s.errorBody ?? JSON.stringify(errorBody(api, "mock upstream error")), init);
+      return new Response(s.errorBody ?? JSON.stringify(errorBody("mock upstream error")), init);
     }
 
     const usage = s.usage === undefined ? DEFAULT_USAGE : s.usage;
@@ -133,16 +124,10 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
 
     if (body.stream !== true) {
       finished = true;
-      return Response.json(
-        api === "openai" ? openaiCompletion(id, model, content, usage) : anthropicMessage(id, model, content, usage),
-        { headers: padding },
-      );
+      return Response.json(openaiCompletion(id, model, content, usage), { headers: padding });
     }
 
-    const { frames, preamble } =
-      api === "openai"
-        ? openaiFrames(id, model, content, usage, includeUsage(body))
-        : anthropicFrames(id, model, content, usage);
+    const { frames, preamble } = openaiFrames(id, model, content, usage, includeUsage(body));
     const contentChunks = splitContent(content).length;
     const afterChunks = (n: number | undefined) => (n === undefined ? null : preamble + Math.min(n, contentChunks));
     const malformedAt = afterChunks(s.malformedFrameAfterChunks);
@@ -307,21 +292,17 @@ function checkScenario(s: Scenario): Scenario {
   if (s.paddingHeaders !== undefined && s.status !== undefined) fail("paddingHeaders cannot be combined with status");
   const u = s.usage;
   if (u) {
-    for (const k of ["prompt_tokens", "completion_tokens", "cached_tokens", "cache_write_tokens", "reasoning_tokens"] as const) {
+    for (const k of ["prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens"] as const) {
       if (u[k] !== undefined && !isCount(u[k])) fail(`usage.${k} must be a non-negative integer, got ${u[k]}`);
     }
-    if ((u.cached_tokens ?? 0) + (u.cache_write_tokens ?? 0) > u.prompt_tokens) {
-      fail("usage.prompt_tokens must include cached_tokens and cache_write_tokens");
-    }
+    if ((u.cached_tokens ?? 0) > u.prompt_tokens) fail("usage.prompt_tokens must include cached_tokens");
     if ((u.reasoning_tokens ?? 0) > u.completion_tokens) fail("usage.completion_tokens must include reasoning_tokens");
   }
   return { ...s };
 }
 
-function errorBody(api: Api, message: string) {
-  return api === "openai"
-    ? { error: { message, type: "mock_error", param: null, code: null } }
-    : { type: "error", error: { type: "mock_error", message } };
+function errorBody(message: string) {
+  return { error: { message, type: "mock_error", param: null, code: null } };
 }
 
 function includeUsage(body: Record<string, unknown>): boolean {
@@ -342,18 +323,6 @@ function openaiUsage(u: MockUsage) {
   };
 }
 
-// Anthropic input_tokens excludes cache reads and writes.
-function anthropicUsage(u: MockUsage) {
-  const cacheRead = u.cached_tokens ?? 0;
-  const cacheWrite = u.cache_write_tokens ?? 0;
-  return {
-    input_tokens: u.prompt_tokens - cacheRead - cacheWrite,
-    output_tokens: u.completion_tokens,
-    cache_read_input_tokens: cacheRead,
-    cache_creation_input_tokens: cacheWrite,
-  };
-}
-
 const CREATED = 1_700_000_000;
 
 function openaiCompletion(id: number, model: string, content: string, usage: MockUsage | null) {
@@ -367,21 +336,7 @@ function openaiCompletion(id: number, model: string, content: string, usage: Moc
   };
 }
 
-function anthropicMessage(id: number, model: string, content: string, usage: MockUsage | null) {
-  return {
-    id: `msg_mock_${id}`,
-    type: "message",
-    role: "assistant",
-    model,
-    content: [{ type: "text", text: content }],
-    stop_reason: "end_turn",
-    stop_sequence: null,
-    ...(usage ? { usage: anthropicUsage(usage) } : {}),
-  };
-}
-
 const data = (payload: unknown) => `data: ${JSON.stringify(payload)}\n\n`;
-const event = (name: string, payload: unknown) => `event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`;
 
 // stallAfterChunks counts content chunks after the preamble frames.
 type Frames = { frames: string[]; preamble: number };
@@ -398,41 +353,6 @@ function openaiFrames(id: number, model: string, content: string, usage: MockUsa
   if (withUsage && usage) frames.push(chunk([], { usage: openaiUsage(usage) }));
   frames.push("data: [DONE]\n\n");
   return { frames, preamble: 1 };
-}
-
-function anthropicFrames(id: number, model: string, content: string, usage: MockUsage | null): Frames {
-  const startUsage = usage ? { usage: { ...anthropicUsage(usage), output_tokens: 1 } } : {};
-  const frames = [
-    event("message_start", {
-      type: "message_start",
-      message: {
-        id: `msg_mock_${id}`,
-        type: "message",
-        role: "assistant",
-        model,
-        content: [],
-        stop_reason: null,
-        stop_sequence: null,
-        ...startUsage,
-      },
-    }),
-    event("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
-  ];
-  for (const piece of splitContent(content)) {
-    frames.push(
-      event("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: piece } }),
-    );
-  }
-  frames.push(
-    event("content_block_stop", { type: "content_block_stop", index: 0 }),
-    event("message_delta", {
-      type: "message_delta",
-      delta: { stop_reason: "end_turn", stop_sequence: null },
-      ...(usage ? { usage: { output_tokens: usage.completion_tokens } } : {}),
-    }),
-    event("message_stop", { type: "message_stop" }),
-  );
-  return { frames, preamble: 2 };
 }
 
 function sseResponse(
