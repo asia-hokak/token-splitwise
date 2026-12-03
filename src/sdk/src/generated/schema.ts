@@ -614,10 +614,15 @@ export interface paths {
          *     `share_paused`, `share_revoked`, `share_expired` or `model_not_allowed`; the share's
          *     limit cannot cover the reservation → 402 `limit_exhausted`.
          *     429: `rate_limited` is this server's per-key limit; `upstream_rate_limited` passes on
-         *     the provider's own 429, with its Retry-After (capped at 3600). Timeouts: no response
-         *     headers within `TS_UPSTREAM_HEADER_TIMEOUT` (default 300s), or a stream silent for
-         *     `TS_UPSTREAM_IDLE_TIMEOUT` (default 120s) → 502 `upstream_error` before any bytes are
-         *     sent; once a stream has started it ends with an `unresolved_usage` event instead.
+         *     the provider's own 429, with its Retry-After capped at 3600, or 1 when it sends none.
+         *     Timeouts: no response headers within `TS_UPSTREAM_HEADER_TIMEOUT` (default 300s), or a
+         *     stream silent for `TS_UPSTREAM_IDLE_TIMEOUT` (default 120s) → 502 `upstream_error`
+         *     before any bytes are sent; once a stream has started it ends with an SSE event
+         *     `{"error": {"code": "upstream_error", ...}}` instead.
+         *     A request that ends before its final usage arrives (upstream timeout or error, client
+         *     disconnect, or cancellation) is recorded as unresolved usage, never priced from
+         *     partial counts; on a USD-limited share its whole reservation stays counted against
+         *     the limit.
          *     The body is forwarded to the upstream adapter; `stream: true` returns SSE. The server
          *     checks the share is active, the model is allowed and the remaining limit covers the
          *     reservation before forwarding, and cancels the upstream request on revoke, expiry or
@@ -899,6 +904,11 @@ export interface components {
             terms: components["schemas"]["ShareTerms"];
             counter_terms?: components["schemas"]["ShareTerms"];
             message?: string;
+            /** @description Present when asked on behalf of a group; accepting grants the share to the whole group. */
+            group?: {
+                id: components["schemas"]["Id"];
+                name: string;
+            };
             /** @description Set once accepted. */
             share_id?: components["schemas"]["Id"];
             created_at: components["schemas"]["Timestamp"];
@@ -1076,7 +1086,10 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Rate limited. */
+        /**
+         * @description Rate limited by this server: code `rate_limited`, always with Retry-After. Only
+         *     /v1/chat/completions also uses `upstream_rate_limited`, for the provider's own 429.
+         */
         TooManyRequests: {
             headers: {
                 /** @description Seconds to wait before retrying. */
