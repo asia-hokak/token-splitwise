@@ -618,7 +618,9 @@ export interface paths {
          *     Timeouts: no response headers within `TS_UPSTREAM_HEADER_TIMEOUT` (default 300s), or a
          *     stream silent for `TS_UPSTREAM_IDLE_TIMEOUT` (default 120s) → 502 `upstream_error`
          *     before any bytes are sent; once a stream has started it ends with an SSE event
-         *     `{"error": {"code": "upstream_error", ...}}` instead.
+         *     `{"error": {"code": "upstream_error", ...}}` instead. A stream also ends that way once
+         *     it has run for `TS_UPSTREAM_MAX_DURATION` (default 60m), whatever the upstream sends.
+         *     An upstream response whose headers total over 64 KiB → 502 `upstream_error`.
          *     A request that ends before its final usage arrives (upstream timeout or error, client
          *     disconnect, or cancellation) is recorded as unresolved usage, never priced from
          *     partial counts; on a USD-limited share its whole reservation stays counted against
@@ -2406,6 +2408,7 @@ export interface operations {
                 "application/json": {
                     /** @description `<share_or_provider_id>/<model>`: an Id (≤64) plus a model name (≤128). */
                     model: string;
+                    /** @description At most 10000 messages, at most 1000 content parts in each and 20000 in all; more is 400 `validation_failed`. */
                     messages: Record<string, never>[];
                     stream?: boolean;
                     max_tokens?: number;

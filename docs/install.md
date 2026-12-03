@@ -114,6 +114,7 @@ value, and so does `deploy/compose.yaml`; "Compose" means only `deploy/compose.y
 | `TS_DASHBOARD_DIR` | no | server | Directory of the compiled dashboard; the image sets `/app/dashboard`. Unset, no dashboard is served |
 | `TS_UPSTREAM_HEADER_TIMEOUT` | no, default `300s` | server | Go duration within which an upstream must send response headers |
 | `TS_UPSTREAM_IDLE_TIMEOUT` | no, default `120s` | server | Go duration after which a silent upstream response is cut off |
+| `TS_UPSTREAM_MAX_DURATION` | no, default `60m` | server | Go duration after which one proxied request is ended, even if the upstream keeps sending |
 | `TS_UPSTREAM_ALLOW_INSECURE_HOSTS` | no, tests only | server | Exact `host:port` list that may be reached over plain HTTP on a private address, for a local mock upstream. Never set in a shared deployment. |
 | `TS_CREDENTIAL_ENCRYPTION_KEY` | yes | server | Base64 of 32 bytes; encrypts stored upstream credentials, so losing it loses them |
 | `TS_LOG_LEVEL` | no, default `info` | server | `debug`, `info`, `warn` or `error` |
