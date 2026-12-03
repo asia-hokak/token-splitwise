@@ -44,6 +44,18 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Migration `0007` allows both kinds. The dashboard lists and toasts both, and refreshes its
   friends and Borrow lists on an accepted request. The OpenCode plugin toasts
   `friend_request_accepted`.
+- **Server, Dashboard, OpenCode plugin:** a lender can mark a provider as a subscription
+  plan (`subscription` on providers; migration `0008`). Usage on it is priced and becomes debt
+  as usual, and each usage event records `subscription_equivalent` as it was when the request
+  was admitted, so changing the flag never relabels past usage. The dashboard's Lend form and
+  the plugin's `/lend` show the flag; expense rows on a subscription plan say the cost is
+  API-equivalent value, not spend.
+- **Dashboard:** Borrow's usable providers have a Use button listing each model's id as
+  OpenCode sees it, with a copy button and a link to Connect OpenCode. Group rows on Borrow
+  list the group's members.
+- **Dashboard:** expense, usage and settlement rows name their group. A group's page shows
+  the group balance and the providers shared in the group. Splitwise's balances are split
+  into Friends and Groups.
 
 ### Changed
 
@@ -152,6 +164,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Server, notifications:** logging out, logging out everywhere, changing the password, and
   a sign-in that evicts the oldest session now end the revoked sessions' open `/api/events`
   streams at once. Before, such a stream kept receiving notifications for up to a minute.
+- **Server, notifications:** one client address may hold at most 50 open `/api/events`
+  streams; one more gets the same 429 as the server-wide cap.
+- **OpenCode plugin:** in `/splitwise` expenses, the subscription marker comes first and
+  reads "API-equivalent, not spend", so a long name can no longer push it off the row.
 - **Server, notifications:** `/api/events` sends an SSE comment as soon as a stream opens.
   Before, it sent nothing until the first notification or heartbeat, 25 seconds in, so a
   client that waits for the first byte did not see the stream open until then.
