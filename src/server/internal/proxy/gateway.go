@@ -135,16 +135,16 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	defer h.slots.release(userID)
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-		api.Validation(w, map[string]string{"body": "Content-Type must be application/json"})
+		fail(w, http.StatusBadRequest, v1Error{"validation_failed", "request validation failed", map[string]string{"body": "Content-Type must be application/json"}})
 		return
 	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			api.Validation(w, map[string]string{"body": "must be at most 10 MiB"})
+			fail(w, http.StatusBadRequest, v1Error{"validation_failed", "request validation failed", map[string]string{"body": "must be at most 10 MiB"}})
 		} else {
-			api.Validation(w, map[string]string{"body": "could not be read"})
+			fail(w, http.StatusBadRequest, v1Error{"validation_failed", "request validation failed", map[string]string{"body": "could not be read"}})
 		}
 		return
 	}
@@ -157,7 +157,7 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	target, model, _ := strings.Cut(req.Model, "/")
 	id, ok := api.ParseID(target)
 	if !ok || model == "" {
-		api.NotFound(w)
+		fail(w, http.StatusNotFound, errNotFound)
 		return
 	}
 
@@ -210,31 +210,50 @@ func writeAdmitError(w http.ResponseWriter, r *http.Request, err error) {
 		{resource.ErrCredentialUnavailable, http.StatusBadGateway, "credential_unavailable", "the provider's credential cannot be used; ask its owner to re-enter it"},
 	}
 	if errors.Is(err, resource.ErrNotFound) {
-		api.NotFound(w)
+		fail(w, http.StatusNotFound, errNotFound)
 		return
 	}
 	for _, rj := range rejections {
 		if errors.Is(err, rj.err) {
-			api.Error(w, rj.status, rj.code, rj.reason)
+			fail(w, rj.status, v1Error{Code: rj.code, Message: rj.reason})
 			return
 		}
 	}
 	api.Internal(w, r, err)
 }
 
+type v1Error struct {
+	Code    string            `json:"code"`
+	Message string            `json:"message"`
+	Fields  map[string]string `json:"fields,omitempty"`
+}
+
+var errNotFound = v1Error{Code: "not_found", Message: "not found"}
+
+// fail writes a /v1 error. One a retry cannot fix carries x-should-retry: false, which
+// OpenAI-compatible clients honour instead of retrying.
+func fail(w http.ResponseWriter, status int, e v1Error) {
+	switch {
+	case status == http.StatusBadRequest, status == http.StatusPaymentRequired, status == http.StatusForbidden,
+		status == http.StatusNotFound, e.Code == "credential_unavailable", e.Code == "upstream_blocked":
+		w.Header().Set("x-should-retry", "false")
+	}
+	api.WriteJSON(w, status, map[string]v1Error{"error": e})
+}
+
 func writeError(w http.ResponseWriter, r *http.Request, res Result, err error) {
 	var ve *ValidationError
 	switch {
 	case errors.As(err, &ve):
-		api.Validation(w, map[string]string{ve.Field: ve.Message})
+		fail(w, http.StatusBadRequest, v1Error{"validation_failed", "request validation failed", map[string]string{ve.Field: ve.Message}})
 	case r.Context().Err() != nil: // the client is gone
 	case errors.Is(err, ErrUpstreamRateLimited):
 		w.Header().Set("Retry-After", strconv.Itoa(max(res.RetryAfter, 1)))
-		api.Error(w, http.StatusTooManyRequests, "upstream_rate_limited", "the upstream provider is rate limiting")
+		fail(w, http.StatusTooManyRequests, v1Error{Code: "upstream_rate_limited", Message: "the upstream provider is rate limiting"})
 	case errors.Is(err, resource.ErrUnsafeDial):
-		api.Error(w, http.StatusBadGateway, "upstream_blocked", "the upstream address is not public")
+		fail(w, http.StatusBadGateway, v1Error{Code: "upstream_blocked", Message: "the upstream address is not public"})
 	case errors.Is(err, ErrUpstream), errors.Is(err, context.Canceled):
-		api.Error(w, http.StatusBadGateway, "upstream_error", "the upstream provider failed")
+		fail(w, http.StatusBadGateway, v1Error{Code: "upstream_error", Message: "the upstream provider failed"})
 	default:
 		api.Internal(w, r, err)
 	}

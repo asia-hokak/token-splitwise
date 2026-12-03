@@ -734,10 +734,11 @@ func TestGatewayRequestValidation(t *testing.T) {
 	r.Header.Set("Content-Type", "text/plain")
 	rec := httptest.NewRecorder()
 	g.route("POST /v1/chat/completions")(rec, r)
-	if rec.Code != http.StatusBadRequest {
+	if rec.Code != http.StatusBadRequest || decodeErrorCode(t, rec) != "validation_failed" {
 		t.Errorf("wrong content type: %d", rec.Code)
 	}
-	if rec := g.chatAs(g.ctx, g.borrower, `{"model":"`+g.shareID+`/m","n":3,"messages":[{"role":"user","content":"hi"}]}`); rec.Code != http.StatusBadRequest {
+	if rec := g.chatAs(g.ctx, g.borrower, `{"model":"`+g.shareID+`/m","n":3,"messages":[{"role":"user","content":"hi"}]}`); rec.Code != http.StatusBadRequest ||
+		decodeErrorCode(t, rec) != "validation_failed" {
 		t.Errorf("n=3: %d", rec.Code)
 	}
 	if rec := g.chatAs(g.ctx, g.borrower, `{"model":"`+g.shareID+`/m","max_tokens":1000001,"messages":[{"role":"user","content":"hi"}]}`); rec.Code != http.StatusBadRequest ||
@@ -1015,10 +1016,24 @@ func TestPromptTokenBound(t *testing.T) {
 	}
 }
 
+// decodeErrorCode also checks what every /v1 error carries: a message, and
+// x-should-retry: false exactly when a retry cannot fix it.
 func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
 	m := decode(t, rec.Body.String())
 	e, _ := m["error"].(map[string]any)
 	code, _ := e["code"].(string)
+	if msg, _ := e["message"].(string); msg == "" {
+		t.Errorf("%s: empty message in %s", code, rec.Body.String())
+	}
+	final, known := map[string]bool{
+		"validation_failed": true, "not_found": true, "share_paused": true, "share_revoked": true,
+		"share_expired": true, "share_scheduled": true, "share_requires_approval": true, "model_not_allowed": true,
+		"pricing_unavailable": true, "limit_exhausted": true, "credential_unavailable": true, "upstream_blocked": true,
+		"upstream_error": false, "upstream_rate_limited": false, "rate_limited": false,
+	}[code]
+	if got := rec.Header().Get("x-should-retry"); !known || final != (got == "false") || !final && got != "" {
+		t.Errorf("%d %s: x-should-retry %q", rec.Code, code, got)
+	}
 	return code
 }
