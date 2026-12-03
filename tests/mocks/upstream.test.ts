@@ -1,0 +1,209 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { DEFAULT_CONTENT, type MockUpstream, sharedMockUpstream, startMockUpstream } from "./upstream";
+
+let mock: MockUpstream;
+beforeEach(async () => {
+  mock = await startMockUpstream();
+});
+afterEach(async () => {
+  await mock.close();
+});
+
+function post(path: string, body: unknown, headers: Record<string, string> = {}) {
+  return fetch(mock.url + path, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
+function parseSse(text: string): { event?: string; data: string }[] {
+  return text
+    .split("\n\n")
+    .filter((f) => f.trim() !== "")
+    .map((frame) => {
+      const lines = frame.split("\n");
+      return {
+        event: lines.find((l) => l.startsWith("event: "))?.slice(7),
+        data: lines.find((l) => l.startsWith("data: "))?.slice(6) ?? "",
+      };
+    });
+}
+
+const usage = { prompt_tokens: 100, completion_tokens: 40, cached_tokens: 30, cache_write_tokens: 20, reasoning_tokens: 10 };
+
+test("OpenAI non-stream returns usage with totals, cached and reasoning details", async () => {
+  mock.setScenario("m", { usage });
+  const res = await post("/v1/chat/completions", { model: "m", messages: [] });
+  const body = await res.json();
+  expect(res.status).toBe(200);
+  expect(body.object).toBe("chat.completion");
+  expect(body.choices[0].message.content).toBe(DEFAULT_CONTENT);
+  expect(body.usage).toEqual({
+    prompt_tokens: 100,
+    completion_tokens: 40,
+    total_tokens: 140,
+    prompt_tokens_details: { cached_tokens: 30 },
+    completion_tokens_details: { reasoning_tokens: 10 },
+  });
+});
+
+test("OpenAI stream sends a usage chunk before [DONE] when include_usage is true", async () => {
+  mock.setScenario("m", { usage, content: "a b c" });
+  const res = await post("/v1/chat/completions", {
+    model: "m",
+    messages: [],
+    stream: true,
+    stream_options: { include_usage: true },
+  });
+  expect(res.headers.get("content-type")).toBe("text/event-stream");
+  const frames = parseSse(await res.text()).map((f) => f.data);
+  expect(frames.at(-1)).toBe("[DONE]");
+  const chunks = frames.slice(0, -1).map((d) => JSON.parse(d));
+  const last = chunks.at(-1);
+  expect(last.choices).toEqual([]);
+  expect(last.usage.prompt_tokens).toBe(100);
+  expect(chunks.map((c) => c.choices[0]?.delta?.content ?? "").join("")).toBe("a b c");
+});
+
+test("OpenAI stream sends no usage when include_usage is absent", async () => {
+  mock.setScenario("m", { usage });
+  const res = await post("/v1/chat/completions", { model: "m", messages: [], stream: true });
+  const frames = parseSse(await res.text()).map((f) => f.data);
+  expect(frames.at(-1)).toBe("[DONE]");
+  const chunks = frames.slice(0, -1).map((d) => JSON.parse(d));
+  expect(chunks.length).toBeGreaterThan(2);
+  expect(chunks.some((c) => "usage" in c)).toBe(false);
+});
+
+test("Anthropic non-stream input_tokens excludes cache reads and writes", async () => {
+  mock.setScenario("m", { usage });
+  const res = await post("/v1/messages", { model: "m", max_tokens: 10, messages: [] });
+  const body = await res.json();
+  expect(body.type).toBe("message");
+  expect(body.usage).toEqual({
+    input_tokens: 50,
+    output_tokens: 40,
+    cache_read_input_tokens: 30,
+    cache_creation_input_tokens: 20,
+  });
+});
+
+test("Anthropic stream follows the Messages event sequence with usage at start and delta", async () => {
+  mock.setScenario("m", { usage, content: "x y" });
+  const res = await post("/v1/messages", { model: "m", max_tokens: 10, messages: [], stream: true });
+  const events = parseSse(await res.text());
+  expect(events.map((e) => e.event)).toEqual([
+    "message_start",
+    "content_block_start",
+    "content_block_delta",
+    "content_block_delta",
+    "content_block_stop",
+    "message_delta",
+    "message_stop",
+  ]);
+  expect(JSON.parse(events[0].data).message.usage).toEqual({
+    input_tokens: 50,
+    output_tokens: 1,
+    cache_read_input_tokens: 30,
+    cache_creation_input_tokens: 20,
+  });
+  expect(JSON.parse(events[5].data).usage).toEqual({ output_tokens: 40 });
+});
+
+test("usage null omits usage from an OpenAI completion", async () => {
+  mock.setScenario("m", { usage: null });
+  const body = await (await post("/v1/chat/completions", { model: "m", messages: [] })).json();
+  expect(body.choices[0].message.content).toBe(DEFAULT_CONTENT);
+  expect("usage" in body).toBe(false);
+});
+
+test("usage null omits usage from every Anthropic stream event", async () => {
+  mock.setScenario("m", { usage: null });
+  const res = await post("/v1/messages", { model: "m", max_tokens: 10, messages: [], stream: true });
+  const events = parseSse(await res.text());
+  expect(events.at(-1)?.event).toBe("message_stop");
+  expect(events.filter((e) => e.data.includes('"usage"'))).toEqual([]);
+});
+
+test("client abort during a stall marks the request aborted and resolves waitForAbort", async () => {
+  mock.setScenario("m", { stallAfterChunks: 1, content: "one two three" });
+  const ac = new AbortController();
+  const streamRes = await fetch(`${mock.url}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "m", messages: [], stream: true }),
+    signal: ac.signal,
+  });
+  const reader = streamRes.body!.getReader();
+  const decoder = new TextDecoder();
+  let received = "";
+  while (!received.includes('"one"')) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error("stream ended before the first content chunk");
+    received += decoder.decode(value);
+  }
+  const stalled = await mock.waitForStall("m");
+  expect(stalled.aborted).toBe(false);
+
+  const more = await Promise.race([reader.read(), Bun.sleep(300).then(() => "silent")]);
+  expect(more).toBe("silent");
+  expect(received).not.toContain("two");
+
+  ac.abort();
+  const aborted = await mock.waitForAbort("m", 5_000);
+  expect(aborted).toBe(stalled);
+  expect(aborted.aborted).toBe(true);
+});
+
+test("forced status returns that status with an error body", async () => {
+  mock.setScenario("m", { status: 503 });
+  const res = await post("/v1/chat/completions", { model: "m", messages: [] });
+  expect(res.status).toBe(503);
+  const body = await res.json();
+  expect(typeof body.error.message).toBe("string");
+  expect("choices" in body).toBe(false);
+});
+
+test("unprefixed path is served and recorded verbatim with lower-cased headers", async () => {
+  const res = await post("/messages", { model: "m", max_tokens: 10, messages: [] }, { "X-Api-Key": "mock-forwarded-cred" });
+  expect(res.status).toBe(200);
+  expect(mock.requests).toHaveLength(1);
+  expect(mock.requests[0].path).toBe("/messages");
+  expect(mock.requests[0].headers["x-api-key"]).toBe("mock-forwarded-cred");
+  expect(mock.requests[0].body).toMatchObject({ model: "m" });
+});
+
+test("models lists exactly the models that have scenarios", async () => {
+  mock.setScenario("alpha", {});
+  mock.setScenario("beta", { usage: null });
+  const body = await (await fetch(`${mock.url}/v1/models`)).json();
+  expect(body.object).toBe("list");
+  expect(body.data.map((m: { id: string }) => m.id)).toEqual(["alpha", "beta"]);
+});
+
+test("unknown path returns 404 JSON", async () => {
+  const res = await fetch(`${mock.url}/v1/embeddings`, { method: "POST", body: "{}" });
+  expect(res.status).toBe(404);
+  expect((await res.json()).error.type).toBe("not_found");
+});
+
+test("waitForStall rejects with a clear message on timeout", async () => {
+  await expect(mock.waitForStall("never", 50)).rejects.toThrow('no stall for model "never" within 50 ms');
+});
+
+test("setScenario rejects usage whose prompt_tokens does not include cached tokens", () => {
+  expect(() => mock.setScenario("m", { usage: { prompt_tokens: 5, completion_tokens: 1, cached_tokens: 6 } })).toThrow(
+    "prompt_tokens must include",
+  );
+});
+
+test("sharedMockUpstream rejects clearly when TS_E2E_MOCK_PORT is unset", async () => {
+  const saved = process.env.TS_E2E_MOCK_PORT;
+  delete process.env.TS_E2E_MOCK_PORT;
+  try {
+    await expect(sharedMockUpstream()).rejects.toThrow("TS_E2E_MOCK_PORT must be a port number");
+  } finally {
+    if (saved !== undefined) process.env.TS_E2E_MOCK_PORT = saved;
+  }
+});
