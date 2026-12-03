@@ -2,8 +2,10 @@ package management
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -132,5 +134,56 @@ func TestWiredEventStreamFollowsItsSession(t *testing.T) {
 	case <-s.closed:
 	case <-time.After(2 * time.Second):
 		t.Fatal("stream outlived logout")
+	}
+}
+
+// A proxy stream outlives any shutdown grace: its context must be cancelled while the server
+// still waits, so the handler books the usage the upstream already billed before exit.
+func TestServeCancelsInFlightRequestsAtShutdown(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+
+	started, cancelled := make(chan struct{}), make(chan struct{})
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		http.NewResponseController(w).Flush()
+		close(started)
+		<-r.Context().Done()
+		close(cancelled)
+	})
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, Config{HTTPAddr: addr}, h, func() {}) }()
+
+	var resp *http.Response
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if resp, err = http.Get("http://" + addr); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+	}
+	defer resp.Body.Close()
+	<-started
+	stop()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve = %v, want a clean shutdown", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("serve did not return")
+	}
+	select {
+	case <-cancelled:
+	default:
+		t.Fatal("in-flight request was never cancelled")
 	}
 }

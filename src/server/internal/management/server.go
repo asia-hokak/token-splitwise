@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"time"
@@ -22,6 +23,10 @@ import (
 )
 
 const shutdownTimeout = 15 * time.Second
+
+// After this, in-flight requests are cancelled so a proxy stream books the usage already
+// billed upstream; it must end well inside Docker's 10s stop grace before SIGKILL.
+const inFlightGrace = 5 * time.Second
 
 func Run(ctx context.Context) error {
 	cfg, err := LoadConfig(os.Getenv)
@@ -140,9 +145,12 @@ func rateCard(ctx context.Context, q storage.Querier, kind, model string, at tim
 }
 
 func serve(ctx context.Context, cfg Config, handler http.Handler, onShutdown func()) error {
+	reqCtx, cancelRequests := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelRequests()
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           handler,
+		BaseContext:       func(net.Listener) context.Context { return reqCtx },
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,
@@ -175,6 +183,7 @@ func serve(ctx context.Context, cfg Config, handler http.Handler, onShutdown fun
 	case <-ctx.Done():
 	}
 	slog.Info("shutdown requested")
+	defer time.AfterFunc(inFlightGrace, cancelRequests).Stop()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
