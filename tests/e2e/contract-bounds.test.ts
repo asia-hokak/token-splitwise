@@ -113,9 +113,10 @@ const providerBody = async (fields: Json) => ({
   ...fields,
 });
 const sharedGroup = once(async (): Promise<string> => must(await post("/groups", { name: "bnd group" }), 201, "create group").id);
-const sharedProvider = once(async (): Promise<string> => must(await post("/providers", await providerBody({})), 201, "create provider").id);
+// Fresh per send: the PATCH cases change a provider's models and visibility, which would break later shares.
+const freshProvider = async (): Promise<string> => must(await post("/providers", await providerBody({})), 201, "create provider").id;
 const shareBody = async (fields: Json) => ({
-  provider_id: await sharedProvider(),
+  provider_id: await freshProvider(),
   grantee: { type: "user", id: B.id },
   approval_mode: "auto",
   ends_at: inOneHour(),
@@ -313,20 +314,20 @@ const CASES: Case[] = [
     key: "updateProvider body:display_name maxLength",
     values: text("updateProvider body:display_name maxLength"),
     ok: 200,
-    send: async (v) => patch(`/providers/${await sharedProvider()}`, { display_name: v }),
+    send: async (v) => patch(`/providers/${await freshProvider()}`, { display_name: v }),
     echo: (b) => b.display_name,
   },
   {
     key: "updateProvider body:credential maxLength",
     values: text("updateProvider body:credential maxLength", true),
     ok: 200,
-    send: async (v) => patch(`/providers/${await sharedProvider()}`, { credential: v }),
+    send: async (v) => patch(`/providers/${await freshProvider()}`, { credential: v }),
   },
   {
     key: "updateProvider body:models maxItems",
     values: items("updateProvider body:models maxItems", modelId),
     ok: 200,
-    send: async (v) => patch(`/providers/${await sharedProvider()}`, { models: v }),
+    send: async (v) => patch(`/providers/${await freshProvider()}`, { models: v }),
     echo: modelIds,
   },
   {
@@ -386,7 +387,7 @@ const CASES: Case[] = [
     key: "updateProvider body:models[] maxLength",
     values: text("updateProvider body:models[] maxLength"),
     ok: 200,
-    send: async (v) => patch(`/providers/${await sharedProvider()}`, { models: [v] }),
+    send: async (v) => patch(`/providers/${await freshProvider()}`, { models: [v] }),
     echo: (b) => modelIds(b)[0],
   },
   {
@@ -402,7 +403,7 @@ const CASES: Case[] = [
     values: groupValues("updateProvider body:visible_group_ids maxItems"),
     ok: 200,
     prepare: realGroups,
-    send: async (v) => patch(`/providers/${await sharedProvider()}`, { visibility: "groups", visible_group_ids: v }),
+    send: async (v) => patch(`/providers/${await freshProvider()}`, { visibility: "groups", visible_group_ids: v }),
     echo: sortedGroups,
   },
   {
