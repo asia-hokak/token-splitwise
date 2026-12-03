@@ -378,7 +378,9 @@ func (s *Service) DeleteProvider(ctx context.Context, ownerID, id string) error 
 	var stopped []string
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		now := s.clock()
-		tag, err := tx.Exec(ctx, `UPDATE providers SET deleted_at = $3, updated_at = $3
+		// One zero byte satisfies the non-empty checks and can never be opened.
+		tag, err := tx.Exec(ctx, `UPDATE providers SET deleted_at = $3, updated_at = $3,
+				credential_ciphertext = '\x00', credential_nonce = '\x00'
 			WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL`, id, ownerID, now)
 		if err != nil {
 			return fmt.Errorf("resource: delete provider: %w", err)

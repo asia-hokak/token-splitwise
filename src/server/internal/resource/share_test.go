@@ -267,6 +267,15 @@ func TestRevokerAndProviderDelete(t *testing.T) {
 	if err := f.s.DeleteProvider(f.ctx, alice, p.ID); err != nil {
 		t.Fatal(err)
 	}
+	var ct, nonce []byte
+	var version int
+	if err := f.pool.QueryRow(f.ctx, `SELECT credential_ciphertext, credential_nonce, credential_key_version
+		FROM providers WHERE id = $1`, p.ID).Scan(&ct, &nonce, &version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.sealer.Open(p.ID, ct, nonce, version); err == nil || len(ct) != 1 {
+		t.Fatalf("deleted provider keeps a usable credential (%d bytes)", len(ct))
+	}
 	calls := f.stoppedCalls()
 	if len(calls) != 1 || fmt.Sprint(calls[0]) != fmt.Sprint([]string{toCarol.ID}) {
 		t.Fatalf("OnSharesStopped calls after delete = %v, want one call with %s", calls, toCarol.ID)
