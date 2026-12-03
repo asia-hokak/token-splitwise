@@ -10,7 +10,7 @@
     },
     "src/dashboard": {
       "name": "@token-splitwise/dashboard",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@fontsource-variable/inter": "5.3.0",
         "@fontsource-variable/manrope": "5.3.0",
@@ -55,7 +55,7 @@
     },
     "src/opencode-plugin": {
       "name": "@token-splitwise/opencode-plugin",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@token-splitwise/sdk": "workspace:*",
       },
@@ -71,7 +71,7 @@
     },
     "src/sdk": {
       "name": "@token-splitwise/sdk",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "openapi-fetch": "0.17.0",
       },
