@@ -211,7 +211,7 @@ describe('API keys', () => {
     await screen.findByText('No API keys yet')
 
     await click(screen.getByRole('button', { name: 'Create key' }))
-    const dialog = screen.getByRole('dialog', { name: 'Create API key' })
+    const dialog = await screen.findByRole('dialog', { name: 'Create API key' })
     await click(within(dialog).getByRole('button', { name: 'Create key' }))
     within(dialog).getByText('Name is required.')
     expect(callsTo('POST', '/api/me/api-keys')).toHaveLength(0)
@@ -252,7 +252,7 @@ describe('API keys', () => {
     await screen.findByText('Work laptop')
 
     await click(screen.getByRole('button', { name: 'Create key' }))
-    screen.getByRole('dialog', { name: 'Create API key' })
+    await screen.findByRole('dialog', { name: 'Create API key' })
     expect(document.body.innerHTML).not.toContain(SECRET)
   })
 
@@ -504,7 +504,7 @@ describe('Groups', () => {
     await screen.findByText('No groups yet')
 
     await click(screen.getByRole('button', { name: 'Create group' }))
-    const dialog = screen.getByRole('dialog', { name: 'Create group' })
+    const dialog = await screen.findByRole('dialog', { name: 'Create group' })
     await click(within(dialog).getByRole('button', { name: 'Create group' }))
     within(dialog).getByText('Name is required.')
 
@@ -557,7 +557,7 @@ describe('Groups', () => {
     await openGroup('GPU pool')
 
     await click(screen.getByRole('button', { name: 'Edit group' }))
-    const dialog = screen.getByRole('dialog', { name: 'Edit group' })
+    const dialog = await screen.findByRole('dialog', { name: 'Edit group' })
     type(within(dialog).getByLabelText('Name'), 'GPU pool 2')
     await click(within(dialog).getByRole('button', { name: 'Save changes' }))
 

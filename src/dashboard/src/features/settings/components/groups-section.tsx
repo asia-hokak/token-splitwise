@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { Plus, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -17,8 +17,11 @@ import { EmptyState } from '@/components/states/empty-state'
 import { useCreateGroup, useGroups } from '../queries'
 import { describeError } from '../utils'
 import { GroupDetail } from './group-detail'
-import { GroupFormDialog } from './group-form-dialog'
 import { RoleBadge } from './role-badge'
+
+const GroupFormDialog = lazy(() =>
+  import('./group-form-dialog').then((m) => ({ default: m.GroupFormDialog }))
+)
 
 export function GroupsSection() {
   const groups = useGroups()
@@ -110,21 +113,23 @@ export function GroupsSection() {
       </CardContent>
 
       {creating && (
-        <GroupFormDialog
-          onOpenChange={setCreating}
-          onSubmit={async (values) => {
-            try {
-              const group = await createGroup.mutateAsync(
-                values.description ? values : { name: values.name }
-              )
-              toast.success(`Created ${group.name}.`)
-              setCreating(false)
-              setSelectedId(group.id)
-            } catch (error) {
-              toast.error(describeError(error))
-            }
-          }}
-        />
+        <Suspense fallback={null}>
+          <GroupFormDialog
+            onOpenChange={setCreating}
+            onSubmit={async (values) => {
+              try {
+                const group = await createGroup.mutateAsync(
+                  values.description ? values : { name: values.name }
+                )
+                toast.success(`Created ${group.name}.`)
+                setCreating(false)
+                setSelectedId(group.id)
+              } catch (error) {
+                toast.error(describeError(error))
+              }
+            }}
+          />
+        </Suspense>
       )}
     </Card>
   )

@@ -1,22 +1,10 @@
-import { useState } from 'react'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { ArrowLeft, LoaderCircle, Pencil, UserPlus } from 'lucide-react'
-import { useForm } from 'react-hook-form'
+import { Suspense, lazy, useState } from 'react'
+import { ArrowLeft, Pencil } from 'lucide-react'
 import { toast } from 'sonner'
-import { z } from '@/lib/zod'
 import { useMe } from '@/hooks/use-me'
-import { useFriendOptions } from '@/hooks/use-options'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from '@/components/ui/form'
-import { NativeSelect } from '@/components/ui/native-select'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -35,15 +23,20 @@ import { LoadingState } from '@/components/states/loading-state'
 import {
   type Group,
   type GroupMember,
-  useAddGroupMember,
   useGroup,
   useGroupMembers,
   useRemoveGroupMember,
   useUpdateGroup,
 } from '../queries'
 import { describeError, isStatus } from '../utils'
-import { GroupFormDialog } from './group-form-dialog'
 import { RoleBadge } from './role-badge'
+
+const AddMemberForm = lazy(() =>
+  import('./add-member-form').then((m) => ({ default: m.AddMemberForm }))
+)
+const GroupFormDialog = lazy(() =>
+  import('./group-form-dialog').then((m) => ({ default: m.GroupFormDialog }))
+)
 
 type GroupDialog =
   { type: 'edit' } | { type: 'remove'; member: GroupMember; leaving: boolean }
@@ -57,93 +50,6 @@ function memberAction(group: Group, member: GroupMember, meId: string) {
   if (member.user.id === meId) return group.my_role === 'owner' ? null : 'leave'
   if (canManage(group) && member.role !== 'owner') return 'remove'
   return null
-}
-
-const addMemberSchema = z.object({
-  userId: z.string().min(1, 'Choose a friend to add.'),
-})
-type AddMemberForm = z.infer<typeof addMemberSchema>
-
-function AddMemberForm({
-  groupId,
-  memberIds,
-}: {
-  groupId: string
-  memberIds: Set<string>
-}) {
-  const friends = useFriendOptions()
-  const addMember = useAddGroupMember(groupId)
-  const form = useForm<AddMemberForm>({
-    resolver: zodResolver(addMemberSchema),
-    defaultValues: { userId: '' },
-  })
-  const candidates = (friends.data ?? [])
-    .map((friend) => friend.user)
-    .filter((user) => !memberIds.has(user.id))
-
-  const onSubmit = async ({ userId }: AddMemberForm) => {
-    const name = candidates.find((user) => user.id === userId)?.display_name
-    try {
-      await addMember.mutateAsync(userId)
-      toast.success(`Added ${name ?? 'member'}.`)
-      form.reset()
-    } catch (error) {
-      if (isStatus(error, 409)) {
-        form.setError('userId', { message: `${name} is already a member.` })
-      } else {
-        toast.error(describeError(error))
-      }
-    }
-  }
-
-  const placeholder = friends.isPending
-    ? 'Loading friends…'
-    : friends.isError
-      ? "Couldn't load friends"
-      : candidates.length === 0
-        ? 'No friends left to add'
-        : 'Choose a friend'
-
-  return (
-    <Form {...form}>
-      <form
-        onSubmit={form.handleSubmit(onSubmit)}
-        className='flex flex-col gap-2 sm:flex-row sm:items-start'
-      >
-        <FormField
-          control={form.control}
-          name='userId'
-          render={({ field }) => (
-            <FormItem className='flex-1'>
-              <FormLabel className='sr-only'>Friend to add</FormLabel>
-              <FormControl>
-                <NativeSelect disabled={candidates.length === 0} {...field}>
-                  <option value=''>{placeholder}</option>
-                  {candidates.map((user) => (
-                    <option key={user.id} value={user.id}>
-                      {user.display_name} (@{user.handle})
-                    </option>
-                  ))}
-                </NativeSelect>
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <Button
-          type='submit'
-          disabled={addMember.isPending || candidates.length === 0}
-        >
-          {addMember.isPending ? (
-            <LoaderCircle aria-hidden className='animate-spin' />
-          ) : (
-            <UserPlus aria-hidden />
-          )}
-          Add member
-        </Button>
-      </form>
-    </Form>
-  )
 }
 
 function MembersList({
@@ -161,10 +67,12 @@ function MembersList({
   return (
     <div className='flex flex-col gap-4'>
       {canManage(group) && (
-        <AddMemberForm
-          groupId={group.id}
-          memberIds={new Set(loaded.map((member) => member.user.id))}
-        />
+        <Suspense fallback={<Skeleton className='h-9' />}>
+          <AddMemberForm
+            groupId={group.id}
+            memberIds={new Set(loaded.map((member) => member.user.id))}
+          />
+        </Suspense>
       )}
       <PagedSection
         query={members}
@@ -316,19 +224,21 @@ export function GroupDetail({
       </Card>
 
       {dialog?.type === 'edit' && (
-        <GroupFormDialog
-          group={current}
-          onOpenChange={(open) => !open && setDialog(null)}
-          onSubmit={async (values) => {
-            try {
-              await updateGroup.mutateAsync(values)
-              toast.success('Group saved.')
-              setDialog(null)
-            } catch (error) {
-              toast.error(describeError(error))
-            }
-          }}
-        />
+        <Suspense fallback={null}>
+          <GroupFormDialog
+            group={current}
+            onOpenChange={(open) => !open && setDialog(null)}
+            onSubmit={async (values) => {
+              try {
+                await updateGroup.mutateAsync(values)
+                toast.success('Group saved.')
+                setDialog(null)
+              } catch (error) {
+                toast.error(describeError(error))
+              }
+            }}
+          />
+        </Suspense>
       )}
       {dialog?.type === 'remove' && (
         <ConfirmDialog

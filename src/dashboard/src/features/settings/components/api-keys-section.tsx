@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { KeyRound, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -17,7 +17,12 @@ import { DateOnly } from '@/components/date-time'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { type ApiKey, useApiKeys, useRevokeApiKey } from '../queries'
-import { CreateApiKeyDialog } from './create-api-key-dialog'
+
+const CreateApiKeyDialog = lazy(() =>
+  import('./create-api-key-dialog').then((m) => ({
+    default: m.CreateApiKeyDialog,
+  }))
+)
 
 export function ApiKeysSection() {
   const keys = useApiKeys()
@@ -101,7 +106,11 @@ export function ApiKeysSection() {
         </PagedSection>
       </CardContent>
 
-      <CreateApiKeyDialog open={creating} onOpenChange={setCreating} />
+      {creating && (
+        <Suspense fallback={null}>
+          <CreateApiKeyDialog open onOpenChange={setCreating} />
+        </Suspense>
+      )}
       {revoking && (
         <ConfirmDialog
           open
