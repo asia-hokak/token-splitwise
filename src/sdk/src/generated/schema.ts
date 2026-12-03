@@ -622,7 +622,10 @@ export interface paths {
          *     A request that ends before its final usage arrives (upstream timeout or error, client
          *     disconnect, or cancellation) is recorded as unresolved usage, never priced from
          *     partial counts; on a USD-limited share its whole reservation stays counted against
-         *     the limit.
+         *     the limit. A request the provider rejects (a non-2xx response with no usage) costs
+         *     nothing and releases its reservation.
+         *     Each user may have at most 16 requests in flight, and the server 512 in total; past
+         *     either cap the answer is 429 `rate_limited` with Retry-After.
          *     The body is forwarded to the upstream adapter; `stream: true` returns SSE. The server
          *     checks the share is active, the model is allowed and the remaining limit covers the
          *     reservation before forwarding, and cancels the upstream request on revoke, expiry or
