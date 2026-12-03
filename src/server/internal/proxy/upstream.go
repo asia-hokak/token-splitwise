@@ -267,6 +267,9 @@ func (u Upstream) send(ctx context.Context, res *Result, endpoint string, body [
 	hr.Header.Set("Content-Type", "application/json")
 	setAuth(hr.Header)
 	resp, err := u.Client.Do(hr)
+	// WroteRequest(nil) runs before the transport reports the write done, and the header
+	// timer starts only after that, so a header timeout always counts as contacted. A dial,
+	// TLS or SSRF failure never writes, so its reservation is released.
 	res.Contacted = wrote.Load() || resp != nil
 	if err != nil {
 		cancel()

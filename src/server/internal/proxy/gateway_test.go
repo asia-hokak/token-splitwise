@@ -704,8 +704,8 @@ func TestGatewayUpstreamTimeouts(t *testing.T) {
 				evs[0].input != nil || evs[0].cost != nil {
 				t.Fatalf("events = %+v, want one unresolved upstream_error event", evs)
 			}
-			if spent, reserved := g.spentReserved(); spent != g.settles[0].reserved || reserved != 0 {
-				t.Fatalf("spent %d reserved %d; want the reservation %d spent", spent, reserved, g.settles[0].reserved)
+			if spent, reserved := g.spentReserved(); g.releases != 0 || spent != g.settles[0].reserved || reserved != 0 {
+				t.Fatalf("releases %d spent %d reserved %d; want the reservation %d held", g.releases, spent, reserved, g.settles[0].reserved)
 			}
 		})
 	}
@@ -719,29 +719,51 @@ func TestGatewayRefusedDialIsBlockedAndReleases(t *testing.T) {
 	if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "upstream_blocked" {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
 	}
-	if len(g.events()) != 0 || g.releases != 1 {
-		t.Fatalf("events %d releases %d; want 0 and 1", len(g.events()), g.releases)
+	g.assertReleasedUnsent()
+}
+
+// A request that was never written cannot have been billed: the reservation is released,
+// never held, so a dead provider cannot drain the borrower's cap.
+func TestGatewayUnsentRequestReleases(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	noTLS, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, reserved := g.spentReserved(); reserved != 0 {
-		t.Fatalf("reserved = %d, want 0", reserved)
+	t.Cleanup(func() { noTLS.Close() })
+	go func() {
+		for {
+			c, err := noTLS.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	for name, baseURL := range map[string]string{
+		"dial refused":  closed.URL,
+		"TLS handshake": "https://" + noTLS.Addr().String() + "/v1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGateway(t)
+			g.h.d.Resources.(*fakeResources).baseURL = baseURL
+			rec := g.chat(g.shareID, modelPriced, false)
+			if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "upstream_error" {
+				t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+			}
+			g.assertReleasedUnsent()
+		})
 	}
 }
 
-func TestGatewayUncontactedUpstreamReleasesWithoutEvent(t *testing.T) {
-	g := newGateway(t)
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
-	g.h.d.Resources.(*fakeResources).baseURL = closed.URL
-
-	rec := g.chat(g.shareID, modelPriced, false)
-	if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "upstream_error" {
-		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+func (g *gateway) assertReleasedUnsent() {
+	g.t.Helper()
+	if len(g.events()) != 0 || g.releases != 1 || len(g.settles) != 0 {
+		g.t.Fatalf("events %d releases %d settles %d; want 0, 1 and 0", len(g.events()), g.releases, len(g.settles))
 	}
-	if len(g.events()) != 0 || g.releases != 1 {
-		t.Fatalf("events %d releases %d; want 0 and 1", len(g.events()), g.releases)
-	}
-	if _, reserved := g.spentReserved(); reserved != 0 {
-		t.Fatalf("reserved = %d, want 0", reserved)
+	if spent, reserved := g.spentReserved(); spent != 0 || reserved != 0 {
+		g.t.Fatalf("spent %d reserved %d; want 0 and 0", spent, reserved)
 	}
 }
 
