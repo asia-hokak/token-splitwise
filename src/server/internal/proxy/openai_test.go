@@ -231,8 +231,8 @@ func assertGenericErrorEnd(t *testing.T, body, code string) {
 	events := clientEvents(t, body)
 	last := decode(t, events[len(events)-1])
 	e, _ := last["error"].(map[string]any)
-	if e["code"] != code {
-		t.Fatalf("last event = %v, want error code %q", last, code)
+	if msg, _ := e["message"].(string); len(e) != 3 || e["code"] != code || e["type"] != code || msg == "" {
+		t.Fatalf("last event = %v, want exactly message, type %q and code %q", last, code, code)
 	}
 	if strings.Contains(body, "[DONE]") {
 		t.Fatalf("stream with an error also sent [DONE]")

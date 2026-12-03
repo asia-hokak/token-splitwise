@@ -830,6 +830,9 @@ func TestGatewayUpstreamTimeouts(t *testing.T) {
 			if rec.Code != tc.wantStatus || !strings.Contains(rec.Body.String(), tc.wantBody) {
 				t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
 			}
+			if tc.stream {
+				assertGenericErrorEnd(t, rec.Body.String(), "upstream_error")
+			}
 			evs := g.events()
 			if len(evs) != 1 || evs[0].outcome != OutcomeUpstreamError || evs[0].resolution != "unresolved_usage" ||
 				evs[0].input != nil || evs[0].cost != nil {
