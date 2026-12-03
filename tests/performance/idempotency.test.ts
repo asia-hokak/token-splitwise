@@ -53,7 +53,9 @@ describe.skipIf(!BASE)("idempotency under concurrent requests", () => {
       const p = await pair();
       const { provider } = await mockProvider(p);
       const key = `perf-idem-${crypto.randomUUID()}`;
-      const results = await Promise.all(Array.from({ length: 10 }, () => createShare(p, provider.id, key)));
+      // One body for all ten: a different ends_at under the same key is a 409 idempotency_conflict.
+      const terms = { ends_at: new Date(Date.now() + 3_600_000).toISOString() };
+      const results = await Promise.all(Array.from({ length: 10 }, () => createShare(p, provider.id, key, terms)));
 
       expect(tally(results)).toEqual({ 201: 10 });
       const ids = new Set(results.map((r) => r.body?.id));
