@@ -22,6 +22,35 @@ export function sonnerWithoutStyleInjection(): Plugin {
   }
 }
 
+const STYLE_SINGLETON = fileURLToPath(
+  new URL('./src/lib/style-singleton.ts', import.meta.url)
+)
+
+// react-style-singleton appends a <style> for Radix's scroll lock, which the
+// CSP blocks too; its stylesheetSingleton is swapped for a CSSOM one.
+export function styleSingletonThroughCssom(): Plugin {
+  return {
+    name: 'style-singleton-through-cssom',
+    enforce: 'pre',
+    transform(code, id) {
+      const match =
+        /[\\/]react-style-singleton[\\/]dist[\\/](es\d+)[\\/]singleton\.js$/.exec(
+          id
+        )
+      if (!match) return
+      if (match[1] === 'es5') {
+        throw new Error('react-style-singleton resolved to its CommonJS build')
+      }
+      if (!code.includes('function makeStyleTag()')) {
+        throw new Error(
+          'react-style-singleton no longer has makeStyleTag: recheck its CSP'
+        )
+      }
+      return `export { stylesheetSingleton } from ${JSON.stringify(STYLE_SINGLETON)}`
+    },
+  }
+}
+
 export default defineConfig({
   // The router plugin must run before the React plugin.
   plugins: [
@@ -29,6 +58,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     sonnerWithoutStyleInjection(),
+    styleSingletonThroughCssom(),
   ],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
