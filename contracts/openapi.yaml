@@ -1107,6 +1107,8 @@ paths:
         reached the upstream (it timed out or failed after being sent), because a retry could
         be billed twice. `upstream_error` before the request was sent, `upstream_rate_limited`
         and `rate_limited` do not.
+        The server sends each request to the upstream at most once: it never retries an upstream
+        5xx, timeout or connection failure.
         Prompt and response bodies are not persisted.
       requestBody:
         required: true
