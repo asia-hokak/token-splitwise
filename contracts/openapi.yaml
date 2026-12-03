@@ -1733,8 +1733,9 @@ components:
         at least the limit; each fires once per crossing, and a usage that crosses both sends
         only `share_limit_reached`. `share_expired` goes to the same people, with subject the
         share, when a share passes `ends_at`.
-        Share notices name people by display name and quote a group name exactly; a group share
-        appends ` The share is with the group "<group>".` to the body. Titles and bodies, with
+        Share notices name people by display name and quote a group name exactly; for a group
+        share, every body below except "Removed from group", which already names the group,
+        ends with ` The share is with the group "<group>".`. Titles and bodies, with
         `<limit>` being `USD` or `request` and `<event>` being `is close to its <limit> limit`,
         `reached its <limit> limit` or `expired`:
         - `share_limit_near` "Share limit almost used", `share_limit_reached` "Share limit
