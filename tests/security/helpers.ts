@@ -1,9 +1,11 @@
-import { setDefaultTimeout } from "bun:test";
+import { expect, setDefaultTimeout } from "bun:test";
+import { readFileSync } from "node:fs";
 
 export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "") || undefined;
 const API_PREFIX = "/api";
 export const ALLOWED_ORIGIN = process.env.TS_E2E_ALLOWED_ORIGIN || "http://localhost:5173";
 export const SESSION_COOKIE = "__Host-ts_session";
+const TLS_CA = process.env.TS_E2E_TLS_CA ? readFileSync(process.env.TS_E2E_TLS_CA, "utf8") : undefined;
 
 if (!BASE) console.warn("tests/security skipped: TS_E2E_BASE_URL is unset; run tests/scripts/e2e-env.sh");
 
@@ -52,6 +54,7 @@ async function send(method: string, path: string, opts: CallOptions): Promise<Re
     body: payload,
     redirect: "manual",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    tls: TLS_CA ? { ca: TLS_CA } : undefined,
   });
   // SSE never ends: keep the status and cancel the stream so nothing hangs.
   const isStream = res.headers.get("content-type")?.startsWith("text/event-stream") ?? false;
@@ -186,6 +189,10 @@ export const RESPONSE_CLASSES = [
   "dashboard",
 ] as const;
 export type ResponseClass = (typeof RESPONSE_CLASSES)[number];
+
+export function expectHsts(res: Res): void {
+  expect(res.headers.get("strict-transport-security") ?? "").toMatch(/(^|;)\s*max-age=[1-9][0-9]*\s*(;|$)/i);
+}
 
 async function sample(pending: Promise<Res>, status: number, contentType = ""): Promise<Res> {
   const res = await pending;

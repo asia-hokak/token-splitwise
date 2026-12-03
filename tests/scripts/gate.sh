@@ -25,6 +25,7 @@ Release gate: runs every tests/**/*.test.ts, one run per file and mode, from $RO
   rate-limit    tests/security/rate-limit.test.ts only this way: TS_E2E_RATE_LIMIT=1, the
                 separate-session form of e2e-env.sh --with-rate-limit
   dns-stub      tests/security/rebinding.test.ts only this way: e2e-env.sh --dns-stub
+  tls           tests/security/tls.test.ts only this way: e2e-env.sh --tls
   max-duration  tests/e2e/max-duration.test.ts only this way, with these in the environment:
                 ${MAX_DURATION_ENV[*]}
   trusted-proxies
@@ -127,6 +128,9 @@ for file in tests/**/*.test.ts; do
       ;;
     tests/security/rebinding.test.ts)
       run "$file" dns-stub "$E2E" --dns-stub "$worktree" -- bun test "./$file"
+      ;;
+    tests/security/tls.test.ts)
+      run "$file" tls "$E2E" --tls "$worktree" -- bun test "./$file"
       ;;
     tests/e2e/max-duration.test.ts)
       run "$file" max-duration env "${MAX_DURATION_ENV[@]}" "$E2E" "$worktree" -- bun test "./$file"

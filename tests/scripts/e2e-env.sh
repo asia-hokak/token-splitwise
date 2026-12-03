@@ -19,7 +19,7 @@ readonly DEFAULT_MAX_DURATION=15m
 usage() {
   cat <<EOF
 Usage: tests/scripts/e2e-env.sh [--with-rate-limit] [--no-dashboard | --dns-stub] [--restart-with-new-key]
-                               [--https-public-url] [--trusted-proxies <list>]
+                               [--https-public-url | --tls] [--trusted-proxies <list>]
                                <server-worktree> -- <command...>
 
 Builds <server-worktree>/src/server (go build ./cmd/server), starts a throwaway $PG_IMAGE
@@ -59,13 +59,22 @@ Command and working directory:
   --https-public-url  set the server's TS_PUBLIC_URL to the base URL with https in place of
                       http, as behind a TLS-terminating proxy; the server still serves plain
                       http and TS_E2E_BASE_URL stays http. TS_E2E_HTTPS_PUBLIC_URL=1 exported
+  --tls               serve HTTPS from the server itself: openssl writes a throwaway self-signed
+                      EC P-256 certificate for IP 127.0.0.1 and its key to the runtime dir, the
+                      server gets them as TS_TLS_CERT_FILE and TS_TLS_KEY_FILE, TS_E2E_BASE_URL
+                      is https and TS_E2E_TLS_CA names the certificate. TS_PUBLIC_URL stays
+                      http, so HSTS can only come from the TLS listener. Not with --dns-stub or
+                      --https-public-url. Run only tests/security/tls.test.ts this way.
   --trusted-proxies <list>
                       start the server with TS_TRUSTED_PROXIES=<list> (IPs or CIDRs,
                       comma-separated) and export it as TS_E2E_TRUSTED_PROXIES; without it the
                       server gets TS_TRUSTED_PROXIES empty, whatever your environment holds
 
 Exported to the command:
-  TS_E2E_BASE_URL         http://127.0.0.1:<port> of the server (http://<ip>:8080 with --dns-stub)
+  TS_E2E_BASE_URL         http://127.0.0.1:<port> of the server (https:// with --tls,
+                          http://<ip>:8080 with --dns-stub)
+  TS_E2E_TLS_CA           with --tls, the path of the server's certificate, for a client to
+                          trust; else unset
   TS_E2E_ALLOWED_ORIGIN   $ALLOWED_ORIGIN (the server's only CORS origin)
   TS_E2E_DB_CONTAINER     name of the run's Postgres container (ts-test-e2e-<id>), user and
                           database ts, for a test that reads the database via docker exec
@@ -89,7 +98,7 @@ Exported to the command:
   TS_E2E_SERVER_LOG       path of the server log below, which the server writes to as it runs
 
 Server environment: only PATH, HOME, the TS_* settings generated here (a fresh random
-credential key, loopback ports, debug logging, no TLS, the synthetic dashboard unless
+credential key, loopback ports, debug logging, no TLS unless --tls, the synthetic dashboard unless
 --no-dashboard, the mock upstream allowed over plain http unless --dns-stub, upstream limits
 TS_UPSTREAM_HEADER_TIMEOUT=$DEFAULT_HEADER_TIMEOUT, TS_UPSTREAM_IDLE_TIMEOUT=$DEFAULT_IDLE_TIMEOUT and
 TS_UPSTREAM_MAX_DURATION=$DEFAULT_MAX_DURATION unless set in your environment) and any other
@@ -136,6 +145,7 @@ no_dashboard=0
 dns_stub=0
 new_key=0
 https_public_url=0
+tls=0
 trusted_proxies=""
 worktree=""
 cmd=()
@@ -166,6 +176,10 @@ while (($#)); do
       https_public_url=1
       shift
       ;;
+    --tls)
+      tls=1
+      shift
+      ;;
     --trusted-proxies)
       (($# >= 2)) || usage_error "--trusted-proxies needs a <list>"
       [[ $2 =~ ^[0-9A-Fa-f.:/,]+$ ]] || usage_error "--trusted-proxies must be IPs or CIDRs, comma-separated, got '$2'"
@@ -187,6 +201,8 @@ while (($#)); do
 done
 [[ -n $worktree ]] || usage_error "missing <server-worktree>"
 ((!(new_key && dns_stub))) || usage_error "--restart-with-new-key cannot be combined with --dns-stub"
+((!(tls && dns_stub))) || usage_error "--tls cannot be combined with --dns-stub: the certificate is for 127.0.0.1"
+((!(tls && https_public_url))) || usage_error "--tls cannot be combined with --https-public-url: each tests one HSTS trigger alone"
 
 duration_s() { # <Go duration>: a positive integer and one unit, s, m or h
   [[ $1 =~ ^([0-9]{1,6})(s|m|h)$ ]] || return 1
@@ -363,6 +379,19 @@ fi
 credential_key=$(rand_b64 32)
 public_url=$base_url
 ((!https_public_url)) || public_url=https://${base_url#http://}
+tls_cert=""
+tls_key=""
+curl_tls=()
+if ((tls)); then
+  command -v openssl >/dev/null || die "required tool not found on PATH: openssl"
+  tls_cert=$RUNTIME_DIR/tls-cert.pem
+  tls_key=$RUNTIME_DIR/tls-key.pem
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+    -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+    -keyout "$tls_key" -out "$tls_cert" 2>>"$LOG_FILE" || die "openssl could not create the TLS certificate"
+  base_url=https://${base_url#http://}
+  curl_tls=(--cacert "$tls_cert")
+fi
 
 dashboard_dir=""
 dashboard_marker=""
@@ -405,8 +434,8 @@ start_server() {
       TS_DATABASE_URL="postgres://ts:$pg_password@$pg_addr/ts?sslmode=disable" \
       TS_CREDENTIAL_ENCRYPTION_KEY=$credential_key \
       TS_LOG_LEVEL=debug \
-      TS_TLS_CERT_FILE= \
-      TS_TLS_KEY_FILE= \
+      TS_TLS_CERT_FILE=$tls_cert \
+      TS_TLS_KEY_FILE=$tls_key \
       TS_DASHBOARD_DIR=$dashboard_dir \
       TS_UPSTREAM_ALLOW_INSECURE_HOSTS=${mock_port:+127.0.0.1:$mock_port} \
       TS_UPSTREAM_HEADER_TIMEOUT=$upstream_header_timeout \
@@ -426,7 +455,7 @@ start_server() {
   SERVER_PID=$!
 
   local deadline=$((SECONDS + SERVER_READY_TIMEOUT))
-  until [[ $(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "$base_url/healthz") == 200 ]]; do
+  until [[ $(curl -s "${curl_tls[@]}" -o /dev/null -w '%{http_code}' --max-time 2 "$base_url/healthz") == 200 ]]; do
     kill -0 "$SERVER_PID" 2>/dev/null || server_failed "server exited before /healthz returned 200"
     ((SECONDS < deadline)) || server_failed "/healthz did not return 200 within ${SERVER_READY_TIMEOUT}s"
     sleep 0.2
@@ -459,6 +488,7 @@ else
   export TS_E2E_MOCK_PORT=$mock_port
 fi
 if ((https_public_url)); then export TS_E2E_HTTPS_PUBLIC_URL=1; else unset TS_E2E_HTTPS_PUBLIC_URL; fi
+if ((tls)); then export TS_E2E_TLS_CA=$tls_cert; else unset TS_E2E_TLS_CA; fi
 if ((no_dashboard)); then
   export TS_E2E_NO_DASHBOARD=1
 else
