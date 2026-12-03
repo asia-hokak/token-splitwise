@@ -1,4 +1,5 @@
 // Rebuilt from known fields only, so unknown keys (and `__proto__`) never reach the caller.
+import { isRecord } from './client'
 import type { components } from './generated/schema'
 
 export type Event = components['schemas']['Event']
@@ -35,10 +36,6 @@ const SUBJECT_TYPES: Record<SubjectType, true> = {
 
 function fail(reason: string): never {
   throw new TypeError(`Malformed event: ${reason}`)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function readId(value: unknown, field: string): string {

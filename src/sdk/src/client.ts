@@ -78,7 +78,7 @@ export function parseRetryAfter(header: string | null): number | undefined {
   return Number.isSafeInteger(seconds) ? seconds : undefined
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
