@@ -14,7 +14,7 @@ readonly RATE_LIMIT_CMD=(bun test tests/security/rate-limit.test.ts)
 
 usage() {
   cat <<EOF
-Usage: tests/scripts/e2e-env.sh [--with-rate-limit] <server-worktree> [-- <command...>]
+Usage: tests/scripts/e2e-env.sh [--with-rate-limit] [--no-dashboard | --dns-stub] <server-worktree> [-- <command...>]
 
 Builds <server-worktree>/src/server (go build ./cmd/server), starts a throwaway $PG_IMAGE
 container and the server on 127.0.0.1, applies $FIXTURE, runs the command, and
@@ -30,23 +30,36 @@ Command and working directory:
                       The exit code is the command's if non-zero, else the suite's.
                       Separate-session equivalent:
                         tests/scripts/e2e-env.sh <wt> -- env TS_E2E_RATE_LIMIT=1 ${RATE_LIMIT_CMD[*]}
+  --no-dashboard      start the server with TS_DASHBOARD_DIR empty (API only): no synthetic
+                      dashboard, TS_E2E_DASHBOARD_MARKER unset, TS_E2E_NO_DASHBOARD=1 exported
+  --dns-stub          DNS-rebinding mode, implies --no-dashboard. Builds both binaries with
+                      CGO_ENABLED=0 and runs them in $PG_IMAGE containers on a fresh
+                      --internal Docker network (no route out): ts-test-dns-<id> runs
+                      tests/scripts/dns-stub.go, ts-test-dns-<id>-server shares its network
+                      namespace and resolves only through it; Postgres joins the network.
+                      TS_UPSTREAM_ALLOW_INSECURE_HOSTS is empty, so the mock upstream is not
+                      usable: run only tests/security/rebinding.test.ts in this mode.
 
 Exported to the command:
-  TS_E2E_BASE_URL         http://127.0.0.1:<port> of the server
+  TS_E2E_BASE_URL         http://127.0.0.1:<port> of the server (http://<ip>:8080 with --dns-stub)
   TS_E2E_ALLOWED_ORIGIN   $ALLOWED_ORIGIN (the server's only CORS origin)
   TS_E2E_MOCK_PORT        loopback port the mock upstream must listen on; the server allows
                           plain http to exactly 127.0.0.1:<port>. Use sharedMockUpstream()
-                          from tests/mocks/upstream.ts.
+                          from tests/mocks/upstream.ts. Unset with --dns-stub.
   TS_E2E_DASHBOARD_MARKER random hex in the synthetic dashboard the server serves
                           (TS_DASHBOARD_DIR=<runtime>/dashboard, a single index.html with
                           <meta name="ts-e2e-dashboard" content="<marker>">), so a test can
-                          tell the SPA fallback from a JSON 404.
+                          tell the SPA fallback from a JSON 404. Unset with --no-dashboard.
+  TS_E2E_NO_DASHBOARD     1 with --no-dashboard or --dns-stub, else unset
+  TS_E2E_DNS_STUB_URL     with --dns-stub, http://<ip>:8053 of the stub's stats endpoint
 
 Server environment: only PATH, HOME, the TS_* settings generated here (a fresh random
 credential key, loopback ports, debug logging, request bodies not persisted, no TLS, the
-synthetic dashboard, the mock upstream allowed over plain http) and any other TS_* variable
-already in your environment that this script does not set itself, so a test-only server flag
-can be added without editing this script. TS_E2E_* is never passed to the server.
+synthetic dashboard unless --no-dashboard, the mock upstream allowed over plain http unless
+--dns-stub) and any other TS_* variable already in your environment that this script does
+not set itself, so a test-only server flag can be added without editing this script.
+TS_E2E_* is never passed to the server. With --dns-stub the container gets only the TS_*
+variables, plus the environment of the $PG_IMAGE image.
 The key and the database password are never printed or written to disk.
 
 Environment knobs:
@@ -75,6 +88,8 @@ rand_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 rand_b64() { head -c "$1" /dev/urandom | base64 | tr -d '\n'; }
 
 with_rate_limit=0
+no_dashboard=0
+dns_stub=0
 worktree=""
 cmd=()
 while (($#)); do
@@ -85,6 +100,15 @@ while (($#)); do
       ;;
     --with-rate-limit)
       with_rate_limit=1
+      shift
+      ;;
+    --no-dashboard)
+      no_dashboard=1
+      shift
+      ;;
+    --dns-stub)
+      dns_stub=1
+      no_dashboard=1
       shift
       ;;
     --)
@@ -115,6 +139,9 @@ skip_fixtures=0
 # Set only once this run created (or is creating) the resource, so cleanup touches nothing else.
 RUNTIME_DIR=""
 CONTAINER=""
+NETWORK=""
+STUB_CONTAINER=""
+SERVER_CONTAINER=""
 SERVER_PID=""
 COMMAND_PID=""
 LOG_FILE=""
@@ -139,7 +166,11 @@ cleanup() {
   cleaned=1
   [[ -n $COMMAND_PID ]] && stop_pid "$COMMAND_PID"
   [[ -n $SERVER_PID ]] && stop_pid "$SERVER_PID"
+  [[ -n $SERVER_CONTAINER ]] && docker rm -f -v "$SERVER_CONTAINER" >/dev/null 2>&1
+  [[ -n $STUB_CONTAINER ]] && docker logs "$STUB_CONTAINER" >>"$LOG_FILE" 2>&1
+  [[ -n $STUB_CONTAINER ]] && docker rm -f -v "$STUB_CONTAINER" >/dev/null 2>&1
   [[ -n $CONTAINER ]] && docker rm -f -v "$CONTAINER" >/dev/null 2>&1
+  [[ -n $NETWORK ]] && docker network rm "$NETWORK" >/dev/null 2>&1
   [[ -n $RUNTIME_DIR ]] && rm -rf -- "$RUNTIME_DIR"
   [[ -n $LOG_FILE && -f $LOG_FILE ]] && log "server log: $LOG_FILE"
   exit "$status"
@@ -155,14 +186,30 @@ RUNTIME_DIR=$ROOT/tmp/runtime/e2e-$run_id
 LOG_FILE=$ROOT/tmp/logs/e2e-$run_id-server.log
 : >"$LOG_FILE"
 
-log "building server from $worktree/src/server"
-(
-  cd -- "$worktree/src/server" &&
+go_build() { # <dir> <output> <package>
+  (
+    cd -- "$1" || exit
+    ((!dns_stub)) || export CGO_ENABLED=0
     GOCACHE=${GOCACHE:-$ROOT/tmp/cache/go-build} \
       GOMODCACHE=${GOMODCACHE:-$ROOT/tmp/cache/go-mod} \
       GOTOOLCHAIN=local GOFLAGS=-modcacherw \
-      go build -o "$RUNTIME_DIR/server" ./cmd/server
-) || die "go build failed in $worktree/src/server"
+      go build -o "$2" "$3"
+  )
+}
+container_ip() {
+  docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"
+}
+
+log "building server from $worktree/src/server"
+go_build "$worktree/src/server" "$RUNTIME_DIR/server" ./cmd/server || die "go build failed in $worktree/src/server"
+if ((dns_stub)); then
+  go_build "$ROOT" "$RUNTIME_DIR/dns-stub" tests/scripts/dns-stub.go || die "go build of the DNS stub failed"
+  NETWORK=ts-test-dns-$run_id-net
+  docker network create --internal "$NETWORK" >/dev/null || die "docker network create $NETWORK failed"
+  pg_publish=(--network "$NETWORK")
+else
+  pg_publish=(-p 127.0.0.1::5432)
+fi
 
 pg_password=$(rand_hex 32)
 CONTAINER=ts-test-e2e-$run_id
@@ -172,11 +219,16 @@ log "starting $PG_IMAGE as $CONTAINER"
 POSTGRES_PASSWORD=$pg_password docker run -d --rm --name "$CONTAINER" \
   --tmpfs /var/lib/postgresql \
   -e POSTGRES_PASSWORD -e POSTGRES_USER=ts -e POSTGRES_DB=ts \
-  -p 127.0.0.1::5432 "$PG_IMAGE" >/dev/null || die "docker run $PG_IMAGE failed"
+  "${pg_publish[@]}" "$PG_IMAGE" >/dev/null || die "docker run $PG_IMAGE failed"
 
-pg_port=$(docker port "$CONTAINER" 5432/tcp | sed -n 1p)
-pg_port=${pg_port##*:}
-[[ $pg_port =~ ^[0-9]+$ ]] || die "could not read the published Postgres port of $CONTAINER"
+if ((dns_stub)); then
+  pg_addr=$(container_ip "$CONTAINER"):5432
+else
+  pg_port=$(docker port "$CONTAINER" 5432/tcp | sed -n 1p)
+  pg_port=${pg_port##*:}
+  [[ $pg_port =~ ^[0-9]+$ ]] || die "could not read the published Postgres port of $CONTAINER"
+  pg_addr=127.0.0.1:$pg_port
+fi
 
 # Over TCP: the image's init-time server is socket-only, so this waits for the final one.
 deadline=$((SECONDS + PG_READY_TIMEOUT))
@@ -187,23 +239,42 @@ until docker exec "$CONTAINER" pg_isready -q -h 127.0.0.1 -U ts -d ts; do
   fi
   sleep 0.5
 done
-log "Postgres ready on 127.0.0.1:$pg_port"
+log "Postgres ready on $pg_addr"
 
-# Both listeners open at once so the ports differ.
-read -r server_port mock_port < <(bun -e '
-  const open = () => Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
-  const a = open(), b = open();
-  console.log(a.port, b.port);
-  a.stop(true); b.stop(true);
-') || true
-[[ ${server_port:-} =~ ^[0-9]+$ && ${mock_port:-} =~ ^[0-9]+$ ]] || die "could not find free loopback ports"
-base_url=http://127.0.0.1:$server_port
+mock_port=""
+if ((dns_stub)); then
+  STUB_CONTAINER=ts-test-dns-$run_id
+  SERVER_CONTAINER=ts-test-dns-$run_id-server
+  docker run -d --rm --name "$STUB_CONTAINER" --network "$NETWORK" \
+    -v "$RUNTIME_DIR/dns-stub:/dns-stub:ro" --entrypoint /dns-stub "$PG_IMAGE" >/dev/null ||
+    die "docker run $STUB_CONTAINER failed"
+  stub_ip=$(container_ip "$STUB_CONTAINER")
+  [[ $stub_ip =~ ^[0-9.]+$ ]] || die "could not read the IP of $STUB_CONTAINER"
+  printf 'nameserver 127.0.0.1\n' >"$RUNTIME_DIR/resolv.conf"
+  http_addr=0.0.0.0:8080
+  base_url=http://$stub_ip:8080
+else
+  # Both listeners open at once so the ports differ.
+  read -r server_port mock_port < <(bun -e '
+    const open = () => Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const a = open(), b = open();
+    console.log(a.port, b.port);
+    a.stop(true); b.stop(true);
+  ') || true
+  [[ ${server_port:-} =~ ^[0-9]+$ && ${mock_port:-} =~ ^[0-9]+$ ]] || die "could not find free loopback ports"
+  http_addr=127.0.0.1:$server_port
+  base_url=http://127.0.0.1:$server_port
+fi
 
 credential_key=$(rand_b64 32)
 
-dashboard_marker=$(rand_hex 16)
-mkdir -- "$RUNTIME_DIR/dashboard"
-cat >"$RUNTIME_DIR/dashboard/index.html" <<EOF
+dashboard_dir=""
+dashboard_marker=""
+if ((!no_dashboard)); then
+  dashboard_marker=$(rand_hex 16)
+  dashboard_dir=$RUNTIME_DIR/dashboard
+  mkdir -- "$dashboard_dir"
+  cat >"$dashboard_dir/index.html" <<EOF
 <!doctype html>
 <html lang="en">
 <head>
@@ -214,28 +285,38 @@ cat >"$RUNTIME_DIR/dashboard/index.html" <<EOF
 <body>synthetic dashboard for e2e tests</body>
 </html>
 EOF
+fi
 
-log "starting server on $base_url (mock upstream port $mock_port)"
+log "starting server on $base_url${mock_port:+ (mock upstream port $mock_port)}"
 (
   while IFS= read -r name; do
     case $name in
       PATH | HOME) ;;
+      DOCKER_*) ((dns_stub)) || unset "$name" 2>/dev/null || true ;;
       TS_E2E_*) unset "$name" 2>/dev/null || true ;;
       TS_*) ;;
       *) unset "$name" 2>/dev/null || true ;;
     esac
   done < <(compgen -e)
-  export TS_HTTP_ADDR=127.0.0.1:$server_port \
+  export TS_HTTP_ADDR=$http_addr \
     TS_PUBLIC_URL=$base_url \
     TS_ALLOWED_ORIGINS=$ALLOWED_ORIGIN \
-    TS_DATABASE_URL="postgres://ts:$pg_password@127.0.0.1:$pg_port/ts?sslmode=disable" \
+    TS_DATABASE_URL="postgres://ts:$pg_password@$pg_addr/ts?sslmode=disable" \
     TS_CREDENTIAL_ENCRYPTION_KEY=$credential_key \
     TS_LOG_LEVEL=debug \
     TS_PERSIST_REQUEST_BODIES=false \
     TS_TLS_CERT_FILE= \
     TS_TLS_KEY_FILE= \
-    TS_DASHBOARD_DIR=$RUNTIME_DIR/dashboard \
-    TS_UPSTREAM_ALLOW_INSECURE_HOSTS=127.0.0.1:$mock_port
+    TS_DASHBOARD_DIR=$dashboard_dir \
+    TS_UPSTREAM_ALLOW_INSECURE_HOSTS=${mock_port:+127.0.0.1:$mock_port}
+  if ((dns_stub)); then
+    env_args=()
+    while IFS= read -r name; do env_args+=(-e "$name"); done < <(compgen -e -X '!TS_*')
+    # Bare -e names keep the key and password off argv.
+    exec docker run --rm --name "$SERVER_CONTAINER" --network "container:$STUB_CONTAINER" \
+      -v "$RUNTIME_DIR/server:/server:ro" -v "$RUNTIME_DIR/resolv.conf:/etc/resolv.conf:ro" \
+      "${env_args[@]}" --entrypoint /server "$PG_IMAGE"
+  fi
   exec "$RUNTIME_DIR/server"
 ) >>"$LOG_FILE" 2>&1 &
 SERVER_PID=$!
@@ -263,8 +344,18 @@ else
   log "applied $FIXTURE: $psql_out"
 fi
 
-export TS_E2E_BASE_URL=$base_url TS_E2E_ALLOWED_ORIGIN=$ALLOWED_ORIGIN TS_E2E_MOCK_PORT=$mock_port \
-  TS_E2E_DASHBOARD_MARKER=$dashboard_marker
+unset TS_E2E_MOCK_PORT TS_E2E_DASHBOARD_MARKER TS_E2E_NO_DASHBOARD TS_E2E_DNS_STUB_URL
+export TS_E2E_BASE_URL=$base_url TS_E2E_ALLOWED_ORIGIN=$ALLOWED_ORIGIN
+if ((dns_stub)); then
+  export TS_E2E_DNS_STUB_URL=http://$stub_ip:8053
+else
+  export TS_E2E_MOCK_PORT=$mock_port
+fi
+if ((no_dashboard)); then
+  export TS_E2E_NO_DASHBOARD=1
+else
+  export TS_E2E_DASHBOARD_MARKER=$dashboard_marker
+fi
 cd -- "$ROOT"
 log "running in $ROOT: ${cmd[*]}"
 # Not foreground: bash defers traps until a foreground child exits, so a hung test would block cleanup.
