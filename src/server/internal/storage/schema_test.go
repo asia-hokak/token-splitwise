@@ -123,6 +123,16 @@ func TestSchemaConstraints(t *testing.T) {
 		requireViolation(t, err, checkViolation, "friendships_ordered_pair")
 	})
 
+	t.Run("notification kind is checked", func(t *testing.T) {
+		const insertNotification = `INSERT INTO notifications (user_id, kind, title) VALUES ($1, $2, 't')`
+		for _, kind := range []string{"friend_request", "friend_request_accepted", "password_changed", "settlement_decided"} {
+			if err := f.exec(insertNotification, f.alice, kind); err != nil {
+				t.Fatalf("kind %s: %v", kind, err)
+			}
+		}
+		requireViolation(t, f.exec(insertNotification, f.alice, "password_reset"), checkViolation, "notifications_kind_check")
+	})
+
 	t.Run("share with both a user and a group grantee is rejected", func(t *testing.T) {
 		group := f.id(t, "INSERT INTO groups (name) VALUES ('g') RETURNING id")
 		err := f.exec(insertShare, f.provider, f.bob, f.alice, group)
