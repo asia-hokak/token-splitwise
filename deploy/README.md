@@ -56,6 +56,10 @@ containers.
   host can reach it. The Docker host itself can still reach the container's bridge IP, which
   is normal Linux bridge behaviour.
 - The server is published on loopback by default and serves plain HTTP.
+- The register and login rate limits are per client IP, taken from the connection's source
+  address; `X-Forwarded-For` is ignored. If Docker's userland proxy sits in front of the
+  server, for example for IPv6 traffic into this IPv4-only container, every client appears
+  from one IP and they all share those limits.
 
 > **Never publish the server on a non-loopback address without TLS.** Plain HTTP sends
 > passwords, session cookies and API keys in clear text. Either enable the server's own TLS
