@@ -38,11 +38,16 @@ containers.
    | `TS_CREDENTIAL_ENCRYPTION_KEY` | `openssl rand -base64 32`. **Back it up separately from the database** (see [The encryption key](#the-encryption-key)). |
    | `TS_PUBLIC_URL` | The URL users type, e.g. `https://splitwise.example.org`. |
    | `TS_PUBLISH_ADDR` | Optional. Defaults to `127.0.0.1:8080`. Do not set a non-loopback address without TLS (see below). |
+   | `TS_ALLOWED_ORIGINS` | Optional. More exact origins (`scheme://host[:port]`, no path or wildcard), comma-separated, for CORS and the cookie `Origin` check. The origin of `TS_PUBLIC_URL` is always allowed. |
+   | `TS_LOG_LEVEL` | Optional. `debug`, `info`, `warn` or `error`; defaults to `info`. |
+   | `TS_PERSIST_REQUEST_BODIES` | Optional. Leave it `false`: body persistence is not implemented, and the server refuses to start with `true`. |
 
    `TS_HTTP_ADDR` in `.env` is for running the server outside Docker. Compose ignores it and
    sets `0.0.0.0:8080` inside the container. Only the variables listed in
    `deploy/compose.yaml` reach a container, so the server never sees `POSTGRES_PASSWORD`
-   directly.
+   directly. `TS_DASHBOARD_DIR`, `TS_UPSTREAM_HEADER_TIMEOUT` and `TS_UPSTREAM_IDLE_TIMEOUT`
+   in `.env` have no effect either: the image sets `/app/dashboard`, and the timeouts keep
+   their defaults of `300s` and `120s`.
 
 3. Build and start, waiting for the database and server health checks:
 
