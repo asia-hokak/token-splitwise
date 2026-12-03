@@ -1,7 +1,6 @@
 import { setDefaultTimeout } from "bun:test";
 
 export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "") || undefined;
-// The management API lives under /api; /v1/* and /healthz sit at the root.
 const API_PREFIX = "/api";
 export const ALLOWED_ORIGIN = process.env.TS_E2E_ALLOWED_ORIGIN || "http://localhost:5173";
 

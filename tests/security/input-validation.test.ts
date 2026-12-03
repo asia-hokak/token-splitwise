@@ -60,7 +60,6 @@ describe.skipIf(!BASE)("input validation at the boundary", () => {
   });
   const settlementBody = (): Body => ({ to_user_id: W.id, amount: { amount: "1.00", currency: "USD" } });
 
-  // Each unknown field is a mass-assignment attempt.
   const endpoints: Endpoint[] = [
     {
       name: "register",
