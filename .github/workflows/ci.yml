@@ -58,13 +58,8 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
-      # `bun run --filter '*'` exits 1 when no workspace package exists.
       - name: Install, lint, typecheck, test, build
         run: |
-          if ! compgen -G 'src/packages/*/package.json' > /dev/null; then
-            echo "::notice::No src/packages/*/package.json yet; Bun checks skipped."
-            exit 0
-          fi
           bun install --frozen-lockfile
           bun run lint
           bun run typecheck
