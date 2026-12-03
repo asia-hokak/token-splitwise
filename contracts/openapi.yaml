@@ -1624,7 +1624,7 @@ components:
       enum: [resolved, unresolved_usage, unresolved_pricing]
     UsageEvent:
       type: object
-      required: [id, occurred_at, provider_id, model, borrower, lender, resolution, own_resource]
+      required: [id, occurred_at, provider_id, model, borrower, lender, resolution, own_resource, subscription_equivalent]
       properties:
         id: { $ref: "#/components/schemas/Id" }
         occurred_at: { $ref: "#/components/schemas/Timestamp" }

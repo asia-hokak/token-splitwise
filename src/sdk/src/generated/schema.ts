@@ -1076,7 +1076,7 @@ export interface components {
              * @description Cost is the API-equivalent value of a subscription resource, not actual spend: the
              *     provider had `subscription` set when the request was admitted.
              */
-            subscription_equivalent?: boolean;
+            subscription_equivalent: boolean;
             /** @enum {string} */
             outcome?: "completed" | "cancelled" | "upstream_error";
         };
