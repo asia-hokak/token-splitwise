@@ -378,30 +378,88 @@ test('shows server text only as bounded plain text', async () => {
   await run.done
 })
 
+const group = 'Night Shift Platform Engineering and Infrastructure Guild EUWest'
+const lender =
+  'Alexandra Northwood-Lindqvist, Platform Engineering Team Lead EU'
+const provider =
+  'Anthropic Claude Production Workspace for the Research Team 2026'
+const body = `You were removed from the group "${group}", so you can no longer use ${lender}'s share of ${provider}.`
+const removed = (id: string, extra: Partial<Notification> = {}) =>
+  notification(id, { title: 'Removed from group', body, ...extra })
+
 test('shows the longest removed-from-group body whole', async () => {
-  const group =
-    'Night Shift Platform Engineering and Infrastructure Guild EUWest'
-  const lender =
-    'Alexandra Northwood-Lindqvist, Platform Engineering Team Lead EU'
-  const provider =
-    'Anthropic Claude Production Workspace for the Research Team 2026'
-  const body = `You were removed from the group "${group}", so you can no longer use ${lender}'s share of ${provider}.`
   expect([group, lender, provider, body].map((s) => s.length)).toEqual([
     64, 64, 64, 266,
   ])
   const run = start(
-    {
-      events: [
-        () =>
-          openStream(notification('n1', { title: 'Removed from group', body })),
-      ],
-    },
+    { events: [() => openStream(removed('n1'))] },
     { saved: { lastEventId: 'n0' } }
   )
   await until(() => run.toasts.length === 1)
   expect(run.toasts[0]?.message).toBe(body)
   run.controller.abort()
   await run.done
+})
+
+async function burstToasts(...burst: Notification[]) {
+  const run = start(
+    { events: [() => openStream(...burst)] },
+    { saved: { lastEventId: 'n0' } }
+  )
+  await until(() => run.saved.length === 1)
+  run.controller.abort()
+  await run.done
+  return run.toasts
+}
+
+test('shows the first body of a burst that shares one title', async () => {
+  expect(await burstToasts(removed('n1'), removed('n2'))).toEqual([
+    {
+      title: 'Removed from group',
+      message: `${body} (+1 more)`,
+      variant: 'info',
+    },
+  ])
+})
+
+test('counts the rest of a three-notice burst that shares one title', async () => {
+  const toasts = await burstToasts(
+    removed('n1', { body: 'Body n1' }),
+    removed('n2'),
+    removed('n3')
+  )
+  expect(toasts).toEqual([
+    {
+      title: 'Removed from group',
+      message: 'Body n1 (+2 more)',
+      variant: 'info',
+    },
+  ])
+})
+
+test('names only the first title of a burst with mixed titles', async () => {
+  const toasts = await burstToasts(
+    notification('n1', { title: 'New share', body: 'Body n1' }),
+    removed('n2')
+  )
+  expect(toasts).toEqual([
+    {
+      title: 'Token Splitwise',
+      message: 'New share (+1 more)',
+      variant: 'info',
+    },
+  ])
+})
+
+test('names the shared title when the first body is empty', async () => {
+  const toasts = await burstToasts(removed('n1', { body: ' ' }), removed('n2'))
+  expect(toasts).toEqual([
+    {
+      title: 'Token Splitwise',
+      message: 'Removed from group (+1 more)',
+      variant: 'info',
+    },
+  ])
 })
 
 test('reports a rejected session token once and stops', async () => {

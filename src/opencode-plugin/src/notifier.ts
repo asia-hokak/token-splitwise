@@ -181,11 +181,7 @@ async function present(
     )
   const [first] = unread
   if (unread.length > 1) {
-    options.toast({
-      title: APP,
-      message: burstMessage(first?.title, unread.length),
-      variant: 'info',
-    })
+    options.toast(burstToast(unread))
   } else if (first) {
     options.toast(notificationToast(first))
   }
@@ -213,11 +209,21 @@ function remember(seen: Set<string>, id: string): boolean {
   return true
 }
 
-function burstMessage(firstTitle: string | undefined, count: number): string {
-  const title = plain(firstTitle, '', TITLE_CHARS)
-  return title === ''
-    ? `${count} new notifications`
-    : `${title} (+${count - 1} more)`
+function burstToast(burst: readonly Notification[]): Toast {
+  const [first] = burst
+  const title = plain(first?.title, '', TITLE_CHARS)
+  const body = plain(first?.body, '', BODY_CHARS)
+  const more = `(+${burst.length - 1} more)`
+  if (title === '')
+    return {
+      title: APP,
+      message: `${burst.length} new notifications`,
+      variant: 'info',
+    }
+  const shared = burst.every((n) => plain(n.title, '', TITLE_CHARS) === title)
+  return shared && body !== ''
+    ? { title, message: `${body} ${more}`, variant: 'info' }
+    : { title: APP, message: `${title} ${more}`, variant: 'info' }
 }
 
 function notificationToast(notification: Notification): Toast {
