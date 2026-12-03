@@ -2578,7 +2578,12 @@ export interface operations {
                             id: string;
                             /** @constant */
                             object: "model";
+                            /** @description Handle of the provider's owner. */
                             owned_by: string;
+                            /** @description The provider's display name. */
+                            provider_display_name: string;
+                            /** @description true for your own provider, false for a share. */
+                            own: boolean;
                         }[];
                     };
                 };

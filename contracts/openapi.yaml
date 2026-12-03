@@ -1037,11 +1037,13 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [id, object, owned_by]
+                      required: [id, object, owned_by, provider_display_name, own]
                       properties:
                         id: { type: string, examples: ["01JD.../claude-sonnet-4-5"] }
                         object: { type: string, const: model }
-                        owned_by: { type: string }
+                        owned_by: { type: string, description: Handle of the provider's owner. }
+                        provider_display_name: { type: string, description: The provider's display name. }
+                        own: { type: boolean, description: "true for your own provider, false for a share." }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
   /v1/chat/completions:
