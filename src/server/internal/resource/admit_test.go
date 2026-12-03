@@ -507,3 +507,29 @@ func TestSettleStopsInFlightOnlyAtTheUSDCap(t *testing.T) {
 		t.Fatal("settling on a request-limited share without a USD cap asked to stop in-flight requests")
 	}
 }
+
+func TestStoppedGrants(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol, dave := f.user("alice"), f.user("bob"), f.user("carol"), f.user("dave")
+	f.befriend(alice, dave)
+	g := f.group("g", alice, bob, carol)
+	p := f.provider(alice, VisibilityGroups, g)
+	toG := f.share(alice, p.ID, toGroup(g), ApprovalAuto, f.terms()).ID
+	revoked := f.share(alice, p.ID, toGroup(g), ApprovalAuto, f.terms()).ID
+	direct := f.share(alice, p.ID, toUser(dave), ApprovalAuto, f.terms()).ID
+	f.exec(`UPDATE shares SET status = 'revoked' WHERE id = $1`, revoked)
+	f.exec(`DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`, g, carol)
+
+	shares, removed, err := f.s.StoppedGrants(f.ctx, []Grant{
+		{toG, bob}, {toG, carol}, {revoked, bob}, {revoked, carol}, {direct, dave}, {"nope", bob}, {toG, "nope"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(shares) != fmt.Sprint([]string{revoked}) {
+		t.Errorf("shares = %v, want [%s] once", shares, revoked)
+	}
+	if want := []Grant{{toG, carol}}; fmt.Sprint(removed) != fmt.Sprint(want) {
+		t.Errorf("removed = %v, want %v", removed, want)
+	}
+}
