@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { type components, parseEvent } from '@token-splitwise/sdk'
 import { toast } from 'sonner'
@@ -28,11 +28,29 @@ const everyAffectedQuery = [
 ]
 
 const MAX_RECONNECT_DELAY_MS = 30_000
+export const SEEN_IDS_CAP = 500
+
+// Delivery is at least once and up to 10 s out of id order, so a repeat is
+// recognised by id, never by comparing against the last id seen.
+function isFirstDelivery(seen: Set<string>, id: string) {
+  if (seen.has(id)) return false
+  seen.add(id)
+  if (seen.size > SEEN_IDS_CAP) {
+    for (const oldest of seen) {
+      seen.delete(oldest)
+      break
+    }
+  }
+  return true
+}
 
 export function useEventStream() {
   const queryClient = useQueryClient()
+  // Outlives reconnects; the shell unmounts on sign-out, which resets it.
+  const seenIds = useRef(new Set<string>())
 
   useEffect(() => {
+    const seen = seenIds.current
     // Every browser has EventSource; the happy-dom test environment does not.
     if (typeof EventSource === 'undefined') return
     const withCredentials =
@@ -65,6 +83,7 @@ export function useEventStream() {
         } catch {
           return
         }
+        if (!isFirstDelivery(seen, notification.id)) return
         invalidate('notifications')
         affectedQueries[notification.kind].forEach(invalidate)
         toast(notification.title, { description: notification.body })

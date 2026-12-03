@@ -1,17 +1,19 @@
 import type { ReactNode } from 'react'
 import { mockFetch } from '@/test/fetch-mock'
+import { renderPage } from '@/test/render'
 import { testUser } from '@/test/render-app'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { renderHook, waitFor } from '@testing-library/react'
-import { expect, spyOn, test } from 'bun:test'
-import { useEventStream } from './use-event-stream'
+import { act, renderHook, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { toast } from 'sonner'
+import { SEEN_IDS_CAP, useEventStream } from './use-event-stream'
 
 class FakeEventSource {
   static readonly CLOSED = 2
   static instances: FakeEventSource[] = []
   readyState = 0
   onopen: (() => void) | null = null
-  onmessage = null
+  onmessage: ((message: { data: string }) => void) | null = null
   onerror: (() => void) | null = null
 
   constructor(readonly url: string) {
@@ -61,4 +63,116 @@ test('a stream reopened after a drop refetches what missed events change', async
     unmount()
     globalThis.EventSource = realEventSource
   }
+})
+
+describe('deduplicating at-least-once delivery', () => {
+  const realEventSource = globalThis.EventSource
+
+  function Stream() {
+    useEventStream()
+    return null
+  }
+
+  function renderStream() {
+    FakeEventSource.instances = []
+    globalThis.EventSource = FakeEventSource as unknown as typeof EventSource
+    mockFetch(() => Response.json(testUser))
+    const { queryClient, unmount } = renderPage(<Stream />)
+    const invalidate = spyOn(queryClient, 'invalidateQueries')
+    const invalidations = (key: string) =>
+      invalidate.mock.calls.filter(
+        ([filters]) => filters?.queryKey?.[0] === key
+      ).length
+    return { invalidations, unmount }
+  }
+
+  const emit = (stream: FakeEventSource | undefined, id: string) =>
+    act(() =>
+      stream?.onmessage?.({
+        data: JSON.stringify({
+          type: 'notification',
+          notification: {
+            id,
+            kind: 'settlement_decided',
+            title: `Payment ${id} confirmed`,
+            created_at: '2026-12-01T10:00:00Z',
+          },
+        }),
+      })
+    )
+
+  const toastCount = (id: string) =>
+    screen.queryAllByText(`Payment ${id} confirmed`).length
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
+
+  afterEach(() => {
+    toast.dismiss()
+    globalThis.EventSource = realEventSource
+  })
+
+  test('the same event twice toasts and invalidates once', async () => {
+    const { invalidations, unmount } = renderStream()
+    const [stream] = FakeEventSource.instances
+
+    emit(stream, 'n_1')
+    emit(stream, 'n_1')
+
+    await waitFor(() => expect(toastCount('n_1')).toBe(1))
+    await settle()
+    expect(toastCount('n_1')).toBe(1)
+    expect(invalidations('notifications')).toBe(1)
+    expect(invalidations('settlements')).toBe(1)
+    expect(invalidations('friends')).toBe(1)
+    unmount()
+  })
+
+  test('an older id after a newer one is still processed', async () => {
+    const { invalidations, unmount } = renderStream()
+    const [stream] = FakeEventSource.instances
+
+    emit(stream, 'n_7')
+    emit(stream, 'n_5')
+
+    await waitFor(() => expect(toastCount('n_5')).toBe(1))
+    expect(toastCount('n_7')).toBe(1)
+    expect(invalidations('settlements')).toBe(2)
+    unmount()
+  })
+
+  test('a duplicate after a reconnect is dropped', async () => {
+    const { invalidations, unmount } = renderStream()
+    const [first] = FakeEventSource.instances
+    emit(first, 'n_1')
+    await waitFor(() => expect(toastCount('n_1')).toBe(1))
+
+    if (first) first.readyState = FakeEventSource.CLOSED
+    act(() => first?.onerror?.())
+    await waitFor(() => expect(FakeEventSource.instances.length).toBe(2), {
+      timeout: 3000,
+    })
+    const second = FakeEventSource.instances[1]
+    act(() => second?.onopen?.())
+    const afterReopen = invalidations('settlements')
+
+    emit(second, 'n_1')
+
+    await settle()
+    expect(toastCount('n_1')).toBe(1)
+    expect(invalidations('settlements')).toBe(afterReopen)
+    unmount()
+  })
+
+  test('remembers only the most recent ids, oldest forgotten first', () => {
+    const { invalidations, unmount } = renderStream()
+    const [stream] = FakeEventSource.instances
+    for (let i = 0; i <= SEEN_IDS_CAP; i++) emit(stream, `n_${i}`)
+    const processed = invalidations('notifications')
+
+    emit(stream, `n_${SEEN_IDS_CAP}`)
+    expect(invalidations('notifications')).toBe(processed)
+
+    emit(stream, 'n_0')
+    expect(invalidations('notifications')).toBe(processed + 1)
+    unmount()
+  })
 })
