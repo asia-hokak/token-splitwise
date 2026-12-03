@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting/ledger"
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 )
@@ -193,4 +194,41 @@ func TestPagination(t *testing.T) {
 	}
 	_, err := f.svc.Settlements(f.ctx, alice, api.PageParams{Limit: 10, Cursor: "abc"})
 	wantValidation(t, err, "cursor")
+}
+
+func TestBalancesOverflow(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
+	f.friends(bob, alice)
+	f.friends(bob, carol)
+	const maxRequest = 999_999_999_999_999_999 // largest request amount, 999999999.999999999
+	settle := func(to string, times int) {
+		t.Helper()
+		for range times {
+			st, err := f.svc.CreateSettlement(f.ctx, bob, to, "", usd(maxRequest), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.svc.RespondSettlement(f.ctx, to, st.ID, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	wantInternal := func(user string) {
+		t.Helper()
+		_, err := f.svc.Balances(f.ctx, user)
+		wantErr(t, err, accounting.ErrOverflow)
+		f.rejected(500, "internal", "", user, "GET", "/balances", "")
+	}
+
+	settle(alice, 9)
+	got := f.ok(200, alice, "GET", "/balances", "")
+	equalJSON(t, "total", got["total"], money("-8999999999.999999991"))
+	equalJSON(t, "you owe", got["you_owe"], money("8999999999.999999991"))
+
+	settle(carol, 1) // bob's two nets fit int64, their total does not
+	wantInternal(bob)
+
+	settle(alice, 1) // alice's single net, summed in SQL, leaves int64
+	wantInternal(alice)
 }
