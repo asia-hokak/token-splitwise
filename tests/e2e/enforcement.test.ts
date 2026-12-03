@@ -40,6 +40,7 @@ import {
 } from "./helpers";
 
 const STOP_WITHIN_MS = 10_000;
+const HOUR_MS = 3_600_000;
 // The rate card prices an input token at 1000 nano-USD.
 const INPUT_TOKEN_NANO = 1_000n;
 const PRICED_INPUT_TOKENS = 10;
@@ -49,12 +50,20 @@ function changeState(p: Pair, shareId: string, action: string): Promise<HttpResu
   return call("POST", `/shares/${shareId}/${action}`, { session: p.lender.session });
 }
 
-async function shareStatus(p: Pair, shareId: string): Promise<string> {
-  return must(await call("GET", `/shares/${shareId}`, { session: p.lender.session }), 200, "get share").status;
+async function getShare(p: Pair, shareId: string): Promise<Json> {
+  return must(await call("GET", `/shares/${shareId}`, { session: p.lender.session }), 200, "get share");
 }
 
-async function updateShare(p: Pair, shareId: string, body: Json): Promise<void> {
-  must(await call("PATCH", `/shares/${shareId}`, { session: p.lender.session, body }), 200, "update share");
+async function shareStatus(p: Pair, shareId: string): Promise<string> {
+  return (await getShare(p, shareId)).status;
+}
+
+function patchShare(p: Pair, shareId: string, body: Json): Promise<HttpResult> {
+  return call("PATCH", `/shares/${shareId}`, { session: p.lender.session, body });
+}
+
+async function updateShare(p: Pair, shareId: string, body: Json): Promise<Json> {
+  return must(await patchShare(p, shareId, body), 200, "update share");
 }
 
 async function pricedChat(p: Pair, shareId: string): Promise<Json> {
@@ -309,20 +318,37 @@ describe.skipIf(!BASE)("share enforcement", () => {
   );
 
   test(
-    "resuming an expired share does not reactivate it: 403 share_expired before upstream",
+    "resuming a share paused past its ends_at leaves it expired: 403 share_expired before upstream",
     async () => {
       const p = await pair();
       const mock = await mockUpstream();
       const model = "e2e-enforce-resume-expired";
       const endsAt = Date.now() + 3_000;
       const lent = await lend(p, [model], { models: [model], ends_at: new Date(endsAt).toISOString() });
+      must(await changeState(p, lent.share.id, "pause"), 200, "pause");
       await Bun.sleep(Math.max(0, endsAt + 1_000 - Date.now()));
       const resumed = await changeState(p, lent.share.id, "resume");
-      // The contract allows refusing the transition or answering with the unchanged state.
+      // A share already reported expired refuses the resume; one still reported paused returns as expired.
       expect(resumed.status === 409 ? "409" : `${resumed.status} ${resumed.body?.status}`).toBeOneOf(["409", "200 expired"]);
       expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_expired");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(0);
       await poll("share status expired", () => shareStatus(p, lent.share.id), (s) => s === "expired", 5_000);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each([
+    ["resume", "active"],
+    ["pause", "paused"],
+  ])(
+    "%s on a share already %s is 409 and leaves it unchanged",
+    async (action, status) => {
+      const p = await pair();
+      const model = `e2e-enforce-noop-${action}`;
+      const lent = await lend(p, [model], { models: [model] });
+      if (status === "paused") must(await changeState(p, lent.share.id, "pause"), 200, "pause");
+      expectRejected(await changeState(p, lent.share.id, action), 409);
+      expect(await shareStatus(p, lent.share.id)).toBe(status);
     },
     TEST_TIMEOUT_MS,
   );
@@ -368,6 +394,43 @@ describe.skipIf(!BASE)("share enforcement", () => {
       await updateShare(p, lent.share.id, { usd_limit: usd(PRICED_COST) });
       expectFinal(await chat(p.borrower.key, `${lent.share.id}/${PRICED_MODEL}`), 402, "limit_exhausted");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "raising usd_limit above the spend makes an exhausted share active: the next request reaches upstream and is billed",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const lent = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL], usd_limit: usd(1_000_000_000n) });
+      await pricedChat(p, lent.share.id);
+      expect((await updateShare(p, lent.share.id, { usd_limit: usd(PRICED_COST) })).status).toBe("exhausted");
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${PRICED_MODEL}`), 402, "limit_exhausted");
+      expect((await updateShare(p, lent.share.id, { usd_limit: usd(1_000_000_000n) })).status).toBe("active");
+      expect(nano((await pricedChat(p, lent.share.id)).cost)).toBe(PRICED_COST);
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(2);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each([
+    ["at now", false, () => new Date().toISOString()],
+    ["in the past", false, () => new Date(Date.now() - HOUR_MS).toISOString()],
+    ["at starts_at", true, (startsAt: string) => startsAt],
+  ] as const)(
+    "PATCH ends_at %s is 400 validation_failed and leaves the share unchanged",
+    async (_, scheduled, endsAt) => {
+      const p = await pair();
+      const model = "e2e-enforce-ends-invalid";
+      const startsAt = new Date(Date.now() + HOUR_MS).toISOString();
+      const window = scheduled ? { starts_at: startsAt, ends_at: new Date(Date.now() + 2 * HOUR_MS).toISOString() } : {};
+      const lent = await lend(p, [model], { models: [model], ...window });
+      const before = await getShare(p, lent.share.id);
+      const res = await patchShare(p, lent.share.id, { ends_at: endsAt(startsAt) });
+      expectRejected(res, 400, "validation_failed");
+      expect(res.body.error.fields?.ends_at).toBeDefined();
+      expect(await getShare(p, lent.share.id)).toEqual(before);
     },
     TEST_TIMEOUT_MS,
   );

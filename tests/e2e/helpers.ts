@@ -172,6 +172,7 @@ export async function createMockProvider(owner: User, models: string[]): Promise
 
 export type ShareTerms = {
   models: string[];
+  starts_at?: string;
   ends_at?: string;
   request_limit?: number;
   usd_limit?: ReturnType<typeof usd>;
