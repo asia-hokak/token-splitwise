@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,20 +34,29 @@ type stream struct {
 
 func openStream(t *testing.T, srv *httptest.Server, userID, lastEventID string) (*stream, *http.Response) {
 	t.Helper()
+	return openStreamWith(t, srv, userID, func(r *http.Request) {
+		if lastEventID != "" {
+			r.Header.Set("Last-Event-ID", lastEventID)
+		}
+	})
+}
+
+func openStreamWith(t *testing.T, srv *httptest.Server, userID string, set func(*http.Request)) (*stream, *http.Response) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/events", nil)
 	req.Header.Set("Authorization", "Bearer "+userID)
-	if lastEventID != "" {
-		req.Header.Set("Last-Event-ID", lastEventID)
-	}
+	set(req)
 	resp, err := srv.Client().Do(req)
 	if err != nil {
 		cancel()
 		t.Fatal(err)
 	}
 	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(resp.Body)
 		cancel()
 		resp.Body.Close()
+		resp.Body = io.NopCloser(bytes.NewReader(body))
 		return nil, resp
 	}
 	s := &stream{frames: make(chan frame, 100), closed: make(chan struct{}), cancel: cancel}
@@ -210,6 +221,86 @@ func TestEventsReplayNeedsAnIssuedLastEventID(t *testing.T) {
 			t.Fatalf("%s: frame %+v, want the live notification %s", tc.name, f, live)
 		}
 		s.cancel()
+	}
+}
+
+func byQuery(lastEventID string) func(*http.Request) {
+	return func(r *http.Request) { r.URL.RawQuery = url.Values{"last_event_id": {lastEventID}}.Encode() }
+}
+
+func TestEventsResumeByQuery(t *testing.T) {
+	pool, _, srv := newEventServer(t)
+	alice := newUserID(t, pool, "alice")
+	oldest := notify(t, pool, alice, "oldest")
+	newest := notify(t, pool, alice, "newest")
+
+	s, resp := openStreamWith(t, srv, alice, byQuery(newest))
+	if s == nil {
+		t.Fatalf("query resume = %d", resp.StatusCode)
+	}
+	for _, want := range []string{oldest, newest} {
+		if f := s.next(t); f.id != want {
+			t.Fatalf("frame %+v, want %s", f, want)
+		}
+	}
+	s.none(t, 300*time.Millisecond)
+	s.cancel()
+
+	for _, bad := range []string{"../x", "a b", strings.Repeat("a", 65)} {
+		_, resp := openStreamWith(t, srv, alice, byQuery(bad))
+		var body struct {
+			Error struct {
+				Code   string
+				Fields map[string]string
+			}
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&body)
+		if resp.StatusCode != 400 || body.Error.Code != "validation_failed" || body.Error.Fields["last_event_id"] == "" {
+			t.Errorf("last_event_id %q = %d %+v", bad, resp.StatusCode, body)
+		}
+	}
+
+	s, resp = openStreamWith(t, srv, alice, byQuery(zeroID))
+	if s == nil {
+		t.Fatalf("never-issued query id = %d", resp.StatusCode)
+	}
+	s.none(t, 300*time.Millisecond)
+	live := notify(t, pool, alice, "live")
+	if f := s.next(t); f.id != live {
+		t.Fatalf("never-issued query id: frame %+v, want the live notification %s", f, live)
+	}
+	s.cancel()
+}
+
+func TestEventsHeaderWinsOverQuery(t *testing.T) {
+	pool, _, srv := newEventServer(t)
+	alice := newUserID(t, pool, "alice")
+	oldest := notify(t, pool, alice, "oldest")
+
+	s, resp := openStreamWith(t, srv, alice, func(r *http.Request) {
+		byQuery("../x")(r)
+		r.Header.Set("Last-Event-ID", oldest)
+	})
+	if s == nil {
+		t.Fatalf("valid header with a malformed query = %d", resp.StatusCode)
+	}
+	if f := s.next(t); f.id != oldest {
+		t.Fatalf("frame %+v, want the header's replay %s", f, oldest)
+	}
+	s.none(t, 300*time.Millisecond)
+	s.cancel()
+
+	s, resp = openStreamWith(t, srv, alice, func(r *http.Request) {
+		byQuery(oldest)(r)
+		r.Header.Set("Last-Event-ID", zeroID)
+	})
+	if s == nil {
+		t.Fatalf("both valid = %d", resp.StatusCode)
+	}
+	s.none(t, 300*time.Millisecond)
+	live := notify(t, pool, alice, "live")
+	if f := s.next(t); f.id != live {
+		t.Fatalf("frame %+v, want only the live notification %s", f, live)
 	}
 }
 

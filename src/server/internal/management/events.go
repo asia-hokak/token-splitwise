@@ -158,9 +158,9 @@ func (h *eventHub) route() api.Route {
 func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 	ctx, userID := r.Context(), api.UserID(r.Context())
 	var lastEventID any // nil: start live
-	if v := r.Header.Get("Last-Event-ID"); v != "" {
+	if field, v := resumeFrom(r); v != "" {
 		if !api.ValidID(v) {
-			api.Validation(w, map[string]string{"Last-Event-ID": "must be 1 to 64 letters, digits, _ or -"})
+			api.Validation(w, map[string]string{field: "must be 1 to 64 letters, digits, _ or -"})
 			return
 		}
 		// A valid Id that is not a UUID was never issued here.
@@ -252,6 +252,15 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// resumeFrom picks the resume id and the parameter it came from. A new EventSource cannot set
+// the header, so the query carries it; the header wins when both are sent.
+func resumeFrom(r *http.Request) (field, value string) {
+	if v := r.Header.Get("Last-Event-ID"); v != "" {
+		return "Last-Event-ID", v
+	}
+	return "last_event_id", r.URL.Query().Get("last_event_id")
 }
 
 func (h *eventHub) sessionValid(r *http.Request, userID string) bool {
