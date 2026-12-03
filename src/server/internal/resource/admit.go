@@ -380,20 +380,22 @@ func (s *Service) StoppedGrants(ctx context.Context, grants []Grant) (stopped ma
 }
 
 type UsableModel struct {
-	ID         string // "<share_id>/<model>" or, for an own provider, "<provider_id>/<model>"
-	ShareID    string
-	ProviderID string
-	Model      string
-	OwnedBy    string // lender handle
+	ID                  string // "<share_id>/<model>" or, for an own provider, "<provider_id>/<model>"
+	ShareID             string
+	ProviderID          string
+	Model               string
+	OwnedBy             string // lender handle
+	ProviderDisplayName string
+	Own                 bool
 }
 
 func (s *Service) UsableModels(ctx context.Context, userID string) ([]UsableModel, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT '', p.id::text, m.model, u.handle FROM providers p
+		SELECT '', p.id::text, m.model, u.handle, p.display_name, true FROM providers p
 			JOIN provider_models m ON m.provider_id = p.id JOIN users u ON u.id = p.owner_id
 		WHERE p.owner_id = $1 AND p.deleted_at IS NULL
 		UNION ALL
-		SELECT s.id::text, s.provider_id::text, sm.model, u.handle FROM shares s
+		SELECT s.id::text, s.provider_id::text, sm.model, u.handle, p.display_name, false FROM shares s
 			JOIN providers p ON p.id = s.provider_id JOIN share_models sm ON sm.share_id = s.id
 			JOIN users u ON u.id = s.lender_id
 		WHERE s.status IN ('active', 'scheduled') AND s.approval_mode = 'auto' AND s.starts_at <= $2 AND s.ends_at > $2
@@ -407,7 +409,7 @@ func (s *Service) UsableModels(ctx context.Context, userID string) ([]UsableMode
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (UsableModel, error) {
 		var m UsableModel
-		err := r.Scan(&m.ShareID, &m.ProviderID, &m.Model, &m.OwnedBy)
+		err := r.Scan(&m.ShareID, &m.ProviderID, &m.Model, &m.OwnedBy, &m.ProviderDisplayName, &m.Own)
 		m.ID = m.ProviderID + "/" + m.Model
 		if m.ShareID != "" {
 			m.ID = m.ShareID + "/" + m.Model

@@ -297,10 +297,15 @@ func (f *fakeResources) Release(ctx context.Context, shareID string, reserved in
 }
 
 func (f *fakeResources) UsableModels(_ context.Context, userID string) ([]resource.UsableModel, error) {
-	if userID != f.g.borrower {
-		return nil, nil
+	switch userID {
+	case f.g.borrower:
+		return []resource.UsableModel{{ID: f.g.shareID + "/" + modelPriced, ShareID: f.g.shareID, ProviderID: f.g.provider,
+			Model: modelPriced, OwnedBy: "lender", ProviderDisplayName: "p"}}, nil
+	case f.g.lender:
+		return []resource.UsableModel{{ID: f.g.provider + "/" + modelPriced, ProviderID: f.g.provider,
+			Model: modelPriced, OwnedBy: "lender", ProviderDisplayName: "p", Own: true}}, nil
 	}
-	return []resource.UsableModel{{ID: f.g.shareID + "/" + modelPriced, ShareID: f.g.shareID, ProviderID: f.g.provider, Model: modelPriced, OwnedBy: "lender"}}, nil
+	return nil, nil
 }
 
 func (g *gateway) route(pattern string) http.HandlerFunc {
@@ -1052,12 +1057,17 @@ func TestGatewayAdapterValidationReleases(t *testing.T) {
 
 func TestGatewayModels(t *testing.T) {
 	g := newGateway(t)
-	r := httptest.NewRequestWithContext(api.WithPrincipal(g.ctx, g.borrower, ""), http.MethodGet, "/v1/models", nil)
-	rec := httptest.NewRecorder()
-	g.route("GET /v1/models")(rec, r)
-	want := fmt.Sprintf(`{"object":"list","data":[{"id":"%s/%s","object":"model","created":0,"owned_by":"lender"}]}`, g.shareID, modelPriced)
-	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
-		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	entry := `{"object":"list","data":[{"id":"%s/%s","object":"model","created":0,"owned_by":"lender","provider_display_name":"p","own":%t}]}`
+	for user, want := range map[string]string{
+		g.borrower: fmt.Sprintf(entry, g.shareID, modelPriced, false),
+		g.lender:   fmt.Sprintf(entry, g.provider, modelPriced, true),
+	} {
+		r := httptest.NewRequestWithContext(api.WithPrincipal(g.ctx, user, ""), http.MethodGet, "/v1/models", nil)
+		rec := httptest.NewRecorder()
+		g.route("GET /v1/models")(rec, r)
+		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+			t.Fatalf("status %d body %s, want %s", rec.Code, rec.Body.String(), want)
+		}
 	}
 }
 

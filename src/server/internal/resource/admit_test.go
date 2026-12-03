@@ -291,6 +291,16 @@ func TestSweeperAndUsableModels(t *testing.T) {
 	if got := ids(alice); got != fmt.Sprint([]string{p.ID + "/model-a", p.ID + "/model-b"}) {
 		t.Fatalf("alice own models = %s", got)
 	}
+	f.exec(`UPDATE providers SET display_name = 'Alice Claude' WHERE id = $1`, p.ID)
+	for user, own := range map[string]bool{alice: true, carol: false} {
+		models, err := f.s.UsableModels(f.ctx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := models[0]; m.ProviderDisplayName != "Alice Claude" || m.Own != own {
+			t.Fatalf("%s model = %+v, want provider display name Alice Claude and own %t", m.ID, m, own)
+		}
+	}
 
 	if err := f.s.sweep(f.ctx); err != nil {
 		t.Fatal(err)

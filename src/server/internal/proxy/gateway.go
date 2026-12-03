@@ -104,10 +104,12 @@ func (h *handler) runWatchdog(ctx context.Context) {
 }
 
 type modelEntry struct {
-	ID      string `json:"id"`
-	Object  string `json:"object"`
-	Created int64  `json:"created"`
-	OwnedBy string `json:"owned_by"`
+	ID                  string `json:"id"`
+	Object              string `json:"object"`
+	Created             int64  `json:"created"`
+	OwnedBy             string `json:"owned_by"`
+	ProviderDisplayName string `json:"provider_display_name"`
+	Own                 bool   `json:"own"`
 }
 
 func (h *handler) models(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +120,7 @@ func (h *handler) models(w http.ResponseWriter, r *http.Request) {
 	}
 	data := make([]modelEntry, 0, len(usable))
 	for _, m := range usable {
-		data = append(data, modelEntry{ID: m.ID, Object: "model", OwnedBy: m.OwnedBy})
+		data = append(data, modelEntry{ID: m.ID, Object: "model", OwnedBy: m.OwnedBy, ProviderDisplayName: m.ProviderDisplayName, Own: m.Own})
 	}
 	api.WriteJSON(w, http.StatusOK, struct {
 		Object string       `json:"object"`
