@@ -1,5 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, TEST_TIMEOUT_MS, call, displayName, friendsPair, lend, listed, must, poll, type Json, type User } from "./helpers";
+import {
+  BASE,
+  TEST_TIMEOUT_MS,
+  befriend,
+  call,
+  createMockProvider,
+  createShare,
+  displayName,
+  friendsPair,
+  lend,
+  listed,
+  must,
+  newUser,
+  poll,
+  randomHex,
+  type Json,
+  type User,
+} from "./helpers";
 
 // Notifications may be written after the response, so an absence is only checked after this wait.
 const QUIET_MS = 1_000;
@@ -20,6 +37,20 @@ async function expectTold(shareId: string, told: [User, Json[]][]): Promise<void
   );
   await Bun.sleep(QUIET_MS);
   expect(await read()).toEqual(told.map(([, notices]) => notices));
+}
+
+async function groupWithLendingMember(slug: string) {
+  const [owner, lender, member] = [await newUser(), await newUser(), await newUser()];
+  await Promise.all([befriend(lender, owner), befriend(member, owner)]);
+  const group = must(await call("POST", "/groups", { session: owner.session, body: { name: `e2e "notices" ${randomHex(3)}` } }), 201, "create group");
+  for (const user of [lender, member]) {
+    must(await call("POST", `/groups/${group.id}/members`, { session: owner.session, body: { user_id: user.id } }), 201, "add member");
+  }
+  const model = `e2e-notice-${slug}`;
+  const { provider } = await createMockProvider(lender, [model]);
+  const share = await createShare(lender, provider.id, { groupId: group.id }, { models: [model] });
+  const body = `${await displayName(lender)} is no longer in the group, so your share of ${provider.display_name} ended.`;
+  return { owner, lender, member, group, share, noLongerInGroup: { title: REVOKED, body: `${body} The share is with the group "${group.name}".` } };
 }
 
 describe.skipIf(!BASE)("share_changed notices", () => {
@@ -52,6 +83,21 @@ describe.skipIf(!BASE)("share_changed notices", () => {
       await expectTold(lent.share.id, [
         [p.lender, [{ title: REVOKED, body }]],
         [p.borrower, []],
+      ]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a lending member leaving tells every other member their share of it ended, and the leaver gets nothing",
+    async () => {
+      const g = await groupWithLendingMember("leave");
+      must(await call("DELETE", `/groups/${g.group.id}/members/${g.lender.id}`, { session: g.lender.session }), 204, "lender leaves");
+
+      await expectTold(g.share.id, [
+        [g.owner, [g.noLongerInGroup]],
+        [g.member, [g.noLongerInGroup]],
+        [g.lender, []],
       ]);
     },
     TEST_TIMEOUT_MS,
