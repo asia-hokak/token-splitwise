@@ -1,7 +1,6 @@
-// The root package does not depend on the SDK, so its workspace name does not resolve from tests/.
-import { ApiError, createClient, streamEvents, unwrap, type ApiClient, type StreamedEvent } from "../../../src/sdk/src/index.ts";
+import { ApiError, createClient, streamEvents, unwrap, type ApiClient, type StreamedEvent } from "@token-splitwise/sdk";
 
-export * from "../../../src/sdk/src/index.ts";
+export * from "@token-splitwise/sdk";
 
 export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "") || undefined;
 export const API = `${BASE}/api`;
