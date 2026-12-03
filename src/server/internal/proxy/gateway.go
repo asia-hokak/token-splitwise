@@ -67,6 +67,7 @@ type handler struct {
 	d        Deps
 	client   *http.Client
 	registry *Registry
+	slots    *slots
 }
 
 func newHandler(d Deps) *handler {
@@ -79,7 +80,8 @@ func newHandler(d Deps) *handler {
 	if d.IdleTimeout <= 0 {
 		d.IdleTimeout = DefaultIdleTimeout
 	}
-	return &handler{d: d, client: NewClient(d.Dial, d.HeaderTimeout), registry: &Registry{}}
+	return &handler{d: d, client: NewClient(d.Dial, d.HeaderTimeout), registry: &Registry{},
+		slots: &slots{perUser: maxInFlightPerUser, total: maxInFlightTotal}}
 }
 
 func (h *handler) routes() []api.Route {
@@ -116,8 +118,21 @@ func (h *handler) models(w http.ResponseWriter, r *http.Request) {
 	}{"list", data})
 }
 
+// Bounds the upstream connections, buffered bodies and reservations one key, or everyone,
+// can hold at once; the per-key rate limit alone does not, since a stream lasts minutes.
+const (
+	maxInFlightPerUser = 16
+	maxInFlightTotal   = 512
+)
+
 func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	userID := api.UserID(r.Context())
+	if !h.slots.acquire(userID) {
+		api.RateLimited(w, time.Second)
+		return
+	}
+	defer h.slots.release(userID)
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		api.Validation(w, map[string]string{"body": "Content-Type must be application/json"})
 		return
@@ -145,7 +160,6 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID := api.UserID(r.Context())
 	adm, err := h.d.Resources.Admit(r.Context(), userID, id, model, resource.AdmitRequest{
 		MaxOutputTokens: req.MaxTokens,
 		Estimate:        h.estimator(model, promptTokenBound(req.Fields), start),

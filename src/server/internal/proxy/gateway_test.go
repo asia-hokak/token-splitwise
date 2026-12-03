@@ -504,6 +504,58 @@ func TestGatewayInterruptedStreamHoldsTheCap(t *testing.T) {
 	}
 }
 
+func TestGatewayInFlightCaps(t *testing.T) {
+	g := newGateway(t)
+	g.h.slots = &slots{perUser: 1, total: 2}
+	other := g.id(`INSERT INTO users (handle, display_name, password_hash) VALUES ('other', 'O', 'x') RETURNING id`)
+	stream := func(ctx context.Context, user, target string) <-chan *httptest.ResponseRecorder {
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			done <- g.chatAs(ctx, user, fmt.Sprintf(`{"model":%q,"stream":true,"messages":[{"role":"user","content":"hi"}]}`, target+"/"+modelStall))
+		}()
+		select {
+		case <-g.stalled:
+		case <-time.After(5 * time.Second):
+			t.Fatal("stream never reached the upstream")
+		}
+		return done
+	}
+	limited := func(rec *httptest.ResponseRecorder) bool {
+		return rec.Code == http.StatusTooManyRequests && decodeErrorCode(t, rec) == "rate_limited" && rec.Header().Get("Retry-After") != ""
+	}
+
+	ctxB, stopB := context.WithCancel(g.ctx)
+	doneB := stream(ctxB, g.borrower, g.shareID)
+	if rec := g.chat(g.shareID, modelPriced, false); !limited(rec) {
+		t.Fatalf("second request of the same user: %d %s %v", rec.Code, rec.Body.String(), rec.Header())
+	}
+	ctxL, stopL := context.WithCancel(g.ctx)
+	doneL := stream(ctxL, g.lender, g.provider)
+	if rec := g.chatAs(g.ctx, other, `{"model":"`+g.shareID+`/m","messages":[{"role":"user","content":"hi"}]}`); !limited(rec) {
+		t.Fatalf("request past the global cap: %d %s", rec.Code, rec.Body.String())
+	}
+	stopB()
+	stopL()
+	<-doneB
+	<-doneL
+
+	g.mu.Lock()
+	g.admitErr = resource.ErrLimitExhausted
+	g.mu.Unlock()
+	g.chat(g.shareID, modelPriced, false) // 402
+	g.mu.Lock()
+	g.admitErr = nil
+	g.mu.Unlock()
+	g.chatAs(g.ctx, g.borrower, `{"model":"no-slash","messages":[{"role":"user","content":"hi"}]}`) // 404
+	g.chatAs(g.ctx, g.borrower, `{"messages":[]}`)                                                  // 400
+	if rec := g.chat(g.shareID, modelPriced, false); rec.Code != http.StatusOK {
+		t.Fatalf("after every slot was released: %d %s", rec.Code, rec.Body.String())
+	}
+	if g.h.slots.inUse != 0 || len(g.h.slots.byUser) != 0 {
+		t.Fatalf("slots still held: %d %v", g.h.slots.inUse, g.h.slots.byUser)
+	}
+}
+
 func TestGatewayRejections(t *testing.T) {
 	g := newGateway(t)
 	for _, tc := range []struct {

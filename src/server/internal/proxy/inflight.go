@@ -111,3 +111,35 @@ func (w Watchdog) Run(ctx context.Context) {
 		w.Registry.CancelShares(stop)
 	}
 }
+
+// slots caps concurrent requests per user and in total. Safe for concurrent use.
+type slots struct {
+	perUser, total int
+
+	mu     sync.Mutex
+	inUse  int
+	byUser map[string]int
+}
+
+func (s *slots) acquire(userID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inUse >= s.total || s.byUser[userID] >= s.perUser {
+		return false
+	}
+	if s.byUser == nil {
+		s.byUser = map[string]int{}
+	}
+	s.inUse++
+	s.byUser[userID]++
+	return true
+}
+
+func (s *slots) release(userID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inUse--
+	if s.byUser[userID]--; s.byUser[userID] <= 0 {
+		delete(s.byUser, userID)
+	}
+}
