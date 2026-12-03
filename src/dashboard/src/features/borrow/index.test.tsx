@@ -1,13 +1,8 @@
-import {
-  fireEvent,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react'
-import type { components } from '@token-splitwise/sdk'
-import { describe, expect, test } from 'bun:test'
 import { mockFetch } from '@/test/fetch-mock'
 import { renderPage } from '@/test/render'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { components } from '@token-splitwise/sdk'
+import { describe, expect, test } from 'bun:test'
 import { Borrow } from './index'
 
 type Borrowable = components['schemas']['Borrowable']
@@ -29,7 +24,11 @@ const usable: Borrowable = {
   remaining: { amount: '12.5', currency: 'USD' },
   share: {
     id: 's_1',
-    provider: { id: 'p_claude', kind: 'anthropic', display_name: 'Claude Team' },
+    provider: {
+      id: 'p_claude',
+      kind: 'anthropic',
+      display_name: 'Claude Team',
+    },
     lender: ana,
     grantee: { type: 'user', id: 'u_me' },
     status: 'active',
@@ -68,10 +67,18 @@ const countered: ShareRequest = {
   created_at: '2026-12-01T00:00:00Z',
 }
 
+const lab = {
+  id: 'g_lab',
+  name: 'Lab',
+  member_count: 3,
+  my_role: 'member',
+  created_at: '2026-10-01T00:00:00Z',
+}
+
 const page = <T,>(items: T[]) => Response.json({ items, next_cursor: null })
 
 type Api = {
-  borrow?: () => Response | Promise<Response>
+  borrow?: (query: URLSearchParams) => Response | Promise<Response>
   outgoing?: () => Response
   post?: (request: Request) => Response | Promise<Response>
 }
@@ -84,8 +91,10 @@ function serve(api: Api) {
     if (request.method === 'POST') {
       return api.post?.(request) ?? new Response(null, { status: 500 })
     }
-    if (pathname === '/api/borrow') return api.borrow?.() ?? page([])
-    if (pathname === '/api/groups') return page([])
+    if (pathname === '/api/borrow') {
+      return api.borrow?.(searchParams) ?? page([])
+    }
+    if (pathname === '/api/groups') return page([lab])
     if (
       pathname === '/api/share-requests' &&
       searchParams.get('direction') === 'outgoing'
@@ -124,7 +133,7 @@ describe('Borrow page', () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]?.textContent).toContain('Claude Team')
     expect(rows[0]?.textContent).toContain('Usable')
-    expect(rows[0]?.textContent).toContain('$12.50')
+    expect(rows[0]?.textContent).toContain('$12.50 left')
     expect(rows[1]?.textContent).toContain('Not shared')
     expect(
       within(rows[0] as HTMLElement).queryByRole('button', { name: /^Ask/ })
@@ -197,9 +206,12 @@ describe('Borrow page', () => {
       target: { value: 'For the hackathon' },
     })
     const borrowGets = api.gets('/borrow')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Send request' }))
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Send request' })
+    )
 
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByText('Request sent to Ana.')).toBeDefined()
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(posts).toHaveLength(1)
     expect(posts[0]?.key).toMatch(/^[0-9a-f-]{36}$/)
     expect(posts[0]?.body).toEqual({
@@ -243,7 +255,7 @@ describe('Borrow page', () => {
     )
     fireEvent.click(send)
 
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByText('Request sent to Ana.')).toBeDefined()
     expect(keys).toHaveLength(2)
     expect(keys[1]).toBe(keys[0] as string)
   })
@@ -260,23 +272,25 @@ describe('Borrow page', () => {
     fireEvent.change(within(dialog).getByLabelText('USD limit'), {
       target: { value: '0' },
     })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Send request' }))
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Send request' })
+    )
 
     expect(
       await within(dialog).findByText(
-        'USD limit must be an amount greater than zero, like 5 or 12.50.'
+        'USD limit must be above zero, under one billion, with at most 9 decimals.'
       )
     ).toBeDefined()
     expect(api.calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
   test('accepting a counter-offer shows its terms and posts accept', async () => {
-    const accepted: string[] = []
+    const posted: string[] = []
     const api = serve({
       borrow: () => page([askable]),
       outgoing: () => page([countered]),
       post: (request) => {
-        accepted.push(new URL(request.url).pathname)
+        posted.push(new URL(request.url).pathname)
         return Response.json({ ...countered, status: 'accepted' })
       },
     })
@@ -288,7 +302,9 @@ describe('Borrow page', () => {
     expect(requests.textContent).toContain('OpenAI Pro')
     expect(requests.textContent).toContain('Counter-offer')
     fireEvent.click(
-      within(requests).getByRole('button', { name: 'Review counter-offer' })
+      within(requests).getByRole('button', {
+        name: 'Review counter-offer for OpenAI Pro',
+      })
     )
 
     const dialog = await screen.findByRole('alertdialog')
@@ -303,10 +319,91 @@ describe('Borrow page', () => {
       within(dialog).getByRole('button', { name: 'Accept counter-offer' })
     )
 
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(accepted).toEqual(['/api/share-requests/r_1/accept'])
+    expect(
+      await screen.findByText("Accepted Ana's counter-offer.")
+    ).toBeDefined()
+    expect(posted).toEqual(['/api/share-requests/r_1/accept'])
     await waitFor(() =>
       expect(api.gets('/share-requests')).toBe(outgoingGets + 1)
     )
+  })
+
+  test('declining a counter-offer posts decline', async () => {
+    const posted: string[] = []
+    serve({
+      borrow: () => page([askable]),
+      outgoing: () => page([countered]),
+      post: (request) => {
+        posted.push(new URL(request.url).pathname)
+        return Response.json({ ...countered, status: 'declined' })
+      },
+    })
+    renderPage(<Borrow />)
+
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Decline counter-offer for OpenAI Pro',
+      })
+    )
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Decline counter-offer' })
+    )
+
+    expect(
+      await screen.findByText("Declined Ana's counter-offer.")
+    ).toBeDefined()
+    expect(posted).toEqual(['/api/share-requests/r_1/decline'])
+  })
+
+  test('a failed counter-offer response keeps the dialog open with the reason', async () => {
+    serve({
+      borrow: () => page([askable]),
+      outgoing: () => page([countered]),
+      post: () =>
+        Response.json(
+          {
+            error: {
+              code: 'conflict',
+              message: 'This request is no longer open.',
+            },
+          },
+          { status: 409 }
+        ),
+    })
+    renderPage(<Borrow />)
+
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Review counter-offer for OpenAI Pro',
+      })
+    )
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Accept counter-offer' })
+    )
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'This request is no longer open.'
+    )
+  })
+
+  test('filtering by group sends group_id', async () => {
+    const groupIds: (string | null)[] = []
+    serve({
+      borrow: (query) => {
+        groupIds.push(query.get('group_id'))
+        return page([askable])
+      },
+    })
+    renderPage(<Borrow />)
+
+    await sharedTable()
+    const filter = screen.getByLabelText('Shared through')
+    await waitFor(() => expect(filter.hasAttribute('disabled')).toBe(false))
+    fireEvent.change(filter, { target: { value: 'g_lab' } })
+
+    await waitFor(() => expect(groupIds).toContain('g_lab'))
+    expect(groupIds[0]).toBeNull()
   })
 })

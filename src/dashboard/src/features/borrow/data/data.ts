@@ -16,5 +16,9 @@ export function accessStatus(borrowable: Borrowable): StatusDisplay {
 }
 
 export function canAsk(borrowable: Borrowable) {
-  return !borrowable.usable && !borrowable.pending_request_id
+  return (
+    !borrowable.usable &&
+    !borrowable.pending_request_id &&
+    borrowable.share?.status !== 'scheduled'
+  )
 }

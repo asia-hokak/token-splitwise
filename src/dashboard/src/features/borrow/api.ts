@@ -1,4 +1,5 @@
 import {
+  type QueryClient,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -12,9 +13,17 @@ type ShareRequestCreate = components['schemas']['ShareRequestCreate']
 const PAGE_SIZE = 50
 
 export const borrowKeys = {
+  all: ['borrow'] as const,
   borrowable: (groupId: string | null) => ['borrow', { groupId }] as const,
   outgoing: ['share-requests', 'outgoing'] as const,
   groups: ['groups', 'options'] as const,
+}
+
+function invalidateBorrow(queryClient: QueryClient) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: borrowKeys.all }),
+    queryClient.invalidateQueries({ queryKey: borrowKeys.outgoing }),
+  ])
 }
 
 export function useBorrowable(groupId: string | null) {
@@ -84,27 +93,29 @@ export function useAskForAccess() {
           body,
         })
       ),
-    onSuccess: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['borrow'] }),
-        queryClient.invalidateQueries({ queryKey: borrowKeys.outgoing }),
-      ]),
+    onSuccess: () => invalidateBorrow(queryClient),
   })
 }
 
-export function useAcceptCounterOffer() {
+export function useRespondToCounterOffer() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (requestId: string) =>
+    mutationFn: ({
+      requestId,
+      decision,
+    }: {
+      requestId: string
+      decision: 'accept' | 'decline'
+    }) =>
       unwrap(
-        api.POST('/share-requests/{requestId}/accept', {
-          params: { path: { requestId } },
-        })
+        decision === 'accept'
+          ? api.POST('/share-requests/{requestId}/accept', {
+              params: { path: { requestId } },
+            })
+          : api.POST('/share-requests/{requestId}/decline', {
+              params: { path: { requestId } },
+            })
       ),
-    onSuccess: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['borrow'] }),
-        queryClient.invalidateQueries({ queryKey: borrowKeys.outgoing }),
-      ]),
+    onSuccess: () => invalidateBorrow(queryClient),
   })
 }

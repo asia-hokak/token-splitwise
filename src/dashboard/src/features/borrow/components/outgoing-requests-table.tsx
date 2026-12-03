@@ -16,22 +16,29 @@ type Row = ShareRequest & { providerName: string }
 
 const helper = createColumnHelper<DataTableFeatures, Row>()
 
-function ReviewButton({ request }: { request: Row }) {
+function CounterOfferActions({ request }: { request: Row }) {
   const { setDialog } = useBorrow()
   if (request.status !== 'countered' || !request.counter_terms) return null
+  const open = (type: 'accept-counter' | 'decline-counter') =>
+    setDialog({ type, request, providerName: request.providerName })
   return (
-    <Button
-      size='sm'
-      onClick={() =>
-        setDialog({
-          type: 'accept-counter',
-          request,
-          providerName: request.providerName,
-        })
-      }
-    >
-      Review counter-offer
-    </Button>
+    <div className='flex justify-end gap-2'>
+      <Button
+        size='sm'
+        variant='outline'
+        aria-label={`Decline counter-offer for ${request.providerName}`}
+        onClick={() => open('decline-counter')}
+      >
+        Decline
+      </Button>
+      <Button
+        size='sm'
+        aria-label={`Review counter-offer for ${request.providerName}`}
+        onClick={() => open('accept-counter')}
+      >
+        Review and accept
+      </Button>
+    </div>
   )
 }
 
@@ -73,7 +80,7 @@ const columns = helper.columns([
   helper.display({
     id: 'actions',
     header: () => <span className='sr-only'>Actions</span>,
-    cell: ({ row }) => <ReviewButton request={row.original} />,
+    cell: ({ row }) => <CounterOfferActions request={row.original} />,
   }),
 ])
 

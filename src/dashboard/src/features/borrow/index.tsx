@@ -16,18 +16,21 @@ export function Borrow() {
   const [groupId, setGroupId] = useState<string | null>(null)
   const borrowable = useBorrowable(groupId)
   const outgoing = useOutgoingRequests()
+  // ShareRequest carries only provider_id; names come from the unfiltered
+  // list so a group filter does not blank them out.
+  const allBorrowable = useBorrowable(null)
 
   const providerNames = useMemo(
     () =>
       new Map(
-        borrowable.data?.pages.flatMap((page) =>
+        allBorrowable.data?.pages.flatMap((page) =>
           page.items.map((item) => [
             item.provider.id,
             item.provider.display_name,
           ])
         )
       ),
-    [borrowable.data]
+    [allBorrowable.data]
   )
 
   return (

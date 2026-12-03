@@ -104,13 +104,28 @@ const columns = helper.columns([
     cell: ({ row }) => <StatusBadge status={accessStatus(row.original)} />,
   }),
   helper.display({
-    id: 'remaining',
+    id: 'limits',
     header: 'Remaining',
     cell: ({ row }) => {
-      const { remaining, usable } = row.original
-      if (remaining) return <Money value={remaining} />
+      const { remaining, share } = row.original
+      if (!share) return <span className='text-muted-foreground'>—</span>
+      const { request_limit } = share.terms
       return (
-        <span className='text-muted-foreground'>{usable ? 'No cap' : '—'}</span>
+        <span className='flex flex-col'>
+          {remaining ? (
+            <span>
+              <Money value={remaining} /> left
+            </span>
+          ) : (
+            <span className='text-muted-foreground'>No USD cap</span>
+          )}
+          {request_limit !== undefined && (
+            <span className='text-xs text-muted-foreground'>
+              {share.requests_used.toLocaleString()} of{' '}
+              {request_limit.toLocaleString()} requests used
+            </span>
+          )}
+        </span>
       )
     },
   }),
