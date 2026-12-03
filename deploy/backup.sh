@@ -38,7 +38,10 @@ restore() {
     'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --single-transaction' \
     <"$file"
   echo "Restored $file. Start the server with the same TS_CREDENTIAL_ENCRYPTION_KEY as the backup:"
-  echo "  docker compose -f deploy/compose.yaml --env-file .env up -d --wait"
+  printf '  COMPOSE_FILE=%q COMPOSE_ENV_FILES=%q' "$COMPOSE_FILE" "$COMPOSE_ENV_FILES"
+  [ -z "${COMPOSE_PROJECT_NAME:-}" ] || printf ' COMPOSE_PROJECT_NAME=%q' "$COMPOSE_PROJECT_NAME"
+  printf ' docker compose up -d --wait\n'
+  echo "On a TLS deployment, COMPOSE_FILE must also list deploy/compose.tls.yaml."
 }
 
 [ $# = 2 ] || usage
