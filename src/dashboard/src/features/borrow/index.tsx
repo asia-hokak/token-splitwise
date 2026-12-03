@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Suspense, useMemo, useState } from 'react'
 import { Inbox, Share2 } from 'lucide-react'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
@@ -102,7 +102,9 @@ export function Borrow() {
         </section>
       </Main>
 
-      <BorrowDialogs />
+      <Suspense fallback={null}>
+        <BorrowDialogs />
+      </Suspense>
     </BorrowProvider>
   )
 }

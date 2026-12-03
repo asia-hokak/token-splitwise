@@ -1,9 +1,13 @@
+import { lazy } from 'react'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ShareTermsSummary } from '@/components/share-terms'
 import { useRespondToCounterOffer } from '../api'
-import { AskDialog } from './ask-dialog'
 import { useBorrow } from './borrow-provider'
+
+const AskDialog = lazy(() =>
+  import('./ask-dialog').then((m) => ({ default: m.AskDialog }))
+)
 
 export function BorrowDialogs() {
   const { dialog, setDialog } = useBorrow()
