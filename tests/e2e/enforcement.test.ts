@@ -53,6 +53,10 @@ async function shareStatus(p: Pair, shareId: string): Promise<string> {
   return must(await call("GET", `/shares/${shareId}`, { session: p.lender.session }), 200, "get share").status;
 }
 
+async function updateShare(p: Pair, shareId: string, body: Json): Promise<void> {
+  must(await call("PATCH", `/shares/${shareId}`, { session: p.lender.session, body }), 200, "update share");
+}
+
 async function pricedChat(p: Pair, shareId: string): Promise<Json> {
   const mock = await mockUpstream();
   mock.setScenario(PRICED_MODEL, { usage: { prompt_tokens: PRICED_INPUT_TOKENS, completion_tokens: 0 } });
@@ -332,6 +336,54 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const lent = await lend(p, [allowed, withheld], { models: [allowed] });
       must(await chat(p.borrower.key, `${lent.share.id}/${allowed}`), 200, "allowed model");
       expectFinal(await chat(p.borrower.key, `${lent.share.id}/${withheld}`), 403, "model_not_allowed");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "narrowing a share's models: a removed model is 403 model_not_allowed before upstream, a kept one still works",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const [kept, removed] = ["e2e-enforce-kept", "e2e-enforce-removed"];
+      const lent = await lend(p, [kept, removed], { models: [kept, removed] });
+      must(await chat(p.borrower.key, `${lent.share.id}/${removed}`), 200, "removed model before the update");
+      await updateShare(p, lent.share.id, { models: [kept] });
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${removed}`), 403, "model_not_allowed");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+      must(await chat(p.borrower.key, `${lent.share.id}/${kept}`), 200, "kept model after the update");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(2);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "lowering usd_limit to what was spent makes the next request 402 limit_exhausted before upstream",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const lent = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL], usd_limit: usd(1_000_000_000n) });
+      expect(nano((await pricedChat(p, lent.share.id)).cost)).toBe(PRICED_COST);
+      await updateShare(p, lent.share.id, { usd_limit: usd(PRICED_COST) });
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${PRICED_MODEL}`), 402, "limit_exhausted");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "after a shortened ends_at passes, requests get 403 share_expired before upstream",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const model = "e2e-enforce-ends-shortened";
+      const lent = await lend(p, [model], { models: [model] });
+      must(await chat(p.borrower.key, `${lent.share.id}/${model}`), 200, "request before the update");
+      const endsAt = Date.now() + 2_000;
+      await updateShare(p, lent.share.id, { ends_at: new Date(endsAt).toISOString() });
+      await Bun.sleep(Math.max(0, endsAt + 1_000 - Date.now()));
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_expired");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
     },
     TEST_TIMEOUT_MS,
