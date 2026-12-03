@@ -214,21 +214,75 @@ export function upstreamCalls(mock: MockUpstream, credential: string) {
   return mock.requests.filter((r) => r.headers.authorization === `Bearer ${credential}`);
 }
 
-function chatBody(model: string, stream = false) {
-  return { model, stream, messages: [{ role: "user", content: "e2e ping" }] };
+function chatBody(model: string, stream = false, maxTokens?: number) {
+  return { model, stream, ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }), messages: [{ role: "user", content: "e2e ping" }] };
 }
 
 export async function chat(key: string, model: string): Promise<HttpResult> {
   return call("POST", "/v1/chat/completions", { key, body: chatBody(model) });
 }
 
-export async function openStream(key: string, model: string, signal: AbortSignal): Promise<Response> {
+export async function openStream(key: string, model: string, signal: AbortSignal, maxTokens?: number): Promise<Response> {
   return fetch(url("/v1/chat/completions"), {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json", accept: "text/event-stream" },
-    body: JSON.stringify(chatBody(model, true)),
+    body: JSON.stringify(chatBody(model, true, maxTokens)),
     signal,
   });
+}
+
+const PROBE_MAX_TOKENS = 5;
+const PROBE_DELTAS = 2;
+// A measured reservation only holds for requests with these share terms and the probe's request body.
+export const PROBE_TERMS: ShareTerms = { models: [PRICED_MODEL], max_output_tokens: PROBE_MAX_TOKENS };
+
+export function openProbeStream(key: string, shareId: string, signal: AbortSignal): Promise<Response> {
+  return openStream(key, `${shareId}/${PRICED_MODEL}`, signal, PROBE_MAX_TOKENS);
+}
+
+async function readContentDeltas(body: ReadableStream<Uint8Array>, count: number): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let deltas = 0;
+  let buffer = "";
+  while (deltas < count) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error(`stream ended after ${deltas} content deltas`);
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue;
+      if (JSON.parse(line.slice(5)).choices?.[0]?.delta?.content) deltas++;
+    }
+  }
+}
+
+export async function abandonStream(p: Pair, share: Json): Promise<{ event: Json; spent: bigint }> {
+  const mock = await mockUpstream();
+  const seen = await usageIds(p.borrower);
+  const controller = new AbortController();
+  try {
+    const res = await openProbeStream(p.borrower.key, share.id, controller.signal);
+    if (res.status !== 200 || !res.body) throw new Error(`stream via ${share.id}: expected HTTP 200, got ${res.status}: ${await res.text()}`);
+    await within(readContentDeltas(res.body, PROBE_DELTAS), 10_000, `${PROBE_DELTAS} content deltas`);
+    await mock.waitForStall(PRICED_MODEL, 10_000);
+  } finally {
+    controller.abort();
+  }
+  const event = await newUsageEvent(p.borrower, seen);
+  // The shared mock queues upstream aborts per model; take ours so later files waiting on PRICED_MODEL get their own.
+  await mock.waitForAbort(PRICED_MODEL, 2_000).catch(() => undefined);
+  const read = must(await call("GET", `/shares/${share.id}`, { session: p.lender.session }), 200, "get share");
+  return { event, spent: nano(read.spent) };
+}
+
+// Contract: an abandoned stream keeps its whole reservation counted, so the probe share's spent is one reservation.
+export async function probeReservation(p: Pair): Promise<{ lent: Lent & { share: Json }; event: Json; spent: bigint }> {
+  const mock = await mockUpstream();
+  mock.setScenario(PRICED_MODEL, { stallAfterChunks: PROBE_DELTAS });
+  const lent = await lend(p, [PRICED_MODEL], { ...PROBE_TERMS, usd_limit: usd(1_000_000_000n) });
+  return { lent, ...(await abandonStream(p, lent.share)) };
 }
 
 export type StreamResult = { data: string[]; done: boolean; error?: string };

@@ -4,6 +4,7 @@ import { validate } from "../integration/contract/schema";
 import {
   BASE,
   PRICED_MODEL,
+  PROBE_TERMS,
   TEST_TIMEOUT_MS,
   balances,
   call,
@@ -15,8 +16,10 @@ import {
   nano,
   newUsageEvent,
   once,
+  openProbeStream,
   openStream,
   poll,
+  probeReservation,
   readSSE,
   url,
   usageEvents,
@@ -35,6 +38,7 @@ const MARGIN_MS = 5_000;
 const RESPONSE_WITHIN_MS = 15_000;
 const MAX_RETRY_AFTER_S = 3600;
 const UPSTREAM_MESSAGE = "Incorrect API key provided";
+const REJECTIONS = 3;
 
 const M = (slug: string) => `e2e-uperr-${slug}`;
 const STATUS_CASES: [string, number, "json" | "html" | "huge", boolean][] = [
@@ -164,6 +168,29 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
       );
       const priced = (await usageEvents(pair.borrower)).filter((e) => e.share_id === limited.share.id && e.cost !== undefined && nano(e.cost) !== 0n);
       expect(priced).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    `after ${REJECTIONS} upstream rejections, a share capped at exactly one reservation still serves the next request`,
+    async () => {
+      const { pair, mock } = await setup();
+      const { spent: reservation } = await probeReservation(pair);
+      const capped = await lend(pair, [PRICED_MODEL], { ...PROBE_TERMS, usd_limit: usd(reservation) });
+      const send = async () => {
+        const res = await openProbeStream(pair.borrower.key, capped.share.id, AbortSignal.timeout(RESPONSE_WITHIN_MS));
+        return { status: res.status, text: await res.text() };
+      };
+
+      mock.setScenario(PRICED_MODEL, { status: 500 });
+      const statuses: number[] = [];
+      for (let i = 0; i < REJECTIONS; i++) statuses.push((await send()).status);
+      mock.setScenario(PRICED_MODEL, {});
+      const next = await send();
+
+      expect([...statuses, next.status]).toEqual([...Array(REJECTIONS).fill(502), 200]);
+      expect(next.text).toContain("[DONE]");
     },
     TEST_TIMEOUT_MS,
   );
