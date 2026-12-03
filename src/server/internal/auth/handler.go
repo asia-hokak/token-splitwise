@@ -13,10 +13,16 @@ type handler struct {
 	// Per handle+IP, on top of the route's per-IP limit, so one address cannot brute-force
 	// one account and a shared address cannot lock everyone out.
 	loginLimit api.Limiter
+	// Per user: the contract allows 429 here and no route-level limit fits.
+	logoutAllLimit api.Limiter
 }
 
 func Routes(svc *Service) []api.Route {
-	return (&handler{svc: svc, loginLimit: api.NewLoginLimiter()}).routes()
+	return (&handler{
+		svc:            svc,
+		loginLimit:     api.NewLoginLimiter(),
+		logoutAllLimit: api.NewLimiter(10, time.Hour),
+	}).routes()
 }
 
 func (h *handler) routes() []api.Route {
@@ -24,6 +30,7 @@ func (h *handler) routes() []api.Route {
 		{Pattern: "POST /auth/register", Auth: api.Public, RateLimit: api.RegisterLimit, Handler: h.register},
 		{Pattern: "POST /auth/login", Auth: api.Public, RateLimit: api.LoginIPLimit, Handler: h.login},
 		{Pattern: "POST /auth/logout", Auth: api.Session, Handler: h.logout},
+		{Pattern: "POST /auth/logout-all", Auth: api.Session, Handler: h.logoutAll},
 		{Pattern: "GET /me", Auth: api.Session, Handler: h.me},
 		{Pattern: "GET /me/api-keys", Auth: api.Session, Handler: h.listAPIKeys},
 		{Pattern: "POST /me/api-keys", Auth: api.Session, Handler: h.createAPIKey},
@@ -235,6 +242,33 @@ func (h *handler) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookie(w, "", -1)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) logoutAll(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		KeepCurrent bool `json:"keep_current"`
+	}
+	// The body is optional.
+	if r.ContentLength != 0 && !api.Decode(w, r, &b) {
+		return
+	}
+	userID := api.UserID(r.Context())
+	if ok, retryAfter := h.logoutAllLimit.Allow(userID); !ok {
+		api.RateLimited(w, retryAfter)
+		return
+	}
+	keep := ""
+	if b.KeepCurrent {
+		keep = api.SessionID(r.Context())
+	}
+	if err := h.svc.LogoutAll(r.Context(), userID, keep); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if !b.KeepCurrent {
+		setSessionCookie(w, "", -1)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

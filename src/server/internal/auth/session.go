@@ -169,3 +169,21 @@ func (s *Service) Logout(ctx context.Context, userID, sessionID string) error {
 	}
 	return nil
 }
+
+// LogoutAll revokes every session of the user except keepSessionID; "" keeps none.
+func (s *Service) LogoutAll(ctx context.Context, userID, keepSessionID string) error {
+	return revokeSessions(ctx, s.pool, userID, keepSessionID)
+}
+
+func revokeSessions(ctx context.Context, q storage.Querier, userID, keepSessionID string) error {
+	var keep any
+	if isUUID(keepSessionID) {
+		keep = keepSessionID
+	}
+	_, err := q.Exec(ctx, `UPDATE sessions SET revoked_at = now()
+		WHERE user_id = $1 AND revoked_at IS NULL AND id IS DISTINCT FROM $2::uuid`, userID, keep)
+	if err != nil {
+		return fmt.Errorf("auth: revoke sessions: %w", err)
+	}
+	return nil
+}

@@ -105,6 +105,7 @@ func TestRoutesMatchContract(t *testing.T) {
 		"POST /auth/register":                          {api.Public, api.RegisterLimit},
 		"POST /auth/login":                             {api.Public, api.LoginIPLimit},
 		"POST /auth/logout":                            session,
+		"POST /auth/logout-all":                        session,
 		"GET /me":                                      session,
 		"GET /me/api-keys":                             session,
 		"POST /me/api-keys":                            session,
@@ -269,6 +270,75 @@ func TestLogoutAndMeHTTP(t *testing.T) {
 	if err := h.pool.QueryRow(h.ctx, `SELECT revoked_at IS NOT NULL FROM sessions WHERE id = $1`, p.sessionID).Scan(&revoked); err != nil || !revoked {
 		t.Fatalf("session revoked = %v, %v", revoked, err)
 	}
+}
+
+func TestLogoutAllHTTP(t *testing.T) {
+	h := newHTTPFixture(t)
+	alice, bob := h.signUp("alice"), h.signUp("bob")
+	login := func() string {
+		t.Helper()
+		_, s, err := h.svc.Login(h.ctx, "alice", testPassword)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Token
+	}
+	authenticates := func(token string) bool {
+		_, _, err := h.svc.AuthenticateSession(h.ctx, token)
+		return err == nil
+	}
+	active := func(sessionID string) bool {
+		var ok bool
+		if err := h.pool.QueryRow(h.ctx, `SELECT revoked_at IS NULL FROM sessions WHERE id = $1`, sessionID).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	_, key, err := h.svc.CreateAPIKey(h.ctx, alice.userID, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantError(t, h.do(alice, "POST", "/auth/logout-all", `{"keep_current":"yes"}`), 400, "validation_failed")
+	wantError(t, h.do(alice, "POST", "/auth/logout-all", `{"everyone":true}`), 400, "validation_failed")
+
+	other := login()
+	rec := h.do(alice, "POST", "/auth/logout-all", `{"keep_current":true}`)
+	want(t, rec, http.StatusNoContent)
+	if c := sessionCookie(rec); c != nil {
+		t.Fatalf("keep_current cleared the cookie: %+v", c)
+	}
+	if !active(alice.sessionID) || authenticates(other) {
+		t.Fatalf("keep_current: current active = %v, other authenticates = %v", active(alice.sessionID), authenticates(other))
+	}
+
+	other = login()
+	rec = h.do(alice, "POST", "/auth/logout-all", "")
+	want(t, rec, http.StatusNoContent)
+	if c := sessionCookie(rec); c == nil || c.Value != "" || c.MaxAge >= 0 {
+		t.Fatalf("logout-all cookie = %+v", c)
+	}
+	if active(alice.sessionID) || authenticates(other) {
+		t.Fatal("a session survived logout-all")
+	}
+	if !active(bob.sessionID) {
+		t.Fatal("logout-all revoked another user's session")
+	}
+	if _, err := h.svc.AuthenticateProxyKey(h.ctx, key); err != nil {
+		t.Fatalf("logout-all revoked an api key: %v", err)
+	}
+
+	limited := &handler{svc: h.svc, logoutAllLimit: api.NewLimiter(1, time.Hour)}
+	call := func(p principal) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/auth/logout-all", nil)
+		req = req.WithContext(api.WithPrincipal(req.Context(), p.userID, p.sessionID))
+		rec := httptest.NewRecorder()
+		limited.logoutAll(rec, req)
+		return rec
+	}
+	want(t, call(alice), http.StatusNoContent)
+	wantError(t, call(alice), 429, "rate_limited")
+	want(t, call(bob), http.StatusNoContent)
 }
 
 func TestAPIKeysHTTP(t *testing.T) {
