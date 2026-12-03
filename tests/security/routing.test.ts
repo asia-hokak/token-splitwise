@@ -1,8 +1,19 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { BASE, callRoot, createApiKey, expectStatus, registerUser, type Res } from "./helpers";
+import {
+  BASE,
+  callRoot,
+  createApiKey,
+  expectStatus,
+  registerUser,
+  RESPONSE_CLASSES,
+  sampleResponses,
+  type Res,
+  type ResponseClass,
+} from "./helpers";
 
 const MARKER = process.env.TS_E2E_DASHBOARD_MARKER;
 const NO_DASHBOARD = process.env.TS_E2E_NO_DASHBOARD === "1";
+const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
 if (BASE && !MARKER) {
   console.warn("tests/security/routing: dashboard deep-link test skipped: TS_E2E_DASHBOARD_MARKER is unset");
 }
@@ -70,5 +81,17 @@ describe.skipIf(!BASE || !NO_DASHBOARD)("routing without a dashboard directory",
     expectStatus(res, 404);
     expect(res.headers.get("content-type") ?? "").not.toStartWith("text/html");
     expect(res.text.toLowerCase()).not.toContain("<html");
+  });
+});
+
+describe.skipIf(!BASE)("security headers", () => {
+  let responses: Record<ResponseClass, Res>;
+
+  beforeAll(async () => {
+    responses = await sampleResponses();
+  });
+
+  test.each(RESPONSE_CLASSES)("%s carries exactly the contract's Permissions-Policy", (name) => {
+    expect(responses[name].headers.get("permissions-policy")).toBe(PERMISSIONS_POLICY);
   });
 });

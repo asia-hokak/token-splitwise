@@ -173,3 +173,44 @@ export async function listIds(user: User, path: string): Promise<string[]> {
 export function wholeResponse(res: Res): string {
   return `${[...res.headers].map(([k, v]) => `${k}: ${v}`).join("\n")}\n\n${res.text}`;
 }
+
+export const RESPONSE_CLASSES = [
+  "API 200",
+  "API 401",
+  "API 404",
+  "/v1 200",
+  "/v1 401",
+  "/healthz",
+  "SSE /events",
+  "dashboard",
+] as const;
+export type ResponseClass = (typeof RESPONSE_CLASSES)[number];
+
+async function sample(pending: Promise<Res>, status: number, contentType = ""): Promise<Res> {
+  const res = await pending;
+  expectStatus(res, status);
+  const actual = res.headers.get("content-type") ?? "";
+  if (!actual.startsWith(contentType)) {
+    throw new Error(`${res.method} ${res.path}: expected content-type ${contentType}, got ${actual}`);
+  }
+  return res;
+}
+
+export async function sampleResponses(): Promise<Record<ResponseClass, Res>> {
+  const user = await registerUser();
+  const proxyKey = (await createApiKey(user)).secret;
+  const json = "application/json";
+  const noDashboard = process.env.TS_E2E_NO_DASHBOARD === "1";
+  return {
+    "API 200": await sample(call("GET", "/me", { token: user.token }), 200, json),
+    "API 401": await sample(call("GET", "/me"), 401, json),
+    "API 404": await sample(call("GET", "/does-not-exist", { token: user.token }), 404, json),
+    "/v1 200": await sample(call("GET", "/v1/models", { token: proxyKey }), 200, json),
+    "/v1 401": await sample(call("GET", "/v1/models"), 401, json),
+    "/healthz": await sample(call("GET", "/healthz"), 200, json),
+    "SSE /events": await sample(call("GET", "/events", { token: user.token }), 200, "text/event-stream"),
+    dashboard: noDashboard
+      ? await sample(callRoot("GET", "/borrow"), 404)
+      : await sample(callRoot("GET", "/borrow"), 200, "text/html"),
+  };
+}
