@@ -6,6 +6,7 @@ import { runCommand } from './tui'
 
 type Borrowable = components['schemas']['Borrowable']
 type Share = components['schemas']['Share']
+type ShareRequest = components['schemas']['ShareRequest']
 
 const NOW = Date.parse('2026-12-04T10:00:00Z')
 
@@ -70,15 +71,32 @@ const pending = item({
   pending_request_id: 'req_1',
 })
 
+function outgoing(group?: ShareRequest['group']): ShareRequest {
+  return {
+    id: 'req_1',
+    provider_id: 'prov_2',
+    requester: { id: 'u_alice', handle: 'alice', display_name: 'Alice' },
+    owner: bob,
+    status: 'pending',
+    terms: { ends_at: '2026-12-31T00:00:00Z', models: ['gpt-5'] },
+    created_at: '2026-12-01T00:00:00Z',
+    ...(group && { group }),
+  }
+}
+
 function server(
   items: Borrowable[],
   onPost: (request: Request) => Response = () =>
-    Response.json({}, { status: 201 })
+    Response.json({}, { status: 201 }),
+  onOutgoing: () => Response = () =>
+    Response.json({ items: [], next_cursor: null })
 ) {
   return stubFetch((request) => {
     const { pathname } = new URL(request.url)
     if (request.method === 'GET' && pathname === '/api/borrow')
       return Response.json({ items, next_cursor: null })
+    if (request.method === 'GET' && pathname === '/api/share-requests')
+      return onOutgoing()
     if (request.method === 'POST' && pathname === '/api/share-requests')
       return onPost(request)
     return Response.json(
@@ -88,6 +106,10 @@ function server(
   })
 }
 
+function posts(requests: Request[]): Request[] {
+  return requests.filter((request) => request.method === 'POST')
+}
+
 describe('/borrow', () => {
   test('lists shared providers grouped by friend or group, with limits and access state', async () => {
     const { ctx, shown } = fakeContext([undefined])
@@ -95,9 +117,15 @@ describe('/borrow', () => {
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
-    expect(new URL(requests[0]!.url).searchParams.get('limit')).toBe(
-      String(PAGE_LIMIT)
-    )
+    expect(
+      requests.map((request) => {
+        const url = new URL(request.url)
+        return `${url.pathname}${url.search}`
+      })
+    ).toEqual([
+      `/api/borrow?limit=${PAGE_LIMIT}`,
+      `/api/share-requests?direction=outgoing&status=pending&limit=${PAGE_LIMIT}`,
+    ])
     expect(shown[0]?.title).toBe('Shared with you')
     expect(
       shown[0]?.options?.map(({ title, description, footer, category }) => ({
@@ -129,7 +157,7 @@ describe('/borrow', () => {
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
-    expect(requests.map((request) => request.method)).toEqual(['GET'])
+    expect(posts(requests)).toEqual([])
     expect(toasts).toEqual([])
     expect(shown[1]).toEqual({
       kind: 'alert',
@@ -149,9 +177,86 @@ describe('/borrow', () => {
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
-    expect(requests).toHaveLength(1)
+    expect(posts(requests)).toEqual([])
     expect(toasts.map((toast) => toast.message)).toEqual([
       'You already asked Bob. You will be notified of their decision.',
+    ])
+  })
+
+  test('says which group your own pending request is for, in the list and the toast', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Team OpenAI'])
+    const { fetchImpl } = server([pending], undefined, () =>
+      Response.json({
+        items: [outgoing({ id: 'g_2', name: 'Beta team' })],
+        next_cursor: null,
+      })
+    )
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[0]?.options?.[0]?.description).toBe(
+      'from Bob · gpt-5 · requested for group Beta team'
+    )
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'You already asked Bob for group Beta team. You will be notified of their decision.',
+    ])
+  })
+
+  test('a request without a group reads as before', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Team OpenAI'])
+    const { fetchImpl } = server([pending], undefined, () =>
+      Response.json({ items: [outgoing()], next_cursor: null })
+    )
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[0]?.options?.[0]?.description).toBe('from Bob · gpt-5')
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'You already asked Bob. You will be notified of their decision.',
+    ])
+  })
+
+  test('strips terminal escapes and bidi overrides from the group name', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Team OpenAI'])
+    const { fetchImpl } = server([pending], undefined, () =>
+      Response.json({
+        items: [outgoing({ id: 'g_2', name: '\u202eEvil\u001b[2J\nteam' })],
+        next_cursor: null,
+      })
+    )
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[0]?.options?.[0]?.description).toBe(
+      'from Bob · gpt-5 · requested for group Evil [2J team'
+    )
+    expect(toasts[0]?.message).toBe(
+      'You already asked Bob for group Evil [2J team. You will be notified of their decision.'
+    )
+  })
+
+  test('still lists and answers when your outgoing requests cannot be loaded', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Team OpenAI'])
+    const { fetchImpl } = server([usable, pending], undefined, () =>
+      Response.json(
+        { error: { code: 'internal', message: 'boom' } },
+        { status: 500 }
+      )
+    )
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[0]?.options?.map((option) => option.footer)).toEqual([
+      'ready',
+      'requested',
+    ])
+    expect(toasts).toEqual([
+      {
+        title: 'Team OpenAI',
+        message:
+          'You already asked Bob. You will be notified of their decision.',
+        variant: 'info',
+      },
     ])
   })
 
@@ -168,8 +273,7 @@ describe('/borrow', () => {
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
-    const post = requests[1]!
-    expect(post.method).toBe('POST')
+    const post = posts(requests)[0]!
     expect(post.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/)
     const body = await post.json()
     expect(body).toMatchObject({
@@ -207,7 +311,7 @@ describe('/borrow', () => {
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
-    const { terms } = await requests[1]!.json()
+    const { terms } = await posts(requests)[0]!.json()
     expect(terms.models).toEqual(['claude-sonnet-4-5', 'claude-haiku-4-5'])
     expect(terms).not.toHaveProperty('usd_limit')
   })
@@ -224,7 +328,7 @@ describe('/borrow', () => {
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
-    expect(requests).toHaveLength(1)
+    expect(posts(requests)).toEqual([])
     expect(toasts).toEqual([])
   })
 
@@ -239,7 +343,7 @@ describe('/borrow', () => {
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
-    expect(requests).toHaveLength(1)
+    expect(posts(requests)).toEqual([])
     expect(toasts.map((toast) => toast.message)).toEqual([
       'Enter a USD limit above $0, such as 5 or 12.50, or leave it blank.',
     ])

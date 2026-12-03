@@ -14,6 +14,7 @@ import type { SelectOption, Ui } from './tui'
 
 type Borrowable = components['schemas']['Borrowable']
 type Share = components['schemas']['Share']
+type ShareRequest = components['schemas']['ShareRequest']
 type ShareTerms = components['schemas']['ShareTerms']
 
 export const PAGE_LIMIT = 100
@@ -23,9 +24,24 @@ const MAX_ASK_MODELS = 100
 const MAX_MODEL_ID_LENGTH = 128
 
 export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
-  const page = await unwrap(
-    client.GET('/borrow', { params: { query: { limit: PAGE_LIMIT } } })
-  )
+  const [page, requestGroups] = await Promise.all([
+    unwrap(client.GET('/borrow', { params: { query: { limit: PAGE_LIMIT } } })),
+    unwrap(
+      client.GET('/share-requests', {
+        params: {
+          query: {
+            direction: 'outgoing',
+            status: 'pending',
+            limit: PAGE_LIMIT,
+          },
+        },
+      })
+    ).then(groupsByRequest, () => new Map<string, string>()),
+  ])
+  const groupOf = (item: Borrowable) =>
+    item.pending_request_id === undefined
+      ? undefined
+      : requestGroups.get(item.pending_request_id)
   if (page.items.length === 0) {
     ui.toast.show({
       title: 'Shared with you',
@@ -41,7 +57,7 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
         ? `Shared with you (first ${PAGE_LIMIT})`
         : 'Shared with you',
     placeholder: 'Search providers',
-    options: page.items.map(toOption),
+    options: page.items.map((item) => toOption(item, groupOf(item))),
   })
   if (item === undefined) return
   if (item.usable && item.share !== undefined) {
@@ -51,7 +67,7 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
   if (item.pending_request_id !== undefined) {
     ui.toast.show({
       title: providerName(item),
-      message: `You already asked ${ownerName(item)}. You will be notified of their decision.`,
+      message: `You already asked ${ownerName(item)}${forGroup(groupOf(item))}. You will be notified of their decision.`,
       variant: 'info',
     })
     return
@@ -59,11 +75,17 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
   await ask(ui, client, item)
 }
 
-export function toOption(item: Borrowable): SelectOption<Borrowable> {
+export function toOption(
+  item: Borrowable,
+  requestGroup?: string
+): SelectOption<Borrowable> {
   const details = [
     `from ${ownerName(item)}`,
     modelSummary(item.provider.models),
     ...(item.share ? limits(item, item.share) : []),
+    ...(requestGroup === undefined
+      ? []
+      : [`requested for group ${requestGroup}`]),
   ]
   return {
     title: providerName(item),
@@ -197,6 +219,20 @@ function limits(item: Borrowable, share: Share): string[] {
   const until = day(terms.ends_at)
   if (until !== undefined) parts.push(`until ${until}`)
   return parts
+}
+
+function groupsByRequest(page: { items: ShareRequest[] }): Map<string, string> {
+  return new Map(
+    page.items.flatMap((request) =>
+      request.group
+        ? [[request.id, plain(request.group.name, plain(request.group.id))]]
+        : []
+    )
+  )
+}
+
+function forGroup(name: string | undefined): string {
+  return name === undefined ? '' : ` for group ${name}`
 }
 
 function accessLabel(item: Borrowable): string {
