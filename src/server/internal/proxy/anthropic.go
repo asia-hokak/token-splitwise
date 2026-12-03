@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -44,9 +45,23 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 		res.Usage, res.UsageInconsistent = msg.Usage.tokenUsage()
 		res.UnmodelledPricing = msg.pricingFlags.unmodelled() || (msg.Usage != nil && msg.Usage.pricingFlags.unmodelled())
 		var text strings.Builder
+		var toolCalls []map[string]any
 		for _, block := range msg.Content {
-			if block.Type == "text" {
+			switch block.Type {
+			case "text":
 				text.WriteString(block.Text)
+			case "tool_use":
+				toolCalls = append(toolCalls, map[string]any{
+					"id": block.ID, "type": "function",
+					"function": map[string]string{"name": block.Name, "arguments": toolArguments(block.Input)},
+				})
+			}
+		}
+		message := map[string]any{"role": "assistant", "content": text.String()}
+		if len(toolCalls) > 0 {
+			message["tool_calls"] = toolCalls
+			if text.Len() == 0 {
+				message["content"] = nil
 			}
 		}
 		completion := map[string]any{
@@ -56,7 +71,7 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 			"model":   req.Model,
 			"choices": []map[string]any{{
 				"index":         0,
-				"message":       map[string]string{"role": "assistant", "content": text.String()},
+				"message":       message,
 				"finish_reason": finishReason(msg.StopReason),
 			}},
 		}
@@ -69,15 +84,16 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 	}
 
 	var (
-		res     Result
-		id      string
-		usage   *anthropicUsage
-		flags   pricingFlags
-		stop    string
-		created = time.Now().Unix()
-		out     = newSSEWriter(w)
+		res                  Result
+		id                   string
+		usage                *anthropicUsage
+		flags                pricingFlags
+		stop                 string
+		created              = time.Now().Unix()
+		out                  = newSSEWriter(w)
+		toolCallIndexByBlock = map[int]int{}
 	)
-	chunk := func(delta map[string]string, finish any) []byte {
+	chunk := func(delta map[string]any, finish any) []byte {
 		return mustJSON(map[string]any{
 			"id": id, "object": "chat.completion.chunk", "created": created, "model": req.Model,
 			"choices": []map[string]any{{"index": 0, "delta": delta, "finish_reason": finish}},
@@ -85,14 +101,24 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 	}
 	res.Outcome, err = pump(ctx, newSSEReader(resp.Body), out, func(data []byte) (bool, error) {
 		var ev struct {
-			Type    string            `json:"type"`
-			Message *anthropicMessage `json:"message"`
-			Delta   struct {
-				Type       string `json:"type"`
-				Text       string `json:"text"`
-				StopReason string `json:"stop_reason"`
+			Type         string            `json:"type"`
+			Message      *anthropicMessage `json:"message"`
+			Index        int               `json:"index"`
+			ContentBlock struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"content_block"`
+			Delta struct {
+				Type        string `json:"type"`
+				Text        string `json:"text"`
+				PartialJSON string `json:"partial_json"`
+				StopReason  string `json:"stop_reason"`
 			} `json:"delta"`
 			Usage *anthropicUsage `json:"usage"`
+		}
+		toolDelta := func(call map[string]any) []byte {
+			return chunk(map[string]any{"tool_calls": []map[string]any{call}}, nil)
 		}
 		if json.Unmarshal(data, &ev) != nil {
 			return false, fmt.Errorf("%w: stream event is not a JSON object", ErrUpstream)
@@ -103,18 +129,41 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 				return false, fmt.Errorf("%w: message_start without message", ErrUpstream)
 			}
 			id, usage, flags = ev.Message.ID, ev.Message.Usage, ev.Message.pricingFlags
-			return false, out.send(chunk(map[string]string{"role": "assistant", "content": ""}, nil))
+			return false, out.send(chunk(map[string]any{"role": "assistant", "content": ""}, nil))
+		case "content_block_start":
+			if ev.ContentBlock.Type != "tool_use" {
+				return false, nil
+			}
+			n := len(toolCallIndexByBlock)
+			toolCallIndexByBlock[ev.Index] = n
+			return false, out.send(toolDelta(map[string]any{
+				"index": n, "id": ev.ContentBlock.ID, "type": "function",
+				"function": map[string]string{"name": ev.ContentBlock.Name, "arguments": ""},
+			}))
 		case "content_block_delta":
-			if ev.Delta.Type != "text_delta" {
+			switch ev.Delta.Type {
+			case "text_delta":
+				return false, out.send(chunk(map[string]any{"content": ev.Delta.Text}, nil))
+			case "input_json_delta":
+				n, ok := toolCallIndexByBlock[ev.Index]
+				if !ok {
+					return false, fmt.Errorf("%w: input_json_delta outside a tool_use block", ErrUpstream)
+				}
+				if ev.Delta.PartialJSON == "" {
+					return false, nil
+				}
+				return false, out.send(toolDelta(map[string]any{
+					"index": n, "function": map[string]string{"arguments": ev.Delta.PartialJSON},
+				}))
+			default:
 				return false, nil // thinking and signature deltas are not forwarded
 			}
-			return false, out.send(chunk(map[string]string{"content": ev.Delta.Text}, nil))
 		case "message_delta":
 			stop = ev.Delta.StopReason
 			usage = usage.merge(ev.Usage)
 			return false, nil
 		case "message_stop":
-			if err := out.send(chunk(map[string]string{}, finishReason(stop))); err != nil {
+			if err := out.send(chunk(map[string]any{}, finishReason(stop))); err != nil {
 				return false, err
 			}
 			if usage != nil {
@@ -132,7 +181,7 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 		case "error":
 			return false, errStreamEvent
 		default:
-			return false, nil // ping, content_block_start/stop, future event types
+			return false, nil // ping, content_block_stop, future event types
 		}
 	})
 	res.WroteResponse = out.started
@@ -146,8 +195,11 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 type anthropicMessage struct {
 	ID      string `json:"id"`
 	Content []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+		Type  string          `json:"type"`
+		Text  string          `json:"text"`
+		ID    string          `json:"id"`
+		Name  string          `json:"name"`
+		Input json.RawMessage `json:"input"`
 	} `json:"content"`
 	StopReason string          `json:"stop_reason"`
 	Usage      *anthropicUsage `json:"usage"`
@@ -314,60 +366,92 @@ func finishReason(stop string) string {
 	}
 }
 
-// anthropicTextBlock is the only content block the adapter sends.
-type anthropicTextBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+type anthropicBlock struct {
+	Type      string           `json:"type"`
+	Text      string           `json:"text,omitempty"`
+	Source    *imageSource     `json:"source,omitempty"`
+	ID        string           `json:"id,omitempty"`
+	Name      string           `json:"name,omitempty"`
+	Input     json.RawMessage  `json:"input,omitempty"`
+	ToolUseID string           `json:"tool_use_id,omitempty"`
+	Content   []anthropicBlock `json:"content,omitempty"`
+}
+
+type imageSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
 }
 
 type anthropicTurn struct {
-	Role    string               `json:"role"`
-	Content []anthropicTextBlock `json:"content"`
+	Role    string           `json:"role"`
+	Content []anthropicBlock `json:"content"`
 }
 
-// anthropicRequestBody translates the OpenAI request. Only text conversations are
-// supported; tools, images, audio and structured output are rejected rather than
-// silently dropped. Sampling parameters Anthropic lacks (penalties, seed, logit
-// bias) are ignored.
+type openAIMessage struct {
+	Role      string          `json:"role"`
+	Content   json.RawMessage `json:"content"`
+	ToolCalls []struct {
+		ID       string `json:"id"`
+		Type     string `json:"type"`
+		Function struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+	} `json:"tool_calls"`
+	ToolCallID   string          `json:"tool_call_id"`
+	FunctionCall json.RawMessage `json:"function_call"`
+}
+
+// Content Anthropic cannot take is rejected, never silently dropped; sampling
+// parameters it lacks (penalties, seed, logit bias) are ignored.
 func anthropicRequestBody(req ChatRequest) ([]byte, error) {
-	for _, name := range []string{"tools", "tool_choice", "functions", "function_call", "response_format", "audio", "modalities", "logprobs", "top_logprobs", "prediction"} {
+	for _, name := range []string{"functions", "function_call", "response_format", "audio", "modalities", "logprobs", "top_logprobs", "prediction"} {
 		if present(req.Fields, name) {
 			return nil, invalid(name, "not supported for Anthropic providers")
 		}
 	}
-	var messages []struct {
-		Role         string          `json:"role"`
-		Content      json.RawMessage `json:"content"`
-		ToolCalls    json.RawMessage `json:"tool_calls"`
-		FunctionCall json.RawMessage `json:"function_call"`
-	}
+	var messages []openAIMessage
 	if err := json.Unmarshal(req.Fields["messages"], &messages); err != nil {
 		return nil, invalid("messages", "must be an array of messages")
 	}
 
-	var system []anthropicTextBlock
+	var system []anthropicBlock
 	var turns []anthropicTurn
+	appendTurn := func(role string, blocks []anthropicBlock) {
+		// Anthropic requires alternating roles.
+		if n := len(turns); n > 0 && turns[n-1].Role == role {
+			turns[n-1].Content = append(turns[n-1].Content, blocks...)
+		} else {
+			turns = append(turns, anthropicTurn{Role: role, Content: blocks})
+		}
+	}
 	for _, m := range messages {
-		if len(m.ToolCalls) > 0 && string(m.ToolCalls) != "null" || len(m.FunctionCall) > 0 && string(m.FunctionCall) != "null" {
-			return nil, invalid("messages", "tool calls are not supported for Anthropic providers")
+		if hasContent(m.FunctionCall) {
+			return nil, invalid("messages", "function_call is not supported; use tool_calls")
 		}
-		blocks, err := textBlocks(m.Content)
-		if err != nil {
-			return nil, err
-		}
+		var blocks []anthropicBlock
+		var err error
 		switch m.Role {
 		case "system", "developer":
 			// Anthropic takes one top-level system prompt; system messages are hoisted
 			// in order.
+			blocks, err = contentBlocks(m.Content, false)
 			system = append(system, blocks...)
-		case "user", "assistant":
-			if n := len(turns); n > 0 && turns[n-1].Role == m.Role {
-				turns[n-1].Content = append(turns[n-1].Content, blocks...)
-			} else {
-				turns = append(turns, anthropicTurn{Role: m.Role, Content: blocks})
-			}
+		case "user":
+			blocks, err = contentBlocks(m.Content, true)
+			appendTurn("user", blocks)
+		case "assistant":
+			blocks, err = assistantBlocks(m)
+			appendTurn("assistant", blocks)
+		case "tool":
+			blocks, err = toolResultBlock(m)
+			appendTurn("user", blocks)
 		default:
-			return nil, invalid("messages", fmt.Sprintf("role %q is not supported for Anthropic providers", m.Role))
+			err = invalid("messages", fmt.Sprintf("role %q is not supported for Anthropic providers", m.Role))
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 	if len(turns) == 0 {
@@ -384,6 +468,16 @@ func anthropicRequestBody(req ChatRequest) ([]byte, error) {
 	}
 	if req.Stream {
 		body["stream"] = true
+	}
+	tools, choice, err := anthropicTools(req.Fields)
+	if err != nil {
+		return nil, err
+	}
+	if tools != nil {
+		body["tools"] = tools
+		if choice != nil {
+			body["tool_choice"] = choice
+		}
 	}
 	for _, name := range []string{"temperature", "top_p"} {
 		if !present(req.Fields, name) {
@@ -410,32 +504,198 @@ func anthropicRequestBody(req ChatRequest) ([]byte, error) {
 	return json.Marshal(body)
 }
 
-// textBlocks converts OpenAI message content (a string or an array of text parts)
-// to Anthropic text blocks.
-func textBlocks(raw json.RawMessage) ([]anthropicTextBlock, error) {
+func hasContent(raw json.RawMessage) bool {
+	switch string(bytes.TrimSpace(raw)) {
+	case "", "null", `""`:
+		return false
+	}
+	return true
+}
+
+func assistantBlocks(m openAIMessage) ([]anthropicBlock, error) {
+	var blocks []anthropicBlock
+	if hasContent(m.Content) {
+		var err error
+		if blocks, err = contentBlocks(m.Content, false); err != nil {
+			return nil, err
+		}
+	}
+	for _, c := range m.ToolCalls {
+		if c.Type != "" && c.Type != "function" {
+			return nil, invalid("messages", "only function tool calls are supported")
+		}
+		if c.ID == "" || c.Function.Name == "" {
+			return nil, invalid("messages", "a tool call needs an id and a function name")
+		}
+		args := strings.TrimSpace(c.Function.Arguments)
+		if args == "" {
+			args = "{}"
+		}
+		var input map[string]json.RawMessage
+		if json.Unmarshal([]byte(args), &input) != nil || input == nil {
+			return nil, invalid("messages", "tool call arguments must be a JSON object")
+		}
+		blocks = append(blocks, anthropicBlock{Type: "tool_use", ID: c.ID, Name: c.Function.Name, Input: json.RawMessage(args)})
+	}
+	if len(blocks) == 0 {
+		return nil, invalid("messages", "an assistant message needs content or tool_calls")
+	}
+	return blocks, nil
+}
+
+func toolResultBlock(m openAIMessage) ([]anthropicBlock, error) {
+	if m.ToolCallID == "" {
+		return nil, invalid("messages", "a tool message needs tool_call_id")
+	}
+	block := anthropicBlock{Type: "tool_result", ToolUseID: m.ToolCallID}
+	if hasContent(m.Content) {
+		var err error
+		if block.Content, err = contentBlocks(m.Content, false); err != nil {
+			return nil, err
+		}
+	}
+	return []anthropicBlock{block}, nil
+}
+
+func contentBlocks(raw json.RawMessage, images bool) ([]anthropicBlock, error) {
 	var s string
 	if json.Unmarshal(raw, &s) == nil && len(raw) > 0 && string(raw) != "null" {
 		if s == "" {
 			return nil, invalid("messages", "message content must not be empty")
 		}
-		return []anthropicTextBlock{{Type: "text", Text: s}}, nil
+		return []anthropicBlock{{Type: "text", Text: s}}, nil
 	}
 	var parts []struct {
-		Type string  `json:"type"`
-		Text *string `json:"text"`
+		Type     string  `json:"type"`
+		Text     *string `json:"text"`
+		ImageURL *struct {
+			URL string `json:"url"`
+		} `json:"image_url"`
 	}
 	if json.Unmarshal(raw, &parts) != nil || len(parts) == 0 {
-		return nil, invalid("messages", "message content must be a string or an array of text parts")
+		return nil, invalid("messages", "message content must be a string or an array of content parts")
 	}
-	blocks := make([]anthropicTextBlock, 0, len(parts))
+	blocks := make([]anthropicBlock, 0, len(parts))
 	for _, p := range parts {
-		if p.Type != "text" || p.Text == nil {
-			return nil, invalid("messages", fmt.Sprintf("content part %q is not supported for Anthropic providers", p.Type))
+		switch {
+		case p.Type == "text" && p.Text != nil:
+			if *p.Text == "" {
+				return nil, invalid("messages", "message content must not be empty")
+			}
+			blocks = append(blocks, anthropicBlock{Type: "text", Text: *p.Text})
+		case p.Type == "image_url" && p.ImageURL != nil && images:
+			block, err := imageBlock(p.ImageURL.URL)
+			if err != nil {
+				return nil, err
+			}
+			blocks = append(blocks, block)
+		default:
+			return nil, invalid("messages", fmt.Sprintf("content part %q is not supported here for Anthropic providers", p.Type))
 		}
-		if *p.Text == "" {
-			return nil, invalid("messages", "message content must not be empty")
-		}
-		blocks = append(blocks, anthropicTextBlock{Type: "text", Text: *p.Text})
 	}
 	return blocks, nil
+}
+
+// Only data URLs: the server must never fetch a client-supplied URL.
+func imageBlock(url string) (anthropicBlock, error) {
+	rest, ok := strings.CutPrefix(url, "data:")
+	if !ok {
+		return anthropicBlock{}, invalid("messages", "images must be base64 data URLs; remote image URLs are not fetched")
+	}
+	mediaType, data, ok := strings.Cut(rest, ";base64,")
+	if !ok || data == "" {
+		return anthropicBlock{}, invalid("messages", "images must be base64 data URLs")
+	}
+	switch mediaType {
+	case "image/jpeg", "image/png", "image/gif", "image/webp":
+	default:
+		return anthropicBlock{}, invalid("messages", "image type must be jpeg, png, gif or webp")
+	}
+	return anthropicBlock{Type: "image", Source: &imageSource{Type: "base64", MediaType: mediaType, Data: data}}, nil
+}
+
+func anthropicTools(fields map[string]json.RawMessage) (tools []map[string]any, choice map[string]any, err error) {
+	if !present(fields, "tools") {
+		if present(fields, "tool_choice") {
+			var s string
+			if json.Unmarshal(fields["tool_choice"], &s) != nil || (s != "auto" && s != "none") {
+				return nil, nil, invalid("tool_choice", "requires tools")
+			}
+		}
+		return nil, nil, nil
+	}
+	var defs []struct {
+		Type     string `json:"type"`
+		Function struct {
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			Parameters  json.RawMessage `json:"parameters"`
+		} `json:"function"`
+	}
+	if json.Unmarshal(fields["tools"], &defs) != nil || len(defs) == 0 {
+		return nil, nil, invalid("tools", "must be a non-empty array of function tools")
+	}
+	for _, d := range defs {
+		if d.Type != "function" || d.Function.Name == "" {
+			return nil, nil, invalid("tools", "each tool must be a function with a name")
+		}
+		schema := d.Function.Parameters
+		if !hasContent(schema) {
+			schema = json.RawMessage(`{"type":"object","properties":{}}`)
+		}
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(schema, &obj) != nil || obj == nil {
+			return nil, nil, invalid("tools", "function parameters must be a JSON schema object")
+		}
+		t := map[string]any{"name": d.Function.Name, "input_schema": schema}
+		if d.Function.Description != "" {
+			t["description"] = d.Function.Description
+		}
+		tools = append(tools, t)
+	}
+
+	if present(fields, "tool_choice") {
+		var s string
+		if json.Unmarshal(fields["tool_choice"], &s) == nil {
+			kinds := map[string]string{"auto": "auto", "none": "none", "required": "any"}
+			kind, ok := kinds[s]
+			if !ok {
+				return nil, nil, invalid("tool_choice", `must be "auto", "none", "required" or a function`)
+			}
+			choice = map[string]any{"type": kind}
+		} else {
+			var named struct {
+				Type     string `json:"type"`
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			}
+			if json.Unmarshal(fields["tool_choice"], &named) != nil || named.Type != "function" || named.Function.Name == "" {
+				return nil, nil, invalid("tool_choice", `must be "auto", "none", "required" or a function`)
+			}
+			choice = map[string]any{"type": "tool", "name": named.Function.Name}
+		}
+	}
+	if present(fields, "parallel_tool_calls") {
+		var parallel bool
+		if json.Unmarshal(fields["parallel_tool_calls"], &parallel) != nil {
+			return nil, nil, invalid("parallel_tool_calls", "must be a boolean")
+		}
+		if !parallel {
+			if choice == nil {
+				choice = map[string]any{"type": "auto"}
+			}
+			if choice["type"] != "none" {
+				choice["disable_parallel_tool_use"] = true
+			}
+		}
+	}
+	return tools, choice, nil
+}
+
+func toolArguments(input json.RawMessage) string {
+	if !hasContent(input) {
+		return "{}"
+	}
+	return string(input)
 }

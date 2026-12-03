@@ -235,13 +235,21 @@ func TestAnthropicUnmodelledPricing(t *testing.T) {
 func TestAnthropicRejectsUnsupportedContent(t *testing.T) {
 	srv, seen := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {})
 	for name, body := range map[string]string{
-		"image part":    `{"model":"s/m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.invalid/a.png"}}]}]}`,
-		"tools":         `{"model":"s/m","tools":[{"type":"function","function":{"name":"f"}}],"messages":[{"role":"user","content":"hi"}]}`,
-		"tool call":     `{"model":"s/m","messages":[{"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function"}]}]}`,
-		"tool role":     `{"model":"s/m","messages":[{"role":"user","content":"hi"},{"role":"tool","content":"42","tool_call_id":"c"}]}`,
-		"empty content": `{"model":"s/m","messages":[{"role":"user","content":""}]}`,
-		"only system":   `{"model":"s/m","messages":[{"role":"system","content":"x"}]}`,
-		"temperature 2": `{"model":"s/m","temperature":2,"messages":[{"role":"user","content":"hi"}]}`,
+		"remote image URL":       `{"model":"s/m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.invalid/a.png"}}]}]}`,
+		"svg data URL":           `{"model":"s/m","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/svg+xml;base64,PHN2Zz4="}}]}]}`,
+		"image in system":        `{"model":"s/m","messages":[{"role":"system","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBO"}}]},{"role":"user","content":"hi"}]}`,
+		"audio part":             `{"model":"s/m","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}]}]}`,
+		"tool call without name": `{"model":"s/m","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function"}]}]}`,
+		"tool call bad JSON":     `{"model":"s/m","messages":[{"role":"user","content":"hi"},{"role":"assistant","tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"{not json"}}]}]}`,
+		"tool call array args":   `{"model":"s/m","messages":[{"role":"user","content":"hi"},{"role":"assistant","tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"[1]"}}]}]}`,
+		"tool without call id":   `{"model":"s/m","messages":[{"role":"user","content":"hi"},{"role":"tool","content":"42"}]}`,
+		"tool_choice no tools":   `{"model":"s/m","tool_choice":"required","messages":[{"role":"user","content":"hi"}]}`,
+		"non-function tool":      `{"model":"s/m","tools":[{"type":"web_search"}],"messages":[{"role":"user","content":"hi"}]}`,
+		"legacy functions":       `{"model":"s/m","functions":[{"name":"f"}],"messages":[{"role":"user","content":"hi"}]}`,
+		"empty assistant":        `{"model":"s/m","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":""}]}`,
+		"empty content":          `{"model":"s/m","messages":[{"role":"user","content":""}]}`,
+		"only system":            `{"model":"s/m","messages":[{"role":"system","content":"x"}]}`,
+		"temperature 2":          `{"model":"s/m","temperature":2,"messages":[{"role":"user","content":"hi"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
