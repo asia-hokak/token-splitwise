@@ -1068,19 +1068,22 @@ components:
         amount:
           type: string
           description: |
-            Exact decimal, at most 9 integer and 9 fractional digits, so every amount fits
-            int64 nano-USD. Never parse into a float.
-          pattern: "^-?(0|[1-9][0-9]{0,8})(\\.[0-9]{1,9})?$"
+            Exact decimal, at most 10 integer and 9 fractional digits: the int64 nano-USD
+            range the server stores (|x| < 9223372036.854775808). Aggregates such as balances
+            can exceed the 9-digit request cap. Never parse into a float.
+          pattern: "^-?(0|[1-9][0-9]{0,9})(\\.[0-9]{1,9})?$"
           examples: ["0.004125", "-12.50"]
         currency: { type: string, const: USD }
 
     PositiveMoney:
-      description: Money strictly greater than zero. Used for limits and payments.
+      description: |
+        Money strictly greater than zero with at most 9 integer digits. Every request amount
+        (limits, settlements) uses it, so sums of request amounts stay inside the int64 range.
       allOf:
         - $ref: "#/components/schemas/Money"
         - type: object
           properties:
-            amount: { pattern: "^(?!0+(\\.0+)?$)[0-9]" }
+            amount: { pattern: "^(?!0+(\\.0+)?$)(0|[1-9][0-9]{0,8})(\\.[0-9]{1,9})?$" }
 
     Error:
       type: object

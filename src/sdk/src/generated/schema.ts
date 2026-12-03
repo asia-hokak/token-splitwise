@@ -626,8 +626,9 @@ export interface components {
         Timestamp: string;
         Money: {
             /**
-             * @description Exact decimal, at most 9 integer and 9 fractional digits, so every amount fits
-             *     int64 nano-USD. Never parse into a float.
+             * @description Exact decimal, at most 10 integer and 9 fractional digits: the int64 nano-USD
+             *     range the server stores (|x| < 9223372036.854775808). Aggregates such as balances
+             *     can exceed the 9-digit request cap. Never parse into a float.
              * @example 0.004125
              * @example -12.50
              */
@@ -635,7 +636,10 @@ export interface components {
             /** @constant */
             currency: "USD";
         };
-        /** @description Money strictly greater than zero. Used for limits and payments. */
+        /**
+         * @description Money strictly greater than zero with at most 9 integer digits. Every request amount
+         *     (limits, settlements) uses it, so sums of request amounts stay inside the int64 range.
+         */
         PositiveMoney: components["schemas"]["Money"] & {
             amount?: unknown;
         };
