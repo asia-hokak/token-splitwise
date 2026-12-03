@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/resource"
 )
 
 type sseReader struct{ sc *bufio.Scanner }
@@ -106,6 +108,9 @@ func pump(ctx context.Context, in *sseReader, out *sseWriter, handle func(data [
 			continue
 		}
 		switch {
+		case errors.Is(context.Cause(ctx), resource.ErrShareRevoked):
+			out.sendError("share_revoked", "the share is revoked")
+			return OutcomeCancelled, ctx.Err()
 		case ctx.Err() != nil:
 			out.sendError("request_cancelled", "request cancelled")
 			return OutcomeCancelled, ctx.Err()

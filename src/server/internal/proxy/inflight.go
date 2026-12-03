@@ -1,34 +1,42 @@
 package proxy
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/resource"
 )
 
-// Registry tracks in-flight requests by share id ("" for own-resource use). The zero
-// value is ready to use and safe for concurrent use.
+// Registry tracks in-flight requests by share id ("" for own-resource use) and borrower.
+// The zero value is ready to use and safe for concurrent use.
 type Registry struct {
 	mu      sync.Mutex
 	next    uint64
-	byShare map[string]map[uint64]context.CancelFunc
+	byShare map[string]map[uint64]inflight
+}
+
+type inflight struct {
+	borrowerID string
+	cancel     context.CancelCauseFunc
 }
 
 // Register tracks a request until the returned func is called; calling it again is a no-op.
-func (r *Registry) Register(shareID string, cancel context.CancelFunc) (unregister func()) {
+func (r *Registry) Register(shareID, borrowerID string, cancel context.CancelCauseFunc) (unregister func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.byShare == nil {
-		r.byShare = map[string]map[uint64]context.CancelFunc{}
+		r.byShare = map[string]map[uint64]inflight{}
 	}
 	if r.byShare[shareID] == nil {
-		r.byShare[shareID] = map[uint64]context.CancelFunc{}
+		r.byShare[shareID] = map[uint64]inflight{}
 	}
 	r.next++
 	id := r.next
-	r.byShare[shareID][id] = cancel
+	r.byShare[shareID][id] = inflight{borrowerID, cancel}
 	return sync.OnceFunc(func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -41,41 +49,68 @@ func (r *Registry) Register(shareID string, cancel context.CancelFunc) (unregist
 
 // CancelShares never cancels own-resource requests, even when given "".
 func (r *Registry) CancelShares(shareIDs []string) {
-	var cancels []context.CancelFunc
+	var cancels []context.CancelCauseFunc
 	r.mu.Lock()
 	for _, id := range shareIDs {
 		if id == "" {
 			continue
 		}
-		for _, cancel := range r.byShare[id] {
-			cancels = append(cancels, cancel)
+		for _, f := range r.byShare[id] {
+			cancels = append(cancels, f.cancel)
 		}
 	}
 	r.mu.Unlock()
 	for _, cancel := range cancels {
-		cancel()
+		cancel(nil)
 	}
 }
 
-func (r *Registry) shareIDs() []string {
+// CancelGrants cancels each borrower's requests on that share with resource.ErrShareRevoked
+// as the cause; other borrowers of the share keep theirs.
+func (r *Registry) CancelGrants(grants []resource.Grant) {
+	var cancels []context.CancelCauseFunc
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	ids := make([]string, 0, len(r.byShare))
-	for id := range r.byShare {
-		if id != "" {
-			ids = append(ids, id)
+	for _, g := range grants {
+		if g.ShareID == "" {
+			continue
+		}
+		for _, f := range r.byShare[g.ShareID] {
+			if f.borrowerID == g.BorrowerID {
+				cancels = append(cancels, f.cancel)
+			}
 		}
 	}
-	slices.Sort(ids)
-	return ids
+	r.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel(resource.ErrShareRevoked)
+	}
 }
 
-// Watchdog cancels in-flight requests whose share must stop. Check returns the subset
-// of shareIDs that is revoked, expired, past ends_at or USD-exhausted.
+func (r *Registry) grants() []resource.Grant {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []resource.Grant
+	for shareID, reqs := range r.byShare {
+		if shareID == "" {
+			continue
+		}
+		for _, f := range reqs {
+			out = append(out, resource.Grant{ShareID: shareID, BorrowerID: f.borrowerID})
+		}
+	}
+	slices.SortFunc(out, func(a, b resource.Grant) int {
+		return cmp.Or(cmp.Compare(a.ShareID, b.ShareID), cmp.Compare(a.BorrowerID, b.BorrowerID))
+	})
+	return slices.Compact(out)
+}
+
+// Watchdog cancels in-flight requests whose share must stop, or whose borrower may no
+// longer use the share. Check returns the subset of the grants' shares that is revoked,
+// expired, past ends_at or USD-exhausted, and the grants whose borrower has lost access.
 type Watchdog struct {
 	Registry *Registry
 	Every    time.Duration
-	Check    func(ctx context.Context, shareIDs []string) (stop []string, err error)
+	Check    func(ctx context.Context, grants []resource.Grant) (shares []string, revoked []resource.Grant, err error)
 	Log      *slog.Logger // nil means slog.Default()
 }
 
@@ -93,22 +128,23 @@ func (w Watchdog) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		ids := w.Registry.shareIDs()
-		if len(ids) == 0 {
+		grants := w.Registry.grants()
+		if len(grants) == 0 {
 			continue
 		}
 		// A hung check must not stall cancellation past the next tick.
 		checkCtx, cancel := context.WithTimeout(ctx, w.Every)
-		stop, err := w.Check(checkCtx, ids)
+		shares, revoked, err := w.Check(checkCtx, grants)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
-			log.Error("proxy watchdog: share check failed", "shares", len(ids), "error", err)
+			log.Error("proxy watchdog: share check failed", "grants", len(grants), "error", err)
 			continue
 		}
-		w.Registry.CancelShares(stop)
+		w.Registry.CancelShares(shares)
+		w.Registry.CancelGrants(revoked)
 	}
 }
 

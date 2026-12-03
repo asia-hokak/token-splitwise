@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,7 @@ const (
 	modelPriced       = "gw-priced"
 	modelInconsistent = "gw-inconsistent"
 	modelStall        = "gw-stall"
+	modelHold         = "gw-hold"
 	modelFail         = "gw-fail"
 	modelUnpriced     = "gw-unpriced"
 	modelLimited      = "gw-limited"
@@ -41,8 +43,9 @@ const (
 )
 
 // mockOpenAI answers like an OpenAI-compatible upstream; the model picks the scenario.
-// Stalled streams report on stalled and hold until the client disconnects.
-func mockOpenAI(stalled chan<- struct{}) http.HandlerFunc {
+// Stalled streams report on stalled and hold until the client disconnects; held streams
+// report on stalled too, then finish once release is closed.
+func mockOpenAI(stalled chan<- struct{}, release <-chan struct{}) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+fakeCredential {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -95,6 +98,14 @@ func mockOpenAI(stalled chan<- struct{}) http.HandlerFunc {
 			return
 		}
 		writeSSE(w, "", `{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hi"}}]}`)
+		if req.Model == modelHold {
+			stalled <- struct{}{}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		if opts.IncludeUsage {
 			writeSSE(w, "", `{"id":"c1","object":"chat.completion.chunk","choices":[],"usage":`+usage+`}`)
 		}
@@ -132,7 +143,9 @@ type gateway struct {
 	pool                                *pgxpool.Pool
 	h                                   *handler
 	lender, borrower, provider, shareID string
-	stalled                             chan struct{}
+	// member is a second borrower, used once the share is a group share.
+	member           string
+	stalled, release chan struct{}
 
 	mu       sync.Mutex
 	admitErr error
@@ -146,12 +159,13 @@ type gateway struct {
 func newGateway(t *testing.T) *gateway {
 	t.Helper()
 	pool := storagetest.NewDB(t)
-	g := &gateway{t: t, ctx: context.Background(), pool: pool, stalled: make(chan struct{}, 1)}
-	upstream := httptest.NewServer(mockOpenAI(g.stalled))
+	g := &gateway{t: t, ctx: context.Background(), pool: pool, stalled: make(chan struct{}, 1), release: make(chan struct{})}
+	upstream := httptest.NewServer(mockOpenAI(g.stalled, g.release))
 	t.Cleanup(upstream.Close)
 
 	g.lender = g.id(`INSERT INTO users (handle, display_name, password_hash) VALUES ('lender', 'L', 'x') RETURNING id`)
 	g.borrower = g.id(`INSERT INTO users (handle, display_name, password_hash) VALUES ('borrower', 'B', 'x') RETURNING id`)
+	g.member = g.id(`INSERT INTO users (handle, display_name, password_hash) VALUES ('member', 'M', 'x') RETURNING id`)
 	g.provider = g.id(`INSERT INTO providers (owner_id, kind, display_name, base_url, credential_ciphertext,
 			credential_nonce, credential_key_version)
 		VALUES ($1, 'openai_compatible', 'p', 'https://llm.example.test/v1', '\x01', '\x01', 1) RETURNING id`, g.lender)
@@ -160,7 +174,7 @@ func newGateway(t *testing.T) *gateway {
 
 	var cards []accounting.RateCard
 	priced := map[string][]string{
-		KindOpenAICompatible: {modelPriced, modelInconsistent, modelStall, modelFail, modelLimited, modelLimitedBare, modelSlowHeaders, modelSilentBody},
+		KindOpenAICompatible: {modelPriced, modelInconsistent, modelStall, modelHold, modelFail, modelLimited, modelLimitedBare, modelSlowHeaders, modelSilentBody},
 		KindAnthropic:        {modelPriced, modelStall},
 	}
 	for kind, models := range priced {
@@ -179,18 +193,17 @@ func newGateway(t *testing.T) *gateway {
 		t.Fatalf("load rate cards: %v", err)
 	}
 
+	sealer, err := resource.NewSealer(bytes.Repeat([]byte{0x42}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources := resource.New(pool, sealer, resource.NewGuard(nil))
 	g.h = newHandler(Deps{
-		Pool:      pool,
-		Resources: &fakeResources{g: g, baseURL: upstream.URL, kind: KindOpenAICompatible},
-		Settle:    g.settle,
-		StoppedShares: func(ctx context.Context, ids []string) ([]string, error) {
-			rows, err := pool.Query(ctx, `SELECT id::text FROM shares WHERE id = ANY($1::uuid[]) AND status IN ('revoked', 'expired')`, ids)
-			if err != nil {
-				return nil, err
-			}
-			return pgx.CollectRows(rows, pgx.RowTo[string])
-		},
-		Usage: ledger.New(pool),
+		Pool:          pool,
+		Resources:     &fakeResources{g: g, baseURL: upstream.URL, kind: KindOpenAICompatible},
+		Settle:        g.settle,
+		StoppedGrants: resources.StoppedGrants,
+		Usage:         ledger.New(pool),
 		RateCard: func(ctx context.Context, q storage.Querier, kind, model string, at time.Time) (*accounting.RateCard, error) {
 			card, _, _, err := ledger.LookupRateCard(ctx, q, kind, model, at)
 			return card, err
@@ -241,7 +254,7 @@ func (f *fakeResources) Admit(ctx context.Context, userID, id, model string, req
 	a := resource.Admission{ProviderID: g.provider, ProviderKind: f.kind, BaseURL: f.baseURL, Model: model,
 		LenderID: g.lender, Credential: []byte(fakeCredential), MaxOutputTokens: 16}
 	switch {
-	case id == g.shareID && userID == g.borrower:
+	case id == g.shareID && (userID == g.borrower || userID == g.member):
 		reserve, priced := req.Estimate(ctx, g.pool, f.kind, a.MaxOutputTokens)
 		if !priced {
 			return resource.Admission{}, resource.ErrPricingUnavailable
@@ -426,6 +439,106 @@ func TestGatewayStoppedShareCancelsStreamWithinWatchdogInterval(t *testing.T) {
 	}
 	if _, reserved := g.spentReserved(); reserved != 0 {
 		t.Fatalf("reserved = %d after cancellation, want 0", reserved)
+	}
+}
+
+// toGroup makes the share a group share for the borrower and member and starts the watchdog.
+func (g *gateway) toGroup() (groupID string) {
+	g.t.Helper()
+	groupID = g.id(`INSERT INTO groups (name) VALUES ('g') RETURNING id`)
+	g.exec(`INSERT INTO group_members (group_id, user_id, role) VALUES ($1, $2, 'owner'), ($1, $3, 'member'), ($1, $4, 'member')`,
+		groupID, g.lender, g.borrower, g.member)
+	g.exec(`UPDATE shares SET grantee_user_id = NULL, grantee_group_id = $2 WHERE id = $1`, g.shareID, groupID)
+	ctx, stop := context.WithCancel(g.ctx)
+	g.t.Cleanup(stop)
+	go g.h.runWatchdog(ctx)
+	return groupID
+}
+
+func (g *gateway) heldStream(userID string) <-chan *httptest.ResponseRecorder {
+	g.t.Helper()
+	// Ended at cleanup so that a failed test does not leave upstream.Close waiting on it.
+	ctx, disconnect := context.WithCancel(g.ctx)
+	g.t.Cleanup(disconnect)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- g.chatAs(ctx, userID, fmt.Sprintf(`{"model":%q,"stream":true,"messages":[{"role":"user","content":"hi"}]}`, g.shareID+"/"+modelHold))
+	}()
+	select {
+	case <-g.stalled:
+	case <-time.After(5 * time.Second):
+		g.t.Fatal("stream never reached the upstream")
+	}
+	return done
+}
+
+func TestGatewayRemovedMemberStreamEndsOthersContinue(t *testing.T) {
+	g := newGateway(t)
+	group := g.toGroup()
+	removed, kept := g.heldStream(g.borrower), g.heldStream(g.member)
+
+	g.exec(`DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`, group, g.borrower)
+	select {
+	case rec := <-removed:
+		if !strings.Contains(rec.Body.String(), `"code":"share_revoked"`) {
+			t.Errorf("removed member's stream did not end with share_revoked: %q", rec.Body.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("removed member's stream was not cancelled")
+	}
+	select {
+	case rec := <-kept:
+		t.Fatalf("remaining member's stream ended: %q", rec.Body.String())
+	case <-time.After(5 * g.h.d.WatchdogEvery):
+	}
+	close(g.release)
+	if rec := <-kept; !strings.Contains(rec.Body.String(), "[DONE]") || strings.Contains(rec.Body.String(), `"error"`) {
+		t.Fatalf("remaining member's stream did not complete: %q", rec.Body.String())
+	}
+
+	rows, err := g.pool.Query(g.ctx, `SELECT borrower_id::text, outcome, resolution FROM usage_events`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomes, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (string, error) {
+		var borrower, outcome, resolution string
+		err := r.Scan(&borrower, &outcome, &resolution)
+		return borrower + " " + outcome + " " + resolution, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(outcomes)
+	want := []string{g.borrower + " cancelled unresolved_usage", g.member + " completed resolved"}
+	slices.Sort(want)
+	if !slices.Equal(outcomes, want) {
+		t.Fatalf("events = %v, want %v", outcomes, want)
+	}
+	var held int64
+	for _, c := range g.settles {
+		if c.cost.Nanos() != pricedCostNano {
+			held = c.reserved
+		}
+	}
+	if spent, reserved := g.spentReserved(); held <= 0 || spent != held+pricedCostNano || reserved != 0 {
+		t.Fatalf("spent %d reserved %d; want the removed member's reservation %d held plus the other's cost", spent, reserved, held)
+	}
+}
+
+func TestGatewayRevokedGroupShareCancelsEveryMember(t *testing.T) {
+	g := newGateway(t)
+	g.toGroup()
+	streams := []<-chan *httptest.ResponseRecorder{g.heldStream(g.borrower), g.heldStream(g.member)}
+	g.exec(`UPDATE shares SET status = 'revoked' WHERE id = $1`, g.shareID)
+	for _, done := range streams {
+		select {
+		case rec := <-done:
+			if !strings.Contains(rec.Body.String(), "request_cancelled") {
+				t.Errorf("stream did not end with a cancellation event: %q", rec.Body.String())
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("revoked share's stream was not cancelled")
+		}
 	}
 }
 

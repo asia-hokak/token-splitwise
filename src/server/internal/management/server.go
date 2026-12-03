@@ -112,7 +112,7 @@ func wire(ctx context.Context, cfg Config, pool *pgxpool.Pool, deps *handlerDeps
 		Pool:          pool,
 		Resources:     resources,
 		Settle:        resource.Settle,
-		StoppedShares: resources.StoppedShares,
+		StoppedGrants: resources.StoppedGrants,
 		Usage:         ledgerSvc,
 		RateCard:      rateCard,
 		Dial:          guard.DialContext,

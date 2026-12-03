@@ -11,20 +11,22 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/resource"
 )
 
 func TestRegistryCancelShares(t *testing.T) {
 	var r Registry
-	ctxA1, cancelA1 := context.WithCancel(context.Background())
-	ctxA2, cancelA2 := context.WithCancel(context.Background())
-	ctxB, cancelB := context.WithCancel(context.Background())
-	ctxOwn, cancelOwn := context.WithCancel(context.Background())
-	defer cancelB()
-	defer cancelOwn()
-	r.Register("a", cancelA1)
-	r.Register("a", cancelA2)
-	r.Register("b", cancelB)
-	r.Register("", cancelOwn)
+	ctxA1, cancelA1 := context.WithCancelCause(context.Background())
+	ctxA2, cancelA2 := context.WithCancelCause(context.Background())
+	ctxB, cancelB := context.WithCancelCause(context.Background())
+	ctxOwn, cancelOwn := context.WithCancelCause(context.Background())
+	defer cancelB(nil)
+	defer cancelOwn(nil)
+	r.Register("a", "u", cancelA1)
+	r.Register("a", "u", cancelA2)
+	r.Register("b", "u", cancelB)
+	r.Register("", "u", cancelOwn)
 
 	r.CancelShares([]string{"a", "", "missing"})
 
@@ -34,15 +36,15 @@ func TestRegistryCancelShares(t *testing.T) {
 	if ctxB.Err() != nil || ctxOwn.Err() != nil {
 		t.Error("a request outside the stopped shares was cancelled")
 	}
-	if got := r.shareIDs(); !reflect.DeepEqual(got, []string{"a", "b"}) {
-		t.Errorf("shareIDs = %v, want [a b]", got)
+	if got := r.grants(); !reflect.DeepEqual(got, []resource.Grant{{ShareID: "a", BorrowerID: "u"}, {ShareID: "b", BorrowerID: "u"}}) {
+		t.Errorf("grants = %v, want a and b once each", got)
 	}
 }
 
 func TestRegistryUnregister(t *testing.T) {
 	var r Registry
 	var calls atomic.Int32
-	unregister := r.Register("a", func() { calls.Add(1) })
+	unregister := r.Register("a", "u", func(error) { calls.Add(1) })
 	unregister()
 	unregister()
 	r.CancelShares([]string{"a"})
@@ -56,19 +58,19 @@ func TestRegistryUnregister(t *testing.T) {
 
 func TestRegistryCancelDuringChurn(t *testing.T) {
 	var r Registry
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	unregisterLong := r.Register("s0", cancel)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	unregisterLong := r.Register("s0", "u", cancel)
 
 	var wg sync.WaitGroup
 	for g := range 16 {
 		wg.Go(func() {
 			for i := range 300 {
-				_, cancel := context.WithCancel(context.Background())
-				unregister := r.Register(fmt.Sprintf("s%d", (g+i)%4), cancel)
-				_ = r.shareIDs()
+				_, cancel := context.WithCancelCause(context.Background())
+				unregister := r.Register(fmt.Sprintf("s%d", (g+i)%4), "u", cancel)
+				_ = r.grants()
 				unregister()
-				cancel()
+				cancel(nil)
 			}
 		})
 	}
@@ -85,58 +87,70 @@ func TestRegistryCancelDuringChurn(t *testing.T) {
 		t.Fatal("long-lived request on s0 was not cancelled during churn")
 	}
 	unregisterLong()
-	if ids := r.shareIDs(); len(ids) != 0 {
-		t.Fatalf("registry not empty after churn: %v", ids)
+	if grants := r.grants(); len(grants) != 0 {
+		t.Fatalf("registry not empty after churn: %v", grants)
 	}
 }
 
-func TestWatchdogCancelsStoppedShares(t *testing.T) {
+func TestWatchdogCancelsStoppedSharesAndRevokedGrants(t *testing.T) {
 	var r Registry
-	ctxA, cancelA := context.WithCancel(context.Background())
-	ctxB, cancelB := context.WithCancel(context.Background())
-	ctxOwn, cancelOwn := context.WithCancel(context.Background())
-	defer cancelA()
-	defer cancelB()
-	defer cancelOwn()
-	r.Register("a", cancelA)
-	r.Register("b", cancelB)
-	r.Register("", cancelOwn)
+	ctxA1, cancelA1 := context.WithCancelCause(context.Background())
+	ctxA2, cancelA2 := context.WithCancelCause(context.Background())
+	ctxB, cancelB := context.WithCancelCause(context.Background())
+	ctxOwn, cancelOwn := context.WithCancelCause(context.Background())
+	defer cancelA1(nil)
+	defer cancelA2(nil)
+	defer cancelB(nil)
+	defer cancelOwn(nil)
+	r.Register("a", "u1", cancelA1)
+	r.Register("a", "u2", cancelA2)
+	r.Register("b", "u1", cancelB)
+	r.Register("", "u1", cancelOwn)
 
-	asked := make(chan []string, 100)
+	asked := make(chan []resource.Grant, 100)
 	runCtx, stopRun := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		Watchdog{Registry: &r, Every: 5 * time.Millisecond, Check: func(_ context.Context, ids []string) ([]string, error) {
+		Watchdog{Registry: &r, Every: 5 * time.Millisecond, Check: func(_ context.Context, grants []resource.Grant) ([]string, []resource.Grant, error) {
 			select {
-			case asked <- ids:
+			case asked <- grants:
 			default:
 			}
-			return []string{"a"}, nil
+			return []string{"b"}, []resource.Grant{{ShareID: "a", BorrowerID: "u1"}}, nil
 		}}.Run(runCtx)
 	}()
 
-	select {
-	case <-ctxA.Done():
-	case <-time.After(2 * time.Second):
-		t.Fatal("watchdog did not cancel share a")
+	for _, ctx := range []context.Context{ctxA1, ctxB} {
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatal("watchdog did not cancel a stopped request")
+		}
 	}
 	stopRun()
 	<-done
 
-	if ctxB.Err() != nil || ctxOwn.Err() != nil {
+	if ctxA2.Err() != nil || ctxOwn.Err() != nil {
 		t.Error("watchdog cancelled a request it was not told to stop")
 	}
-	if ids := <-asked; !reflect.DeepEqual(ids, []string{"a", "b"}) {
-		t.Errorf("check got %v, want [a b] (own-resource requests are never checked)", ids)
+	if !errors.Is(context.Cause(ctxA1), resource.ErrShareRevoked) {
+		t.Errorf("revoked grant's cause = %v, want ErrShareRevoked", context.Cause(ctxA1))
+	}
+	if errors.Is(context.Cause(ctxB), resource.ErrShareRevoked) {
+		t.Error("a stopped share's requests were cancelled as a revoked grant")
+	}
+	want := []resource.Grant{{ShareID: "a", BorrowerID: "u1"}, {ShareID: "a", BorrowerID: "u2"}, {ShareID: "b", BorrowerID: "u1"}}
+	if grants := <-asked; !reflect.DeepEqual(grants, want) {
+		t.Errorf("check got %v, want %v (own-resource requests are never checked)", grants, want)
 	}
 }
 
 func TestWatchdogKeepsGoingAfterCheckError(t *testing.T) {
 	var r Registry
-	ctxA, cancelA := context.WithCancel(context.Background())
-	defer cancelA()
-	r.Register("a", cancelA)
+	ctxA, cancelA := context.WithCancelCause(context.Background())
+	defer cancelA(nil)
+	r.Register("a", "u", cancelA)
 
 	var logs bytes.Buffer
 	var calls atomic.Int32
@@ -147,11 +161,11 @@ func TestWatchdogKeepsGoingAfterCheckError(t *testing.T) {
 		Watchdog{
 			Registry: &r, Every: 5 * time.Millisecond,
 			Log: slog.New(slog.NewTextHandler(&logs, nil)),
-			Check: func(context.Context, []string) ([]string, error) {
+			Check: func(context.Context, []resource.Grant) ([]string, []resource.Grant, error) {
 				if calls.Add(1) == 1 {
-					return nil, errors.New("database unavailable")
+					return nil, nil, errors.New("database unavailable")
 				}
-				return []string{"a"}, nil
+				return []string{"a"}, nil, nil
 			},
 		}.Run(runCtx)
 	}()
@@ -170,16 +184,16 @@ func TestWatchdogKeepsGoingAfterCheckError(t *testing.T) {
 
 func TestWatchdogSkipsCheckWithoutShares(t *testing.T) {
 	var r Registry
-	_, cancelOwn := context.WithCancel(context.Background())
-	defer cancelOwn()
-	r.Register("", cancelOwn)
+	_, cancelOwn := context.WithCancelCause(context.Background())
+	defer cancelOwn(nil)
+	r.Register("", "u", cancelOwn)
 
 	var calls atomic.Int32
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	Watchdog{Registry: &r, Every: time.Millisecond, Check: func(context.Context, []string) ([]string, error) {
+	Watchdog{Registry: &r, Every: time.Millisecond, Check: func(context.Context, []resource.Grant) ([]string, []resource.Grant, error) {
 		calls.Add(1)
-		return nil, nil
+		return nil, nil, nil
 	}}.Run(ctx)
 	if calls.Load() != 0 {
 		t.Errorf("check called %d times with only own-resource requests in flight", calls.Load())

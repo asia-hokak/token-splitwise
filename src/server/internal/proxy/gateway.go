@@ -38,8 +38,9 @@ type Deps struct {
 	Pool      *pgxpool.Pool
 	Resources Resources
 	Settle    func(ctx context.Context, tx pgx.Tx, shareID string, reservedNano int64, cost *accounting.Money) (stopInFlight bool, err error)
-	// StoppedShares returns the subset of shareIDs whose in-flight requests must be cancelled.
-	StoppedShares func(ctx context.Context, shareIDs []string) ([]string, error)
+	// StoppedGrants returns the shares whose in-flight requests must all be cancelled and
+	// the grants whose borrower may no longer use the share.
+	StoppedGrants func(ctx context.Context, grants []resource.Grant) (shares []string, revoked []resource.Grant, err error)
 	Usage         UsageRecorder
 	// RateCard returns nil, nil when the model has no card at that time.
 	RateCard      func(ctx context.Context, q storage.Querier, kind, model string, at time.Time) (*accounting.RateCard, error)
@@ -55,7 +56,7 @@ const (
 	DefaultIdleTimeout   = 120 * time.Second
 )
 
-// Routes serves /v1 and, until ctx ends, polls StoppedShares to cancel in-flight requests.
+// Routes serves /v1 and, until ctx ends, polls StoppedGrants to cancel in-flight requests.
 // cancelShares cancels them at once, for a revoke that should not wait for the next poll.
 func Routes(ctx context.Context, d Deps) (routes []api.Route, cancelShares func(shareIDs []string)) {
 	h := newHandler(d)
@@ -92,7 +93,7 @@ func (h *handler) routes() []api.Route {
 }
 
 func (h *handler) runWatchdog(ctx context.Context) {
-	Watchdog{Registry: h.registry, Every: h.d.WatchdogEvery, Check: h.d.StoppedShares}.Run(ctx)
+	Watchdog{Registry: h.registry, Every: h.d.WatchdogEvery, Check: h.d.StoppedGrants}.Run(ctx)
 }
 
 type modelEntry struct {
@@ -170,9 +171,9 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	req.UpstreamModel, req.MaxOutputTokens = model, adm.MaxOutputTokens
 
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	unregister := h.registry.Register(adm.ShareID, cancel)
+	ctx, cancel := context.WithCancelCause(r.Context())
+	defer cancel(nil)
+	unregister := h.registry.Register(adm.ShareID, userID, cancel)
 	up := Upstream{Kind: adm.ProviderKind, BaseURL: adm.BaseURL, Credential: adm.Credential, Client: h.client, IdleTimeout: h.d.IdleTimeout}
 	res, err := up.Do(ctx, w, req)
 	unregister()
