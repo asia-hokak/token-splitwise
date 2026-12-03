@@ -101,18 +101,22 @@ func notificationRoutes(pool *pgxpool.Pool) []api.Route {
 				api.Validation(w, map[string]string{"ids": "must contain 1 to 200 ids"})
 				return
 			}
-			for i, raw := range body.IDs {
-				id, ok := api.ParseID(raw)
-				if !ok {
-					api.Validation(w, map[string]string{"ids": "every id must be a notification id"})
+			ids := make([]string, 0, len(body.IDs))
+			for _, raw := range body.IDs {
+				if !api.ValidID(raw) {
+					api.Validation(w, map[string]string{"ids": "every id must be 1 to 64 letters, digits, _ or -"})
 					return
 				}
-				body.IDs[i] = id
+				// A valid Id that is not a UUID is no one's notification; dropped here so it
+				// never reaches the ::uuid cast.
+				if id, ok := api.ParseID(raw); ok {
+					ids = append(ids, id)
+				}
 			}
 			// Scoped by user: ids the caller does not own match nothing and are ignored.
 			if _, err := pool.Exec(r.Context(), `UPDATE notifications SET read_at = now()
 				WHERE user_id = $1 AND id = ANY($2::uuid[]) AND read_at IS NULL`,
-				api.UserID(r.Context()), body.IDs); err != nil {
+				api.UserID(r.Context()), ids); err != nil {
 				api.Internal(w, r, err)
 				return
 			}

@@ -165,6 +165,22 @@ func TestEventsLiveOnlyWithoutLastEventID(t *testing.T) {
 	}
 }
 
+func TestEventsForeignLastEventIDStartsLive(t *testing.T) {
+	pool, _, srv := newEventServer(t)
+	alice := newUserID(t, pool, "alice")
+	notify(t, pool, alice, "before connecting")
+
+	s, resp := openStream(t, srv, alice, strings.Repeat("ab", 32))
+	if s == nil {
+		t.Fatalf("contract-valid foreign id = %d", resp.StatusCode)
+	}
+	s.none(t, 300*time.Millisecond)
+	live := notify(t, pool, alice, "live")
+	if f := s.next(t); f.id != live {
+		t.Fatalf("first frame %+v, want the live notification %s", f, live)
+	}
+}
+
 func TestEventsRejects(t *testing.T) {
 	pool, _, srv := newEventServer(t)
 	alice := newUserID(t, pool, "alice")

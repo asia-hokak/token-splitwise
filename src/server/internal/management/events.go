@@ -139,12 +139,13 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 	ctx, userID := r.Context(), api.UserID(r.Context())
 	cursor := ""
 	if v := r.Header.Get("Last-Event-ID"); v != "" {
-		id, ok := api.ParseID(v)
-		if !ok {
-			api.Validation(w, map[string]string{"Last-Event-ID": "must be a notification id"})
+		if !api.ValidID(v) {
+			api.Validation(w, map[string]string{"Last-Event-ID": "must be 1 to 64 letters, digits, _ or -"})
 			return
 		}
-		cursor = id
+		// A valid Id that is not a UUID was never one of ours, so it orders against nothing:
+		// the stream starts live, as without the header.
+		cursor, _ = api.ParseID(v)
 	}
 
 	wake, ok := h.subscribe(userID)

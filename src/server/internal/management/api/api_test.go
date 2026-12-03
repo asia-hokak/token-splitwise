@@ -17,6 +17,19 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
 
+func TestValidID(t *testing.T) {
+	for _, ok := range []string{"a", "0190c4b2-7a3e-7cde-8f00-123456789abc", strings.Repeat("ab", 32), "Az09_-"} {
+		if !ValidID(ok) {
+			t.Errorf("ValidID(%q) = false", ok)
+		}
+	}
+	for _, bad := range []string{"", strings.Repeat("a", 65), "../x", "a b", "a.b", "é"} {
+		if ValidID(bad) {
+			t.Errorf("ValidID(%q) = true", bad)
+		}
+	}
+}
+
 func TestParseID(t *testing.T) {
 	tests := []struct {
 		in   string

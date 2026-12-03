@@ -78,6 +78,21 @@ func RequestID(ctx context.Context) string {
 	return s
 }
 
+// ValidID reports whether s matches the contract's Id pattern. Our own ids are UUIDs, so a
+// valid Id may still not be ours: ParseID decides that.
+func ValidID(s string) bool {
+	if len(s) < 1 || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // ParseID accepts only the hyphenated UUID form and returns it lowercased, so a malformed
 // id never reaches SQL.
 func ParseID(s string) (string, bool) {

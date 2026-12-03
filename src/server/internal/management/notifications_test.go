@@ -153,12 +153,17 @@ func TestNotificationsReadIgnoresForeignIDs(t *testing.T) {
 		t.Fatal("alice marked bob's notification read")
 	}
 
+	if rec := postJSON(h, "/api/notifications/read", `{"ids":["`+strings.Repeat("ab", 32)+`","not_ours-1","`+bobs+`"]}`, as(alice)); rec.Code != 204 {
+		t.Fatalf("contract-valid ids that are not ours = %d %s", rec.Code, rec.Body)
+	}
+
 	tooMany := `{"ids":[` + strings.TrimSuffix(strings.Repeat(`"`+bobs+`",`, 201), ",") + `]}`
 	for name, body := range map[string]string{
 		"empty":         `{"ids":[]}`,
 		"missing":       `{}`,
 		"201 ids":       tooMany,
 		"malformed id":  `{"ids":["../x"]}`,
+		"65-char id":    `{"ids":["` + strings.Repeat("a", 65) + `"]}`,
 		"unknown field": `{"ids":["` + bobs + `"],"all":true}`,
 	} {
 		if rec := postJSON(h, "/api/notifications/read", body, as(alice)); rec.Code != 400 {
