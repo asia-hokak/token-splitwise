@@ -1046,7 +1046,8 @@ paths:
         SSE error event: `data: {"error": {"message": <text>, "type": <code>, "code": <code>}}`,
         all three always present; `message` is plain language a user can act on, and clients
         show it as is.
-        Errors that a retry cannot fix (400, 402, 403, 404 and 502 `credential_unavailable`)
+        Errors that a retry cannot fix (400, 402, 403, 404, and 502 `credential_unavailable` or
+        `upstream_blocked`)
         carry `x-should-retry: false`; `upstream_error`, `upstream_rate_limited` and
         `rate_limited` do not.
         Prompt and response bodies are not persisted.
