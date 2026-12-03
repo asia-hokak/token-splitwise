@@ -1,0 +1,624 @@
+package proxy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/accounting/ledger"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
+	"github.com/asia-hokak/token-splitwise/server/internal/storage"
+	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
+)
+
+const (
+	modelPriced       = "gw-priced"
+	modelInconsistent = "gw-inconsistent"
+	modelStall        = "gw-stall"
+	modelFail         = "gw-fail"
+	modelUnpriced     = "gw-unpriced"
+	upstreamSecret    = "upstream-internal-detail"
+)
+
+// mockOpenAI answers like an OpenAI-compatible upstream; the model picks the scenario.
+// Stalled streams report on stalled and hold until the client disconnects.
+func mockOpenAI(stalled chan<- struct{}) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+fakeCredential {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		req, err := ParseChatRequest(raw)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var opts struct {
+			IncludeUsage bool `json:"include_usage"`
+		}
+		_ = json.Unmarshal(req.Fields["stream_options"], &opts)
+		usage := `{"prompt_tokens":1000,"completion_tokens":500,"prompt_tokens_details":{"cached_tokens":200},"completion_tokens_details":{"reasoning_tokens":100}}`
+		switch req.Model {
+		case modelFail:
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprintf(w, `{"error":{"message":%q}}`, upstreamSecret)
+			return
+		case modelInconsistent:
+			usage = `{"prompt_tokens":5,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":9}}`
+		}
+		if !req.Stream {
+			fmt.Fprintf(w, `{"id":"c1","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":%s}`, req.Model, usage)
+			return
+		}
+		writeSSE(w, "", `{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hi"}}]}`)
+		if req.Model == modelStall {
+			stalled <- struct{}{}
+			<-r.Context().Done()
+			return
+		}
+		if opts.IncludeUsage {
+			writeSSE(w, "", `{"id":"c1","object":"chat.completion.chunk","choices":[],"usage":`+usage+`}`)
+		}
+		writeSSE(w, "", "[DONE]")
+	}
+}
+
+type settleCall struct {
+	shareID  string
+	reserved int64
+	cost     *accounting.Money
+}
+
+type gateway struct {
+	t                                   *testing.T
+	ctx                                 context.Context
+	pool                                *pgxpool.Pool
+	h                                   *handler
+	lender, borrower, provider, shareID string
+	stalled                             chan struct{}
+
+	mu       sync.Mutex
+	admitErr error
+	settles  []settleCall
+	releases int
+}
+
+// newGateway seeds a lender, a borrower, an openai_compatible provider and an active
+// USD-capped share on real Postgres. Admit, Release and Settle are stand-ins that keep
+// shares.reserved_nano and spent_nano the way resource does.
+func newGateway(t *testing.T) *gateway {
+	t.Helper()
+	pool := storagetest.NewDB(t)
+	g := &gateway{t: t, ctx: context.Background(), pool: pool, stalled: make(chan struct{}, 1)}
+	upstream := httptest.NewServer(mockOpenAI(g.stalled))
+	t.Cleanup(upstream.Close)
+
+	g.lender = g.id(`INSERT INTO users (handle, display_name, password_hash) VALUES ('lender', 'L', 'x') RETURNING id`)
+	g.borrower = g.id(`INSERT INTO users (handle, display_name, password_hash) VALUES ('borrower', 'B', 'x') RETURNING id`)
+	g.provider = g.id(`INSERT INTO providers (owner_id, kind, display_name, base_url, credential_ciphertext,
+			credential_nonce, credential_key_version)
+		VALUES ($1, 'openai_compatible', 'p', 'https://llm.example.test/v1', '\x01', '\x01', 1) RETURNING id`, g.lender)
+	g.shareID = g.id(`INSERT INTO shares (provider_id, lender_id, grantee_user_id, approval_mode, status, ends_at, usd_limit_nano)
+		VALUES ($1, $2, $3, 'auto', 'active', now() + interval '1 day', 1000000000) RETURNING id`, g.provider, g.lender, g.borrower)
+
+	var cards []accounting.RateCard
+	for _, m := range []string{modelPriced, modelInconsistent, modelStall, modelFail} {
+		cards = append(cards, accounting.RateCard{
+			ProviderKind: KindOpenAICompatible, Model: m, Source: "synthetic", Version: "v1",
+			EffectiveFrom: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC),
+			RatesPerMillion: map[accounting.Category]int64{
+				accounting.CategoryInput: 1_000_000_000, accounting.CategoryOutput: 2_000_000_000,
+				accounting.CategoryCacheRead: 500_000_000, accounting.CategoryReasoning: 2_000_000_000,
+			},
+		})
+	}
+	if err := ledger.LoadRateCards(g.ctx, pool, cards); err != nil {
+		t.Fatalf("load rate cards: %v", err)
+	}
+
+	g.h = newHandler(Deps{
+		Pool:      pool,
+		Resources: &fakeResources{g: g, baseURL: upstream.URL, kind: KindOpenAICompatible},
+		Settle:    g.settle,
+		Usage:     ledger.New(pool),
+		RateCard: func(ctx context.Context, q storage.Querier, kind, model string, at time.Time) (*accounting.RateCard, error) {
+			card, _, _, err := ledger.LookupRateCard(ctx, q, kind, model, at)
+			return card, err
+		},
+		Dial:          (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		WatchdogEvery: 20 * time.Millisecond,
+	})
+	return g
+}
+
+func (g *gateway) id(sql string, args ...any) string {
+	g.t.Helper()
+	var id string
+	if err := g.pool.QueryRow(g.ctx, sql, args...).Scan(&id); err != nil {
+		g.t.Fatalf("%s: %v", sql, err)
+	}
+	return id
+}
+
+func (g *gateway) exec(sql string, args ...any) {
+	g.t.Helper()
+	if _, err := g.pool.Exec(g.ctx, sql, args...); err != nil {
+		g.t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+func (g *gateway) settle(ctx context.Context, tx pgx.Tx, shareID string, reserved int64, cost *accounting.Money) (bool, error) {
+	g.mu.Lock()
+	g.settles = append(g.settles, settleCall{shareID, reserved, cost})
+	g.mu.Unlock()
+	var add int64
+	if cost != nil {
+		add = cost.Nanos()
+	}
+	var exhausted bool
+	err := tx.QueryRow(ctx, `UPDATE shares SET spent_nano = spent_nano + $2, reserved_nano = GREATEST(reserved_nano - $3, 0)
+		WHERE id = $1 RETURNING usd_limit_nano IS NOT NULL AND spent_nano >= usd_limit_nano`, shareID, add, reserved).Scan(&exhausted)
+	return exhausted, err
+}
+
+type fakeResources struct {
+	g       *gateway
+	baseURL string
+	kind    string
+}
+
+func (f *fakeResources) Admit(ctx context.Context, userID, id, model string, req AdmitRequest) (Admission, error) {
+	g := f.g
+	g.mu.Lock()
+	err := g.admitErr
+	g.mu.Unlock()
+	if err != nil {
+		return Admission{}, err
+	}
+	a := Admission{ProviderID: g.provider, ProviderKind: f.kind, BaseURL: f.baseURL, Model: model,
+		LenderID: g.lender, Credential: []byte(fakeCredential), MaxOutputTokens: 16}
+	switch {
+	case id == g.shareID && userID == g.borrower:
+		reserve, priced := req.Estimate(ctx, g.pool, KindOpenAICompatible, a.MaxOutputTokens)
+		if !priced {
+			return Admission{}, ErrPricingUnavailable
+		}
+		a.ShareID, a.ReservedNano = g.shareID, reserve.Nanos()
+		_, err := g.pool.Exec(ctx, `UPDATE shares SET reserved_nano = reserved_nano + $2, requests_used = requests_used + 1
+			WHERE id = $1`, g.shareID, a.ReservedNano)
+		return a, err
+	case id == g.provider && userID == g.lender:
+		return a, nil
+	}
+	return Admission{}, ErrNotFound
+}
+
+func (f *fakeResources) Release(ctx context.Context, shareID string, reserved int64) error {
+	f.g.mu.Lock()
+	f.g.releases++
+	f.g.mu.Unlock()
+	_, err := f.g.pool.Exec(ctx, `UPDATE shares SET reserved_nano = GREATEST(reserved_nano - $2, 0) WHERE id = $1`, shareID, reserved)
+	return err
+}
+
+func (f *fakeResources) UsableModels(_ context.Context, userID string) ([]UsableModel, error) {
+	if userID != f.g.borrower {
+		return nil, nil
+	}
+	return []UsableModel{{ID: f.g.shareID + "/" + modelPriced, ShareID: f.g.shareID, ProviderID: f.g.provider, Model: modelPriced, OwnedBy: "lender"}}, nil
+}
+
+func (g *gateway) route(pattern string) http.HandlerFunc {
+	for _, rt := range g.h.routes() {
+		if rt.Pattern == pattern {
+			if rt.Auth != api.ProxyKey || rt.RateLimit != api.ProxyLimit {
+				g.t.Fatalf("%s is not a rate-limited proxy-key route", pattern)
+			}
+			return rt.Handler
+		}
+	}
+	g.t.Fatalf("no route %s", pattern)
+	return nil
+}
+
+func (g *gateway) chatAs(ctx context.Context, userID, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequestWithContext(api.WithPrincipal(ctx, userID, ""), http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	g.route("POST /v1/chat/completions")(rec, r)
+	return rec
+}
+
+func (g *gateway) chat(target, model string, stream bool) *httptest.ResponseRecorder {
+	return g.chatAs(g.ctx, g.borrower, fmt.Sprintf(`{"model":%q,"stream":%v,"messages":[{"role":"user","content":"hi"}]}`, target+"/"+model, stream))
+}
+
+type event struct {
+	outcome, resolution, model string
+	share                      *string
+	own                        bool
+	input, output              *int64
+	cost                       *int64
+}
+
+func (g *gateway) events() []event {
+	g.t.Helper()
+	rows, err := g.pool.Query(g.ctx, `SELECT outcome, resolution, model, share_id::text, own_resource, input_tokens, output_tokens, cost_nano
+		FROM usage_events ORDER BY occurred_at`)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	evs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (event, error) {
+		var e event
+		return e, r.Scan(&e.outcome, &e.resolution, &e.model, &e.share, &e.own, &e.input, &e.output, &e.cost)
+	})
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return evs
+}
+
+func (g *gateway) spentReserved() (spent, reserved int64) {
+	g.t.Helper()
+	if err := g.pool.QueryRow(g.ctx, `SELECT spent_nano, reserved_nano FROM shares WHERE id = $1`, g.shareID).Scan(&spent, &reserved); err != nil {
+		g.t.Fatal(err)
+	}
+	return spent, reserved
+}
+
+func (g *gateway) ledgerRows() int {
+	var n int
+	if err := g.pool.QueryRow(g.ctx, `SELECT count(*) FROM ledger_entries`).Scan(&n); err != nil {
+		g.t.Fatal(err)
+	}
+	return n
+}
+
+// 800 input + 200 cache reads + 400 output + 100 reasoning at the synthetic rates.
+const pricedCostNano = 1_900_000
+
+func TestGatewayBorrowedRequestRecordsAndSettles(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
+			g := newGateway(t)
+			rec := g.chat(g.shareID, modelPriced, stream)
+			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), fakeCredential) {
+				t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
+			}
+			evs := g.events()
+			if len(evs) != 1 {
+				t.Fatalf("usage events = %d, want 1", len(evs))
+			}
+			e := evs[0]
+			if e.outcome != OutcomeCompleted || e.resolution != "resolved" || e.model != modelPriced || e.cost == nil || *e.cost != pricedCostNano ||
+				e.share == nil || *e.share != g.shareID || e.own {
+				t.Fatalf("event = %+v", e)
+			}
+			if spent, reserved := g.spentReserved(); spent != pricedCostNano || reserved != 0 {
+				t.Fatalf("share spent %d reserved %d; want %d and 0", spent, reserved, pricedCostNano)
+			}
+			if g.ledgerRows() != 1 {
+				t.Fatalf("ledger rows = %d, want 1", g.ledgerRows())
+			}
+		})
+	}
+}
+
+func TestGatewayReplayedRequestIDIsNotDoubleCounted(t *testing.T) {
+	g := newGateway(t)
+	g.exec(`UPDATE shares SET reserved_nano = 200 WHERE id = $1`, g.shareID)
+	in := ledger.UsageInput{
+		RequestID: "req_replayed", OccurredAt: time.Now(), ShareID: g.shareID, ProviderID: g.provider,
+		ProviderKind: KindOpenAICompatible, Model: modelPriced, BorrowerID: g.borrower, LenderID: g.lender,
+		Usage: &accounting.TokenUsage{Input: 1000}, Outcome: OutcomeCompleted,
+	}
+	for range 2 {
+		if _, err := g.h.book(g.ctx, in, 100); err != nil {
+			t.Fatalf("book: %v", err)
+		}
+	}
+	if len(g.events()) != 1 || g.ledgerRows() != 1 {
+		t.Fatalf("events %d ledger rows %d; want 1 and 1", len(g.events()), g.ledgerRows())
+	}
+	if spent, reserved := g.spentReserved(); spent != 1_000_000 || reserved != 0 {
+		t.Fatalf("spent %d reserved %d; want 1000000 once and both reservations released", spent, reserved)
+	}
+	if g.settles[1].cost != nil {
+		t.Fatalf("replay settled with cost %v, want nil", g.settles[1].cost)
+	}
+}
+
+func TestGatewayStoppedShareCancelsStreamWithinWatchdogInterval(t *testing.T) {
+	g := newGateway(t)
+	ctx, stop := context.WithCancel(g.ctx)
+	defer stop()
+	go g.h.runWatchdog(ctx)
+
+	done := make(chan *httptest.ResponseRecorder)
+	go func() { done <- g.chat(g.shareID, modelStall, true) }()
+	select {
+	case <-g.stalled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream never reached the upstream")
+	}
+	g.exec(`UPDATE shares SET status = 'revoked' WHERE id = $1`, g.shareID)
+
+	var rec *httptest.ResponseRecorder
+	select {
+	case rec = <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("revoked share's stream was not cancelled")
+	}
+	if !strings.Contains(rec.Body.String(), "request_cancelled") {
+		t.Errorf("client stream did not end with a cancellation event: %q", rec.Body.String())
+	}
+	evs := g.events()
+	if len(evs) != 1 || evs[0].outcome != OutcomeCancelled || evs[0].resolution != "unresolved_usage" || evs[0].input != nil {
+		t.Fatalf("events = %+v, want one cancelled unresolved_usage event", evs)
+	}
+	if _, reserved := g.spentReserved(); reserved != 0 {
+		t.Fatalf("reserved = %d after cancellation, want 0", reserved)
+	}
+}
+
+func TestGatewayRejections(t *testing.T) {
+	g := newGateway(t)
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{ErrNotFound, 404, "not_found"},
+		{ErrSharePaused, 403, "share_paused"},
+		{ErrShareRevoked, 403, "share_revoked"},
+		{ErrShareExpired, 403, "share_expired"},
+		{ErrShareScheduled, 403, "share_scheduled"},
+		{ErrShareRequiresApproval, 403, "share_requires_approval"},
+		{ErrModelNotAllowed, 403, "model_not_allowed"},
+		{ErrLimitExhausted, 402, "limit_exhausted"},
+		{ErrPricingUnavailable, 403, "pricing_unavailable"},
+	} {
+		g.mu.Lock()
+		g.admitErr = tc.err
+		g.mu.Unlock()
+		rec := g.chat(g.shareID, modelPriced, false)
+		if rec.Code != tc.status || decodeErrorCode(t, rec) != tc.code {
+			t.Errorf("%v: got %d %s, want %d %s", tc.err, rec.Code, rec.Body.String(), tc.status, tc.code)
+		}
+	}
+	if len(g.events()) != 0 {
+		t.Fatal("a rejected request was recorded")
+	}
+}
+
+func TestGatewayUnaddressableModelIsNotFound(t *testing.T) {
+	g := newGateway(t)
+	for _, model := range []string{"no-slash", "not-a-uuid/" + modelPriced, g.shareID + "/", "/" + modelPriced} {
+		rec := g.chatAs(g.ctx, g.borrower, fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}]}`, model))
+		if rec.Code != http.StatusNotFound || decodeErrorCode(t, rec) != "not_found" {
+			t.Errorf("model %q: %d %s", model, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestGatewayRequestValidation(t *testing.T) {
+	g := newGateway(t)
+	r := httptest.NewRequestWithContext(api.WithPrincipal(g.ctx, g.borrower, ""), http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"x/y","messages":[{"role":"user","content":"hi"}]}`))
+	r.Header.Set("Content-Type", "text/plain")
+	rec := httptest.NewRecorder()
+	g.route("POST /v1/chat/completions")(rec, r)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("wrong content type: %d", rec.Code)
+	}
+	if rec := g.chatAs(g.ctx, g.borrower, `{"model":"`+g.shareID+`/m","n":3,"messages":[{"role":"user","content":"hi"}]}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("n=3: %d", rec.Code)
+	}
+}
+
+func TestGatewayInconsistentUsageIsUnresolved(t *testing.T) {
+	g := newGateway(t)
+	if rec := g.chat(g.shareID, modelInconsistent, false); rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	evs := g.events()
+	if len(evs) != 1 || evs[0].resolution != "unresolved_usage" || evs[0].input != nil || evs[0].output != nil || evs[0].cost != nil {
+		t.Fatalf("events = %+v, want one unresolved_usage event without tokens", evs)
+	}
+	bal, err := ledger.New(g.pool).Balances(g.ctx, g.borrower)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bal.UnresolvedCount != 1 || bal.YouOwe.Nanos() != 0 {
+		t.Fatalf("balances = %+v, want one unresolved and nothing owed", bal)
+	}
+	if _, reserved := g.spentReserved(); reserved != 0 {
+		t.Fatalf("reserved = %d, want 0", reserved)
+	}
+}
+
+func TestGatewayOwnProviderIsOwnResourceWithoutDebt(t *testing.T) {
+	g := newGateway(t)
+	rec := g.chatAs(g.ctx, g.lender, fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}]}`, g.provider+"/"+modelPriced))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	evs := g.events()
+	if len(evs) != 1 || !evs[0].own || evs[0].share != nil || evs[0].resolution != "resolved" {
+		t.Fatalf("events = %+v", evs)
+	}
+	if g.ledgerRows() != 0 || len(g.settles) != 0 {
+		t.Fatalf("own use posted %d ledger rows and %d settlements", g.ledgerRows(), len(g.settles))
+	}
+}
+
+func TestGatewayUpstreamFailureIsGeneric(t *testing.T) {
+	g := newGateway(t)
+	rec := g.chat(g.shareID, modelFail, false)
+	if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "upstream_error" ||
+		strings.Contains(rec.Body.String(), upstreamSecret) || strings.Contains(rec.Body.String(), fakeCredential) {
+		t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
+	}
+	evs := g.events()
+	if len(evs) != 1 || evs[0].outcome != OutcomeUpstreamError || evs[0].input == nil || *evs[0].input != 0 {
+		t.Fatalf("events = %+v, want one upstream_error event with zero usage", evs)
+	}
+	if _, reserved := g.spentReserved(); reserved != 0 {
+		t.Fatalf("reserved = %d, want 0", reserved)
+	}
+}
+
+func TestGatewayUncontactedUpstreamReleasesWithoutEvent(t *testing.T) {
+	g := newGateway(t)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	g.h.d.Resources.(*fakeResources).baseURL = closed.URL
+
+	rec := g.chat(g.shareID, modelPriced, false)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if len(g.events()) != 0 || g.releases != 1 {
+		t.Fatalf("events %d releases %d; want 0 and 1", len(g.events()), g.releases)
+	}
+	if _, reserved := g.spentReserved(); reserved != 0 {
+		t.Fatalf("reserved = %d, want 0", reserved)
+	}
+}
+
+func TestGatewayAdapterValidationReleases(t *testing.T) {
+	g := newGateway(t)
+	g.h.d.Resources.(*fakeResources).kind = KindAnthropic
+	rec := g.chatAs(g.ctx, g.borrower, `{"model":"`+g.shareID+`/`+modelPriced+`","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.invalid/a.png"}}]}]}`)
+	if rec.Code != http.StatusBadRequest || decodeErrorCode(t, rec) != "validation_failed" {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+	if len(g.events()) != 0 || g.releases != 1 {
+		t.Fatalf("events %d releases %d; want 0 and 1", len(g.events()), g.releases)
+	}
+	if _, reserved := g.spentReserved(); reserved != 0 {
+		t.Fatalf("reserved = %d, want 0", reserved)
+	}
+}
+
+func TestGatewayModels(t *testing.T) {
+	g := newGateway(t)
+	r := httptest.NewRequestWithContext(api.WithPrincipal(g.ctx, g.borrower, ""), http.MethodGet, "/v1/models", nil)
+	rec := httptest.NewRecorder()
+	g.route("GET /v1/models")(rec, r)
+	want := fmt.Sprintf(`{"object":"list","data":[{"id":"%s/%s","object":"model","created":0,"owned_by":"lender"}]}`, g.shareID, modelPriced)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestGatewayWatchdogQuery(t *testing.T) {
+	g := newGateway(t)
+	live := g.shareID
+	mk := func(set string) string {
+		id := g.id(`INSERT INTO shares (provider_id, lender_id, grantee_user_id, approval_mode, status, ends_at, usd_limit_nano)
+			VALUES ($1, $2, $3, 'auto', 'active', now() + interval '1 day', 1000) RETURNING id`, g.provider, g.lender, g.borrower)
+		g.exec(`UPDATE shares SET `+set+` WHERE id = $1`, id)
+		return id
+	}
+	revoked, expired, ended, spent := mk(`status = 'revoked'`), mk(`status = 'expired'`),
+		mk(`starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour'`), mk(`spent_nano = 1000`)
+	paused, countOut := mk(`status = 'paused'`), mk(`status = 'exhausted', request_limit = 1, requests_used = 1`)
+
+	stop, err := g.h.stoppedShares(g.ctx, []string{live, revoked, expired, ended, spent, paused, countOut})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, id := range stop {
+		got[id] = true
+	}
+	want := map[string]bool{revoked: true, expired: true, ended: true, spent: true}
+	if len(got) != len(want) {
+		t.Fatalf("stopped %v, want revoked, expired, ended and USD-spent only", stop)
+	}
+	for id := range want {
+		if !got[id] {
+			t.Fatalf("stopped %v, missing %s", stop, id)
+		}
+	}
+}
+
+func TestEstimateReserveNeverUndershoots(t *testing.T) {
+	card := &accounting.RateCard{
+		ProviderKind: KindAnthropic, Model: "m", Source: "s", Version: "v", EffectiveFrom: time.Unix(0, 0),
+		RatesPerMillion: map[accounting.Category]int64{
+			accounting.CategoryInput: 1_000_000_000, accounting.CategoryCacheWrite: 1_250_000_000,
+			accounting.CategoryCacheRead: 100_000_000, accounting.CategoryOutput: 5_000_000_000,
+		},
+		OtherRatesPerMillion: map[string]int64{accounting.OtherCacheWrite1h: 2_000_000_000},
+	}
+	got, ok := estimateReserve(card, 1_000_000, 1_000_000)
+	if !ok || got.Nanos() != 7_000_000_000 {
+		t.Fatalf("estimate = %v %v, want 7 USD (1h cache-write rate for the prompt, output rate for the cap)", got, ok)
+	}
+	delete(card.RatesPerMillion, accounting.CategoryInput)
+	if _, ok := estimateReserve(card, 10, 10); ok {
+		t.Fatal("a card without an input rate was treated as priced")
+	}
+}
+
+type failingRecorder struct{}
+
+func (failingRecorder) RecordUsage(context.Context, pgx.Tx, ledger.UsageInput) (string, *accounting.Money, bool, error) {
+	return "", nil, false, errors.New("record failed")
+}
+
+func TestGatewayFailedBookingKeepsReservation(t *testing.T) {
+	g := newGateway(t)
+	g.h.d.Usage = failingRecorder{}
+	if rec := g.chat(g.shareID, modelPriced, false); rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if _, reserved := g.spentReserved(); reserved == 0 || g.releases != 0 {
+		t.Fatalf("reserved %d releases %d; want the reservation still held", reserved, g.releases)
+	}
+}
+
+func TestPromptTokenBound(t *testing.T) {
+	bound := func(body string) int64 {
+		req, err := ParseChatRequest([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return promptTokenBound(req.Fields)
+	}
+	messages := `[{"role":"user","content":"perf ping"}]`
+	if got := bound(`{"model":"x/y","stream":false,"max_tokens":5,"messages":` + messages + `}`); got != int64(len(messages)) {
+		t.Errorf("control fields counted: %d, want %d", got, len(messages))
+	}
+	if got := bound(`{"model":"x/y","tools":[],"messages":` + messages + `}`); got != int64(len(messages)+len("[]")+toolPromptTokens) {
+		t.Errorf("tools: %d", got)
+	}
+	image := `[{"role":"user","content":[{"type":"text","text":"a"},{"type":"image_url","image_url":{"url":"https://x.test/a.png"}}]}]`
+	if got := bound(`{"model":"x/y","messages":` + image + `}`); got != int64(len(image)+attachmentPromptTokens) {
+		t.Errorf("image: %d", got)
+	}
+}
+
+func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	m := decode(t, rec.Body.String())
+	e, _ := m["error"].(map[string]any)
+	code, _ := e["code"].(string)
+	return code
+}

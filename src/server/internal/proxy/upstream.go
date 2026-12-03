@@ -1,5 +1,6 @@
-// Package proxy forwards OpenAI-shaped chat completions to upstream providers. It
-// never logs, and upstream error bodies never reach the client.
+// Package proxy forwards OpenAI-shaped chat completions to upstream providers. Prompts,
+// responses and credentials are never logged or stored; upstream error bodies never reach
+// the client.
 package proxy
 
 import (
