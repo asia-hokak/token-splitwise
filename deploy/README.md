@@ -182,16 +182,17 @@ docker compose -f deploy/compose.yaml --env-file .env config | grep -E '^name:|_
    If the new version changed the schema, the old binary may not run against it. Restore the
    backup taken in step 1.
 
-Base images are pinned by digest, so `pull db` and `build --pull` fetch only what this
-checkout pins: a newer release arrives with a `git pull` that bumps the pin. To bump one,
-pull the new tag, read its digest with
+Base images and the Dockerfile's `# syntax=` frontend are pinned by digest, so `pull db` and
+`build --pull` fetch only what this checkout pins: a newer release arrives with a `git pull`
+that bumps the pin. To bump one, pull the new tag, read its digest with
 `docker image inspect --format '{{json .RepoDigests}}' <image:tag>` or
 `docker buildx imagetools inspect <image:tag>`, and replace the `@sha256:` part everywhere
-it appears: `deploy/Dockerfile`, `deploy/compose.yaml`, `deploy/release-check.sh` and
-`.github/workflows/ci.yml`. Bumping `postgres:18-alpine` within 18 brings minor and security
-releases only. A major PostgreSQL upgrade cannot reuse the data volume.
-Instead: dump, stop, point `deploy/compose.yaml` at the new major, start on a new empty volume,
-restore.
+it appears: `deploy/Dockerfile` (the `FROM` lines and the `# syntax=` line),
+`deploy/compose.yaml`, `deploy/release-check.sh`, `.github/workflows/ci.yml`, and
+`PG_IMAGE` in `tests/scripts/e2e-env.sh` once it carries a digest. Bumping
+`postgres:18-alpine` within 18 brings minor and security releases only. A major PostgreSQL
+upgrade cannot reuse the data volume. Instead: dump, stop, point `deploy/compose.yaml` at the
+new major, start on a new empty volume, restore.
 
 ## Backups
 
