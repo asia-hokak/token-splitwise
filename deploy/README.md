@@ -21,9 +21,10 @@ Before tagging a release, run `deploy/release-check.sh` on a clean checkout. It 
 Docker with Compose, `go`, `bun`, `jq`, `curl`, `openssl` and `git`, and runs these gates
 in order: `clean-checkout`, `bun-install`, `bun-lint`, `bun-typecheck`, `bun-test`,
 `bun-build`, `bun-format-check`, `sdk-check-generated`, `black-box`, `go-fmt`, `go-vet`,
-`go-build`, `go-test-race`, `db-private`, `image`, `compose`, `dashboard`,
-`backup-restore`. Its containers, volume and image are throwaway: `backup-restore` wipes
-and restores its own stack's volume, never the operator's. The secret scan runs only in CI.
+`go-build`, `go-test-race`, `db-private`, `compose-services`, `image`, `compose`,
+`dashboard`, `backup-restore`. Its containers, volume and image are throwaway:
+`backup-restore` wipes and restores its own stack's volume, never the operator's. The
+secret scan runs only in CI.
 
 ## First run
 
