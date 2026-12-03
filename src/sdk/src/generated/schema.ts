@@ -1174,6 +1174,8 @@ export interface components {
          *     - `share_changed` "Removed from group" to a member an owner or admin removed, once for
          *       each of the group's shares they could use: `You were removed from the group
          *       "<group>", so you can no longer use <lender>'s share of <provider>.`
+         *       Once for each of the group's shares that member lent: `You were removed from the
+         *       group "<group>", so your share of <provider> with it ended.`
          *     The user whose action caused a share notice is never sent it.
          * @enum {string}
          */
