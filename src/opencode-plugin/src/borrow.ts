@@ -9,7 +9,7 @@ import {
   selectWide,
   usd,
 } from './format'
-import { PROVIDER_ID } from './server'
+import { MODELS_REFRESH_MS, PROVIDER_ID } from './server'
 import type { SelectOption, Ui } from './tui'
 
 type Borrowable = components['schemas']['Borrowable']
@@ -91,7 +91,7 @@ function readyNotice(
       `Shared by ${ownerName(item)}: ${limits(item, share).join(', ')}.`,
       'Pick one of these in /models:',
       ...choices,
-      'Not listed? Restart OpenCode to refresh the model list.',
+      `Not listed? It appears in /models within ${MODELS_REFRESH_MS / 1000} seconds.`,
     ].join('\n'),
   }
 }

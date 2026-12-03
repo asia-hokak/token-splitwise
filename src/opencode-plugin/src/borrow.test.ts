@@ -138,7 +138,7 @@ describe('/borrow', () => {
         'Shared by Bob: $4.25 left, until 2026-12-31 00:00 UTC.',
         'Pick one of these in /models:',
         '  token-splitwise/sh_1/claude-sonnet-4-5',
-        'Not listed? Restart OpenCode to refresh the model list.',
+        'Not listed? It appears in /models within 30 seconds.',
       ].join('\n'),
     })
   })
