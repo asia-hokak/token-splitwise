@@ -78,7 +78,8 @@ describe('theme token contrast', () => {
     expect(variants.size).toBe(12)
   })
 
-  test('every variant defines every colour token', () => {
+  test('every variant defines every colour token, including the overlay', () => {
+    expect(colourKeys).toContain('overlay')
     for (const [name, tokens] of variants) {
       const missing = colourKeys.filter((key) => !tokens.has(key))
       expect({ name, missing }).toEqual({ name, missing: [] })
