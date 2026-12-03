@@ -245,16 +245,16 @@ func TestGuardDialContextRefusesLoopback(t *testing.T) {
 			conn.Close()
 			t.Fatalf("%s dial to %s succeeded, want refusal", network, addr)
 		}
-		if !errors.Is(err, errUnsafeDial) {
-			t.Fatalf("%s dial: err = %v, want errUnsafeDial", network, err)
+		if !errors.Is(err, ErrUnsafeDial) {
+			t.Fatalf("%s dial: err = %v, want ErrUnsafeDial", network, err)
 		}
 	}
 }
 
 func TestGuardDialContextRefusesNonTCP(t *testing.T) {
 	for _, network := range []string{"udp", "udp4", "ip4:icmp", "unix", ""} {
-		if _, err := NewGuard(nil).DialContext(t.Context(), network, "8.8.8.8:53"); !errors.Is(err, errUnsafeDial) {
-			t.Errorf("network %q: err = %v, want errUnsafeDial", network, err)
+		if _, err := NewGuard(nil).DialContext(t.Context(), network, "8.8.8.8:53"); !errors.Is(err, ErrUnsafeDial) {
+			t.Errorf("network %q: err = %v, want ErrUnsafeDial", network, err)
 		}
 	}
 }
@@ -366,14 +366,14 @@ func TestGuardDialContextAllowList(t *testing.T) {
 	}
 	conn.Close()
 
-	if conn, err := g.DialContext(t.Context(), "tcp", other.Listener.Addr().String()); !errors.Is(err, errUnsafeDial) {
+	if conn, err := g.DialContext(t.Context(), "tcp", other.Listener.Addr().String()); !errors.Is(err, ErrUnsafeDial) {
 		if conn != nil {
 			conn.Close()
 		}
-		t.Fatalf("dial non-listed loopback: err = %v, want errUnsafeDial", err)
+		t.Fatalf("dial non-listed loopback: err = %v, want ErrUnsafeDial", err)
 	}
-	if _, err := g.DialContext(t.Context(), "udp", listedAddr); !errors.Is(err, errUnsafeDial) {
-		t.Fatalf("udp to allow-listed address: err = %v, want errUnsafeDial", err)
+	if _, err := g.DialContext(t.Context(), "udp", listedAddr); !errors.Is(err, ErrUnsafeDial) {
+		t.Fatalf("udp to allow-listed address: err = %v, want ErrUnsafeDial", err)
 	}
 }
 

@@ -21,8 +21,8 @@ var (
 	ErrInvalidHostPort = errors.New("resource: allow-list entry must be host:port with a port from 1 to 65535")
 )
 
-// errUnsafeDial is returned by Guard.DialContext for a refused destination.
-var errUnsafeDial = errors.New("resource: refusing to dial a non-public upstream address")
+// ErrUnsafeDial is returned by Guard.DialContext for a refused destination.
+var ErrUnsafeDial = errors.New("resource: refusing to dial a non-public upstream address")
 
 const (
 	maxBaseURLLength = 2048
@@ -220,7 +220,7 @@ func (g *Guard) DialContext(ctx context.Context, network, addr string) (net.Conn
 	switch network {
 	case "tcp", "tcp4", "tcp6":
 	default:
-		return nil, errUnsafeDial
+		return nil, ErrUnsafeDial
 	}
 	d := net.Dialer{Timeout: dialTimeout, Control: safeDialControl}
 	if host, port, err := net.SplitHostPort(addr); err == nil && g.exempt(host, port) {
@@ -233,11 +233,11 @@ func (g *Guard) DialContext(ctx context.Context, network, addr string) (net.Conn
 // address; network is then always the concrete "tcp4" or "tcp6".
 func safeDialControl(network, address string, _ syscall.RawConn) error {
 	if network != "tcp4" && network != "tcp6" {
-		return errUnsafeDial
+		return ErrUnsafeDial
 	}
 	ap, err := netip.ParseAddrPort(address)
 	if err != nil || !isPublicAddr(ap.Addr()) {
-		return errUnsafeDial
+		return ErrUnsafeDial
 	}
 	return nil
 }
