@@ -484,6 +484,7 @@ paths:
               schema: { $ref: "#/components/schemas/Provider" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
   /providers/{providerId}:
     get:
       tags: [providers]
