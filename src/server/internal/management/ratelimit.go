@@ -18,6 +18,8 @@ func defaultLimiters() map[api.RateLimit]api.Limiter {
 		// is a deliberate act, so these stop a flood while staying far above real use.
 		api.ShareLimit:      api.NewLimiter(60, time.Hour),
 		api.SettlementLimit: api.NewLimiter(60, time.Hour),
+		// Every create resolves a caller-chosen base_url host.
+		api.ProviderLimit: api.NewLimiter(60, time.Hour),
 		// A coding agent fires bursts of parallel requests; this only stops runaway loops.
 		api.ProxyLimit: api.NewLimiter(600, time.Minute),
 	}

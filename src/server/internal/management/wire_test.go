@@ -198,6 +198,25 @@ func TestWiredModelsListIsRateLimitedPerUser(t *testing.T) {
 	}
 }
 
+func TestWiredProviderCreateIsRateLimitedPerUser(t *testing.T) {
+	h, _ := wiredHandler(t)
+	_, alice := register(t, h, "alice")
+	_, bob := register(t, h, "bob")
+	for i := range 60 {
+		if rec := serveJSON(h, http.MethodPost, "/api/providers", alice, map[string]string{}); rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST /providers %d = %d %s, want 400", i+1, rec.Code, rec.Body)
+		}
+	}
+	rec := serveJSON(h, http.MethodPost, "/api/providers", alice, map[string]string{})
+	assertError(t, "61st POST /providers", rec, 429, "rate_limited", "too many requests; retry later")
+	if rec.Header().Get("Retry-After") != "60" {
+		t.Errorf("Retry-After %q, want 60", rec.Header().Get("Retry-After"))
+	}
+	if rec := serveJSON(h, http.MethodPost, "/api/providers", bob, map[string]string{}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("other user's POST /providers = %d %s, want 400", rec.Code, rec.Body)
+	}
+}
+
 func TestWiredShareRevocationLetsFriendsPart(t *testing.T) {
 	h, pool := wiredHandler(t)
 	a, token := register(t, h, "alice")

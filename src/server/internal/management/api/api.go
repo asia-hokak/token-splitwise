@@ -28,6 +28,7 @@ const (
 	ShareLimit
 	SettlementLimit
 	ProxyLimit
+	ProviderLimit
 )
 
 // Route.Pattern is a ServeMux pattern on the contract path, e.g. "POST /shares/{shareId}".

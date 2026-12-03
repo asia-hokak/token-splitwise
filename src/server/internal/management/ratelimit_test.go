@@ -151,7 +151,7 @@ func TestFloodRoutesAreLimitedPerUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]api.RateLimit{"POST /shares": api.ShareLimit, "POST /settlements": api.SettlementLimit}
+	want := map[string]api.RateLimit{"POST /shares": api.ShareLimit, "POST /settlements": api.SettlementLimit, "POST /providers": api.ProviderLimit}
 	for _, rt := range routes {
 		if l, ok := want[rt.Pattern]; ok {
 			if rt.RateLimit != l || perIP(l) {

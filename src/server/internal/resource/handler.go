@@ -20,7 +20,7 @@ func Routes(svc *Service) []api.Route {
 	h := &handler{svc: svc}
 	return []api.Route{
 		{Pattern: "GET /providers", Auth: api.Session, Handler: h.listProviders},
-		{Pattern: "POST /providers", Auth: api.Session, Handler: h.createProvider},
+		{Pattern: "POST /providers", Auth: api.Session, RateLimit: api.ProviderLimit, Handler: h.createProvider},
 		{Pattern: "GET /providers/{providerId}", Auth: api.Session, Handler: h.getProvider},
 		{Pattern: "PATCH /providers/{providerId}", Auth: api.Session, Handler: h.updateProvider},
 		{Pattern: "DELETE /providers/{providerId}", Auth: api.Session, Handler: h.deleteProvider},
