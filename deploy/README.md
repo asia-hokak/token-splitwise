@@ -168,10 +168,19 @@ below does.
 A dump contains every stored provider credential, encrypted with
 `TS_CREDENTIAL_ENCRYPTION_KEY`. It does not contain the key.
 
-- Restoring a dump needs the same key it was taken under. Under any other key the server
-  starts, users can log in and providers still show `credential_set: true`, but every request
-  through those providers fails with `500 internal` and the server logs
-  `credential cannot be sealed or opened`.
+- Restoring a dump needs the same key it was taken under. Under any other key the server still
+  starts and users can log in, but it logs one error at startup,
+  `<n> provider credentials cannot be decrypted with TS_CREDENTIAL_ENCRYPTION_KEY (wrong key after a restore?)`,
+  with their ids in `provider_ids`. Those providers show `credential_set: false`, and `/v1`
+  requests through them get `502 credential_unavailable` ("The lender's credential for this
+  provider can't be used; ask them to re-enter it in the dashboard.") and never reach the
+  upstream.
+- To recover, put the original key back in `.env` and run
+  `docker compose -f deploy/compose.yaml --env-file .env up -d --wait`; no second restore is
+  needed. The check runs at every start and stores nothing in the database, so the providers
+  read as set again. Credentials entered while the other key was in use become unreadable in
+  turn. If the original key is gone, owners re-enter each credential instead, which turns
+  `credential_set` back to `true` for that provider.
 - Losing the key loses every stored provider credential. No dump brings them back; users have
   to register their providers again.
 - So back up the key separately from the dumps, for example in a password manager, and never
