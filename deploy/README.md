@@ -163,6 +163,62 @@ echo 'COMPOSE_PROJECT_NAME=token-splitwise' >> .env    # the name found above
 docker compose -f deploy/compose.yaml --env-file .env config | grep -E '^name:|_pgdata'
 ```
 
+### From v0.1.3
+
+Read this once, then follow [Every upgrade](#every-upgrade). On a TLS deployment, add
+`-f deploy/compose.tls.yaml` to every command as usual.
+
+1. Take a backup with `deploy/backup.sh backup backups`. The script is new; see
+   [Backups](#backups). This release adds migrations `0007` and `0008`, which the server
+   applies at its first start, so keep that backup until the upgrade is verified.
+2. Check `.env`. An existing one keeps working: no variable became required and no default
+   changed. Look at these:
+   - `TS_UPSTREAM_HEADER_TIMEOUT`, `TS_UPSTREAM_IDLE_TIMEOUT` and `TS_UPSTREAM_MAX_DURATION`
+     now reach the server. Before, Compose dropped them and the server used `300s`, `120s`
+     and `60m`. Each must be a positive Go duration with a unit, such as `5m`; any other
+     value now stops the server at startup.
+   - `TS_TRUSTED_PROXIES` is new and empty by default. Leave it empty unless a reverse proxy
+     fronts the server; see [Trusted proxies](#trusted-proxies).
+   - A `.env` copied from the 0.1.3 template has `TS_ALLOWED_ORIGINS=http://localhost:5173`,
+     the Vite dev server. Clear it unless you use it.
+   - `VITE_API_BASE_URL` was never read by the image or the server. You can delete it.
+3. Run the commands under [Every upgrade](#every-upgrade). `pull db` and `build --pull` now
+   fetch the images this checkout pins by digest, not the newest `postgres:18-alpine` or
+   base image; see the note at the end of that section. Compose also recreates `db`,
+   because its image and log settings changed; the data volume is kept.
+4. Sign in to the dashboard again. The session cookie is now `__Host-ts_session`. The server
+   ignores the old `ts_session` cookie and does not clear it, so every dashboard user is
+   signed out once. OpenCode session tokens and `tsk_` API keys keep working.
+
+   The sessions behind old `ts_session` cookies stay valid until they expire, 14 days after
+   sign-in. To end them at once, each user can choose **Log out other sessions** under
+   Settings → Security. That also ends the user's OpenCode session tokens, but not API keys.
+
+Going back to 0.1.3 means restoring the step-1 backup and running the 0.1.3 checkout on it:
+0.1.3 on the schema after `0007` and `0008` is untested. Restore before checking out 0.1.3,
+which has no `deploy/backup.sh`.
+
+Also new since 0.1.3:
+
+- The session cookie is always `Secure`, as before. When `TS_PUBLIC_URL` is `http://` on a
+  host other than `localhost` or a loopback IP, the server now logs a startup warning:
+  browsers drop the cookie there, so nobody can sign in. Use HTTPS or an SSH tunnel.
+- Through an SSH tunnel, `TS_PUBLIC_URL` must be the exact origin typed in the browser, or
+  that origin must be listed in `TS_ALLOWED_ORIGINS`; otherwise sign-in fails the `Origin`
+  check. `http://localhost:8080` and `http://127.0.0.1:8080` are different origins.
+- When `TS_PUBLIC_URL` is `https://`, the server sends HSTS (`max-age=31536000`), even
+  behind a TLS-terminating proxy.
+- The `db` container's log is capped like the server's, at five 10 MB `json-file` files.
+- After a restore, `deploy/backup.sh` prints the command that starts the server with the
+  `COMPOSE_FILE`, `COMPOSE_ENV_FILES` and `COMPOSE_PROJECT_NAME` it used. It does not add
+  `deploy/compose.tls.yaml`; it reminds you to.
+- At startup the server logs one error if stored credentials cannot be decrypted with
+  `TS_CREDENTIAL_ENCRYPTION_KEY`; see [The encryption key](#the-encryption-key).
+- `TS_UPSTREAM_ALLOW_INSECURE_HOSTS` entries the upstream guard cannot parse now stop the
+  server at startup.
+- `deploy/release-check.sh` adds the `black-box`, `db-private` and `backup-restore` gates
+  and now needs `jq`. CI fails when a Go test is skipped.
+
 ### Every upgrade
 
 1. Take a backup (see [Backups](#backups)).
