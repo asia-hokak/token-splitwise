@@ -353,7 +353,12 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Lender only. Tightening limits applies to new requests immediately. */
+        /**
+         * @description Lender only. Tightening limits applies to new requests immediately. The status is
+         *     recomputed after every change, so loosening a limit makes an `exhausted` share
+         *     `active` again. `ends_at` must be after `starts_at` and in the future, else 400
+         *     `validation_failed`. A revoked or expired share cannot be changed (409).
+         */
         patch: operations["updateShare"];
         trace?: never;
     };
@@ -368,7 +373,9 @@ export interface paths {
         put?: never;
         /**
          * @description Lender only. `revoke` is terminal and cancels affected active upstream requests;
-         *     usage already incurred remains billable.
+         *     usage already incurred remains billable. `pause` needs an `active` share and `resume` a
+         *     `paused` one, else 409; neither applies to a revoked or expired share (409). A resume
+         *     after `ends_at` returns the share as `expired`.
          */
         post: operations["changeShareState"];
         delete?: never;
