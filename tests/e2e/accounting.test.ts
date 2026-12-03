@@ -1,0 +1,248 @@
+import { describe, expect, test } from "bun:test";
+import type { MockUsage } from "../mocks/upstream";
+import {
+  BASE,
+  type Json,
+  expectNotCountedAsZero,
+  PRICED_MODEL,
+  RATE_CARD,
+  TEST_TIMEOUT_MS,
+  type User,
+  balances,
+  call,
+  chat,
+  createMockProvider,
+  friendsPair,
+  lend,
+  mockUpstream,
+  moneyView,
+  must,
+  nano,
+  netWith,
+  newUsageEvent,
+  once,
+  openStream,
+  randomHex,
+  readSSE,
+  resolvedUsageEvent,
+  UNPRICED_MODEL,
+  upstreamCalls,
+  usageEvents,
+  usageIds,
+  usd,
+  within,
+} from "./helpers";
+
+// OpenAI semantics: prompt includes cached, completion includes reasoning.
+const MIXED_USAGE: MockUsage = { prompt_tokens: 1000, cached_tokens: 200, completion_tokens: 500, reasoning_tokens: 100 };
+const MIXED_TOKENS = { input: 800, cache_read: 200, cache_write: 0, output: 400, reasoning: 100 };
+
+describe.skipIf(!BASE)("accounting", () => {
+  const pair = once(friendsPair);
+
+  async function borrowOnce(model: string, usage: MockUsage | null, stream = false) {
+    const p = await pair();
+    const mock = await mockUpstream();
+    const lent = await lend(p, [model], { models: [model] });
+    // Scenarios are keyed by model; safe to set per request because bun runs tests serially.
+    mock.setScenario(model, { usage });
+    const seen = await usageIds(p.borrower);
+    const id = `${lent.share.id}/${model}`;
+    if (stream) {
+      const controller = new AbortController();
+      try {
+        const res = await openStream(p.borrower.key, id, controller.signal);
+        expect(res.status).toBe(200);
+        const result = await within(readSSE(res), 15_000, "the stream to end");
+        expect(result.done).toBe(true);
+      } finally {
+        controller.abort();
+      }
+    } else {
+      must(await chat(p.borrower.key, id), 200, `chat via ${id}`);
+    }
+    return { ...p, lent, seen, forwarded: upstreamCalls(mock, lent.credential) };
+  }
+
+  async function confirmedSettlementsNano(from: User, to: User): Promise<bigint> {
+    const items = must(await call("GET", "/settlements?limit=100", { session: from.session }), 200, "list settlements").items;
+    return items
+      .filter((s: Json) => s.status === "confirmed" && s.from.id === from.id && s.to.id === to.id)
+      .reduce((sum: bigint, s: Json) => sum + nano(s.amount), 0n);
+  }
+
+  test(
+    "a borrowed request records disjoint token categories, the rate-card cost and the parties",
+    async () => {
+      const { borrower, lender, lent, seen } = await borrowOnce(PRICED_MODEL, MIXED_USAGE);
+      const ev = await resolvedUsageEvent(borrower, seen, PRICED_MODEL);
+      expect(ev.tokens).toMatchObject(MIXED_TOKENS);
+      // 800×1000 + 200×500 + 0×1250 + 400×2000 + 100×2000 nano-USD = "0.0019"
+      expect(nano(ev.cost)).toBe(1_900_000n);
+      expect(ev.pricing).toMatchObject(RATE_CARD);
+      expect(ev.model).toBe(PRICED_MODEL);
+      expect(ev.own_resource).toBe(false);
+      expect(ev.share_id).toBe(lent.share.id);
+      expect(ev.provider_id).toBe(lent.provider.id);
+      expect(ev.borrower.id).toBe(borrower.id);
+      expect(ev.lender.id).toBe(lender.id);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a borrowed stream request asks upstream for usage and records it",
+    async () => {
+      const { borrower, seen, forwarded } = await borrowOnce(PRICED_MODEL, { prompt_tokens: 300, completion_tokens: 40 }, true);
+      expect(forwarded).toHaveLength(1);
+      expect((forwarded[0].body as Json).stream_options?.include_usage).toBe(true);
+      const ev = await resolvedUsageEvent(borrower, seen, PRICED_MODEL);
+      expect(ev.tokens).toMatchObject({ input: 300, cache_read: 0, cache_write: 0, output: 40, reasoning: 0 });
+      // 300×1000 + 40×2000 nano-USD
+      expect(nano(ev.cost)).toBe(380_000n);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "balances equal resolved costs minus confirmed settlements, mirrored between borrower and lender",
+    async () => {
+      const { borrower, lender, seen } = await borrowOnce(PRICED_MODEL, MIXED_USAGE);
+      await resolvedUsageEvent(borrower, seen, PRICED_MODEL);
+      const costs = (await usageEvents(borrower))
+        .filter((e) => e.resolution === "resolved" && e.lender.id === lender.id)
+        .reduce((sum: bigint, e) => sum + nano(e.cost), 0n);
+      const owed = costs - (await confirmedSettlementsNano(borrower, lender));
+      expect(owed).toBeGreaterThan(0n);
+
+      const a = await balances(borrower);
+      expect(netWith(a, lender.id)).toBe(-owed);
+      expect(nano(a.you_owe)).toBe(owed);
+      expect(nano(a.you_are_owed)).toBe(0n);
+      expect(nano(a.total)).toBe(-owed);
+
+      const b = await balances(lender);
+      expect(netWith(b, borrower.id)).toBe(owed);
+      expect(nano(b.you_are_owed)).toBe(owed);
+      expect(nano(b.you_owe)).toBe(0n);
+      expect(nano(b.total)).toBe(owed);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a settlement is idempotent, pending until confirmed, and confirming the full debt nets both sides to zero",
+    async () => {
+      const { borrower, lender, seen } = await borrowOnce(PRICED_MODEL, MIXED_USAGE);
+      await resolvedUsageEvent(borrower, seen, PRICED_MODEL);
+      const before = await balances(borrower);
+      const owed = -netWith(before, lender.id);
+      expect(owed).toBeGreaterThan(0n);
+
+      const note = `e2e-settle-${randomHex()}`;
+      const propose = () =>
+        call("POST", "/settlements", {
+          session: borrower.session,
+          headers: { "idempotency-key": `e2e-idem-${note}` },
+          body: { to_user_id: lender.id, amount: usd(owed), note },
+        });
+      const proposed = must(await propose(), 201, "propose settlement");
+      expect(proposed.status).toBe("pending");
+      expect(moneyView(await balances(borrower))).toEqual(moneyView(before));
+
+      // Contract: a retry "returns the original result".
+      const retried = must(await propose(), 201, "retry settlement with the same Idempotency-Key");
+      expect(retried.id).toBe(proposed.id);
+      const listed = must(await call("GET", "/settlements?limit=100", { session: borrower.session }), 200, "list settlements").items;
+      expect(listed.filter((s: Json) => s.note === note)).toHaveLength(1);
+
+      const confirmed = must(
+        await call("POST", `/settlements/${proposed.id}/confirm`, { session: lender.session }),
+        200,
+        "recipient confirms",
+      );
+      expect(confirmed.status).toBe("confirmed");
+      expect(netWith(await balances(borrower), lender.id)).toBe(0n);
+      expect(netWith(await balances(lender), borrower.id)).toBe(0n);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "the proposer cannot confirm its own settlement",
+    async () => {
+      const { borrower, lender } = await pair();
+      const note = `e2e-self-${randomHex()}`;
+      const proposed = must(
+        await call("POST", "/settlements", {
+          session: borrower.session,
+          headers: { "idempotency-key": `e2e-idem-${note}` },
+          body: { to_user_id: lender.id, amount: usd(1n), note },
+        }),
+        201,
+        "propose settlement",
+      );
+      const selfConfirm = await call("POST", `/settlements/${proposed.id}/confirm`, { session: borrower.session });
+      expect(selfConfirm.status).toBe(403);
+      const listed = must(await call("GET", "/settlements?limit=100", { session: borrower.session }), 200, "list settlements").items;
+      expect(listed.find((s: Json) => s.id === proposed.id)?.status).toBe("pending");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "own-provider usage is addressed as <provider_id>/<model>, tracked as own_resource and creates no debt",
+    async () => {
+      const { lender: owner } = await pair();
+      const mock = await mockUpstream();
+      const { provider } = await createMockProvider(owner, [PRICED_MODEL]);
+      const id = `${provider.id}/${PRICED_MODEL}`;
+      const models = must(await call("GET", "/v1/models", { key: owner.key }), 200, "owner /v1/models");
+      expect(models.data.map((m: Json) => m.id)).toContain(id);
+
+      const before = await balances(owner);
+      const seen = await usageIds(owner);
+      mock.setScenario(PRICED_MODEL, { usage: { prompt_tokens: 100, completion_tokens: 10 } });
+      must(await chat(owner.key, id), 200, `chat via own ${id}`);
+
+      const ev = await newUsageEvent(owner, seen);
+      expect(ev.own_resource).toBe(true);
+      expect(ev.share_id).toBeUndefined();
+      expect(ev.provider_id).toBe(provider.id);
+      expect(ev.borrower.id).toBe(owner.id);
+      expect(ev.lender.id).toBe(owner.id);
+      expect(moneyView(await balances(owner))).toEqual(moneyView(before));
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a response without usage is unresolved_usage and never counted as zero",
+    async () => {
+      const { borrower } = await pair();
+      const before = await balances(borrower);
+      const { seen } = await borrowOnce(PRICED_MODEL, null);
+      const ev = await newUsageEvent(borrower, seen);
+      expect(ev.resolution).toBe("unresolved_usage");
+      expect(ev.tokens).toBeUndefined();
+      expect(ev.cost).toBeUndefined();
+      await expectNotCountedAsZero(borrower, ev, before);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "usage on a model without a rate card is unresolved_pricing with tokens kept and never counted as zero",
+    async () => {
+      const { borrower } = await pair();
+      const before = await balances(borrower);
+      const { seen } = await borrowOnce(UNPRICED_MODEL, MIXED_USAGE);
+      const ev = await newUsageEvent(borrower, seen);
+      expect(ev.resolution).toBe("unresolved_pricing");
+      expect(ev.tokens).toMatchObject(MIXED_TOKENS);
+      expect(ev.cost).toBeUndefined();
+      await expectNotCountedAsZero(borrower, ev, before);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});

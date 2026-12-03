@@ -1,0 +1,213 @@
+import { describe, expect, test } from "bun:test";
+import {
+  BASE,
+  PRICED_MODEL,
+  TEST_TIMEOUT_MS,
+  balances,
+  befriend,
+  call,
+  chat,
+  expectNotCountedAsZero,
+  expectRejected,
+  friendsPair,
+  lend,
+  mockUpstream,
+  must,
+  newUsageEvent,
+  newUser,
+  once,
+  openStream,
+  poll,
+  randomHex,
+  readSSE,
+  upstreamCalls,
+  usageIds,
+  within,
+} from "./helpers";
+
+describe.skipIf(!BASE)("share enforcement", () => {
+  const pair = once(friendsPair);
+
+  const revokeMidStream = once(async () => {
+    const p = await pair();
+    const mock = await mockUpstream();
+    const lent = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL] });
+    const before = await balances(p.borrower);
+    const seen = await usageIds(p.borrower);
+    // Priced, so only the never-sent usage keeps the cancelled event from a cost.
+    mock.setScenario(PRICED_MODEL, { stallAfterChunks: 2 });
+    const controller = new AbortController();
+    const res = await openStream(p.borrower.key, `${lent.share.id}/${PRICED_MODEL}`, controller.signal);
+    if (res.status !== 200) {
+      controller.abort();
+      throw new Error(`stream via the share: expected HTTP 200, got ${res.status}`);
+    }
+    const ended = readSSE(res);
+    await mock.waitForStall(PRICED_MODEL, 10_000);
+    const revoke = await call("POST", `/shares/${lent.share.id}/revoke`, { session: p.lender.session });
+    return { ...p, mock, lent, before, seen, ended, revoke, controller };
+  });
+
+  const streamEnded = once(async () => {
+    const r = await revokeMidStream();
+    try {
+      return await within(r.ended, 10_000, "the client stream ending after revoke");
+    } finally {
+      r.controller.abort();
+    }
+  });
+
+  test(
+    "revoking a share ends its in-flight stream and cancels the upstream request",
+    async () => {
+      const r = await revokeMidStream();
+      expect(must(r.revoke, 200, "revoke share").status).toBe("revoked");
+      await streamEnded();
+      const aborted = await r.mock.waitForAbort(PRICED_MODEL, 10_000);
+      expect(aborted.headers.authorization).toBe(`Bearer ${r.lent.credential}`);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a stream cancelled by revoke is recorded as cancelled and unresolved, never counted as zero",
+    async () => {
+      const r = await revokeMidStream();
+      await streamEnded();
+      const ev = await newUsageEvent(r.borrower, r.seen);
+      expect(ev.share_id).toBe(r.lent.share.id);
+      expect(ev.outcome).toBe("cancelled");
+      expect(ev.resolution).toBe("unresolved_usage");
+      expect(ev.tokens).toBeUndefined();
+      expect(ev.cost).toBeUndefined();
+      await expectNotCountedAsZero(r.borrower, ev, r.before);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a revoked share rejects new requests with 403 share_revoked before upstream",
+    async () => {
+      const r = await revokeMidStream();
+      must(r.revoke, 200, "revoke share");
+      const calls = upstreamCalls(r.mock, r.lent.credential).length;
+      expectRejected(await chat(r.borrower.key, `${r.lent.share.id}/${PRICED_MODEL}`), 403, "share_revoked");
+      expect(upstreamCalls(r.mock, r.lent.credential)).toHaveLength(calls);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "request_limit 1: the second request is 402 limit_exhausted before upstream and the share is exhausted",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const model = "e2e-enforce-limit";
+      const lent = await lend(p, [model], { models: [model], request_limit: 1 });
+      must(await chat(p.borrower.key, `${lent.share.id}/${model}`), 200, "first request");
+      expectRejected(await chat(p.borrower.key, `${lent.share.id}/${model}`), 402, "limit_exhausted");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+      const share = await poll(
+        "share status exhausted",
+        async () => must(await call("GET", `/shares/${lent.share.id}`, { session: p.lender.session }), 200, "get share"),
+        (s) => s.status === "exhausted",
+        5_000,
+      );
+      expect(share.requests_used).toBe(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "after ends_at passes, requests get 403 share_expired before upstream and the share is expired",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const model = "e2e-enforce-expiry";
+      const endsAt = Date.now() + 3_000;
+      const lent = await lend(p, [model], { models: [model], ends_at: new Date(endsAt).toISOString() });
+      must(await chat(p.borrower.key, `${lent.share.id}/${model}`), 200, "request before expiry");
+      // Expiry is wall-clock time; there is nothing to poll.
+      await Bun.sleep(Math.max(0, endsAt + 1_000 - Date.now()));
+      expectRejected(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_expired");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+      await poll(
+        "share status expired",
+        async () => must(await call("GET", `/shares/${lent.share.id}`, { session: p.lender.session }), 200, "get share"),
+        (s) => s.status === "expired",
+        5_000,
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a paused share rejects requests with 403 share_paused before upstream",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const model = "e2e-enforce-pause";
+      const lent = await lend(p, [model], { models: [model] });
+      must(await chat(p.borrower.key, `${lent.share.id}/${model}`), 200, "request before pause");
+      const paused = must(await call("POST", `/shares/${lent.share.id}/pause`, { session: p.lender.session }), 200, "pause");
+      expect(paused.status).toBe("paused");
+      expectRejected(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_paused");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a provider model left out of the share is 403 model_not_allowed before upstream",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const [allowed, withheld] = ["e2e-enforce-allowed", "e2e-enforce-withheld"];
+      const lent = await lend(p, [allowed, withheld], { models: [allowed] });
+      must(await chat(p.borrower.key, `${lent.share.id}/${allowed}`), 200, "allowed model");
+      expectRejected(await chat(p.borrower.key, `${lent.share.id}/${withheld}`), 403, "model_not_allowed");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "addressing another user's provider by its id is 404, even with a share on it",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const model = "e2e-enforce-provider";
+      const lent = await lend(p, [model], { models: [model] });
+      expectRejected(await chat(p.borrower.key, `${lent.provider.id}/${model}`), 404);
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(0);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "using a share granted to someone else is 404",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const model = "e2e-enforce-foreign";
+      const other = await newUser();
+      await befriend(other, p.lender);
+      const lent = await lend({ lender: p.lender, borrower: other }, [model], { models: [model] });
+      expectRejected(await chat(p.borrower.key, `${lent.share.id}/${model}`), 404);
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(0);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "an unknown share or provider id is 404 and reaches no upstream",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const requests = mock.requests.length;
+      expectRejected(await chat(p.borrower.key, `e2e_unknown_${randomHex()}/e2e-enforce-unknown`), 404);
+      expect(mock.requests).toHaveLength(requests);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
