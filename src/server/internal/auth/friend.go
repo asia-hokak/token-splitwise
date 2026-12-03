@@ -47,8 +47,8 @@ func AreFriends(ctx context.Context, q storage.Querier, a, b string) (bool, erro
 }
 
 func (s *Service) SendFriendRequest(ctx context.Context, fromID, toHandle string) (FriendRequest, error) {
-	if !handlePattern.MatchString(toHandle) {
-		return FriendRequest{}, invalid("handle", "must be 3-32 characters of a-z, 0-9 or _")
+	if err := checkHandle(toHandle); err != nil {
+		return FriendRequest{}, err
 	}
 	var fr FriendRequest
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {

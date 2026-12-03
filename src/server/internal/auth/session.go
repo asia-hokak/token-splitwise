@@ -56,8 +56,8 @@ type Session struct {
 }
 
 func (s *Service) Register(ctx context.Context, handle, displayName, password string) (User, Session, error) {
-	if !handlePattern.MatchString(handle) {
-		return User{}, Session{}, invalid("handle", "must be 3-32 characters of a-z, 0-9 or _")
+	if err := checkHandle(handle); err != nil {
+		return User{}, Session{}, err
 	}
 	if err := checkText("display_name", displayName, 64); err != nil {
 		return User{}, Session{}, err
@@ -92,8 +92,8 @@ func (s *Service) Register(ctx context.Context, handle, displayName, password st
 }
 
 func (s *Service) Login(ctx context.Context, handle, password string) (User, Session, error) {
-	if !handlePattern.MatchString(handle) {
-		return User{}, Session{}, invalid("handle", "must be 3-32 characters of a-z, 0-9 or _")
+	if err := checkHandle(handle); err != nil {
+		return User{}, Session{}, err
 	}
 	if n := utf8.RuneCountInString(password); n < 1 || n > 256 {
 		return User{}, Session{}, invalid("password", "must be 1-256 characters")

@@ -15,11 +15,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 )
 
 var (
-	// ErrUnauthenticated never says which credential check failed.
-	ErrUnauthenticated = errors.New("auth: unauthenticated")
+	// ErrUnauthenticated never says which credential check failed. It is api's value so
+	// management's middleware recognises it.
+	ErrUnauthenticated = api.ErrUnauthenticated
 	// ErrNotFound also covers objects the principal may not see.
 	ErrNotFound  = errors.New("auth: not found")
 	ErrConflict  = errors.New("auth: conflict")
@@ -97,6 +100,13 @@ var (
 
 // A malformed id must not reach SQL, where it would be a 500 instead of a 404.
 func isUUID(s string) bool { return uuidPattern.MatchString(s) }
+
+func checkHandle(s string) error {
+	if !handlePattern.MatchString(s) {
+		return invalid("handle", "must be 3-32 characters of a-z, 0-9 or _")
+	}
+	return nil
+}
 
 func checkText(field, s string, max int) error {
 	if !utf8.ValidString(s) || strings.TrimSpace(s) == "" {
