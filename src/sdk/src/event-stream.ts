@@ -17,8 +17,6 @@ export interface StreamEventsOptions extends ClientOptions {
   /** Aborting ends the iteration normally: no error, no reconnect. */
   signal?: AbortSignal
   lastEventId?: string
-  /** Sees each payload that is not a contract Event; it is skipped. Throwing ends the stream. */
-  onInvalidEvent?: (error: TypeError) => void
   /** Must resolve early when `signal` aborts. */
   sleep?: (ms: number, signal: AbortSignal | undefined) => Promise<void>
 }
@@ -37,7 +35,7 @@ export const MAX_MESSAGE_CHARS = 1 << 20
 export async function* streamEvents(
   options: StreamEventsOptions
 ): AsyncGenerator<StreamedEvent, void, undefined> {
-  const { auth, signal, onInvalidEvent, sleep = sleepUnlessAborted } = options
+  const { auth, signal, sleep = sleepUnlessAborted } = options
   const fetchEvents = options.fetch ?? globalThis.fetch
   const url = `${options.baseUrl.replace(/\/+$/, '')}/events`
   const allowedOrigin = new URL(options.baseUrl).origin
@@ -78,9 +76,7 @@ export async function* streamEvents(
         let event: Event
         try {
           event = parseEvent(message.data)
-        } catch (error) {
-          // parseEvent only throws TypeError, and its message never echoes the payload.
-          onInvalidEvent?.(error as TypeError)
+        } catch {
           continue
         }
         failures = 0
@@ -231,8 +227,7 @@ function sleepUnlessAborted(
 ): Promise<void> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve()
-    // setTimeout fires immediately past 2^31-1 ms, so a huge Retry-After is clamped (~24.8 d).
-    const timer = setTimeout(done, Math.min(ms, 2 ** 31 - 1))
+    const timer = setTimeout(done, ms)
     function done() {
       clearTimeout(timer)
       signal?.removeEventListener('abort', done)

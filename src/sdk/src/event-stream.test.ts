@@ -158,14 +158,7 @@ describe('framing', () => {
       `\ndata: ${json.slice(cut)}\r\n\r\n`,
     ]
     const mock = mockFetch([ok(body(chunks).stream)])
-    const invalid: TypeError[] = []
-    const events = await take(
-      streamEvents(
-        options(mock.fetch, { onInvalidEvent: (error) => invalid.push(error) })
-      ),
-      1
-    )
-    expect(invalid).toEqual([])
+    const events = await take(streamEvents(options(mock.fetch)), 1)
     expect(events[0]?.event).toEqual({
       type: 'notification',
       notification: notification('n_1'),
@@ -206,15 +199,8 @@ describe('framing', () => {
     const cut = json.indexOf('Split ') + 'Split '.length
     const chunk = `id: n_1\ndata: ${json.slice(0, cut)}\ndata: ${json.slice(cut)}\n\n`
     const mock = mockFetch([ok(body([chunk, message('n_2')]).stream)])
-    const invalid: TypeError[] = []
-    const events = await take(
-      streamEvents(
-        options(mock.fetch, { onInvalidEvent: (error) => invalid.push(error) })
-      ),
-      1
-    )
+    const events = await take(streamEvents(options(mock.fetch)), 1)
     // JSON forbids a raw newline inside a string, so the first payload must be rejected.
-    expect(invalid).toHaveLength(1)
     expect(events.map((item) => item.id)).toEqual(['n_2'])
   })
 
@@ -226,47 +212,15 @@ describe('framing', () => {
 })
 
 describe('malformed payloads', () => {
-  test('are reported to onInvalidEvent and skipped; the stream continues', async () => {
-    const chunks = ['id: n_1\ndata: {"type":\n\n', message('n_2')]
-    const mock = mockFetch([ok(body(chunks).stream)])
-    const invalid: TypeError[] = []
-
-    const events = await take(
-      streamEvents(
-        options(mock.fetch, { onInvalidEvent: (error) => invalid.push(error) })
-      ),
-      1
-    )
-
-    expect(events.map((item) => item.id)).toEqual(['n_2'])
-    expect(invalid).toHaveLength(1)
-    expect(invalid[0]).toBeInstanceOf(TypeError)
-    expect(invalid[0]?.message).toBe('Malformed event: data is not JSON')
-  })
-
-  test('are skipped without a callback', async () => {
+  test('are skipped; the stream continues', async () => {
     const chunks = [
+      'id: n_1\ndata: {"type":\n\n',
       `data: ${JSON.stringify({ type: 'ping' })}\n\n`,
       message('n_2'),
     ]
     const mock = mockFetch([ok(body(chunks).stream)])
     const events = await take(streamEvents(options(mock.fetch)), 1)
     expect(events.map((item) => item.id)).toEqual(['n_2'])
-  })
-
-  test('a callback that throws ends the stream with its error and releases the body', async () => {
-    const source = body(['data: nope\n\n'], { end: false })
-    const mock = mockFetch([ok(source.stream)])
-    const stop = new Error('stop')
-    const stream = streamEvents(
-      options(mock.fetch, {
-        onInvalidEvent: () => {
-          throw stop
-        },
-      })
-    )
-    await expect(take(stream, 1)).rejects.toBe(stop)
-    expect(source.isCancelled()).toBe(true)
   })
 })
 

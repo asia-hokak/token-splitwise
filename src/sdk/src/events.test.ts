@@ -124,4 +124,10 @@ describe('parseEvent rejects', () => {
   ])('%s', (_label, data) => {
     expect(() => parseEvent(data)).toThrow(TypeError)
   })
+
+  test('with a reason, not the payload', () => {
+    expect(() => parseEvent('{"type":')).toThrow(
+      new TypeError('Malformed event: data is not JSON')
+    )
+  })
 })
