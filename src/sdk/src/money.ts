@@ -91,7 +91,7 @@ export function compareMoney(a: Money, b: Money): -1 | 0 | 1 {
 
 const groupWholeDollars = new Intl.NumberFormat('en-US', { useGrouping: true })
 
-export interface FormatUsdOptions {
+interface FormatUsdOptions {
   /** Fraction digits to show, 2–9. Rounds half away from zero. Default 2 (cents). */
   fractionDigits?: number
 }
