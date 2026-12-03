@@ -22,6 +22,9 @@ services:
       TS_PERSIST_REQUEST_BODIES: ${TS_PERSIST_REQUEST_BODIES:-false}
       TS_UPSTREAM_HEADER_TIMEOUT: ${TS_UPSTREAM_HEADER_TIMEOUT:-300s}
       TS_UPSTREAM_IDLE_TIMEOUT: ${TS_UPSTREAM_IDLE_TIMEOUT:-120s}
+      TS_UPSTREAM_MAX_DURATION: ${TS_UPSTREAM_MAX_DURATION:-60m}
+      # Empty: X-Forwarded-For is ignored. See deploy/README.md before setting it.
+      TS_TRUSTED_PROXIES: ${TS_TRUSTED_PROXIES:-}
       # Empty serves plain HTTP. The certificate directory is mounted by compose.tls.yaml.
       TS_TLS_CERT_FILE: ${TS_TLS_CERT_FILE:-}
       TS_TLS_KEY_FILE: ${TS_TLS_KEY_FILE:-}

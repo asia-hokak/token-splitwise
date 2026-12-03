@@ -43,6 +43,8 @@ containers.
    | `TS_PERSIST_REQUEST_BODIES` | Optional. Leave it `false`: body persistence is not implemented, and the server refuses to start with `true`. |
    | `TS_UPSTREAM_HEADER_TIMEOUT` | Optional. Go duration within which an upstream must send response headers; defaults to `300s`. |
    | `TS_UPSTREAM_IDLE_TIMEOUT` | Optional. Go duration after which a silent upstream response is cut off; defaults to `120s`. |
+   | `TS_UPSTREAM_MAX_DURATION` | Optional. Go duration that caps how long one proxied request may run, whatever the upstream sends; defaults to `60m`. |
+   | `TS_TRUSTED_PROXIES` | Optional; leave it empty unless a reverse proxy fronts the server. Comma-separated IPs or CIDRs whose `X-Forwarded-For` the server believes. Which address to set is under [Trusted proxies](#trusted-proxies). |
 
    `TS_HTTP_ADDR` in `.env` is for running the server outside Docker. Compose ignores it and
    sets `0.0.0.0:8080` inside the container. Only the variables listed in
@@ -64,14 +66,33 @@ containers.
   is normal Linux bridge behaviour.
 - The server is published on loopback by default and serves plain HTTP.
 - The register and login rate limits are per client IP, taken from the connection's source
-  address; `X-Forwarded-For` is ignored. If Docker's userland proxy sits in front of the
-  server, for example for IPv6 traffic into this IPv4-only container, every client appears
-  from one IP and they all share those limits.
+  address. `X-Forwarded-For` is ignored unless that address is in `TS_TRUSTED_PROXIES`;
+  then the rightmost hop not in the list is the client. Docker's userland proxy, which by
+  default carries connections to a loopback published port and IPv6 traffic into this
+  IPv4-only container, makes every such client appear from one IP, so they all share those
+  limits.
 
 > **Never publish the server on a non-loopback address without TLS.** Plain HTTP sends
 > passwords, session cookies and API keys in clear text. Either enable the server's own TLS
 > below, or keep `TS_PUBLISH_ADDR` on loopback and put a TLS-terminating reverse proxy or an
 > SSH tunnel (`ssh -L 8080:127.0.0.1:8080 host`) in front of it.
+
+### Trusted proxies
+
+`TS_TRUSTED_PROXIES` lists the addresses the server sees a reverse proxy connect from. Leave
+it empty for an SSH tunnel, which adds no `X-Forwarded-For`. Never set `0.0.0.0/0` or
+`::/0`: anyone could then pick their own address.
+
+- Server run directly on the host, proxy on the same host: `127.0.0.1,::1`.
+- Under Compose, a proxy on the host reaches the published loopback port through Docker,
+  and the server sees the gateway of the stack's `egress` network, not `127.0.0.1`. Find it
+  with `docker network inspect deploy_egress --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}'`
+  (the prefix is the Compose project name), e.g. `172.18.0.1`, and check it again after a
+  `down`, which recreates the network. `127.0.0.1` never matches there, so the header is
+  silently ignored.
+- Trusting that gateway is safe only while `TS_PUBLISH_ADDR` is a loopback address. Docker
+  forwards clients of the published port from it too, so with the port exposed publicly
+  anyone can spoof their address with `X-Forwarded-For`.
 
 ### Server-side TLS
 
