@@ -1,0 +1,17 @@
+{
+  "name": "token-splitwise",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Self-hosted LLM resource sharing and expense management platform",
+  "workspaces": ["packages/*"],
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "scripts": {
+    "dev": "bun run --filter '*' dev",
+    "build": "bun run --filter '*' build",
+    "test": "bun run --filter '*' test",
+    "lint": "bun run --filter '*' lint",
+    "typecheck": "bun run --filter '*' typecheck"
+  }
+}

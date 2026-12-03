@@ -1,0 +1,78 @@
+# ---- Agent scratch space (SPEC: tmp/ is never committed) ----
+tmp/
+
+# ---- Secrets and credentials ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+secrets/
+credentials.json
+
+# ---- OpenCode state (SPEC: never commit sessions, auth or local config) ----
+.opencode/auth.json
+.opencode/sessions/
+.opencode/cache/
+.opencode/state/
+
+# ---- Dependencies ----
+node_modules/
+.bun/
+vendor/
+
+# ---- Build output ----
+dist/
+build/
+server/cmd/server/server
+*.exe
+*.so
+*.dylib
+packages/dashboard/dist/
+packages/*/tsconfig.tsbuildinfo
+
+# ---- Test and coverage output ----
+coverage/
+*.out
+test-results/
+playwright-report/
+.nyc_output/
+
+# ---- Runtime and database data ----
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+pgdata/
+
+# ---- Logs ----
+*.log
+logs/
+
+# ---- Caches ----
+.cache/
+.vite/
+.turbo/
+.eslintcache
+.go-build-cache/
+
+# ---- Editor and OS ----
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# ---- Agent instructions and coding-workflow docs (kept local, never committed) ----
+CLAUDE.md
+AGENTS.md
+.claude/
+.reference/
+.opencode/agents/
+.opencode/skills/
+docs/CHECKLIST.md

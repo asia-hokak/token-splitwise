@@ -1,0 +1,96 @@
+# token-splitwise
+
+Self-hosted LLM resource sharing and expense management, in the shape of Splitwise: register
+the upstream providers you are authorized to use, share them with friends or groups under
+explicit limits, and let the server forward requests, enforce access and account for every
+request in USD.
+
+OpenCode is the primary client. A responsive dashboard covers desktop and mobile.
+
+> **Status: foundation.** The repository layout, ignore rules, environment template and the
+> v0 API contract exist. No feature logic is implemented yet. See [Current state](#current-state).
+
+## Architecture
+
+Four subsystems in one Bun monorepo, deployed as a modular monolith:
+
+| Subsystem | Path | Role |
+|---|---|---|
+| Server | `server/` | Go. Proxy API, management API, events, and it serves the compiled dashboard |
+| Dashboard | `packages/dashboard/` | React + TypeScript + Vite + Tailwind v4 + shadcn/ui |
+| OpenCode plugin | `packages/opencode-plugin/` | `/borrow`, `/lend`, `/splitwise`, notifications, custom provider |
+| Shared SDK | `packages/sdk/` | Generated-from-contract API client, types and event interfaces |
+
+PostgreSQL is the authoritative store. The Go server serves everything itself — no Nginx,
+Caddy, Redis or Kubernetes. `contracts/openapi.yaml` is the source of truth for the HTTP
+surface: it leads, and the SDK follows it, never the reverse.
+
+## Requirements
+
+Go 1.27+, Bun 1.4+, Docker with Compose v2+ (for PostgreSQL). No global installs are needed.
+
+## Getting started
+
+```sh
+cp .env.example .env     # then fill in the CHANGE_ME values
+bun install              # installs every workspace
+go build ./...           # from server/
+```
+
+Generate the two secrets with `openssl rand -base64 32` each. `.env` is git-ignored; it must
+never be committed.
+
+## Repository layout
+
+```text
+server/                  Go server
+  cmd/server/            entrypoint
+  internal/proxy/        gateway, upstream adapters
+  internal/resource/     sharing, scheduling, quota
+  internal/accounting/   usage, pricing, USD ledger
+  internal/auth/         users, friends, groups
+  internal/storage/      persistence
+  internal/management/   management API, events
+  migrations/            sequentially numbered, immutable once merged
+packages/dashboard/      web dashboard
+packages/opencode-plugin/ OpenCode integration
+packages/sdk/            shared API client
+packages/design-tokens/  theme tokens
+contracts/openapi.yaml   API contract (leads the SDK)
+tests/                   unit, integration, e2e, security, performance, fixtures, mocks, scripts
+deploy/                  Docker Compose and runtime config
+docs/                    product, architecture, API and deployment docs
+tmp/                     scratch space — git-ignored, never committed
+```
+
+## Conventions
+
+- **Bun** is the package manager. No npm, pnpm or yarn lockfile.
+- Money is never a float. USD amounts cross the API as exact decimal strings and are stored
+  as integers; pricing source and effective version are kept with every priced row so
+  historical rates stay reproducible.
+- Writes stay inside the project root or `/tmp`. Scratch work, experiments and worktrees live
+  in `tmp/`.
+- Secrets, real `.env` files, keys, logs, build output and `tmp/` are never committed; the
+  staged diff is reviewed and secret-scanned before every commit.
+- Commits are Conventional Commits with a component scope; branches are
+  `<type>/<scope>-<short-slug>`.
+
+## Current state
+
+| Area | State |
+|---|---|
+| Repository hygiene, env template, layout | done |
+| `contracts/openapi.yaml` v0 | drafted — reviewed before any client is generated from it |
+| Server, dashboard, plugin, SDK, accounting | not started |
+| Migrations, deployment, CI, tests | not started |
+
+## Security
+
+Upstream provider credentials are encrypted at rest and never disclosed to borrowers; proxy
+API keys are hashed. Prompts and responses are not persisted by default. Report a
+vulnerability privately rather than in a public issue.
+
+## License
+
+Not yet chosen.

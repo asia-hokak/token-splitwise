@@ -1,0 +1,1454 @@
+openapi: 3.1.0
+info:
+  title: Token Splitwise API
+  version: 0.1.0
+  description: |
+    Management API, event stream and LLM proxy for Token Splitwise.
+
+    Conventions:
+    - Money is never a JSON number. `Money.amount` is an exact decimal string in USD
+      (up to 9 fractional digits); the server stores integer nano-USD.
+    - Missing upstream usage or missing official pricing is `unresolved`, never zero.
+    - Every list endpoint uses cursor pagination (`limit`, `cursor` -> `next_cursor`).
+    - Management endpoints authenticate with a session bearer token. Proxy endpoints
+      (`/v1/*`) authenticate with a proxy API key (`tsk_...`). Neither is accepted in place
+      of the other.
+    - Upstream provider credentials are write-only: accepted on create/update, never returned.
+servers:
+  - url: http://localhost:8080
+security:
+  - session: []
+tags:
+  - name: system
+  - name: auth
+  - name: friends
+  - name: groups
+  - name: providers
+  - name: shares
+  - name: share-requests
+  - name: accounting
+  - name: notifications
+  - name: proxy
+
+paths:
+  /healthz:
+    get:
+      tags: [system]
+      operationId: getHealth
+      security: []
+      responses:
+        "200":
+          description: Process is alive. Reports nothing about dependencies.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: ok }
+
+  # ---------------------------------------------------------------- auth
+  /auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "201":
+          description: Account created and signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      responses:
+        "204": { description: Session revoked. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      responses:
+        "200":
+          description: The authenticated user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /me/api-keys:
+    get:
+      tags: [auth]
+      operationId: listApiKeys
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Proxy API keys. Secrets are never returned after creation.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/ApiKey" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [auth]
+      operationId: createApiKey
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "201":
+          description: Key created. `secret` is shown exactly once; only its hash is stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiKeyCreated" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /me/api-keys/{keyId}:
+    delete:
+      tags: [auth]
+      operationId: revokeApiKey
+      parameters: [{ $ref: "#/components/parameters/KeyId" }]
+      responses:
+        "204": { description: Key revoked. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- friends
+  /friends:
+    get:
+      tags: [friends]
+      operationId: listFriends
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Accepted friends with the net balance between you.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/Friend" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /friends/{userId}:
+    delete:
+      tags: [friends]
+      operationId: removeFriend
+      description: Removes the friendship and revokes direct shares in both directions. Balances remain.
+      parameters: [{ $ref: "#/components/parameters/UserId" }]
+      responses:
+        "204": { description: Removed. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /friend-requests:
+    get:
+      tags: [friends]
+      operationId: listFriendRequests
+      parameters:
+        - name: direction
+          in: query
+          schema: { type: string, enum: [incoming, outgoing], default: incoming }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Pending friend requests.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/FriendRequest" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [friends]
+      operationId: sendFriendRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [handle]
+              additionalProperties: false
+              properties:
+                handle: { $ref: "#/components/schemas/Handle" }
+      responses:
+        "201":
+          description: Request sent. Also returned (with no new request) when the handle does not exist, so handles cannot be enumerated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FriendRequest" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /friend-requests/{requestId}/{decision}:
+    post:
+      tags: [friends]
+      operationId: respondFriendRequest
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - name: decision
+          in: path
+          required: true
+          schema: { type: string, enum: [accept, decline] }
+      responses:
+        "200":
+          description: Request resolved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FriendRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------------------------------------------------------- groups
+  /groups:
+    get:
+      tags: [groups]
+      operationId: listGroups
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Groups you are a member of.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/Group" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [groups]
+      operationId: createGroup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupWrite" }
+      responses:
+        "201":
+          description: Group created; you are its owner.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /groups/{groupId}:
+    get:
+      tags: [groups]
+      operationId: getGroup
+      parameters: [{ $ref: "#/components/parameters/GroupId" }]
+      responses:
+        "200":
+          description: Group, visible to members only.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [groups]
+      operationId: updateGroup
+      parameters: [{ $ref: "#/components/parameters/GroupId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupWrite" }
+      responses:
+        "200":
+          description: Updated. Owner or admin only.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /groups/{groupId}/members:
+    get:
+      tags: [groups]
+      operationId: listGroupMembers
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Members, visible to members only.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/GroupMember" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [groups]
+      operationId: addGroupMember
+      description: Owner or admin adds one of their friends.
+      parameters: [{ $ref: "#/components/parameters/GroupId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id]
+              additionalProperties: false
+              properties:
+                user_id: { $ref: "#/components/schemas/Id" }
+      responses:
+        "201":
+          description: Member added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupMember" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /groups/{groupId}/members/{userId}:
+    delete:
+      tags: [groups]
+      operationId: removeGroupMember
+      description: Owner/admin removes a member, or a member leaves. Their group shares are revoked; balances remain.
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "204": { description: Removed. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- providers
+  /providers:
+    get:
+      tags: [providers]
+      operationId: listProviders
+      description: Providers you own. Shared providers are under /borrow.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Your providers. Credentials are never included.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/Provider" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [providers]
+      operationId: createProvider
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProviderCreate" }
+      responses:
+        "201":
+          description: Registered. The credential is encrypted at rest and never returned.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /providers/{providerId}:
+    get:
+      tags: [providers]
+      operationId: getProvider
+      parameters: [{ $ref: "#/components/parameters/ProviderId" }]
+      responses:
+        "200":
+          description: Your provider.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [providers]
+      operationId: updateProvider
+      parameters: [{ $ref: "#/components/parameters/ProviderId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProviderUpdate" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [providers]
+      operationId: deleteProvider
+      description: Revokes every share of this provider and cancels active upstream requests. Incurred usage stays billable.
+      parameters: [{ $ref: "#/components/parameters/ProviderId" }]
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- shares (/lend)
+  /shares:
+    get:
+      tags: [shares]
+      operationId: listShares
+      description: Shares you have granted (lend side).
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/ShareStatus" }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Your shares.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/Share" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [shares]
+      operationId: createShare
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShareCreate" }
+      responses:
+        "201":
+          description: Share created and active (or scheduled if `starts_at` is in the future).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /shares/{shareId}:
+    get:
+      tags: [shares]
+      operationId: getShare
+      description: Visible to the lender and to grantees.
+      parameters: [{ $ref: "#/components/parameters/ShareId" }]
+      responses:
+        "200":
+          description: The share.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [shares]
+      operationId: updateShare
+      description: Lender only. Tightening limits applies to new requests immediately.
+      parameters: [{ $ref: "#/components/parameters/ShareId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShareUpdate" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /shares/{shareId}/{action}:
+    post:
+      tags: [shares]
+      operationId: changeShareState
+      description: |
+        Lender only. `revoke` is terminal and cancels affected active upstream requests;
+        usage already incurred remains billable.
+      parameters:
+        - $ref: "#/components/parameters/ShareId"
+        - name: action
+          in: path
+          required: true
+          schema: { type: string, enum: [pause, resume, revoke] }
+      responses:
+        "200":
+          description: New state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------------------------------------------------------- /borrow
+  /borrow:
+    get:
+      tags: [shares]
+      operationId: listBorrowable
+      description: |
+        Providers visible to you through friends and groups, with whether you may use them now.
+        Visibility alone does not grant usage: `usable` is true only with an active share.
+      parameters:
+        - name: group_id
+          in: query
+          schema: { $ref: "#/components/schemas/Id" }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Borrowable providers.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/Borrowable" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ---------------------------------------------------------------- share requests (Ask)
+  /share-requests:
+    get:
+      tags: [share-requests]
+      operationId: listShareRequests
+      parameters:
+        - name: direction
+          in: query
+          schema: { type: string, enum: [incoming, outgoing], default: incoming }
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/ShareRequestStatus" }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Share requests you sent or received.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/ShareRequest" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [share-requests]
+      operationId: createShareRequest
+      description: Ask the owner of a visible provider for access. The owner is notified.
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShareRequestCreate" }
+      responses:
+        "201":
+          description: Request sent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareRequest" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /share-requests/{requestId}/accept:
+    post:
+      tags: [share-requests]
+      operationId: acceptShareRequest
+      description: |
+        Owner accepts the request as proposed, or requester accepts the owner's counter-proposal.
+        Creates the share; access becomes active only now.
+      parameters: [{ $ref: "#/components/parameters/RequestId" }]
+      responses:
+        "200":
+          description: Accepted; `share_id` is set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /share-requests/{requestId}/decline:
+    post:
+      tags: [share-requests]
+      operationId: declineShareRequest
+      parameters: [{ $ref: "#/components/parameters/RequestId" }]
+      responses:
+        "200":
+          description: Declined.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /share-requests/{requestId}/counter:
+    post:
+      tags: [share-requests]
+      operationId: counterShareRequest
+      description: Owner proposes different terms; the requester must accept them.
+      parameters: [{ $ref: "#/components/parameters/RequestId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShareTerms" }
+      responses:
+        "200":
+          description: Counter-proposal recorded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareRequest" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------------------------------------------------------- accounting (/splitwise)
+  /usage:
+    get:
+      tags: [accounting]
+      operationId: listUsage
+      description: Usage events where you are the borrower or the lender.
+      parameters:
+        - name: role
+          in: query
+          schema: { type: string, enum: [borrower, lender, any], default: any }
+        - name: share_id
+          in: query
+          schema: { $ref: "#/components/schemas/Id" }
+        - name: since
+          in: query
+          schema: { type: string, format: date-time }
+        - name: until
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Usage events, newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/UsageEvent" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /balances:
+    get:
+      tags: [accounting]
+      operationId: getBalances
+      description: Your total balance and per-friend / per-group balances. Own-resource usage creates no debt.
+      responses:
+        "200":
+          description: Balance summary.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BalanceSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /expenses:
+    get:
+      tags: [accounting]
+      operationId: listExpenses
+      parameters:
+        - name: counterparty_id
+          in: query
+          schema: { $ref: "#/components/schemas/Id" }
+        - name: group_id
+          in: query
+          schema: { $ref: "#/components/schemas/Id" }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Ledger entries that move balances, newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/Expense" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /settlements:
+    get:
+      tags: [accounting]
+      operationId: listSettlements
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Settlements you are party to.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/Settlement" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [accounting]
+      operationId: createSettlement
+      description: Record a payment you made to `to_user_id`. It moves balances only after they confirm.
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SettlementCreate" }
+      responses:
+        "201":
+          description: Settlement proposed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settlement" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /settlements/{settlementId}/{decision}:
+    post:
+      tags: [accounting]
+      operationId: respondSettlement
+      description: Only the recipient may confirm or reject.
+      parameters:
+        - $ref: "#/components/parameters/SettlementId"
+        - name: decision
+          in: path
+          required: true
+          schema: { type: string, enum: [confirm, reject] }
+      responses:
+        "200":
+          description: Resolved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settlement" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------------------------------------------------------- notifications
+  /notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      parameters:
+        - name: unread
+          in: query
+          schema: { type: boolean }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Notifications, newest first. Persisted, so offline clients catch up.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [items]
+                    properties:
+                      items: { type: array, items: { $ref: "#/components/schemas/Notification" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /notifications/read:
+    post:
+      tags: [notifications]
+      operationId: markNotificationsRead
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              additionalProperties: false
+              properties:
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: { $ref: "#/components/schemas/Id" }
+      responses:
+        "204": { description: Marked. Ids you do not own are ignored. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /events:
+    get:
+      tags: [notifications]
+      operationId: streamEvents
+      description: |
+        Server-Sent Events. Each `data:` line is one `Event` JSON object; the SSE `id` is the
+        notification id. Reconnect with `Last-Event-ID` to receive what was missed.
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          schema: { $ref: "#/components/schemas/Id" }
+      responses:
+        "200":
+          description: Event stream.
+          content:
+            text/event-stream:
+              schema: { $ref: "#/components/schemas/Event" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ---------------------------------------------------------------- proxy
+  /v1/models:
+    get:
+      tags: [proxy]
+      operationId: proxyListModels
+      security: [{ proxyKey: [] }]
+      description: Models the key's owner may use now, as `<share_id>/<model>` ids. OpenAI-compatible shape.
+      responses:
+        "200":
+          description: OpenAI-style model list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [object, data]
+                properties:
+                  object: { type: string, const: list }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, object, owned_by]
+                      properties:
+                        id: { type: string, examples: ["01JD.../claude-sonnet-4-5"] }
+                        object: { type: string, const: model }
+                        owned_by: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/chat/completions:
+    post:
+      tags: [proxy]
+      operationId: proxyChatCompletions
+      security: [{ proxyKey: [] }]
+      description: |
+        OpenAI-compatible chat completions. `model` must be `<share_id>/<upstream model>`.
+        The body is forwarded to the upstream adapter; `stream: true` returns SSE. The server
+        checks the share is active, the model is allowed and the remaining limit covers the
+        reservation before forwarding, and cancels the upstream request on revoke, expiry or
+        exhaustion. Prompt and response bodies are not persisted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, messages]
+              properties:
+                model: { type: string }
+                messages: { type: array, items: { type: object } }
+                stream: { type: boolean }
+                max_tokens: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Upstream response, normalised to the OpenAI shape.
+          content:
+            application/json:
+              schema: { type: object }
+            text/event-stream:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/LimitExhausted" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "502": { $ref: "#/components/responses/UpstreamError" }
+
+components:
+  securitySchemes:
+    session:
+      type: http
+      scheme: bearer
+      description: Session token from /auth/login or /auth/register.
+    proxyKey:
+      type: http
+      scheme: bearer
+      description: Proxy API key `tsk_...` from POST /me/api-keys. Stored hashed.
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string, maxLength: 256 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: Retrying with the same key returns the original result instead of acting twice.
+      schema: { type: string, minLength: 8, maxLength: 128 }
+    KeyId: { name: keyId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    UserId: { name: userId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    GroupId: { name: groupId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    ProviderId: { name: providerId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    ShareId: { name: shareId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    RequestId: { name: requestId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    SettlementId: { name: settlementId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+
+  responses:
+    BadRequest:
+      description: Validation failed.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Unauthorized:
+      description: Missing or invalid credentials.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Forbidden:
+      description: Authenticated but not permitted.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    NotFound:
+      description: Does not exist or is not visible to you (the two are indistinguishable).
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Conflict:
+      description: State does not allow this transition, or a duplicate.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    LimitExhausted:
+      description: The share's USD or usage limit cannot cover this request.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    TooManyRequests:
+      description: Rate limited. See `Retry-After`.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    UpstreamError:
+      description: The upstream provider failed. Upstream error bodies are not passed through verbatim.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  schemas:
+    Id:
+      type: string
+      description: Opaque, URL-safe identifier.
+      pattern: "^[0-9A-Za-z_-]{1,64}$"
+    Handle:
+      type: string
+      pattern: "^[a-z0-9_]{3,32}$"
+    Timestamp: { type: string, format: date-time }
+    Money:
+      type: object
+      required: [amount, currency]
+      additionalProperties: false
+      properties:
+        amount:
+          type: string
+          description: Exact decimal, up to 9 fractional digits. Never parse into a float.
+          pattern: "^-?(0|[1-9][0-9]{0,14})(\\.[0-9]{1,9})?$"
+          examples: ["0.004125", "-12.50"]
+        currency: { type: string, const: USD }
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Stable machine-readable code, e.g. `validation_failed`, `share_revoked`, `limit_exhausted`.
+            message: { type: string, description: Human-readable. Never contains secrets or internals. }
+            fields:
+              type: object
+              description: Per-field validation messages.
+              additionalProperties: { type: string }
+
+    Page:
+      type: object
+      properties:
+        next_cursor:
+          type: [string, "null"]
+          description: Null when there are no more items.
+
+    # ---- identity
+    User:
+      type: object
+      required: [id, handle, display_name, created_at]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        handle: { $ref: "#/components/schemas/Handle" }
+        display_name: { type: string, maxLength: 64 }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+    UserRef:
+      type: object
+      required: [id, handle, display_name]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        handle: { $ref: "#/components/schemas/Handle" }
+        display_name: { type: string }
+    RegisterRequest:
+      type: object
+      required: [handle, display_name, password]
+      additionalProperties: false
+      properties:
+        handle: { $ref: "#/components/schemas/Handle" }
+        display_name: { type: string, minLength: 1, maxLength: 64 }
+        password: { type: string, minLength: 12, maxLength: 256, writeOnly: true }
+    LoginRequest:
+      type: object
+      required: [handle, password]
+      additionalProperties: false
+      properties:
+        handle: { $ref: "#/components/schemas/Handle" }
+        password: { type: string, minLength: 1, maxLength: 256, writeOnly: true }
+    Session:
+      type: object
+      required: [token, expires_at, user]
+      properties:
+        token: { type: string, description: Opaque bearer token. Stored hashed server-side. }
+        expires_at: { $ref: "#/components/schemas/Timestamp" }
+        user: { $ref: "#/components/schemas/User" }
+    ApiKey:
+      type: object
+      required: [id, name, prefix, created_at]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        prefix: { type: string, description: First characters of the key, for recognition. }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        last_used_at: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+    ApiKeyCreated:
+      allOf:
+        - $ref: "#/components/schemas/ApiKey"
+        - type: object
+          required: [secret]
+          properties:
+            secret: { type: string, description: "Full key `tsk_...`. Returned once, never again." }
+
+    # ---- social
+    Friend:
+      type: object
+      required: [user, since, net]
+      properties:
+        user: { $ref: "#/components/schemas/UserRef" }
+        since: { $ref: "#/components/schemas/Timestamp" }
+        net: { $ref: "#/components/schemas/Money", description: Positive means they owe you. }
+    FriendRequest:
+      type: object
+      required: [id, from, to, status, created_at]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        from: { $ref: "#/components/schemas/UserRef" }
+        to: { $ref: "#/components/schemas/UserRef" }
+        status: { type: string, enum: [pending, accepted, declined] }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+    GroupWrite:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        description: { type: string, maxLength: 500 }
+    Group:
+      type: object
+      required: [id, name, member_count, my_role, created_at]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        description: { type: string }
+        member_count: { type: integer, minimum: 1 }
+        my_role: { $ref: "#/components/schemas/GroupRole" }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+    GroupRole: { type: string, enum: [owner, admin, member] }
+    GroupMember:
+      type: object
+      required: [user, role, joined_at]
+      properties:
+        user: { $ref: "#/components/schemas/UserRef" }
+        role: { $ref: "#/components/schemas/GroupRole" }
+        joined_at: { $ref: "#/components/schemas/Timestamp" }
+
+    # ---- providers
+    ProviderKind:
+      type: string
+      enum: [anthropic, openai, openai_compatible]
+    ProviderVisibility:
+      type: string
+      description: Who can see the provider exists. Seeing it never grants usage.
+      enum: [private, friends, groups]
+    Model:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, description: Upstream model id. }
+        display_name: { type: string }
+    ProviderCreate:
+      type: object
+      required: [kind, display_name, credential, models, visibility]
+      additionalProperties: false
+      properties:
+        kind: { $ref: "#/components/schemas/ProviderKind" }
+        display_name: { type: string, minLength: 1, maxLength: 64 }
+        base_url:
+          type: string
+          format: uri
+          description: |
+            Required for `openai_compatible`, ignored otherwise. https only; private,
+            loopback and link-local addresses are rejected (SSRF).
+        credential: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
+        models: { type: array, minItems: 1, maxItems: 100, items: { type: string } }
+        visibility: { $ref: "#/components/schemas/ProviderVisibility" }
+        visible_group_ids: { type: array, items: { $ref: "#/components/schemas/Id" } }
+    ProviderUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        display_name: { type: string, minLength: 1, maxLength: 64 }
+        credential: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
+        models: { type: array, minItems: 1, maxItems: 100, items: { type: string } }
+        visibility: { $ref: "#/components/schemas/ProviderVisibility" }
+        visible_group_ids: { type: array, items: { $ref: "#/components/schemas/Id" } }
+    Provider:
+      type: object
+      required: [id, kind, display_name, models, visibility, credential_set, created_at]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        kind: { $ref: "#/components/schemas/ProviderKind" }
+        display_name: { type: string }
+        base_url: { type: string }
+        models: { type: array, items: { $ref: "#/components/schemas/Model" } }
+        visibility: { $ref: "#/components/schemas/ProviderVisibility" }
+        visible_group_ids: { type: array, items: { $ref: "#/components/schemas/Id" } }
+        credential_set: { type: boolean, description: Whether a credential is stored. The credential itself is never returned. }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+
+    # ---- sharing
+    Grantee:
+      type: object
+      required: [type, id]
+      properties:
+        type: { type: string, enum: [user, group] }
+        id: { $ref: "#/components/schemas/Id" }
+        display_name: { type: string, readOnly: true }
+    ShareTerms:
+      type: object
+      required: [ends_at, models]
+      additionalProperties: false
+      properties:
+        starts_at: { $ref: "#/components/schemas/Timestamp" }
+        ends_at: { $ref: "#/components/schemas/Timestamp" }
+        usd_limit: { $ref: "#/components/schemas/Money", description: Absent means no USD cap. }
+        request_limit: { type: integer, minimum: 1 }
+        max_output_tokens: { type: integer, minimum: 1, description: Per-request output cap; reduces limit overshoot. }
+        models: { type: array, minItems: 1, items: { type: string } }
+    ApprovalMode:
+      type: string
+      description: "`auto`: grantees may use it immediately. `ask`: each grantee must request access first."
+      enum: [auto, ask]
+    ShareStatus: { type: string, enum: [scheduled, active, paused, expired, revoked, exhausted] }
+    ShareCreate:
+      allOf:
+        - $ref: "#/components/schemas/ShareTerms"
+        - type: object
+          required: [provider_id, grantee, approval_mode]
+          properties:
+            provider_id: { $ref: "#/components/schemas/Id" }
+            grantee: { $ref: "#/components/schemas/Grantee" }
+            approval_mode: { $ref: "#/components/schemas/ApprovalMode" }
+    ShareUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        ends_at: { $ref: "#/components/schemas/Timestamp" }
+        usd_limit: { oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }] }
+        request_limit: { type: [integer, "null"], minimum: 1 }
+        max_output_tokens: { type: [integer, "null"], minimum: 1 }
+        models: { type: array, minItems: 1, items: { type: string } }
+        approval_mode: { $ref: "#/components/schemas/ApprovalMode" }
+    Share:
+      type: object
+      required: [id, provider, lender, grantee, status, approval_mode, terms, spent, requests_used, created_at]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        provider:
+          type: object
+          required: [id, kind, display_name]
+          properties:
+            id: { $ref: "#/components/schemas/Id" }
+            kind: { $ref: "#/components/schemas/ProviderKind" }
+            display_name: { type: string }
+        lender: { $ref: "#/components/schemas/UserRef" }
+        grantee: { $ref: "#/components/schemas/Grantee" }
+        status: { $ref: "#/components/schemas/ShareStatus" }
+        approval_mode: { $ref: "#/components/schemas/ApprovalMode" }
+        terms: { $ref: "#/components/schemas/ShareTerms" }
+        spent: { $ref: "#/components/schemas/Money" }
+        requests_used: { type: integer, minimum: 0 }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+    Borrowable:
+      type: object
+      required: [provider, owner, via, usable]
+      properties:
+        provider:
+          type: object
+          required: [id, kind, display_name, models]
+          properties:
+            id: { $ref: "#/components/schemas/Id" }
+            kind: { $ref: "#/components/schemas/ProviderKind" }
+            display_name: { type: string }
+            models: { type: array, items: { $ref: "#/components/schemas/Model" } }
+        owner: { $ref: "#/components/schemas/UserRef" }
+        via: { $ref: "#/components/schemas/Grantee", description: The friendship or group that makes it visible. }
+        usable: { type: boolean, description: True only when an active share covers you now. }
+        share: { $ref: "#/components/schemas/Share" }
+        remaining: { $ref: "#/components/schemas/Money", description: USD left on the share; absent when uncapped or not shared. }
+        pending_request_id: { $ref: "#/components/schemas/Id" }
+    ShareRequestStatus: { type: string, enum: [pending, countered, accepted, declined, withdrawn] }
+    ShareRequestCreate:
+      type: object
+      required: [provider_id, terms]
+      additionalProperties: false
+      properties:
+        provider_id: { $ref: "#/components/schemas/Id" }
+        group_id: { $ref: "#/components/schemas/Id", description: Ask on behalf of a group you belong to. }
+        terms: { $ref: "#/components/schemas/ShareTerms" }
+        message: { type: string, maxLength: 500 }
+    ShareRequest:
+      type: object
+      required: [id, provider_id, requester, owner, status, terms, created_at]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        provider_id: { $ref: "#/components/schemas/Id" }
+        requester: { $ref: "#/components/schemas/UserRef" }
+        owner: { $ref: "#/components/schemas/UserRef" }
+        status: { $ref: "#/components/schemas/ShareRequestStatus" }
+        terms: { $ref: "#/components/schemas/ShareTerms" }
+        counter_terms: { $ref: "#/components/schemas/ShareTerms" }
+        message: { type: string }
+        share_id: { $ref: "#/components/schemas/Id", description: Set once accepted. }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+
+    # ---- accounting
+    TokenUsage:
+      type: object
+      description: |
+        Token categories are disjoint: `input` excludes cached reads and cache writes, and
+        `output` excludes reasoning, so the categories sum without double counting.
+      required: [input, output, cache_read, cache_write, reasoning]
+      properties:
+        input: { type: integer, minimum: 0 }
+        output: { type: integer, minimum: 0 }
+        cache_read: { type: integer, minimum: 0 }
+        cache_write: { type: integer, minimum: 0 }
+        reasoning: { type: integer, minimum: 0 }
+        other:
+          type: object
+          description: Provider-specific billable units not covered above.
+          additionalProperties: { type: integer, minimum: 0 }
+    UsageResolution:
+      type: string
+      description: "`resolved` has a cost. The `unresolved_*` states have no cost and are never counted as zero."
+      enum: [resolved, unresolved_usage, unresolved_pricing]
+    UsageEvent:
+      type: object
+      required: [id, occurred_at, share_id, provider_id, model, borrower, lender, resolution, own_resource]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        occurred_at: { $ref: "#/components/schemas/Timestamp" }
+        share_id: { $ref: "#/components/schemas/Id" }
+        provider_id: { $ref: "#/components/schemas/Id" }
+        model: { type: string }
+        borrower: { $ref: "#/components/schemas/UserRef" }
+        lender: { $ref: "#/components/schemas/UserRef" }
+        group_id: { $ref: "#/components/schemas/Id" }
+        tokens: { $ref: "#/components/schemas/TokenUsage", description: Absent when unresolved_usage. }
+        cost: { $ref: "#/components/schemas/Money", description: Absent unless resolved. }
+        pricing:
+          type: object
+          required: [source, version]
+          properties:
+            source: { type: string, description: "Where the rate came from, e.g. the provider's official pricing page." }
+            version: { type: string, description: Effective version of the rate card used. }
+        resolution: { $ref: "#/components/schemas/UsageResolution" }
+        own_resource: { type: boolean, description: Borrower is the lender; tracked, creates no debt. }
+        subscription_equivalent:
+          type: boolean
+          description: Cost is API-equivalent value of a subscription resource, not actual spend.
+        outcome: { type: string, enum: [completed, cancelled, upstream_error] }
+    BalanceEntry:
+      type: object
+      required: [counterparty, net]
+      properties:
+        counterparty: { $ref: "#/components/schemas/Grantee" }
+        net: { $ref: "#/components/schemas/Money", description: Positive means they owe you. }
+    BalanceSummary:
+      type: object
+      required: [total, you_owe, you_are_owed, entries, unresolved_count]
+      properties:
+        total: { $ref: "#/components/schemas/Money" }
+        you_owe: { $ref: "#/components/schemas/Money" }
+        you_are_owed: { $ref: "#/components/schemas/Money" }
+        entries: { type: array, items: { $ref: "#/components/schemas/BalanceEntry" } }
+        unresolved_count:
+          type: integer
+          minimum: 0
+          description: Usage events not yet valued; balances exclude them until resolved.
+    Expense:
+      type: object
+      required: [id, kind, occurred_at, debtor, creditor, amount]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        kind: { type: string, enum: [usage, settlement] }
+        occurred_at: { $ref: "#/components/schemas/Timestamp" }
+        debtor: { $ref: "#/components/schemas/UserRef" }
+        creditor: { $ref: "#/components/schemas/UserRef" }
+        group_id: { $ref: "#/components/schemas/Id" }
+        amount: { $ref: "#/components/schemas/Money" }
+        usage_event_id: { $ref: "#/components/schemas/Id" }
+        settlement_id: { $ref: "#/components/schemas/Id" }
+    SettlementCreate:
+      type: object
+      required: [to_user_id, amount]
+      additionalProperties: false
+      properties:
+        to_user_id: { $ref: "#/components/schemas/Id" }
+        group_id: { $ref: "#/components/schemas/Id" }
+        amount: { $ref: "#/components/schemas/Money" }
+        note: { type: string, maxLength: 200 }
+    Settlement:
+      type: object
+      required: [id, from, to, amount, status, created_at]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        from: { $ref: "#/components/schemas/UserRef" }
+        to: { $ref: "#/components/schemas/UserRef" }
+        group_id: { $ref: "#/components/schemas/Id" }
+        amount: { $ref: "#/components/schemas/Money" }
+        note: { type: string }
+        status: { type: string, enum: [pending, confirmed, rejected] }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        resolved_at: { $ref: "#/components/schemas/Timestamp" }
+
+    # ---- notifications
+    NotificationKind:
+      type: string
+      enum:
+        - friend_request
+        - share_request
+        - share_request_decided
+        - share_created
+        - share_changed
+        - share_limit_near
+        - share_limit_reached
+        - share_expired
+        - settlement_proposed
+        - settlement_decided
+    Notification:
+      type: object
+      required: [id, kind, title, created_at]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        kind: { $ref: "#/components/schemas/NotificationKind" }
+        title: { type: string }
+        body: { type: string }
+        subject:
+          type: object
+          required: [type, id]
+          properties:
+            type: { type: string, enum: [friend_request, share, share_request, settlement] }
+            id: { $ref: "#/components/schemas/Id" }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        read_at: { $ref: "#/components/schemas/Timestamp" }
+    Event:
+      type: object
+      required: [type, notification]
+      properties:
+        type: { type: string, const: notification }
+        notification: { $ref: "#/components/schemas/Notification" }
