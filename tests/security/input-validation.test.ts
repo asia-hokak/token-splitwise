@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { toNano } from "@token-splitwise/sdk";
 import {
   BASE,
   befriend,
@@ -38,7 +39,7 @@ describe.skipIf(!BASE)("input validation at the boundary", () => {
   let V: User, W: User;
   let vProviderId: string;
   let wProviderId: string;
-  let limitedShareId: string;
+  let limitedShare: Record<string, any>;
 
   beforeAll(async () => {
     [V, W] = await Promise.all([registerUser(), registerUser()]);
@@ -46,9 +47,7 @@ describe.skipIf(!BASE)("input validation at the boundary", () => {
     vProviderId = (await createProvider(V)).id;
     wProviderId = (await createProvider(W)).id;
     const patchTarget = (await createProvider(V)).id;
-    limitedShareId = (
-      await createShare(V, patchTarget, { type: "user", id: W.id }, { usd_limit: { amount: "10.00", currency: "USD" } })
-    ).id;
+    limitedShare = await createShare(V, patchTarget, { type: "user", id: W.id }, { usd_limit: { amount: "10.00", currency: "USD" } });
   });
 
   const shareBody = (): Body => ({
@@ -141,15 +140,19 @@ describe.skipIf(!BASE)("input validation at the boundary", () => {
     expectStatus(await call("POST", "/shares", { token: V.token, body: { ...shareBody(), usd_limit: usdLimit } }), 400);
   });
 
+  test("share create returns usd_limit 10.00 in canonical form", () => {
+    expect(limitedShare.terms.usd_limit).toEqual({ amount: "10", currency: "USD" });
+  });
+
   test.each(["0", "1000000000"])("share PATCH usd_limit of %p is 400 and the cap is unchanged", async (amount) => {
-    const res = await call("PATCH", `/shares/${limitedShareId}`, { token: V.token, body: { usd_limit: { amount, currency: "USD" } } });
+    const res = await call("PATCH", `/shares/${limitedShare.id}`, { token: V.token, body: { usd_limit: { amount, currency: "USD" } } });
     expectStatus(res, 400);
-    const after = await call("GET", `/shares/${limitedShareId}`, { token: V.token });
-    expect(after.body.terms.usd_limit).toEqual({ amount: "10.00", currency: "USD" });
+    const after = await call("GET", `/shares/${limitedShare.id}`, { token: V.token });
+    expect(toNano(after.body.terms.usd_limit)).toBe(10_000_000_000n);
   });
 
   test("share PATCH usd_limit null removes the cap (control)", async () => {
-    const res = await call("PATCH", `/shares/${limitedShareId}`, { token: V.token, body: { usd_limit: null } });
+    const res = await call("PATCH", `/shares/${limitedShare.id}`, { token: V.token, body: { usd_limit: null } });
     expectStatus(res, 200);
     expect(res.body.terms.usd_limit ?? null).toBeNull();
   });
