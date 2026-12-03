@@ -144,10 +144,12 @@ async function* readMessages(
       } catch {
         return // The connection broke mid-stream; the caller reconnects.
       }
+      // `pending` has no line break but a held-back CR; rescanning it is quadratic on a long line.
+      const scanFrom = Math.max(0, pending.length - 1)
       pending += chunk.done
         ? decoder.decode()
         : decoder.decode(chunk.value, { stream: true })
-      const { lines, rest } = splitLines(pending, chunk.done)
+      const { lines, rest } = splitLines(pending, scanFrom, chunk.done)
       pending = rest
       for (const line of lines) {
         if (line === '') {
@@ -187,11 +189,12 @@ async function* readMessages(
 /** A trailing CR waits for the next chunk, which may start with its LF. */
 function splitLines(
   text: string,
+  scanFrom: number,
   final: boolean
 ): { lines: string[]; rest: string } {
   const lines: string[] = []
   let start = 0
-  for (let index = 0; index < text.length; index++) {
+  for (let index = scanFrom; index < text.length; index++) {
     const char = text[index]
     if (char === '\n') {
       lines.push(text.slice(start, index))

@@ -438,6 +438,26 @@ describe('bounds', () => {
     expect(sleep.delays).toEqual([1000])
   })
 
+  test('a line with no end trickled in small chunks is dropped in linear time', async () => {
+    const filler = Array(MAX_MESSAGE_CHARS / 128 + 1).fill('x'.repeat(128))
+    const source = body([message('n_1'), 'data: ', ...filler])
+    const mock = mockFetch([
+      ok(source.stream),
+      ok(body([message('n_2')]).stream),
+    ])
+    const sleep = fakeSleep()
+
+    const started = performance.now()
+    const events = await take(
+      streamEvents(options(mock.fetch, { sleep: sleep.sleep })),
+      2
+    )
+
+    expect(performance.now() - started).toBeLessThan(3000)
+    expect(events.map((item) => item.id)).toEqual(['n_1', 'n_2'])
+    expect(source.isCancelled()).toBe(true)
+  }, 30_000)
+
   test('oversized accumulated data lines drop the connection, even within one chunk', async () => {
     // Whitespace lines joined by newlines are valid JSON padding before the event.
     const padding = `data: ${' '.repeat(1023)}\n`.repeat(
