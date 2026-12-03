@@ -223,8 +223,9 @@ func (u Upstream) Do(ctx context.Context, w http.ResponseWriter, req ChatRequest
 	default:
 		return Result{}, fmt.Errorf("proxy: unknown provider kind %q", u.Kind)
 	}
-	if errors.Is(err, errIdleTimeout) {
-		// Counts seen before the stall may be partial: unresolved, never a low cost.
+	if res.Outcome != OutcomeCompleted {
+		// Counts seen before an interruption are partial (Anthropic's message_start, or a
+		// running total per chunk): unresolved, never a low cost.
 		res.Usage, res.UsageInconsistent = nil, false
 	}
 	return res, err

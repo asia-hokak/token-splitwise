@@ -173,13 +173,13 @@ func TestAnthropicStreamErrorEvent(t *testing.T) {
 	if !errors.Is(err, ErrUpstream) || res.Outcome != OutcomeUpstreamError || !res.WroteResponse {
 		t.Fatalf("err %v, result %+v", err, res)
 	}
-	if want := (&accounting.TokenUsage{Input: 10, Output: 1}); !reflect.DeepEqual(res.Usage, want) {
-		t.Errorf("usage = %+v, want the usage observed before the error %+v", res.Usage, want)
+	if res.Usage != nil {
+		t.Errorf("usage = %+v, want nil: counts before the error are partial", res.Usage)
 	}
 	assertGenericErrorEnd(t, rec.Body.String(), "upstream_error")
 }
 
-func TestAnthropicStreamCancelledKeepsPartialUsage(t *testing.T) {
+func TestAnthropicStreamCancelledDropsPartialUsage(t *testing.T) {
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		writeSSE(w, "message_start", `{"type":"message_start","message":{"id":"msg_9","usage":{"input_tokens":10,"output_tokens":1}}}`)
 		<-r.Context().Done()
@@ -192,8 +192,8 @@ func TestAnthropicStreamCancelledKeepsPartialUsage(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || res.Outcome != OutcomeCancelled {
 		t.Fatalf("err %v, result %+v", err, res)
 	}
-	if want := (&accounting.TokenUsage{Input: 10, Output: 1}); !reflect.DeepEqual(res.Usage, want) {
-		t.Errorf("usage = %+v, want %+v", res.Usage, want)
+	if res.Usage != nil {
+		t.Errorf("usage = %+v, want nil: message_start counts are partial", res.Usage)
 	}
 	assertGenericErrorEnd(t, rec.Body.String(), "request_cancelled")
 }

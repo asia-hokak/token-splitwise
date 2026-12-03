@@ -364,14 +364,20 @@ func (h *handler) record(reqCtx context.Context, userID, model string, start tim
 
 // book records the usage and settles the reservation in one transaction. A replayed
 // request id settles with no cost: the reservation is released, the spend not repeated.
+// An unpriced event charges its whole reservation to the share: the upstream may have
+// billed up to it, so releasing it would let the borrower spend past the USD limit.
 func (h *handler) book(ctx context.Context, in ledger.UsageInput, reservedNano int64) (stopInFlight bool, err error) {
 	err = storage.WithTx(ctx, h.d.Pool, func(tx pgx.Tx) error {
 		_, cost, created, err := h.d.Usage.RecordUsage(ctx, tx, in)
 		if err != nil || in.ShareID == "" {
 			return err
 		}
-		if !created {
+		switch {
+		case !created:
 			cost = nil
+		case cost == nil:
+			hold := accounting.FromNanos(reservedNano)
+			cost = &hold
 		}
 		stopInFlight, err = h.d.Settle(ctx, tx, in.ShareID, reservedNano, cost)
 		return err

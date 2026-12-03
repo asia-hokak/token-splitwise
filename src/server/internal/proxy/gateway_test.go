@@ -85,16 +85,38 @@ func mockOpenAI(stalled chan<- struct{}) http.HandlerFunc {
 			fmt.Fprintf(w, `{"id":"c1","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":%s}`, req.Model, usage)
 			return
 		}
-		writeSSE(w, "", `{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hi"}}]}`)
 		if req.Model == modelStall {
+			// Some compatible servers send a running usage total in every chunk.
+			for i := range 3 {
+				writeSSE(w, "", fmt.Sprintf(`{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hi"}}],"usage":{"prompt_tokens":10,"completion_tokens":%d}}`, i+1))
+			}
 			stalled <- struct{}{}
 			<-r.Context().Done()
 			return
 		}
+		writeSSE(w, "", `{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hi"}}]}`)
 		if opts.IncludeUsage {
 			writeSSE(w, "", `{"id":"c1","object":"chat.completion.chunk","choices":[],"usage":`+usage+`}`)
 		}
 		writeSSE(w, "", "[DONE]")
+	}
+}
+
+// mockAnthropicStall streams message_start (input and one output token), three text
+// deltas, then stalls before the message_delta that carries the final usage.
+func mockAnthropicStall(stalled chan<- struct{}) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-api-key") != fakeCredential {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		writeSSE(w, "message_start", `{"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":10,"output_tokens":1}}}`)
+		writeSSE(w, "content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`)
+		for range 3 {
+			writeSSE(w, "content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`)
+		}
+		stalled <- struct{}{}
+		<-r.Context().Done()
 	}
 }
 
@@ -137,15 +159,21 @@ func newGateway(t *testing.T) *gateway {
 		VALUES ($1, $2, $3, 'auto', 'active', now() + interval '1 day', 1000000000) RETURNING id`, g.provider, g.lender, g.borrower)
 
 	var cards []accounting.RateCard
-	for _, m := range []string{modelPriced, modelInconsistent, modelStall, modelFail, modelLimited, modelLimitedBare, modelSlowHeaders, modelSilentBody} {
-		cards = append(cards, accounting.RateCard{
-			ProviderKind: KindOpenAICompatible, Model: m, Source: "synthetic", Version: "v1",
-			EffectiveFrom: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC),
-			RatesPerMillion: map[accounting.Category]int64{
-				accounting.CategoryInput: 1_000_000_000, accounting.CategoryOutput: 2_000_000_000,
-				accounting.CategoryCacheRead: 500_000_000, accounting.CategoryReasoning: 2_000_000_000,
-			},
-		})
+	priced := map[string][]string{
+		KindOpenAICompatible: {modelPriced, modelInconsistent, modelStall, modelFail, modelLimited, modelLimitedBare, modelSlowHeaders, modelSilentBody},
+		KindAnthropic:        {modelPriced, modelStall},
+	}
+	for kind, models := range priced {
+		for _, m := range models {
+			cards = append(cards, accounting.RateCard{
+				ProviderKind: kind, Model: m, Source: "synthetic", Version: "v1",
+				EffectiveFrom: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC),
+				RatesPerMillion: map[accounting.Category]int64{
+					accounting.CategoryInput: 1_000_000_000, accounting.CategoryOutput: 2_000_000_000,
+					accounting.CategoryCacheRead: 500_000_000, accounting.CategoryReasoning: 2_000_000_000,
+				},
+			})
+		}
 	}
 	if err := ledger.LoadRateCards(g.ctx, pool, cards); err != nil {
 		t.Fatalf("load rate cards: %v", err)
@@ -193,14 +221,7 @@ func (g *gateway) settle(ctx context.Context, tx pgx.Tx, shareID string, reserve
 	g.mu.Lock()
 	g.settles = append(g.settles, settleCall{shareID, reserved, cost})
 	g.mu.Unlock()
-	var add int64
-	if cost != nil {
-		add = cost.Nanos()
-	}
-	var stop bool
-	err := tx.QueryRow(ctx, `UPDATE shares SET spent_nano = spent_nano + $2, reserved_nano = GREATEST(reserved_nano - $3, 0)
-		WHERE id = $1 RETURNING usd_limit_nano IS NOT NULL AND spent_nano >= usd_limit_nano`, shareID, add, reserved).Scan(&stop)
-	return stop, err
+	return resource.Settle(ctx, tx, shareID, reserved, cost)
 }
 
 type fakeResources struct {
@@ -221,13 +242,18 @@ func (f *fakeResources) Admit(ctx context.Context, userID, id, model string, req
 		LenderID: g.lender, Credential: []byte(fakeCredential), MaxOutputTokens: 16}
 	switch {
 	case id == g.shareID && userID == g.borrower:
-		reserve, priced := req.Estimate(ctx, g.pool, KindOpenAICompatible, a.MaxOutputTokens)
+		reserve, priced := req.Estimate(ctx, g.pool, f.kind, a.MaxOutputTokens)
 		if !priced {
 			return resource.Admission{}, resource.ErrPricingUnavailable
 		}
 		a.ShareID, a.ReservedNano = g.shareID, reserve.Nanos()
-		_, err := g.pool.Exec(ctx, `UPDATE shares SET reserved_nano = reserved_nano + $2, requests_used = requests_used + 1
-			WHERE id = $1`, g.shareID, a.ReservedNano)
+		// The same USD check resource makes under the share row lock.
+		tag, err := g.pool.Exec(ctx, `UPDATE shares SET reserved_nano = reserved_nano + $2, requests_used = requests_used + 1
+			WHERE id = $1 AND status = 'active' AND (usd_limit_nano IS NULL OR spent_nano + reserved_nano + $2 <= usd_limit_nano)`,
+			g.shareID, a.ReservedNano)
+		if err == nil && tag.RowsAffected() == 0 {
+			err = resource.ErrLimitExhausted
+		}
 		return a, err
 	case id == g.provider && userID == g.lender:
 		return a, nil
@@ -412,7 +438,8 @@ func TestGatewaySpentCapCancelsInFlightWithoutWatchdog(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("stream never reached the upstream")
 	}
-	g.exec(`UPDATE shares SET usd_limit_nano = 1 WHERE id = $1`, g.shareID)
+	// Room for the second reservation, but not for its 1.9M-nano actual cost.
+	g.exec(`UPDATE shares SET usd_limit_nano = reserved_nano + 200000 WHERE id = $1`, g.shareID)
 	if rec := g.chat(g.shareID, modelPriced, false); rec.Code != http.StatusOK {
 		t.Fatalf("status %d", rec.Code)
 	}
@@ -423,6 +450,57 @@ func TestGatewaySpentCapCancelsInFlightWithoutWatchdog(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("settling past the USD cap did not cancel the in-flight stream")
+	}
+}
+
+// The borrower drops the connection after a few deltas, before the final usage: the event
+// is unresolved, never priced from partial counts, and the whole reservation stays spent.
+func TestGatewayInterruptedStreamHoldsTheCap(t *testing.T) {
+	for _, kind := range []string{KindOpenAICompatible, KindAnthropic} {
+		t.Run(kind, func(t *testing.T) {
+			g := newGateway(t)
+			if kind == KindAnthropic {
+				srv := httptest.NewServer(mockAnthropicStall(g.stalled))
+				t.Cleanup(srv.Close)
+				fr := g.h.d.Resources.(*fakeResources)
+				fr.kind, fr.baseURL = kind, srv.URL
+			}
+			ctx, disconnect := context.WithCancel(g.ctx)
+			done := make(chan *httptest.ResponseRecorder)
+			go func() {
+				done <- g.chatAs(ctx, g.borrower, fmt.Sprintf(`{"model":%q,"stream":true,"messages":[{"role":"user","content":"hi"}]}`, g.shareID+"/"+modelStall))
+			}()
+			select {
+			case <-g.stalled:
+			case <-time.After(5 * time.Second):
+				t.Fatal("stream never reached the upstream")
+			}
+			disconnect()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("request did not end after the client disconnected")
+			}
+
+			evs := g.events()
+			if len(evs) != 1 || evs[0].outcome != OutcomeCancelled || evs[0].resolution != "unresolved_usage" ||
+				evs[0].input != nil || evs[0].output != nil || evs[0].cost != nil {
+				t.Fatalf("events = %+v, want one cancelled unresolved_usage event without tokens or cost", evs)
+			}
+			held := g.settles[0].reserved
+			if spent, reserved := g.spentReserved(); held <= 0 || spent != held || reserved != 0 {
+				t.Fatalf("spent %d reserved %d; want the whole reservation %d spent and none reserved", spent, reserved, held)
+			}
+			if g.ledgerRows() != 0 {
+				t.Fatalf("ledger rows = %d, want none for an unresolved event", g.ledgerRows())
+			}
+
+			g.exec(`UPDATE shares SET usd_limit_nano = spent_nano + 1 WHERE id = $1`, g.shareID)
+			rec := g.chat(g.shareID, modelPriced, false)
+			if rec.Code != http.StatusPaymentRequired || decodeErrorCode(t, rec) != "limit_exhausted" {
+				t.Fatalf("next request: %d %s; want 402 limit_exhausted", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }
 
@@ -547,8 +625,8 @@ func TestGatewayUpstreamRateLimitPassesRetryAfter(t *testing.T) {
 	}
 }
 
-// Both timeouts fire after contact: the reservation settles with no cost and the event is
-// unresolved, whether or not the client already saw bytes.
+// Both timeouts fire after contact: the event is unresolved and the whole reservation stays
+// spent, whether or not the client already saw bytes.
 func TestGatewayUpstreamTimeouts(t *testing.T) {
 	for _, tc := range []struct {
 		name, model string
@@ -574,8 +652,8 @@ func TestGatewayUpstreamTimeouts(t *testing.T) {
 				evs[0].input != nil || evs[0].cost != nil {
 				t.Fatalf("events = %+v, want one unresolved upstream_error event", evs)
 			}
-			if spent, reserved := g.spentReserved(); spent != 0 || reserved != 0 {
-				t.Fatalf("spent %d reserved %d; want 0 and 0", spent, reserved)
+			if spent, reserved := g.spentReserved(); spent != g.settles[0].reserved || reserved != 0 {
+				t.Fatalf("spent %d reserved %d; want the reservation %d spent", spent, reserved, g.settles[0].reserved)
 			}
 		})
 	}
