@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
+import { cursorPages } from '@/lib/fetch-all-pages'
 
 type ShareRequestCreate = components['schemas']['ShareRequestCreate']
 
@@ -40,8 +41,7 @@ export function useBorrowable(groupId: string | null) {
           signal,
         })
       ),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    ...cursorPages,
   })
 }
 
@@ -61,8 +61,7 @@ export function useOutgoingRequests() {
           signal,
         })
       ),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    ...cursorPages,
   })
 }
 

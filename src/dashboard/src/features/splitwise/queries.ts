@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
+import { cursorPages } from '@/lib/fetch-all-pages'
 
 export type BalanceEntry = components['schemas']['BalanceEntry']
 export type Expense = components['schemas']['Expense']
@@ -18,9 +19,6 @@ export type SettlementDecision = 'confirm' | 'reject'
 
 export type ExpenseFilter =
   { type: 'all' } | { type: 'user'; id: string } | { type: 'group'; id: string }
-
-const nextCursor = (page: { next_cursor?: string | null }) =>
-  page.next_cursor ?? undefined
 
 export function useBalances() {
   return useQuery({
@@ -45,8 +43,7 @@ export function useExpenses(filter: ExpenseFilter) {
           signal,
         })
       ),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: nextCursor,
+    ...cursorPages,
   })
 }
 
@@ -60,8 +57,7 @@ export function useUsage(role: UsageRole) {
           signal,
         })
       ),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: nextCursor,
+    ...cursorPages,
   })
 }
 
@@ -75,8 +71,7 @@ export function useSettlements() {
           signal,
         })
       ),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: nextCursor,
+    ...cursorPages,
   })
 }
 

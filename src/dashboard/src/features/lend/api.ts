@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
+import { cursorPages } from '@/lib/fetch-all-pages'
 
 type ProviderCreate = components['schemas']['ProviderCreate']
 type ProviderUpdate = components['schemas']['ProviderUpdate']
@@ -26,12 +27,6 @@ const lendKeys = {
   incoming: ['share-requests', 'incoming'] as const,
 }
 
-const pageOptions = {
-  initialPageParam: undefined as string | undefined,
-  getNextPageParam: (page: { next_cursor?: string | null }) =>
-    page.next_cursor ?? undefined,
-}
-
 export function useProviders() {
   return useInfiniteQuery({
     queryKey: lendKeys.providers,
@@ -42,7 +37,7 @@ export function useProviders() {
           signal,
         })
       ),
-    ...pageOptions,
+    ...cursorPages,
   })
 }
 
@@ -75,7 +70,7 @@ export function useShares(status: ShareStatus | null) {
           signal,
         })
       ),
-    ...pageOptions,
+    ...cursorPages,
   })
 }
 
@@ -95,7 +90,7 @@ export function useIncomingRequests() {
           signal,
         })
       ),
-    ...pageOptions,
+    ...cursorPages,
   })
 }
 

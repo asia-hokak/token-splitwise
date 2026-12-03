@@ -2,6 +2,13 @@ type Page<T> = { items: T[]; next_cursor?: string | null }
 
 const MAX_PAGES = 20
 
+// useInfiniteQuery options for the API's cursor pages.
+export const cursorPages = {
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (page: { next_cursor?: string | null }) =>
+    page.next_cursor ?? undefined,
+}
+
 export class PageCapError extends Error {
   name = 'PageCapError'
   constructor() {

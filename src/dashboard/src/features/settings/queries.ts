@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
+import { cursorPages } from '@/lib/fetch-all-pages'
 
 export type ApiKey = components['schemas']['ApiKey']
 export type Friend = components['schemas']['Friend']
@@ -35,11 +36,6 @@ const settingsKeys = {
   borrow: ['borrow'] as const,
 }
 
-const nextCursor = (page: { next_cursor?: string | null }) =>
-  page.next_cursor ?? undefined
-
-const firstCursor = undefined as string | undefined
-
 export function useApiKeys() {
   return useInfiniteQuery({
     queryKey: settingsKeys.apiKeys,
@@ -49,8 +45,7 @@ export function useApiKeys() {
           params: { query: { limit: PAGE_SIZE, cursor: pageParam } },
         })
       ),
-    initialPageParam: firstCursor,
-    getNextPageParam: nextCursor,
+    ...cursorPages,
   })
 }
 
@@ -63,8 +58,7 @@ export function useFriends() {
           params: { query: { limit: PAGE_SIZE, cursor: pageParam } },
         })
       ),
-    initialPageParam: firstCursor,
-    getNextPageParam: nextCursor,
+    ...cursorPages,
   })
 }
 
@@ -79,8 +73,7 @@ export function useFriendRequests(direction: RequestDirection) {
           },
         })
       ),
-    initialPageParam: firstCursor,
-    getNextPageParam: nextCursor,
+    ...cursorPages,
   })
 }
 
@@ -93,8 +86,7 @@ export function useGroups() {
           params: { query: { limit: PAGE_SIZE, cursor: pageParam } },
         })
       ),
-    initialPageParam: firstCursor,
-    getNextPageParam: nextCursor,
+    ...cursorPages,
   })
 }
 
@@ -118,8 +110,7 @@ export function useGroupMembers(groupId: string) {
           },
         })
       ),
-    initialPageParam: firstCursor,
-    getNextPageParam: nextCursor,
+    ...cursorPages,
   })
 }
 

@@ -5,6 +5,7 @@ import {
 } from '@tanstack/react-query'
 import { unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
+import { cursorPages } from '@/lib/fetch-all-pages'
 
 export type { Notification } from '@token-splitwise/sdk'
 
@@ -25,8 +26,7 @@ export function useNotifications(unreadOnly: boolean) {
           signal,
         })
       ),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    ...cursorPages,
   })
 }
 
