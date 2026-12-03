@@ -1,7 +1,24 @@
 import { mockFetch } from '@/test/fetch-mock'
 import { renderApp, testUser } from '@/test/render-app'
-import { fireEvent, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { describe, expect, test } from 'bun:test'
+
+class FakeEventSource {
+  static readonly CLOSED = 2
+  static instances: FakeEventSource[] = []
+  readyState = 0
+  onopen = null
+  onmessage = null
+  onerror = null
+
+  constructor(readonly url: string) {
+    FakeEventSource.instances.push(this)
+  }
+
+  close() {
+    this.readyState = FakeEventSource.CLOSED
+  }
+}
 
 function renderAt(path: string) {
   mockFetch(() => Response.json(testUser))
@@ -44,9 +61,30 @@ describe('app shell', () => {
   })
 
   test('placeholder pages say they are not implemented yet', async () => {
-    renderAt('/splitwise')
-    await screen.findByRole('heading', { level: 1, name: 'Splitwise' })
+    renderAt('/lend')
+    await screen.findByRole('heading', { level: 1, name: 'Lend' })
     screen.getByText('Not implemented yet')
+  })
+
+  test('keeps one event stream open across pages and closes it on unmount', async () => {
+    const realEventSource = globalThis.EventSource
+    FakeEventSource.instances = []
+    globalThis.EventSource = FakeEventSource as unknown as typeof EventSource
+    try {
+      const router = renderAt('/lend')
+      await screen.findByRole('heading', { level: 1, name: 'Lend' })
+      router.history.push('/does-not-exist')
+      await screen.findByRole('heading', { level: 1, name: 'Page not found' })
+
+      expect(FakeEventSource.instances.length).toBe(1)
+      const [stream] = FakeEventSource.instances
+      expect(stream?.url).toBe('http://dashboard.test/api/events')
+
+      cleanup()
+      expect(stream?.readyState).toBe(FakeEventSource.CLOSED)
+    } finally {
+      globalThis.EventSource = realEventSource
+    }
   })
 
   test('the index route redirects to Borrow', async () => {

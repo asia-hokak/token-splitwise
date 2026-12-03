@@ -28,6 +28,8 @@ export function useEventStream() {
   const queryClient = useQueryClient()
 
   useEffect(() => {
+    // Every browser has EventSource; the happy-dom test environment does not.
+    if (typeof EventSource === 'undefined') return
     const withCredentials =
       new URL(apiBaseUrl).origin !== window.location.origin
     let source: EventSource | undefined
