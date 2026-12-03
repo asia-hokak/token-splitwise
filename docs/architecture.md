@@ -93,6 +93,19 @@ request authenticated by cookie must carry an allow-listed `Origin`.
     `NOTIFY ts_notifications` on commit, with only the recipient's user id as payload. The
     `/api/events` listener wakes that user's streams, which re-read through per-user queries.
 
+### Errors OpenCode shows
+
+Observed on OpenCode 2.4.1. It shows a `/v1` error's `message` verbatim, so a message is plain
+language a user can act on. Before a stream starts, it retries a failure (about 10 attempts
+over about 90 s) unless the response carries `x-should-retry: false`, which the server sets
+on 400, 402, 403, 404, and 502 `credential_unavailable` or `upstream_blocked`. Once a stream
+has started its headers are sent, so a stop event's `type` decides: `permission_denied`
+(`share_revoked`, `share_expired`) and `insufficient_quota` (`limit_exhausted`) are final, and
+an unrecognised type is retried. It also classifies by message text, so a final message must
+not contain "try again", "overloaded", "temporarily unavailable" or "rate limit" (retried),
+nor context-length wording such as "too many tokens" or "exceeds the limit of N tokens"
+(OpenCode compacts the conversation instead).
+
 ## Accounting invariants
 
 These rules come from the contract and the schema. All of them are on main.
