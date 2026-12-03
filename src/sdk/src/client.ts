@@ -9,7 +9,8 @@ type TokenSource = () =>
 
 /**
  * One credential, sent only to `baseUrl`'s origin. `cookie` is for browsers (httpOnly session);
- * `bearer` never sends cookies and takes a session token, never a `tsk_` proxy key.
+ * `bearer` never sends cookies or follows a redirect, and takes a session token, never a
+ * `tsk_` proxy key.
  */
 export type ClientAuth =
   { type: 'cookie' } | { type: 'bearer'; getToken: TokenSource }
@@ -127,7 +128,7 @@ export async function withCredentials(
     return new Request(request, { credentials: 'include' })
   const token = await auth.getToken()
   if (token) request.headers.set('Authorization', `Bearer ${token}`)
-  return new Request(request, { credentials: 'omit' })
+  return new Request(request, { credentials: 'omit', redirect: 'error' })
 }
 
 /** Resolves to the 2xx body (`undefined` for 204); rejects with `ApiError` otherwise. */

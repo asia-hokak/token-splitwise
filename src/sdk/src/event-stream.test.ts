@@ -7,7 +7,7 @@ import {
   streamEvents,
 } from './event-stream'
 import type { Notification } from './events'
-import { useSpecRequest } from './test-support'
+import { useRedirectServers, useSpecRequest } from './test-support'
 
 useSpecRequest()
 
@@ -582,6 +582,34 @@ describe('auth', () => {
       expect(sleep.delays).toEqual([])
     }
   )
+})
+
+describe('redirects', () => {
+  const servers = useRedirectServers()
+
+  test('a bearer stream refuses them and backs off without reaching the target', async () => {
+    const controller = new AbortController()
+    const delays: number[] = []
+    const sleep = async (ms: number) => {
+      delays.push(ms)
+      if (delays.length === 3) controller.abort()
+    }
+
+    const events = await take(
+      streamEvents({
+        baseUrl: servers.baseUrl(),
+        auth: BEARER,
+        signal: controller.signal,
+        sleep,
+      }),
+      1
+    )
+
+    expect(events).toEqual([])
+    expect(delays).toEqual([1_000, 2_000, 4_000])
+    expect(servers.seen.redirector).toEqual(Array(3).fill(`Bearer ${SESSION}`))
+    expect(servers.seen.target).toEqual([])
+  })
 })
 
 describe('cancellation', () => {

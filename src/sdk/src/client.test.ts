@@ -7,7 +7,7 @@ import {
   unwrap,
 } from './client'
 import type { components } from './generated/schema'
-import { useSpecRequest } from './test-support'
+import { useRedirectServers, useSpecRequest } from './test-support'
 
 useSpecRequest()
 
@@ -118,6 +118,30 @@ describe('bearer auth', () => {
     })
     expect(mock.requests[0]?.headers.get('Idempotency-Key')).toBe('settle-0002')
     expect(await mock.requests[0]?.json()).toEqual(body)
+  })
+})
+
+describe('bearer redirects', () => {
+  const servers = useRedirectServers()
+
+  test.each([
+    ['the global fetch', undefined],
+    [
+      'a plain fetch function',
+      ((request: Request) => fetch(request)) as unknown as typeof fetch,
+    ],
+  ])('are refused with %s, so nothing reaches the target', async (_, fetch) => {
+    servers.seen.redirector.length = 0
+    const api = createClient({
+      baseUrl: servers.baseUrl(),
+      auth: BEARER,
+      ...(fetch ? { fetch } : {}),
+    })
+
+    await expect(api.GET('/me')).rejects.toThrow(TypeError)
+
+    expect(servers.seen.redirector).toEqual([`Bearer ${SESSION}`])
+    expect(servers.seen.target).toEqual([])
   })
 })
 
