@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   BASE,
+  QUIET_MS,
   TEST_TIMEOUT_MS,
   befriend,
   call,
@@ -18,8 +19,6 @@ import {
   type User,
 } from "./helpers";
 
-// Notifications may be written after the response, so an absence is only checked after this wait.
-const QUIET_MS = 1_000;
 const REVOKED = "Share revoked";
 
 async function shareChanged(user: User, shareId: string): Promise<Json[]> {

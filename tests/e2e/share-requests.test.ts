@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   BASE,
   PRICED_MODEL,
+  QUIET_MS,
   TEST_TIMEOUT_MS,
   call,
   chat,
@@ -9,9 +10,11 @@ import {
   createShare,
   expectRejected,
   friendsPair,
+  listed,
   mockUpstream,
   must,
   nano,
+  poll,
   randomHex,
   upstreamCalls,
   usd,
@@ -98,6 +101,10 @@ async function modelIds(user: User): Promise<string[]> {
   return must(await call("GET", "/v1/models", { key: user.key }), 200, "list models").data.map((m: Json) => m.id);
 }
 
+async function requestNotices(user: User): Promise<Json[]> {
+  return (await listed(user, "/notifications")).filter((n) => n.kind === "share_request");
+}
+
 async function usableOn(user: User, providerId: string): Promise<boolean[]> {
   const items = must(await call("GET", "/borrow?limit=100", { session: user.session }), 200, "list borrowable").items;
   return items.filter((b: Json) => b.provider.id === providerId).map((b: Json) => b.usable);
@@ -163,6 +170,19 @@ describe.skipIf(!BASE)("share requests", () => {
       expectRejected(await decide(p.borrower, asked.request.id, "accept"), 409);
       expect((await sharesOn(asked)).map((s) => s.id)).toEqual([share.id]);
       await expectTold(asked, [notice(asked, "requester", "accepted your counter-proposal")], [counterNotice(asked)]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "asking tells the owner once, with the request as subject, and tells the requester nothing",
+    async () => {
+      const { p, request } = await ask();
+      await poll("the owner's share_request notice", () => requestNotices(p.lender), (notices) => notices.length > 0);
+      await Bun.sleep(QUIET_MS);
+      expect((await requestNotices(p.lender)).map((n) => n.subject)).toEqual([{ type: "share_request", id: request.id }]);
+      const toRequester = (await listed(p.borrower, "/notifications")).filter((n) => n.kind === "share_request" || n.subject?.id === request.id);
+      expect(toRequester).toEqual([]);
     },
     TEST_TIMEOUT_MS,
   );

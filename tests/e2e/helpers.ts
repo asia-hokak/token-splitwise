@@ -17,6 +17,8 @@ if (!BASE) {
 export const TEST_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const POLL_TIMEOUT_MS = 10_000;
+// Notifications may be written after the response, so an absence is only checked after this wait.
+export const QUIET_MS = 1_000;
 
 // Must match tests/fixtures/rate-card.sql; only PRICED_MODEL is on the card.
 export const PRICED_MODEL = "ts-mock-priced";
