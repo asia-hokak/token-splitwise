@@ -1,0 +1,99 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { ALLOWED_ORIGIN, BASE, call, expectStatus, rand, type Res } from "./helpers";
+
+function sessionCookie(res: Res): string | undefined {
+  return res.headers.getSetCookie().find((c) => c.trim().toLowerCase().startsWith("ts_session="));
+}
+
+function cookieAttributes(setCookie: string): string[] {
+  return setCookie.split(";").slice(1).map((a) => a.trim().toLowerCase().replace(/\s*=\s*/, "="));
+}
+
+async function registerCookieSession(sessionMode?: "cookie"): Promise<{ res: Res; cookie: string }> {
+  const handle = `sec_${rand()}`;
+  const body: Record<string, string> = { handle, display_name: handle, password: `pw-${crypto.randomUUID()}` };
+  if (sessionMode) body.session_mode = sessionMode;
+  const res = await call("POST", "/auth/register", { body });
+  expectStatus(res, 201);
+  const setCookie = sessionCookie(res);
+  if (!setCookie) throw new Error(`cookie-mode register set no ts_session cookie: ${[...res.headers]}`);
+  return { res, cookie: setCookie.split(";")[0].trim() };
+}
+
+describe.skipIf(!BASE)("session cookie attributes", () => {
+  test("default session mode sets ts_session with HttpOnly, Secure and SameSite=Strict", async () => {
+    const { res } = await registerCookieSession();
+    const attributes = cookieAttributes(sessionCookie(res) as string);
+    expect(attributes).toContain("httponly");
+    expect(attributes).toContain("secure");
+    expect(attributes).toContain("samesite=strict");
+  });
+
+  test("cookie-mode register returns no token in the body", async () => {
+    const { res } = await registerCookieSession("cookie");
+    expect(res.body?.user?.handle).toBeString();
+    expect(res.body).not.toHaveProperty("token");
+  });
+
+  test("bearer-mode register sets no session cookie", async () => {
+    const handle = `sec_${rand()}`;
+    const res = await call("POST", "/auth/register", {
+      body: { handle, display_name: handle, password: `pw-${crypto.randomUUID()}`, session_mode: "bearer" },
+    });
+    expectStatus(res, 201);
+    expect(res.body?.token).toBeString();
+    expect(sessionCookie(res)).toBeUndefined();
+  });
+});
+
+describe.skipIf(!BASE)("cookie sessions require an allow-listed Origin on state changes", () => {
+  let cookie: string;
+  const withCookie = (origin?: string) => ({ cookie, ...(origin === undefined ? {} : { origin }) });
+
+  beforeAll(async () => {
+    ({ cookie } = await registerCookieSession("cookie"));
+  });
+
+  test("a cookie GET without Origin is allowed (control)", async () => {
+    expectStatus(await call("GET", "/me", { headers: withCookie() }), 200);
+  });
+
+  test("POST /me/api-keys with the allowed Origin succeeds (control)", async () => {
+    const res = await call("POST", "/me/api-keys", { headers: withCookie(ALLOWED_ORIGIN), body: { name: `sec ${rand()}` } });
+    expectStatus(res, 201);
+  });
+
+  test.each([
+    ["no Origin", undefined],
+    ["a foreign Origin", "http://evil.example"],
+    ["Origin null", "null"],
+    ["an allowed Origin used as a prefix", `${ALLOWED_ORIGIN}.evil.example`],
+  ])("POST /me/api-keys with %s is 403 and creates no key", async (_label, origin) => {
+    const name = `sec csrf ${rand()}`;
+    expectStatus(await call("POST", "/me/api-keys", { headers: withCookie(origin), body: { name } }), 403);
+    const keys = await call("GET", "/me/api-keys?limit=100", { headers: withCookie() });
+    expectStatus(keys, 200);
+    expect(keys.body.items.map((k: { name: string }) => k.name)).not.toContain(name);
+  });
+
+  test("POST /groups without Origin is 403 and creates no group", async () => {
+    const name = `sec csrf ${rand()}`;
+    expectStatus(await call("POST", "/groups", { headers: withCookie(), body: { name } }), 403);
+    const groups = await call("GET", "/groups?limit=100", { headers: withCookie() });
+    expectStatus(groups, 200);
+    expect(groups.body.items.map((g: { name: string }) => g.name)).not.toContain(name);
+  });
+
+  test("DELETE /me/api-keys/{id} with a foreign Origin is 403 and the key survives", async () => {
+    const created = await call("POST", "/me/api-keys", { headers: withCookie(ALLOWED_ORIGIN), body: { name: `sec ${rand()}` } });
+    expectStatus(created, 201);
+    const del = await call("DELETE", `/me/api-keys/${created.body.id}`, { headers: withCookie("http://evil.example") });
+    expectStatus(del, 403);
+    const keys = await call("GET", "/me/api-keys?limit=100", { headers: withCookie() });
+    expect(keys.body.items.map((k: { id: string }) => k.id)).toContain(created.body.id);
+  });
+
+  test("the session cookie is 401 on GET /v1/models", async () => {
+    expectStatus(await call("GET", "/v1/models", { headers: withCookie(ALLOWED_ORIGIN) }), 401);
+  });
+});
