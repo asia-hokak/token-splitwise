@@ -232,6 +232,9 @@ docker compose -f deploy/compose.yaml --env-file .env up -d --wait
 `--clean` drops only objects that are in the dump. Tables created after the backup, for
 example by a newer migration, survive the restore. To roll back a schema change, verify
 the backup, run `down -v` to delete the volume, then rebuild as below.
+If a table created after the backup has a foreign key into a table in the dump, `--clean`
+cannot drop that table and the restore fails; it rolls back and leaves the database as it
+was. Use the same `down -v` rebuild.
 
 To rebuild from nothing (a lost host or volume), restore `.env` with the **same**
 `TS_CREDENTIAL_ENCRYPTION_KEY`, then run the last two commands above.
