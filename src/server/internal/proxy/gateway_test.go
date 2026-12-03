@@ -36,7 +36,6 @@ const (
 	modelStall        = "gw-stall"
 	modelHold         = "gw-hold"
 	modelFail         = "gw-fail"
-	modelUnpriced     = "gw-unpriced"
 	modelLimited      = "gw-limited"
 	modelLimitedBare  = "gw-limited-bare"
 	modelSlowHeaders  = "gw-slow-headers"
