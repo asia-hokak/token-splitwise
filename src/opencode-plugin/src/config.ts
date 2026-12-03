@@ -23,7 +23,7 @@ const MAX_SECRET_LENGTH = 1024
  * Never throws, and a reason never contains a supplied value.
  */
 export function loadConfig(
-  options: Readonly<Record<string, unknown>> = {},
+  options: Readonly<Record<string, unknown>>,
   env: Env = process.env
 ): ConfigResult {
   // Options live in opencode.json, which may be committed, so a secret there is refused
