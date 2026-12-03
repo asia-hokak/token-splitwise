@@ -255,13 +255,17 @@ const latestStream = () => FakeEventSource.instances.at(-1)!
 const eventData = (notification: Notification) =>
   JSON.stringify({ type: 'notification', notification })
 
-function StreamWithBalances() {
+function StreamWithProbes() {
   useEventStream()
   const balances = useQuery({
     queryKey: ['balances'],
     queryFn: () => unwrap(api.GET('/balances')),
   })
-  return balances.isSuccess ? <p>Balances loaded</p> : null
+  const friends = useQuery({
+    queryKey: ['friends', 'options'],
+    queryFn: () => unwrap(api.GET('/friends')),
+  })
+  return balances.isSuccess && friends.isSuccess ? <p>Probes loaded</p> : null
 }
 
 describe('useEventStream', () => {
@@ -286,6 +290,10 @@ describe('useEventStream', () => {
         fetches.balances = (fetches.balances ?? 0) + 1
         return Response.json({})
       },
+      'GET /api/friends': () => {
+        fetches.friends = (fetches.friends ?? 0) + 1
+        return Response.json({ items: [], next_cursor: null })
+      },
       'GET /api/me': () => {
         fetches.me = (fetches.me ?? 0) + 1
         return me()
@@ -300,7 +308,7 @@ describe('useEventStream', () => {
   function renderStream() {
     return renderPage(
       <>
-        <StreamWithBalances />
+        <StreamWithProbes />
         <Notifications />
       </>
     )
@@ -318,7 +326,7 @@ describe('useEventStream', () => {
   test('an event refreshes notifications and the queries its kind affects, and toasts', async () => {
     renderStream()
     await screen.findByText(SHARE_REQUEST.title)
-    await screen.findByText('Balances loaded')
+    await screen.findByText('Probes loaded')
     latestStream().open()
 
     latestStream().emit(eventData(SETTLED))
@@ -331,6 +339,25 @@ describe('useEventStream', () => {
     )
     expect(fetches.notifications).toBe(2)
     await waitFor(() => expect(fetches.balances).toBe(2))
+    expect(fetches.friends).toBe(1)
+  })
+
+  test('a friend request refreshes the friend list it may change', async () => {
+    renderStream()
+    await screen.findByText('Probes loaded')
+    latestStream().open()
+
+    latestStream().emit(
+      eventData({
+        id: 'n_3',
+        kind: 'friend_request',
+        title: 'Cy sent you a friend request',
+        created_at: '2026-11-30T13:00:00Z',
+      })
+    )
+
+    await waitFor(() => expect(fetches.friends).toBe(2))
+    expect(fetches.balances).toBe(1)
   })
 
   test('ignores a message that is not a valid event', async () => {

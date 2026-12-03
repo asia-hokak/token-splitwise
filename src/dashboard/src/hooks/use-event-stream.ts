@@ -10,7 +10,7 @@ type NotificationKind = components['schemas']['NotificationKind']
 const shareQueries = ['shares', 'borrow']
 
 const affectedQueries: Record<NotificationKind, string[]> = {
-  friend_request: ['friend-requests'],
+  friend_request: ['friend-requests', 'friends'],
   share_request: ['share-requests'],
   share_request_decided: ['share-requests', ...shareQueries],
   share_created: shareQueries,
