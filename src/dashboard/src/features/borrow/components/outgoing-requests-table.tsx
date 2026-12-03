@@ -1,0 +1,108 @@
+import { useMemo } from 'react'
+import { createColumnHelper, useTable } from '@tanstack/react-table'
+import type { components } from '@token-splitwise/sdk'
+import { Button } from '@/components/ui/button'
+import { DataTable } from '@/components/data-table/data-table'
+import {
+  type DataTableFeatures,
+  dataTableFeatures,
+} from '@/components/data-table/features'
+import { StatusBadge, shareRequestStatuses } from '@/components/share-status'
+import { ShareLimits, formatDate, formatPeriod } from '@/components/share-terms'
+import { useBorrow } from './borrow-provider'
+
+type ShareRequest = components['schemas']['ShareRequest']
+type Row = ShareRequest & { providerName: string }
+
+const helper = createColumnHelper<DataTableFeatures, Row>()
+
+function ReviewButton({ request }: { request: Row }) {
+  const { setDialog } = useBorrow()
+  if (request.status !== 'countered' || !request.counter_terms) return null
+  return (
+    <Button
+      size='sm'
+      onClick={() =>
+        setDialog({
+          type: 'accept-counter',
+          request,
+          providerName: request.providerName,
+        })
+      }
+    >
+      Review counter-offer
+    </Button>
+  )
+}
+
+const columns = helper.columns([
+  helper.display({
+    id: 'provider',
+    header: 'Provider',
+    cell: ({ row }) => (
+      <span className='font-medium'>{row.original.providerName}</span>
+    ),
+  }),
+  helper.display({
+    id: 'owner',
+    header: 'Owner',
+    cell: ({ row }) => row.original.owner.display_name,
+  }),
+  helper.display({
+    id: 'terms',
+    header: 'Requested limits',
+    cell: ({ row }) => <ShareLimits terms={row.original.terms} />,
+  }),
+  helper.display({
+    id: 'period',
+    header: 'Period',
+    cell: ({ row }) => formatPeriod(row.original.terms),
+  }),
+  helper.display({
+    id: 'status',
+    header: 'Status',
+    cell: ({ row }) => (
+      <StatusBadge status={shareRequestStatuses[row.original.status]} />
+    ),
+  }),
+  helper.display({
+    id: 'sent',
+    header: 'Sent',
+    cell: ({ row }) => formatDate(row.original.created_at),
+  }),
+  helper.display({
+    id: 'actions',
+    header: () => <span className='sr-only'>Actions</span>,
+    cell: ({ row }) => <ReviewButton request={row.original} />,
+  }),
+])
+
+type OutgoingRequestsTableProps = {
+  data: ShareRequest[]
+  providerNames: ReadonlyMap<string, string>
+}
+
+export function OutgoingRequestsTable({
+  data,
+  providerNames,
+}: OutgoingRequestsTableProps) {
+  const rows = useMemo(
+    () =>
+      data.map((request) => ({
+        ...request,
+        providerName:
+          providerNames.get(request.provider_id) ?? 'Unknown provider',
+      })),
+    [data, providerNames]
+  )
+  const table = useTable({
+    features: dataTableFeatures,
+    columns,
+    data: rows,
+    getRowId: (row) => row.id,
+    manualPagination: true,
+    enableSorting: false,
+  })
+
+  return <DataTable table={table} caption='Your access requests' empty={null} />
+}

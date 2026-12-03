@@ -1,0 +1,312 @@
+import {
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import type { components } from '@token-splitwise/sdk'
+import { describe, expect, test } from 'bun:test'
+import { mockFetch } from '@/test/fetch-mock'
+import { renderPage } from '@/test/render'
+import { Borrow } from './index'
+
+type Borrowable = components['schemas']['Borrowable']
+type ShareRequest = components['schemas']['ShareRequest']
+
+const ana = { id: 'u_ana', handle: 'ana', display_name: 'Ana' }
+const me = { id: 'u_me', handle: 'me', display_name: 'Me' }
+
+const usable: Borrowable = {
+  provider: {
+    id: 'p_claude',
+    kind: 'anthropic',
+    display_name: 'Claude Team',
+    models: [{ id: 'claude-sonnet' }],
+  },
+  owner: ana,
+  via: { type: 'user', id: 'u_ana', display_name: 'Ana' },
+  usable: true,
+  remaining: { amount: '12.5', currency: 'USD' },
+  share: {
+    id: 's_1',
+    provider: { id: 'p_claude', kind: 'anthropic', display_name: 'Claude Team' },
+    lender: ana,
+    grantee: { type: 'user', id: 'u_me' },
+    status: 'active',
+    approval_mode: 'auto',
+    terms: { ends_at: '2027-01-31T12:00:00Z', models: ['claude-sonnet'] },
+    spent: { amount: '7.5', currency: 'USD' },
+    requests_used: 3,
+    created_at: '2026-11-01T00:00:00Z',
+  },
+}
+
+const askable: Borrowable = {
+  provider: {
+    id: 'p_openai',
+    kind: 'openai',
+    display_name: 'OpenAI Pro',
+    models: [{ id: 'gpt-5' }, { id: 'gpt-5-mini' }],
+  },
+  owner: ana,
+  via: { type: 'group', id: 'g_lab', display_name: 'Lab' },
+  usable: false,
+}
+
+const countered: ShareRequest = {
+  id: 'r_1',
+  provider_id: 'p_openai',
+  requester: me,
+  owner: ana,
+  status: 'countered',
+  terms: { ends_at: '2027-01-31T12:00:00Z', models: ['gpt-5'] },
+  counter_terms: {
+    ends_at: '2027-01-15T12:00:00Z',
+    usd_limit: { amount: '5', currency: 'USD' },
+    models: ['gpt-5-mini'],
+  },
+  created_at: '2026-12-01T00:00:00Z',
+}
+
+const page = <T,>(items: T[]) => Response.json({ items, next_cursor: null })
+
+type Api = {
+  borrow?: () => Response | Promise<Response>
+  outgoing?: () => Response
+  post?: (request: Request) => Response | Promise<Response>
+}
+
+function serve(api: Api) {
+  const calls: Request[] = []
+  mockFetch((request) => {
+    calls.push(request)
+    const { pathname, searchParams } = new URL(request.url)
+    if (request.method === 'POST') {
+      return api.post?.(request) ?? new Response(null, { status: 500 })
+    }
+    if (pathname === '/api/borrow') return api.borrow?.() ?? page([])
+    if (pathname === '/api/groups') return page([])
+    if (
+      pathname === '/api/share-requests' &&
+      searchParams.get('direction') === 'outgoing'
+    ) {
+      return api.outgoing?.() ?? page([])
+    }
+    return new Response(null, { status: 404 })
+  })
+  const gets = (path: string) =>
+    calls.filter(
+      (call) =>
+        call.method === 'GET' && new URL(call.url).pathname === `/api${path}`
+    ).length
+  return { calls, gets }
+}
+
+const sharedTable = () =>
+  screen.findByRole('table', { name: 'Providers shared with you' })
+
+describe('Borrow page', () => {
+  test('shows a skeleton while loading, then the shared providers', async () => {
+    let release: (response: Response) => void = () => {}
+    serve({
+      borrow: () =>
+        new Promise<Response>((resolve) => {
+          release = resolve
+        }),
+    })
+    renderPage(<Borrow />)
+
+    expect(await screen.findByText('Loading shared providers…')).toBeDefined()
+    release(page([usable, askable]))
+
+    const table = await sharedTable()
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(2)
+    expect(rows[0]?.textContent).toContain('Claude Team')
+    expect(rows[0]?.textContent).toContain('Usable')
+    expect(rows[0]?.textContent).toContain('$12.50')
+    expect(rows[1]?.textContent).toContain('Not shared')
+    expect(
+      within(rows[0] as HTMLElement).queryByRole('button', { name: /^Ask/ })
+    ).toBeNull()
+    expect(
+      within(rows[1] as HTMLElement).getByRole('button', {
+        name: 'Ask Ana for OpenAI Pro',
+      })
+    ).toBeDefined()
+  })
+
+  test('says when nothing is shared yet', async () => {
+    serve({})
+    renderPage(<Borrow />)
+    expect(
+      await screen.findByText('Nothing is shared with you yet')
+    ).toBeDefined()
+    expect(await screen.findByText('No requests yet')).toBeDefined()
+  })
+
+  test('shows the error and retries on request', async () => {
+    let fail = true
+    serve({
+      borrow: () =>
+        fail
+          ? Response.json(
+              { error: { code: 'internal', message: 'Server is down.' } },
+              { status: 500 }
+            )
+          : page([usable]),
+    })
+    renderPage(<Borrow />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain("Couldn't load shared providers.")
+    expect(alert.textContent).toContain('Server is down.')
+
+    fail = false
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(await sharedTable()).toBeDefined()
+  })
+
+  test('Ask posts the terms with an Idempotency-Key and refetches', async () => {
+    const posts: { body: unknown; key: string | null }[] = []
+    const api = serve({
+      borrow: () => page([askable]),
+      post: async (request) => {
+        posts.push({
+          body: await request.json(),
+          key: request.headers.get('Idempotency-Key'),
+        })
+        return Response.json(countered, { status: 201 })
+      },
+    })
+    renderPage(<Borrow />)
+
+    await sharedTable()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Ends on'), {
+      target: { value: '2099-03-31' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('USD limit'), {
+      target: { value: '20' },
+    })
+    fireEvent.click(within(dialog).getByLabelText('gpt-5-mini'))
+    fireEvent.change(within(dialog).getByLabelText('Message (optional)'), {
+      target: { value: 'For the hackathon' },
+    })
+    const borrowGets = api.gets('/borrow')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send request' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(posts).toHaveLength(1)
+    expect(posts[0]?.key).toMatch(/^[0-9a-f-]{36}$/)
+    expect(posts[0]?.body).toEqual({
+      provider_id: 'p_openai',
+      terms: {
+        ends_at: new Date('2099-03-31T23:59:59.999').toISOString(),
+        usd_limit: { amount: '20', currency: 'USD' },
+        models: ['gpt-5'],
+      },
+      message: 'For the hackathon',
+    })
+    await waitFor(() => expect(api.gets('/borrow')).toBe(borrowGets + 1))
+  })
+
+  test('a retried Ask reuses its Idempotency-Key', async () => {
+    const keys: (string | null)[] = []
+    serve({
+      borrow: () => page([askable]),
+      post: (request) => {
+        keys.push(request.headers.get('Idempotency-Key'))
+        return keys.length === 1
+          ? Response.json(
+              { error: { code: 'unavailable', message: 'Try later.' } },
+              { status: 503 }
+            )
+          : Response.json(countered, { status: 201 })
+      },
+    })
+    renderPage(<Borrow />)
+
+    await sharedTable()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    const send = within(dialog).getByRole('button', { name: 'Send request' })
+
+    fireEvent.click(send)
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'Try later.'
+    )
+    fireEvent.click(send)
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(keys).toHaveLength(2)
+    expect(keys[1]).toBe(keys[0] as string)
+  })
+
+  test('Ask rejects a limit that is not above zero', async () => {
+    const api = serve({ borrow: () => page([askable]) })
+    renderPage(<Borrow />)
+
+    await sharedTable()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('USD limit'), {
+      target: { value: '0' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send request' }))
+
+    expect(
+      await within(dialog).findByText(
+        'USD limit must be an amount greater than zero, like 5 or 12.50.'
+      )
+    ).toBeDefined()
+    expect(api.calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  test('accepting a counter-offer shows its terms and posts accept', async () => {
+    const accepted: string[] = []
+    const api = serve({
+      borrow: () => page([askable]),
+      outgoing: () => page([countered]),
+      post: (request) => {
+        accepted.push(new URL(request.url).pathname)
+        return Response.json({ ...countered, status: 'accepted' })
+      },
+    })
+    renderPage(<Borrow />)
+
+    const requests = await screen.findByRole('table', {
+      name: 'Your access requests',
+    })
+    expect(requests.textContent).toContain('OpenAI Pro')
+    expect(requests.textContent).toContain('Counter-offer')
+    fireEvent.click(
+      within(requests).getByRole('button', { name: 'Review counter-offer' })
+    )
+
+    const dialog = await screen.findByRole('alertdialog')
+    expect(
+      within(dialog).getByText("Accept Ana's counter-offer for OpenAI Pro?")
+    ).toBeDefined()
+    expect(dialog.textContent).toContain('$5.00')
+    expect(dialog.textContent).toContain('gpt-5-mini')
+
+    const outgoingGets = api.gets('/share-requests')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Accept counter-offer' })
+    )
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(accepted).toEqual(['/api/share-requests/r_1/accept'])
+    await waitFor(() =>
+      expect(api.gets('/share-requests')).toBe(outgoingGets + 1)
+    )
+  })
+})

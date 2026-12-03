@@ -1,0 +1,147 @@
+import { createColumnHelper, useTable } from '@tanstack/react-table'
+import type { components } from '@token-splitwise/sdk'
+import { User, Users } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { DataTable } from '@/components/data-table/data-table'
+import {
+  type DataTableFeatures,
+  dataTableFeatures,
+} from '@/components/data-table/features'
+import { Money } from '@/components/money'
+import { providerKindLabels } from '@/components/provider-kind'
+import { StatusBadge } from '@/components/share-status'
+import { formatPeriod } from '@/components/share-terms'
+import { accessStatus, canAsk } from '../data/data'
+import { useBorrow } from './borrow-provider'
+
+type Borrowable = components['schemas']['Borrowable']
+
+const MODELS_SHOWN = 3
+
+const helper = createColumnHelper<DataTableFeatures, Borrowable>()
+
+function AskButton({ borrowable }: { borrowable: Borrowable }) {
+  const { setDialog } = useBorrow()
+  if (!canAsk(borrowable)) return null
+  return (
+    <Button
+      size='sm'
+      variant='outline'
+      aria-label={`Ask ${borrowable.owner.display_name} for ${borrowable.provider.display_name}`}
+      onClick={() => setDialog({ type: 'ask', borrowable })}
+    >
+      Ask
+    </Button>
+  )
+}
+
+const columns = helper.columns([
+  helper.display({
+    id: 'provider',
+    header: 'Provider',
+    cell: ({ row }) => (
+      <div className='flex flex-col'>
+        <span className='font-medium'>
+          {row.original.provider.display_name}
+        </span>
+        <span className='text-xs text-muted-foreground'>
+          {providerKindLabels[row.original.provider.kind]}
+        </span>
+      </div>
+    ),
+  }),
+  helper.display({
+    id: 'owner',
+    header: 'Owner',
+    cell: ({ row }) => (
+      <div className='flex flex-col'>
+        <span>{row.original.owner.display_name}</span>
+        <span className='text-xs text-muted-foreground'>
+          @{row.original.owner.handle}
+        </span>
+      </div>
+    ),
+  }),
+  helper.display({
+    id: 'via',
+    header: 'Shared through',
+    cell: ({ row }) => {
+      const { via } = row.original
+      const Icon = via.type === 'group' ? Users : User
+      return (
+        <span className='inline-flex items-center gap-1.5'>
+          <Icon aria-hidden className='size-4 text-muted-foreground' />
+          <span className='sr-only'>
+            {via.type === 'group' ? 'Group' : 'Friend'}:
+          </span>
+          {via.display_name ?? (via.type === 'group' ? 'A group' : 'Friend')}
+        </span>
+      )
+    },
+  }),
+  helper.display({
+    id: 'models',
+    header: 'Models',
+    cell: ({ row }) => {
+      const { models } = row.original.provider
+      const hidden = models.length - MODELS_SHOWN
+      return (
+        <span className='block max-w-56 whitespace-normal'>
+          {models
+            .slice(0, MODELS_SHOWN)
+            .map((model) => model.display_name ?? model.id)
+            .join(', ')}
+          {hidden > 0 && (
+            <span className='text-muted-foreground'> +{hidden} more</span>
+          )}
+        </span>
+      )
+    },
+  }),
+  helper.display({
+    id: 'access',
+    header: 'Access',
+    cell: ({ row }) => <StatusBadge status={accessStatus(row.original)} />,
+  }),
+  helper.display({
+    id: 'remaining',
+    header: 'Remaining',
+    cell: ({ row }) => {
+      const { remaining, usable } = row.original
+      if (remaining) return <Money value={remaining} />
+      return (
+        <span className='text-muted-foreground'>{usable ? 'No cap' : '—'}</span>
+      )
+    },
+  }),
+  helper.display({
+    id: 'period',
+    header: 'Period',
+    cell: ({ row }) =>
+      row.original.share ? (
+        formatPeriod(row.original.share.terms)
+      ) : (
+        <span className='text-muted-foreground'>—</span>
+      ),
+  }),
+  helper.display({
+    id: 'actions',
+    header: () => <span className='sr-only'>Actions</span>,
+    cell: ({ row }) => <AskButton borrowable={row.original} />,
+  }),
+])
+
+export function BorrowableTable({ data }: { data: Borrowable[] }) {
+  const table = useTable({
+    features: dataTableFeatures,
+    columns,
+    data,
+    getRowId: (row) => `${row.provider.id}:${row.via.type}:${row.via.id}`,
+    manualPagination: true,
+    enableSorting: false,
+  })
+
+  return (
+    <DataTable table={table} caption='Providers shared with you' empty={null} />
+  )
+}
