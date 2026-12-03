@@ -33,7 +33,8 @@ total. A run fails if it exits non-zero, times out, reports a failure, or neithe
 fails a test.
 
 Files: each run's output is kept at \$ROOT/tmp/logs/gate-<id>/<n>.log.
-Exit status: 0 if every run passed; 1 otherwise; 2 on a usage error; 130/143 on INT/TERM.
+Exit status: 0 if every run passed; 1 otherwise; 2 on a usage error; 130/143 on INT/TERM, which
+are passed on to the run in flight and waited for, so e2e-env.sh cleans up first.
 EOF
 }
 
@@ -57,7 +58,19 @@ unset TS_E2E_BASE_URL TS_E2E_RATE_LIMIT
 LOG_DIR=$ROOT/tmp/logs/gate-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
 mkdir -p -- "$LOG_DIR"
 
-runs=0 failed=0 total_pass=0 total_skip=0 total_fail=0
+runs=0 failed=0 total_pass=0 total_skip=0 total_fail=0 child=
+
+stop() { # <signal> <status>
+  trap '' INT TERM
+  if [[ -n $child ]]; then
+    kill -s "$1" "$child" 2>/dev/null || true
+    # A second signal pending from before the trap '' ends wait early; the run must be gone.
+    while kill -0 "$child" 2>/dev/null; do wait "$child" || true; done
+  fi
+  exit "$2"
+}
+trap 'stop INT 130' INT
+trap 'stop TERM 143' TERM
 
 count() { # <pass|skip|fail> <log>: the sum of bun's summary lines of that kind
   sed -nE "s/^ *([0-9]+) $1\$/\\1/p" "$2" | awk '{ n += $1 } END { print n + 0 }'
@@ -68,8 +81,11 @@ run() { # <file> <mode> <command...>
   shift 2
   runs=$((runs + 1))
   local log=$LOG_DIR/$runs.log
-  # --foreground keeps Ctrl-C reaching the run; e2e-env.sh stops its own children.
-  timeout --foreground -k 60 "$RUN_TIMEOUT" "$@" >"$log" 2>&1 || rc=$?
+  # Backgrounded: bash defers traps while a foreground child runs, so stop() could not forward.
+  timeout --foreground -k 60 "$RUN_TIMEOUT" "$@" >"$log" 2>&1 &
+  child=$!
+  wait "$child" || rc=$?
+  child=
   ((rc != 130 && rc != 143)) || exit "$rc"
   id=$(sed -nE 's/^e2e-env: starting .* as ts-test-e2e-([0-9a-f]+)$/\1/p' "$log")
   if [[ -n $id && -n $(docker ps -aq --filter "name=$id") ]]; then

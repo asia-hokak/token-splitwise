@@ -237,8 +237,9 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# Ignore a repeat at once: run inside the EXIT trap, its exit would skip the rest of cleanup.
+trap 'trap "" INT TERM; exit 130' INT
+trap 'trap "" INT TERM; exit 143' TERM
 
 run_id=$(rand_hex 6)
 mkdir -p -- "$ROOT/tmp/runtime" "$ROOT/tmp/logs"
