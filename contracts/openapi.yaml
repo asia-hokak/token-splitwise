@@ -1652,8 +1652,14 @@ components:
     # ---- notifications
     NotificationKind:
       type: string
+      description: |
+        `friend_request_accepted` goes to the requester when the recipient accepts (a decline
+        sends nothing), with subject the friend request. `password_changed` goes to the user
+        after a successful POST /me/password, with no subject; it is in-app only.
       enum:
         - friend_request
+        - friend_request_accepted
+        - password_changed
         - share_request
         - share_request_decided
         - share_created

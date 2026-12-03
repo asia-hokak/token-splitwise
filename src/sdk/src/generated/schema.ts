@@ -1086,8 +1086,13 @@ export interface components {
             created_at: components["schemas"]["Timestamp"];
             resolved_at?: components["schemas"]["Timestamp"];
         };
-        /** @enum {string} */
-        NotificationKind: "friend_request" | "share_request" | "share_request_decided" | "share_created" | "share_changed" | "share_limit_near" | "share_limit_reached" | "share_expired" | "settlement_proposed" | "settlement_decided";
+        /**
+         * @description `friend_request_accepted` goes to the requester when the recipient accepts (a decline
+         *     sends nothing), with subject the friend request. `password_changed` goes to the user
+         *     after a successful POST /me/password, with no subject; it is in-app only.
+         * @enum {string}
+         */
+        NotificationKind: "friend_request" | "friend_request_accepted" | "password_changed" | "share_request" | "share_request_decided" | "share_created" | "share_changed" | "share_limit_near" | "share_limit_reached" | "share_expired" | "settlement_proposed" | "settlement_decided";
         Notification: {
             id: components["schemas"]["Id"];
             kind: components["schemas"]["NotificationKind"];
