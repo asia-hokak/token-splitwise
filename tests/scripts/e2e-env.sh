@@ -57,6 +57,8 @@ Command and working directory:
 Exported to the command:
   TS_E2E_BASE_URL         http://127.0.0.1:<port> of the server (http://<ip>:8080 with --dns-stub)
   TS_E2E_ALLOWED_ORIGIN   $ALLOWED_ORIGIN (the server's only CORS origin)
+  TS_E2E_DB_CONTAINER     name of the run's Postgres container (ts-test-e2e-<id>), user and
+                          database ts, for a test that reads the database via docker exec
   TS_E2E_MOCK_PORT        loopback port the mock upstream must listen on; the server allows
                           plain http to exactly 127.0.0.1:<port>. Use sharedMockUpstream()
                           from tests/mocks/upstream.ts. Unset with --dns-stub.
@@ -412,7 +414,7 @@ else
 fi
 
 unset TS_E2E_MOCK_PORT TS_E2E_DASHBOARD_MARKER TS_E2E_NO_DASHBOARD TS_E2E_DNS_STUB_URL TS_E2E_KEY_PHASE TS_E2E_STATE_FILE
-export TS_E2E_BASE_URL=$base_url TS_E2E_ALLOWED_ORIGIN=$ALLOWED_ORIGIN \
+export TS_E2E_BASE_URL=$base_url TS_E2E_ALLOWED_ORIGIN=$ALLOWED_ORIGIN TS_E2E_DB_CONTAINER=$CONTAINER \
   TS_E2E_UPSTREAM_HEADER_TIMEOUT_S=$header_timeout_s TS_E2E_UPSTREAM_IDLE_TIMEOUT_S=$idle_timeout_s
 if ((dns_stub)); then
   export TS_E2E_DNS_STUB_URL=http://$stub_ip:8053
