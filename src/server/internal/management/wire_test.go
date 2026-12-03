@@ -205,6 +205,54 @@ func TestWiredFriendAcceptReachesRequesterStream(t *testing.T) {
 	}
 }
 
+// The change keeps the session that made it and revokes the rest, so only that session's
+// stream survives to carry the notification.
+func TestWiredPasswordChangeReachesOwnStream(t *testing.T) {
+	h, pool, hub := wiredHub(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { hub.listen(ctx); close(stopped) }()
+	srv := httptest.NewServer(h)
+	t.Cleanup(func() { hub.close(); srv.Close(); cancel(); <-stopped })
+	waitListening(t, pool)
+
+	password := rand.Text()
+	rec := serveJSON(h, http.MethodPost, "/api/auth/register", "", map[string]string{
+		"handle": "alice", "display_name": "alice", "password": password, "session_mode": "bearer",
+	})
+	var reg struct{ Token string }
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &reg) != nil {
+		t.Fatalf("register = %d %s", rec.Code, rec.Body)
+	}
+	s, resp := openStream(t, srv, reg.Token, "")
+	if s == nil {
+		t.Fatalf("open stream = %d", resp.StatusCode)
+	}
+	if rec := serveJSON(h, http.MethodPost, "/api/me/password", reg.Token, map[string]string{
+		"current_password": password, "new_password": rand.Text(),
+	}); rec.Code != http.StatusNoContent {
+		t.Fatalf("change password = %d %s", rec.Code, rec.Body)
+	}
+	var ev struct {
+		Type         string `json:"type"`
+		Notification struct {
+			Kind    string          `json:"kind"`
+			Title   string          `json:"title"`
+			Body    string          `json:"body"`
+			Subject json.RawMessage `json:"subject"`
+		} `json:"notification"`
+	}
+	if err := json.Unmarshal([]byte(s.next(t).data), &ev); err != nil {
+		t.Fatal(err)
+	}
+	n := ev.Notification
+	if ev.Type != "notification" || n.Kind != "password_changed" || n.Title != "Your password was changed" ||
+		n.Body != "All your other sessions were signed out. If this wasn't you, contact your server's admin." ||
+		n.Subject != nil {
+		t.Fatalf("event = %+v, subject %s", ev, n.Subject)
+	}
+}
+
 // A proxy stream outlives any shutdown grace: its context must be cancelled while the server
 // still waits, so the handler books the usage the upstream already billed before exit.
 func TestServeCancelsInFlightRequestsAtShutdown(t *testing.T) {
