@@ -21,7 +21,11 @@ class FakeEventSource {
 }
 
 function renderAt(path: string) {
-  mockFetch(() => Response.json(testUser))
+  mockFetch((request) =>
+    new URL(request.url).pathname === '/api/me'
+      ? Response.json(testUser)
+      : Response.json({ items: [], next_cursor: null })
+  )
   return renderApp(path).router
 }
 
@@ -58,12 +62,6 @@ describe('app shell', () => {
         .getByRole('link', { name: 'Lend' })
         .getAttribute('aria-current')
     ).toBe('page')
-  })
-
-  test('placeholder pages say they are not implemented yet', async () => {
-    renderAt('/lend')
-    await screen.findByRole('heading', { level: 1, name: 'Lend' })
-    screen.getByText('Not implemented yet')
   })
 
   test('keeps one event stream open across pages and closes it on unmount', async () => {
