@@ -11,6 +11,7 @@ import {
   mockUpstream,
   must,
   nano,
+  randomHex,
   upstreamCalls,
   usd,
   type Json,
@@ -25,28 +26,57 @@ const ENDS_AT = new Date(Date.now() + 3_600_000).toISOString();
 const ASKED = { ends_at: ENDS_AT, models: [ASKED_MODEL], request_limit: 5 };
 const COUNTERED = { ends_at: ENDS_AT, models: [COUNTER_MODEL], request_limit: 2, usd_limit: usd(1_000_000_000n) };
 
-type Asked = { p: Pair; lent: Lent; request: Json };
+type Asked = { p: Pair; lent: Lent; request: Json; groupName?: string };
 
-async function ask(): Promise<Asked> {
+async function ask(forGroup = false): Promise<Asked> {
   const p = await friendsPair();
   const lent = await createMockProvider(p.lender, [ASKED_MODEL, COUNTER_MODEL]);
+  const group = forGroup ? await groupOf(p) : undefined;
   const res = await call("POST", "/share-requests", {
     session: p.borrower.session,
     headers: { "idempotency-key": crypto.randomUUID() },
-    body: { provider_id: lent.provider.id, terms: ASKED },
+    body: { provider_id: lent.provider.id, group_id: group?.id, terms: ASKED },
   });
-  return { p, lent, request: must(res, 201, "ask for access") };
+  return { p, lent, request: must(res, 201, "ask for access"), groupName: group?.name };
+}
+
+async function groupOf({ lender, borrower }: Pair): Promise<Json> {
+  const name = `e2e ask ${randomHex(3)}`;
+  const group = must(await call("POST", "/groups", { session: lender.session, body: { name } }), 201, "create group");
+  const member = { session: lender.session, body: { user_id: borrower.id } };
+  must(await call("POST", `/groups/${group.id}/members`, member), 201, "add member");
+  return group;
 }
 
 async function askAndCounter(): Promise<Asked> {
   const asked = await ask();
   const countered = must(await decide(asked.p.lender, asked.request.id, "counter", COUNTERED), 200, "counter");
   expect(countered.status).toBe("countered");
+  await expectTold(asked, [], [counterNotice(asked)]);
   return asked;
 }
 
 function decide(user: User, requestId: string, action: "accept" | "decline" | "counter", body?: unknown) {
   return call("POST", `/share-requests/${requestId}/${action}`, { session: user.session, body });
+}
+
+function notice(asked: Asked, actor: "owner" | "requester", did: string): string {
+  const group = asked.groupName ? ` The request is for the group "${asked.groupName}".` : "";
+  return `${asked.request[actor].display_name} ${did} for ${asked.lent.provider.display_name}.${group}`;
+}
+
+function counterNotice(asked: Asked): string {
+  return notice(asked, "owner", "proposed different terms for your request");
+}
+
+async function decidedBodies(user: User, requestId: string): Promise<string[]> {
+  const items = must(await call("GET", "/notifications?limit=100", { session: user.session }), 200, "list notifications").items;
+  return items.filter((n: Json) => n.kind === "share_request_decided" && n.subject?.id === requestId).map((n: Json) => n.body);
+}
+
+async function expectTold({ p, request }: Asked, owner: string[], requester: string[]): Promise<void> {
+  expect(await decidedBodies(p.lender, request.id)).toEqual(owner);
+  expect(await decidedBodies(p.borrower, request.id)).toEqual(requester);
 }
 
 async function statusOf({ p, request }: Asked): Promise<string> {
@@ -122,16 +152,40 @@ describe.skipIf(!BASE)("share requests", () => {
 
       expectRejected(await decide(p.borrower, asked.request.id, "accept"), 409);
       expect((await sharesOn(asked)).map((s) => s.id)).toEqual([share.id]);
+      await expectTold(asked, [notice(asked, "requester", "accepted your counter-proposal")], [counterNotice(asked)]);
     },
     TEST_TIMEOUT_MS,
   );
 
   test.each([
-    ["the owner declines a pending request", ask, "lender"],
-    ["the requester declines a counter", askAndCounter, "borrower"],
+    ["a request", false],
+    ["a group's request", true],
   ] as const)(
-    "after %s there is no share or access, and deciding again is 409",
-    async (_, setup, decider) => {
+    "when the owner accepts %s, only the requester is told who accepted and for which provider",
+    async (_, forGroup) => {
+      const asked = await ask(forGroup);
+      expect(must(await decide(asked.p.lender, asked.request.id, "accept"), 200, "accept").status).toBe("accepted");
+      await expectTold(asked, [], [notice(asked, "owner", "accepted your request")]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each([
+    [
+      "the owner declines a pending request",
+      ask,
+      "lender",
+      (a: Asked) => expectTold(a, [], [notice(a, "owner", "declined your request")]),
+    ],
+    [
+      "the requester declines a counter",
+      askAndCounter,
+      "borrower",
+      (a: Asked) => expectTold(a, [notice(a, "requester", "declined your counter-proposal")], [counterNotice(a)]),
+    ],
+  ] as const)(
+    "after %s there is no share or access, only the other party is told, and deciding again is 409",
+    async (_, setup, decider, expectToldOfDecline) => {
       const asked = await setup();
       const user = asked.p[decider];
       expect(must(await decide(user, asked.request.id, "decline"), 200, "decline").status).toBe("declined");
@@ -140,6 +194,7 @@ describe.skipIf(!BASE)("share requests", () => {
       expectRejected(await decide(user, asked.request.id, "decline"), 409);
       expect(await statusOf(asked)).toBe("declined");
       await expectNoAccess(asked);
+      await expectToldOfDecline(asked);
     },
     TEST_TIMEOUT_MS,
   );
