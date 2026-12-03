@@ -9,7 +9,8 @@ const AMOUNT_PATTERN = /^-?(0|[1-9][0-9]{0,9})(\.[0-9]{1,9})?$/
 const POSITIVE_AMOUNT_PATTERN =
   /^(?!0+(\.0+)?$)(0|[1-9][0-9]{0,8})(\.[0-9]{1,9})?$/
 const NANO_DIGITS = 9
-const NANO_PER_USD = 10n ** BigInt(NANO_DIGITS)
+// A literal: bundlers count `10n ** BigInt(NANO_DIGITS)` as a side effect and keep this module.
+const NANO_PER_USD = 10n ** 9n
 /** Exclusive bound on |nano|: the server stores int64, and the contract excludes -2^63 too. */
 const NANO_LIMIT = 2n ** 63n
 
@@ -79,7 +80,9 @@ export function negateMoney(money: Money): Money {
   return fromNano(-toNano(money))
 }
 
-const groupWholeDollars = new Intl.NumberFormat('en-US', { useGrouping: true })
+const groupWholeDollars = /* @__PURE__ */ new Intl.NumberFormat('en-US', {
+  useGrouping: true,
+})
 
 interface FormatUsdOptions {
   /** 2–9 rounds half away from zero; 'exact' shows every significant digit, at least 2. Default 2 (cents). */
