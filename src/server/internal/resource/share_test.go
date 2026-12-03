@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
 
 func TestCreateShareRules(t *testing.T) {
@@ -326,5 +328,28 @@ func TestLeavingAGroupHidesTheLendersProviders(t *testing.T) {
 	}
 	if got, err := f.s.GetProvider(f.ctx, alice, p.ID); err != nil || len(got.VisibleGroupIDs) != 0 {
 		t.Fatalf("provider after leaving = %+v, %v", got, err)
+	}
+}
+
+func TestShareRemaining(t *testing.T) {
+	const maxNanos = int64(1<<63 - 1)
+	tests := []struct {
+		limit, spent, reserved int64
+		want                   int64
+	}{
+		{10, 3, 2, 5},
+		{10, 8, 5, 0},
+		{1, maxNanos, maxNanos, 0}, // unchecked int64 math wraps this to a large positive number
+		{maxNanos, 0, 0, maxNanos},
+	}
+	for _, tt := range tests {
+		limit := accounting.FromNanos(tt.limit)
+		sh := Share{Terms: ShareTerms{USDLimit: &limit}, Spent: accounting.FromNanos(tt.spent), Reserved: accounting.FromNanos(tt.reserved)}
+		if got, ok := sh.Remaining(); !ok || got.Nanos() != tt.want {
+			t.Errorf("Remaining(%d - %d - %d) = %d, %v; want %d", tt.limit, tt.spent, tt.reserved, got.Nanos(), ok, tt.want)
+		}
+	}
+	if _, ok := (Share{}).Remaining(); ok {
+		t.Error("uncapped share reports a remaining amount")
 	}
 }

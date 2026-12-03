@@ -69,8 +69,15 @@ func (sh Share) Remaining() (remaining accounting.Money, ok bool) {
 	if sh.Terms.USDLimit == nil {
 		return accounting.Money{}, false
 	}
-	left := sh.Terms.USDLimit.Nanos() - sh.Spent.Nanos() - sh.Reserved.Nanos()
-	return accounting.FromNanos(max(left, 0)), true
+	left, err := sh.Terms.USDLimit.Sub(sh.Spent)
+	if err == nil {
+		left, err = left.Sub(sh.Reserved)
+	}
+	// The limit is positive, so overflow can only mean far below zero.
+	if err != nil || left.Nanos() < 0 {
+		return accounting.Money{}, true
+	}
+	return left, true
 }
 
 type ShareCreate struct {
