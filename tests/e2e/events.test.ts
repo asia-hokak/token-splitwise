@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, TEST_TIMEOUT_MS, type User, call, must, newUser, poll, url } from "./helpers";
+import { BASE, TEST_TIMEOUT_MS, type User, befriend, call, must, newUser, poll, url } from "./helpers";
 
 type Frame = { id?: string; data: string };
 
@@ -129,6 +129,29 @@ describe.skipIf(!BASE)("event stream", () => {
         expect(event.notification.kind).toBe("friend_request");
       } finally {
         events.close();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe.skipIf(!BASE)("friend request notifications", () => {
+  test(
+    "accepting notifies the requester with friend_request_accepted about that request; declining notifies no one",
+    async () => {
+      const [requester, decliner, accepter] = await Promise.all([newUser(), newUser(), newUser()]);
+      const declined = must(
+        await call("POST", "/friend-requests", { session: requester.session, body: { handle: decliner.handle } }),
+        201,
+        "send friend request",
+      );
+      must(await call("POST", `/friend-requests/${declined.id}/decline`, { session: decliner.session }), 200, "decline friend request");
+      const accepted = await befriend(requester, accepter);
+
+      const received = await poll("a notification for the requester", () => notifications(requester), (items) => items.length > 0);
+      expect(received.map((n) => [n.kind, n.subject])).toEqual([["friend_request_accepted", { type: "friend_request", id: accepted.id }]]);
+      for (const recipient of [decliner, accepter]) {
+        expect((await notifications(recipient)).map((n) => n.kind)).toEqual(["friend_request"]);
       }
     },
     TEST_TIMEOUT_MS,

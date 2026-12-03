@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, type HttpResult, type Session, TEST_TIMEOUT_MS, call, must, randomHex } from "./helpers";
+import { BASE, type HttpResult, type Session, TEST_TIMEOUT_MS, call, must, poll, randomHex } from "./helpers";
 
 const KEY_CAP = 25;
 
@@ -153,6 +153,24 @@ describe.skipIf(!BASE)("password change", () => {
       expect(res.status).toBe(400);
       expect(res.body?.error?.code).toBe("validation_failed");
       expect(res.body?.error?.fields?.current_password).toBeString();
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "notifies the user with password_changed, without a subject, after a successful change and not after a failed one",
+    async () => {
+      const account = await register();
+      const change = (current: string) =>
+        call("POST", "/me/password", { session: account.session, body: { current_password: current, new_password: `pw-${crypto.randomUUID()}` } });
+      expect((await change(`wrong-${crypto.randomUUID()}`)).status).toBe(400);
+      expect((await change(account.password)).status).toBe(204);
+      const notified = await poll(
+        "a notification",
+        async () => must(await call("GET", "/notifications?limit=100", { session: account.session }), 200, "list notifications").items,
+        (items) => items.length > 0,
+      );
+      expect(notified.map((n) => [n.kind, n.subject])).toEqual([["password_changed", undefined]]);
     },
     TEST_TIMEOUT_MS,
   );
