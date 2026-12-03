@@ -81,6 +81,7 @@ type Api = {
   borrow?: (query: URLSearchParams) => Response | Promise<Response>
   outgoing?: () => Response
   post?: (request: Request) => Response | Promise<Response>
+  groups?: (query: URLSearchParams) => Response
 }
 
 function serve(api: Api) {
@@ -94,7 +95,9 @@ function serve(api: Api) {
     if (pathname === '/api/borrow') {
       return api.borrow?.(searchParams) ?? page([])
     }
-    if (pathname === '/api/groups') return page([lab])
+    if (pathname === '/api/groups') {
+      return api.groups?.(searchParams) ?? page([lab])
+    }
     if (
       pathname === '/api/share-requests' &&
       searchParams.get('direction') === 'outgoing'
@@ -405,6 +408,38 @@ describe('Borrow page', () => {
     expect((await within(dialog).findByRole('alert')).textContent).toBe(
       'This request is no longer open.'
     )
+  })
+
+  test('the group filter lists groups from every page', async () => {
+    serve({
+      groups: (query) =>
+        query.get('cursor') === 'p2'
+          ? page([{ ...lab, id: 'g_ops', name: 'Ops' }])
+          : Response.json({ items: [lab], next_cursor: 'p2' }),
+    })
+    renderPage(<Borrow />)
+
+    const filter = screen.getByLabelText('Shared through')
+    await waitFor(() => expect(filter.hasAttribute('disabled')).toBe(false))
+    expect(
+      within(filter)
+        .getAllByRole('option')
+        .map((option) => option.textContent)
+    ).toEqual(['All friends and groups', 'Lab', 'Ops'])
+  })
+
+  test('the group filter says so when its groups cannot be listed', async () => {
+    let calls = 0
+    serve({
+      groups: () => {
+        calls++
+        return Response.json({ items: [lab], next_cursor: `p${calls}` })
+      },
+    })
+    renderPage(<Borrow />)
+
+    await screen.findByText("Couldn't load your groups.")
+    expect(calls).toBe(20)
   })
 
   test('filtering by group sends group_id', async () => {

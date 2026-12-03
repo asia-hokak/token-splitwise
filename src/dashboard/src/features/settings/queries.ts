@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
+import { fetchAllPages } from '@/lib/fetch-all-pages'
 
 export type ApiKey = components['schemas']['ApiKey']
 export type Friend = components['schemas']['Friend']
@@ -24,6 +25,7 @@ export const settingsKeys = {
   apiKeys: ['api-keys'] as const,
   friends: ['friends'] as const,
   friendList: ['friends', 'list'] as const,
+  friendOptions: ['friends', 'options'] as const,
   friendRequests: ['friend-requests'] as const,
   friendRequestList: (direction: RequestDirection) =>
     ['friend-requests', direction] as const,
@@ -63,6 +65,21 @@ export function useFriends() {
       ),
     initialPageParam: firstCursor,
     getNextPageParam: nextCursor,
+  })
+}
+
+export function useFriendOptions() {
+  return useQuery({
+    queryKey: settingsKeys.friendOptions,
+    queryFn: ({ signal }) =>
+      fetchAllPages((cursor) =>
+        unwrap(
+          api.GET('/friends', {
+            params: { query: { limit: 100, cursor } },
+            signal,
+          })
+        )
+      ),
   })
 }
 

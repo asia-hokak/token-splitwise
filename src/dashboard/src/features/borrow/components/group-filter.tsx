@@ -28,6 +28,11 @@ export function GroupFilter({ value, onChange }: GroupFilterProps) {
           </option>
         ))}
       </NativeSelect>
+      {groups.isError && (
+        <p className='text-sm text-destructive'>
+          Couldn&apos;t load your groups.
+        </p>
+      )}
     </div>
   )
 }

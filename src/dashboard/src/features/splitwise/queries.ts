@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
+import { fetchAllPages } from '@/lib/fetch-all-pages'
 
 export type BalanceEntry = components['schemas']['BalanceEntry']
 export type Expense = components['schemas']['Expense']
@@ -86,13 +87,14 @@ export function useFriendOptions() {
   return useQuery({
     queryKey: ['friends', 'options'],
     queryFn: ({ signal }) =>
-      unwrap(
-        api.GET('/friends', {
-          params: { query: { limit: LOOKUP_SIZE } },
-          signal,
-        })
+      fetchAllPages((cursor) =>
+        unwrap(
+          api.GET('/friends', {
+            params: { query: { limit: LOOKUP_SIZE, cursor } },
+            signal,
+          })
+        )
       ),
-    select: (page) => page.items,
   })
 }
 
@@ -100,13 +102,14 @@ export function useGroupOptions() {
   return useQuery({
     queryKey: ['groups', 'options'],
     queryFn: ({ signal }) =>
-      unwrap(
-        api.GET('/groups', {
-          params: { query: { limit: LOOKUP_SIZE } },
-          signal,
-        })
+      fetchAllPages((cursor) =>
+        unwrap(
+          api.GET('/groups', {
+            params: { query: { limit: LOOKUP_SIZE, cursor } },
+            signal,
+          })
+        )
       ),
-    select: (page) => page.items,
   })
 }
 

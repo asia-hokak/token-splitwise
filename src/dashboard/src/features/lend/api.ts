@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
+import { fetchAllPages } from '@/lib/fetch-all-pages'
 
 type ProviderCreate = components['schemas']['ProviderCreate']
 type ProviderUpdate = components['schemas']['ProviderUpdate']
@@ -107,13 +108,14 @@ export function useFriendOptions() {
   return useQuery({
     queryKey: lendKeys.friends,
     queryFn: ({ signal }) =>
-      unwrap(
-        api.GET('/friends', {
-          params: { query: { limit: OPTIONS_LIMIT } },
-          signal,
-        })
+      fetchAllPages((cursor) =>
+        unwrap(
+          api.GET('/friends', {
+            params: { query: { limit: OPTIONS_LIMIT, cursor } },
+            signal,
+          })
+        )
       ),
-    select: (page) => page.items,
   })
 }
 
@@ -121,13 +123,14 @@ export function useGroupOptions() {
   return useQuery({
     queryKey: lendKeys.groups,
     queryFn: ({ signal }) =>
-      unwrap(
-        api.GET('/groups', {
-          params: { query: { limit: OPTIONS_LIMIT } },
-          signal,
-        })
+      fetchAllPages((cursor) =>
+        unwrap(
+          api.GET('/groups', {
+            params: { query: { limit: OPTIONS_LIMIT, cursor } },
+            signal,
+          })
+        )
       ),
-    select: (page) => page.items,
   })
 }
 

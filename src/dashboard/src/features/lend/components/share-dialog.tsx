@@ -245,6 +245,13 @@ export function ShareDialog({ share, onOpenChange }: ShareDialogProps) {
                                 ))}
                           </NativeSelect>
                         </FormControl>
+                        {(granteeType === 'user' ? friends : groups)
+                          .isError && (
+                          <p className='text-sm text-destructive'>
+                            Couldn&apos;t load your{' '}
+                            {granteeType === 'user' ? 'friends' : 'groups'}.
+                          </p>
+                        )}
                         <FormMessage />
                       </FormItem>
                     )}

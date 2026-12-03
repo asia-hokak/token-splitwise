@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
+import { fetchAllPages } from '@/lib/fetch-all-pages'
 
 type ShareRequestCreate = components['schemas']['ShareRequestCreate']
 
@@ -72,8 +73,14 @@ export function useGroupOptions() {
   return useQuery({
     queryKey: borrowKeys.groups,
     queryFn: ({ signal }) =>
-      unwrap(api.GET('/groups', { params: { query: { limit: 100 } }, signal })),
-    select: (page) => page.items,
+      fetchAllPages((cursor) =>
+        unwrap(
+          api.GET('/groups', {
+            params: { query: { limit: 100, cursor } },
+            signal,
+          })
+        )
+      ),
   })
 }
 

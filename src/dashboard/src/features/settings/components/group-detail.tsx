@@ -34,7 +34,7 @@ import {
   type Group,
   type GroupMember,
   useAddGroupMember,
-  useFriends,
+  useFriendOptions,
   useGroup,
   useGroupMembers,
   useRemoveGroupMember,
@@ -70,13 +70,13 @@ function AddMemberForm({
   groupId: string
   memberIds: Set<string>
 }) {
-  const friends = useFriends()
+  const friends = useFriendOptions()
   const addMember = useAddGroupMember(groupId)
   const form = useForm<AddMemberForm>({
     resolver: zodResolver(addMemberSchema),
     defaultValues: { userId: '' },
   })
-  const candidates = (friends.data?.pages.flatMap((page) => page.items) ?? [])
+  const candidates = (friends.data ?? [])
     .map((friend) => friend.user)
     .filter((user) => !memberIds.has(user.id))
 
