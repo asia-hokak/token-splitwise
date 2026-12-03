@@ -68,7 +68,7 @@ paths:
             schema: { $ref: "#/components/schemas/RegisterRequest" }
       responses:
         "201":
-          description: Account created and signed in.
+          description: Account created and signed in. A user keeps at most 50 sessions; a newer one evicts the oldest.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
@@ -101,6 +101,51 @@ paths:
       responses:
         "204": { description: Current session revoked; the session cookie is cleared. }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/logout-all:
+    post:
+      tags: [auth]
+      operationId: logoutAll
+      description: |
+        Revokes every session of the caller, or every other one with `keep_current`. API keys
+        are not affected; revoke them one by one.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                keep_current: { type: boolean, default: false }
+      responses:
+        "204": { description: Sessions revoked; the session cookie is cleared unless `keep_current`. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /me/password:
+    post:
+      tags: [auth]
+      operationId: changePassword
+      description: |
+        Changes the caller's password and revokes every other session; the current one stays.
+        A wrong `current_password` is 400 `validation_failed` with `fields.current_password`.
+        Shares the login rate limit.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              additionalProperties: false
+              properties:
+                current_password: { type: string, minLength: 1, maxLength: 256, writeOnly: true }
+                new_password: { type: string, minLength: 12, maxLength: 256, writeOnly: true }
+      responses:
+        "204": { description: Password changed. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
   /me:
     get:
       tags: [auth]
@@ -154,6 +199,9 @@ paths:
               schema: { $ref: "#/components/schemas/ApiKeyCreated" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "409":
+          description: The user already has 25 active API keys (code `conflict`); revoke one first.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /me/api-keys/{keyId}:
     delete:
       tags: [auth]
@@ -990,7 +1038,9 @@ paths:
         The body is forwarded to the upstream adapter; `stream: true` returns SSE. The server
         checks the share is active, the model is allowed and the remaining limit covers the
         reservation before forwarding, and cancels the upstream request on revoke, expiry or
-        exhaustion. Prompt and response bodies are not persisted.
+        exhaustion. Removing a member from a group, or the member leaving, cancels that
+        member's in-flight requests on the group's shares within about a second; other members
+        are unaffected, and a started stream ends with `{"error": {"code": "share_revoked"}}`. Prompt and response bodies are not persisted.
       requestBody:
         required: true
         content:

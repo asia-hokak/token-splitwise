@@ -68,6 +68,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/logout-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Revokes every session of the caller, or every other one with `keep_current`. API keys
+         *     are not affected; revoke them one by one.
+         */
+        post: operations["logoutAll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Changes the caller's password and revokes every other session; the current one stays.
+         *     A wrong `current_password` is 400 `validation_failed` with `fields.current_password`.
+         *     Shares the login rate limit.
+         */
+        post: operations["changePassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me": {
         parameters: {
             query?: never;
@@ -629,7 +670,9 @@ export interface paths {
          *     The body is forwarded to the upstream adapter; `stream: true` returns SSE. The server
          *     checks the share is active, the model is allowed and the remaining limit covers the
          *     reservation before forwarding, and cancels the upstream request on revoke, expiry or
-         *     exhaustion. Prompt and response bodies are not persisted.
+         *     exhaustion. Removing a member from a group, or the member leaving, cancels that
+         *     member's in-flight requests on the group's shares within about a second; other members
+         *     are unaffected, and a started stream ends with `{"error": {"code": "share_revoked"}}`. Prompt and response bodies are not persisted.
          */
         post: operations["proxyChatCompletions"];
         delete?: never;
@@ -1178,7 +1221,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Account created and signed in. */
+            /** @description Account created and signed in. A user keeps at most 50 sessions; a newer one evicts the oldest. */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -1236,6 +1279,62 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    logoutAll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @default false */
+                    keep_current?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Sessions revoked; the session cookie is cleared unless `keep_current`. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    changePassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    current_password: string;
+                    new_password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Password changed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     getMe: {
@@ -1312,6 +1411,15 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            /** @description The user already has 25 active API keys (code `conflict`); revoke one first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     revokeApiKey: {
