@@ -10,6 +10,7 @@ const LOCAL_IMPORT = /(?:from|import\()\s*["'](\.{1,2}\/[^"']+)["']/g;
 // These import a helper that creates a real kind, but never call it; their own lines are still checked.
 const IMPORTS_REAL_KIND_UNUSED: Record<string, string> = {
   "security/auth-boundaries.test.ts": "chats only with a session token, rejected 401 before any provider is chosen",
+  "security/log-redaction.test.ts": "chats only through its own openai_compatible provider on the mock upstream",
   "security/proxy.test.ts": "chats only through its own openai_compatible provider on the mock upstream",
   "security/rebinding.test.ts": "chats only through its own openai_compatible provider on the DNS stub",
 };
