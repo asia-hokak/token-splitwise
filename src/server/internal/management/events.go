@@ -22,6 +22,7 @@ const (
 	notifyChannel      = "ts_notifications"
 	maxStreamsPerUser  = 5
 	maxStreamsTotal    = 1000
+	maxStreamsPerIP    = 50
 	heartbeatEvery     = 25 * time.Second
 	sessionRecheck     = time.Minute
 	eventWriteTimeout  = 30 * time.Second
@@ -45,6 +46,7 @@ type eventHub struct {
 	sessionAuth sessionAuthenticator
 	recheck     time.Duration
 	maxStreams  int
+	maxPerIP    int
 	// writeTimeout bounds each write, so a client that stops reading cannot hold the stream,
 	// its session recheck or shutdown in Write.
 	writeTimeout time.Duration
@@ -54,11 +56,13 @@ type eventHub struct {
 	mu        sync.Mutex
 	streams   map[string]map[*subscriber]struct{}
 	total     int
+	perIP     map[string]int
 	closeOnce sync.Once
 }
 
 type subscriber struct {
 	sessionID string
+	ip        string
 	// wake holds at most one pending wake-up, so bursts coalesce.
 	wake chan struct{}
 	// revoked is closed, under the hub's mutex, when the stream's session is revoked.
@@ -74,22 +78,23 @@ func (s *subscriber) signal() {
 }
 
 func newEventHub(pool *pgxpool.Pool) *eventHub {
-	return &eventHub{pool: pool, done: make(chan struct{}), streams: map[string]map[*subscriber]struct{}{},
-		recheck: sessionRecheck, maxStreams: maxStreamsTotal, writeTimeout: eventWriteTimeout}
+	return &eventHub{pool: pool, done: make(chan struct{}), streams: map[string]map[*subscriber]struct{}{}, perIP: map[string]int{},
+		recheck: sessionRecheck, maxStreams: maxStreamsTotal, maxPerIP: maxStreamsPerIP, writeTimeout: eventWriteTimeout}
 }
 
-func (h *eventHub) subscribe(userID, sessionID string) (*subscriber, bool) {
+func (h *eventHub) subscribe(userID, sessionID, ip string) (*subscriber, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if len(h.streams[userID]) >= maxStreamsPerUser || h.total >= h.maxStreams {
+	if len(h.streams[userID]) >= maxStreamsPerUser || h.total >= h.maxStreams || h.perIP[ip] >= h.maxPerIP {
 		return nil, false
 	}
 	if h.streams[userID] == nil {
 		h.streams[userID] = map[*subscriber]struct{}{}
 	}
-	sub := &subscriber{sessionID: sessionID, wake: make(chan struct{}, 1), revoked: make(chan struct{})}
+	sub := &subscriber{sessionID: sessionID, ip: ip, wake: make(chan struct{}, 1), revoked: make(chan struct{})}
 	h.streams[userID][sub] = struct{}{}
 	h.total++
+	h.perIP[ip]++
 	return sub, true
 }
 
@@ -100,6 +105,10 @@ func (h *eventHub) unsubscribe(userID string, sub *subscriber) {
 	h.total--
 	if len(h.streams[userID]) == 0 {
 		delete(h.streams, userID)
+	}
+	h.perIP[sub.ip]--
+	if h.perIP[sub.ip] == 0 {
+		delete(h.perIP, sub.ip)
 	}
 }
 
@@ -196,7 +205,7 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 	if h.beforeSubscribe != nil {
 		h.beforeSubscribe(userID, api.SessionID(ctx))
 	}
-	sub, ok := h.subscribe(userID, api.SessionID(ctx))
+	sub, ok := h.subscribe(userID, api.SessionID(ctx), api.ClientIP(r))
 	if !ok {
 		api.RateLimited(w, 30*time.Second)
 		return

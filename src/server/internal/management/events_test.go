@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -624,6 +625,96 @@ func TestEventsGlobalStreamCap(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("a closed stream never freed its slot")
+		}
+	}
+}
+
+// ipCapServer serves the stream with a per-IP cap of 2 behind a proxy trusted at 10.0.0.0/8.
+// X-Test-Remote-Addr sets RemoteAddr; ended receives once per finished request.
+func ipCapServer(t *testing.T) (pool *pgxpool.Pool, srv *httptest.Server, ended chan struct{}) {
+	t.Helper()
+	pool = storagetest.NewDB(t)
+	hub := newEventHub(pool)
+	hub.sessionAuth = userIDAuth
+	hub.maxPerIP = 2
+	d := testDeps()
+	d.pool, d.sessionAuth = pool, userIDAuth
+	d.trustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	h := newTestHandler(t, d, []api.Route{hub.route()})
+	ended = make(chan struct{}, 16)
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = r.Header.Get("X-Test-Remote-Addr")
+		h.ServeHTTP(w, r)
+		ended <- struct{}{}
+	}))
+	t.Cleanup(func() { hub.close(); srv.Close() })
+	return pool, srv, ended
+}
+
+func from(remote, forwardedFor string) func(*http.Request) {
+	return func(r *http.Request) {
+		r.Header.Set("X-Test-Remote-Addr", remote)
+		if forwardedFor != "" {
+			r.Header.Set("X-Forwarded-For", forwardedFor)
+		}
+	}
+}
+
+func TestEventsPerIPStreamCap(t *testing.T) {
+	pool, srv, _ := ipCapServer(t)
+	alice, bob, carol := newUserID(t, pool, "alice"), newUserID(t, pool, "bob"), newUserID(t, pool, "carol")
+	for _, user := range []string{alice, bob} {
+		if s, resp := openStreamWith(t, srv, user, from("192.0.2.1:1000", "")); s == nil {
+			t.Fatalf("stream under the IP cap = %d", resp.StatusCode)
+		}
+	}
+	if _, resp := openStreamWith(t, srv, bob, from("192.0.2.1:1001", "")); resp.StatusCode != 429 || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("stream over the IP cap = %d, want 429", resp.StatusCode)
+	}
+	if s, resp := openStreamWith(t, srv, carol, from("192.0.2.2:1000", "")); s == nil {
+		t.Fatalf("stream from another IP = %d", resp.StatusCode)
+	}
+}
+
+func TestEventsPerIPSlotFreedOnClose(t *testing.T) {
+	pool, srv, ended := ipCapServer(t)
+	alice, bob, carol := newUserID(t, pool, "alice"), newUserID(t, pool, "bob"), newUserID(t, pool, "carol")
+	ip := from("192.0.2.1:1000", "")
+	first, _ := openStreamWith(t, srv, alice, ip)
+	if s, resp := openStreamWith(t, srv, bob, ip); s == nil {
+		t.Fatalf("second stream = %d", resp.StatusCode)
+	}
+	if _, resp := openStreamWith(t, srv, carol, ip); resp.StatusCode != 429 {
+		t.Fatalf("stream over the IP cap = %d, want 429", resp.StatusCode)
+	}
+	first.cancel()
+	for range 2 { // the refused request and the closed stream
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+			t.Fatal("closed stream's handler never returned")
+		}
+	}
+	if s, resp := openStreamWith(t, srv, carol, ip); s == nil {
+		t.Fatalf("stream after one closed = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestEventsPerIPCapCountsClientBehindTrustedProxy(t *testing.T) {
+	pool, srv, _ := ipCapServer(t)
+	alice, bob, carol := newUserID(t, pool, "alice"), newUserID(t, pool, "bob"), newUserID(t, pool, "carol")
+	const proxy = "10.0.0.2:5000"
+	for _, user := range []string{alice, bob} {
+		if s, resp := openStreamWith(t, srv, user, from(proxy, "203.0.113.1")); s == nil {
+			t.Fatalf("stream under the IP cap = %d", resp.StatusCode)
+		}
+	}
+	if _, resp := openStreamWith(t, srv, carol, from(proxy, "203.0.113.1")); resp.StatusCode != 429 {
+		t.Fatalf("client over its cap behind the proxy = %d, want 429", resp.StatusCode)
+	}
+	for _, user := range []string{alice, carol} {
+		if s, resp := openStreamWith(t, srv, user, from(proxy, "203.0.113.2")); s == nil {
+			t.Fatalf("another client behind the same proxy = %d, want 200", resp.StatusCode)
 		}
 	}
 }
