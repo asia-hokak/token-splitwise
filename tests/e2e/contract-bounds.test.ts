@@ -304,6 +304,9 @@ const MESSAGES: Values = { at: [userMessages(limit(messagesKey))], beyond: userM
 // Stated only in the messages description, so no schema keyword carries it.
 const CONTENT_PARTS_LIMIT = 1000;
 const partsMessage = (n: number) => [{ role: "user", content: Array.from({ length: n }, () => ({ type: "text", text: "p" })) }];
+const CONTENT_PARTS_TOTAL_LIMIT = 20000;
+const fullMessages = (total: number) =>
+  Array.from({ length: Math.ceil(total / CONTENT_PARTS_LIMIT) }, (_, i) => Math.min(CONTENT_PARTS_LIMIT, total - i * CONTENT_PARTS_LIMIT)).flatMap(partsMessage);
 
 const UPPER_CASES: Case[] = [
   {
@@ -616,6 +619,14 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
 
   test(`proxyChatCompletions body:messages[].content: a message of ${CONTENT_PARTS_LIMIT + 1} content parts is a final 400 validation_failed`, async () => {
     expectFinal(await chatWith({ model: await borrowedModel(), messages: partsMessage(CONTENT_PARTS_LIMIT + 1) }), 400, "validation_failed");
+  }, TEST_TIMEOUT_MS);
+
+  test(`proxyChatCompletions body:messages: ${CONTENT_PARTS_TOTAL_LIMIT} content parts in all, none over ${CONTENT_PARTS_LIMIT} per message, is 200`, async () => {
+    must(await chatWith({ model: await borrowedModel(), messages: fullMessages(CONTENT_PARTS_TOTAL_LIMIT) }), 200, "content parts in all at the limit");
+  }, TEST_TIMEOUT_MS);
+
+  test(`proxyChatCompletions body:messages: ${CONTENT_PARTS_TOTAL_LIMIT + 1} content parts in all, none over ${CONTENT_PARTS_LIMIT} per message, is a final 400 validation_failed`, async () => {
+    expectFinal(await chatWith({ model: await borrowedModel(), messages: fullMessages(CONTENT_PARTS_TOTAL_LIMIT + 1) }), 400, "validation_failed");
   }, TEST_TIMEOUT_MS);
 
   test("streamEvents header:Last-Event-ID pattern: an id at the limit opens the stream", async () => {
