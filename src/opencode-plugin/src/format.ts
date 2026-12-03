@@ -13,11 +13,7 @@ const MODELS_SHOWN = 3
 
 // Names and messages are written by other users: control, format (bidi, zero-width) and lone
 // surrogate characters could move the cursor, restyle or reorder the text around them.
-export function plain(
-  text: string | undefined,
-  fallback = '',
-  maxChars = 200
-): string {
+export function plain(text: unknown, fallback = '', maxChars = 200): string {
   if (typeof text !== 'string') return fallback
   const chars = Array.from(
     text

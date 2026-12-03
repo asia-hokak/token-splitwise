@@ -132,6 +132,38 @@ describe('setupProvider', () => {
     expect(warnSpy).not.toHaveBeenCalled()
   })
 
+  test('names own and borrowed models after their owner and provider', async () => {
+    const { ctx, added } = fakeContext()
+    const { fetchImpl } = stubFetch(() =>
+      Response.json({
+        object: 'list',
+        data: [
+          {
+            id: '01JD/claude-sonnet-4-5',
+            object: 'model',
+            owned_by: 'alice',
+            provider_display_name: 'Anthropic',
+            own: true,
+          },
+          {
+            id: 'share_1/gpt-5',
+            object: 'model',
+            owned_by: 'bob',
+            provider_display_name: 'Team OpenAI',
+            own: false,
+          },
+        ],
+      })
+    )
+
+    await setup(ctx, ENV, fetchImpl)
+
+    expect(added[0]?.models.map((model) => [model.id, model.name])).toEqual([
+      ['01JD/claude-sonnet-4-5', 'Your Anthropic · claude-sonnet-4-5'],
+      ['share_1/gpt-5', "bob's Team OpenAI · gpt-5"],
+    ])
+  })
+
   test('still adds the provider without models when the server is unreachable', async () => {
     const { ctx, added } = fakeContext()
     const { fetchImpl } = stubFetch(() => {
@@ -249,6 +281,39 @@ describe('setupProvider', () => {
     expect(warnSpy).not.toHaveBeenCalled()
   })
 
+  test('reloads the provider when a provider is renamed, and not while nothing changes', async () => {
+    const { ctx, added } = fakeContext()
+    let provider = 'OpenAI'
+    const { fetchImpl, requests } = stubFetch(() =>
+      Response.json({
+        object: 'list',
+        data: [
+          {
+            id: 's1/gpt-5',
+            object: 'model',
+            owned_by: 'bob',
+            provider_display_name: provider,
+            own: false,
+          },
+        ],
+      })
+    )
+
+    await setup(ctx, ENV, fetchImpl, 1)
+    await waitFor(() => requests.length >= 4)
+    expect(added).toHaveLength(1)
+
+    provider = 'Team OpenAI'
+    await waitFor(() => added.length === 2)
+    const requestsBefore = requests.length
+    await waitFor(() => requests.length >= requestsBefore + 3)
+
+    expect(added).toHaveLength(2)
+    expect(added[1]?.models.map((model) => [model.id, model.name])).toEqual([
+      ['s1/gpt-5', "bob's Team OpenAI · gpt-5"],
+    ])
+  })
+
   test('keeps the current models while the refresh fails, quietly', async () => {
     const { ctx, added } = fakeContext()
     let up = true
@@ -354,7 +419,10 @@ describe('parseModelList', () => {
     })
     expect(result).toEqual({
       ok: true,
-      ids: ['share_1/model-a', 'prov_2/model-b'],
+      models: [
+        { id: 'share_1/model-a', name: 'share_1/model-a' },
+        { id: 'prov_2/model-b', name: 'prov_2/model-b' },
+      ],
       skipped: 6,
     })
   })
@@ -365,14 +433,67 @@ describe('parseModelList', () => {
     }))
     const result = parseModelList({ object: 'list', data })
     if (!result.ok) throw new Error(result.reason)
-    expect(result.ids).toHaveLength(MAX_MODELS)
+    expect(result.models).toHaveLength(MAX_MODELS)
     expect(result.skipped).toBe(5)
   })
 
   test('accepts an empty list', () => {
     expect(parseModelList({ object: 'list', data: [] })).toEqual({
       ok: true,
-      ids: [],
+      models: [],
+      skipped: 0,
+    })
+  })
+
+  test('strips and bounds hostile provider names and handles', () => {
+    const result = parseModelList({
+      object: 'list',
+      data: [
+        {
+          id: 's1/gpt-5',
+          owned_by: 'b\u200bob\r\n',
+          provider_display_name: `\u202eEvil\u0000\n\x1b[2J${'x'.repeat(100)}`,
+          own: false,
+        },
+        {
+          id: 's2/gpt-5',
+          owned_by: 'a'.repeat(1000),
+          provider_display_name: 'OpenAI',
+          own: false,
+        },
+      ],
+    })
+    expect(result).toEqual({
+      ok: true,
+      models: [
+        {
+          id: 's1/gpt-5',
+          name: `bob's Evil [2J${'x'.repeat(55)}… · gpt-5`,
+        },
+        { id: 's2/gpt-5', name: `${'a'.repeat(31)}…'s OpenAI · gpt-5` },
+      ],
+      skipped: 0,
+    })
+  })
+
+  test('names a model by its id when the provider fields are missing or invalid', () => {
+    const data = [
+      { id: 's1/a', own: true },
+      { id: 's2/b', provider_display_name: 42, own: true },
+      { id: 's3/c', provider_display_name: '\u200b\n ', own: true },
+      { id: 's4/d', provider_display_name: 'OpenAI', own: 'yes' },
+      { id: 's5/e', provider_display_name: 'OpenAI', own: false },
+      {
+        id: 's6/f',
+        provider_display_name: 'OpenAI',
+        owned_by: ['bob'],
+        own: false,
+      },
+      { id: 's7/', provider_display_name: 'OpenAI', own: true },
+    ]
+    expect(parseModelList({ object: 'list', data })).toEqual({
+      ok: true,
+      models: data.map(({ id }) => ({ id, name: id })),
       skipped: 0,
     })
   })

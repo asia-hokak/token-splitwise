@@ -1,4 +1,5 @@
 import { type Env, loadConfig } from './config'
+import { plain } from './format'
 
 export const PROVIDER_ID = 'token-splitwise'
 export const MAX_MODELS = 200
@@ -44,10 +45,15 @@ export interface PluginContext {
   }
 }
 
+interface ListedModel {
+  readonly id: string
+  readonly name: string
+}
+
 type ModelList =
   | {
       readonly ok: true
-      readonly ids: readonly string[]
+      readonly models: readonly ListedModel[]
       readonly skipped: number
     }
   | { readonly ok: false; readonly reason: string }
@@ -89,7 +95,7 @@ export async function setupProvider(
       `ignored ${models.skipped} model entries from GET /v1/models (invalid id, duplicate or over ${MAX_MODELS})`
     )
   }
-  let ids = models.ok ? models.ids : []
+  let current = models.ok ? models.models : []
 
   await ctx.provider.transform((editor) => {
     editor.add({
@@ -100,7 +106,7 @@ export async function setupProvider(
         package: '@opencode/ai/providers/openai-compatible',
         settings: { baseURL: proxyBaseUrl, apiKey, provider: PROVIDER_ID },
       },
-      models: ids.map(toModelInfo),
+      models: current.map(toModelInfo),
     })
   })
 
@@ -108,13 +114,13 @@ export async function setupProvider(
   let timer: ReturnType<typeof setTimeout> | undefined
   const refresh = async () => {
     const next = await fetchModelList(proxyBaseUrl, apiKey, fetchImpl)
-    if (!stopped && next.ok && !sameIds(next.ids, ids)) {
-      const previous = ids
-      ids = next.ids
+    if (!stopped && next.ok && !sameModels(next.models, current)) {
+      const previous = current
+      current = next.models
       try {
         await ctx.provider.reload()
       } catch {
-        ids = previous
+        current = previous
         warn('reloading the model list failed; retrying at the next refresh')
       }
     }
@@ -127,8 +133,17 @@ export async function setupProvider(
   }
 }
 
-function sameIds(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((id, index) => id === b[index])
+function sameModels(
+  a: readonly ListedModel[],
+  b: readonly ListedModel[]
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (model, index) =>
+        model.id === b[index]?.id && model.name === b[index]?.name
+    )
+  )
 }
 
 async function fetchModelList(
@@ -180,22 +195,42 @@ export function parseModelList(body: unknown): ModelList {
   if (!isRecord(body) || body.object !== 'list' || !Array.isArray(body.data)) {
     return { ok: false, reason: 'GET /v1/models returned an unexpected body' }
   }
-  const ids = new Set<string>()
+  const models = new Map<string, ListedModel>()
   for (const item of body.data) {
-    if (ids.size === MAX_MODELS) break
-    if (isRecord(item) && typeof item.id === 'string' && MODEL_ID.test(item.id))
-      ids.add(item.id)
+    if (models.size === MAX_MODELS) break
+    if (
+      isRecord(item) &&
+      typeof item.id === 'string' &&
+      MODEL_ID.test(item.id) &&
+      !models.has(item.id)
+    )
+      models.set(item.id, { id: item.id, name: modelName(item, item.id) })
   }
-  return { ok: true, ids: [...ids], skipped: body.data.length - ids.size }
+  return {
+    ok: true,
+    models: [...models.values()],
+    skipped: body.data.length - models.size,
+  }
+}
+
+// Bounds follow the database: provider display names <= 64 chars, handles <= 32.
+function modelName(item: Record<string, unknown>, id: string): string {
+  const provider = plain(item.provider_display_name, '', 64)
+  const model = id.slice(id.indexOf('/') + 1)
+  if (provider === '' || model === '' || typeof item.own !== 'boolean')
+    return id
+  if (item.own) return `Your ${provider} · ${model}`
+  const owner = plain(item.owned_by, '', 32)
+  return owner === '' ? id : `${owner}'s ${provider} · ${model}`
 }
 
 // Same defaults as Model.Info.default in @opencode/schema; the proxy does not report limits.
-function toModelInfo(id: string): ModelInfo {
+function toModelInfo({ id, name }: ListedModel): ModelInfo {
   return {
     id,
     modelID: id,
     providerID: PROVIDER_ID,
-    name: id,
+    name,
     capabilities: { tools: true, input: ['text', 'image'], output: ['text'] },
     variants: [],
     time: { released: 0 },
