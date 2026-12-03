@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
@@ -189,7 +190,7 @@ func (s *Service) ListFriends(ctx context.Context, userID string, limit int, cur
 		WHERE $2::uuid IS NULL OR f.friend_id < $2
 		ORDER BY f.friend_id DESC LIMIT $3`, userID, after, limit+1)
 	if err != nil {
-		return nil, fmt.Errorf("auth: list friends: %w", err)
+		return nil, listFriendsErr(err)
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Friend, error) {
 		var f Friend
@@ -199,9 +200,16 @@ func (s *Service) ListFriends(ctx context.Context, userID string, limit int, cur
 		return f, err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("auth: list friends: %w", err)
+		return nil, listFriendsErr(err)
 	}
 	return out, nil
+}
+
+func listFriendsErr(err error) error {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "22003" {
+		err = accounting.ErrOverflow
+	}
+	return fmt.Errorf("auth: list friends: %w", err)
 }
 
 func (s *Service) RemoveFriend(ctx context.Context, userID, otherID string) error {

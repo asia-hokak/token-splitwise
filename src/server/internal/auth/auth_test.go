@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
 )
 
@@ -102,6 +104,18 @@ func (f *fixture) exec(sql string, args ...any) {
 	if _, err := f.pool.Exec(f.ctx, sql, args...); err != nil {
 		f.t.Fatalf("exec %q: %v", sql, err)
 	}
+}
+
+// A settlement "from paid to" posts debtor = to, creditor = from.
+func (f *fixture) settle(from, to User, nanos int64) {
+	f.t.Helper()
+	var id string
+	if err := f.pool.QueryRow(f.ctx, `INSERT INTO settlements (from_id, to_id, amount_nano, status, resolved_at)
+		VALUES ($1, $2, $3, 'confirmed', now()) RETURNING id`, from.ID, to.ID, nanos).Scan(&id); err != nil {
+		f.t.Fatal(err)
+	}
+	f.exec(`INSERT INTO ledger_entries (kind, debtor_id, creditor_id, amount_nano, settlement_id)
+		VALUES ('settlement', $1, $2, $3, $4)`, to.ID, from.ID, nanos, id)
 }
 
 func wantErr(t *testing.T, err, want error) {
@@ -505,20 +519,10 @@ func TestListFriendsNetBalance(t *testing.T) {
 	f.befriend(alice, bob)
 	f.befriend(carol, alice)
 
-	// A settlement "from paid to" posts debtor = to, creditor = from.
-	settle := func(from, to User, nanos int64) {
-		var id string
-		if err := f.pool.QueryRow(f.ctx, `INSERT INTO settlements (from_id, to_id, amount_nano, status, resolved_at)
-			VALUES ($1, $2, $3, 'confirmed', now()) RETURNING id`, from.ID, to.ID, nanos).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		f.exec(`INSERT INTO ledger_entries (kind, debtor_id, creditor_id, amount_nano, settlement_id)
-			VALUES ('settlement', $1, $2, $3, $4)`, to.ID, from.ID, nanos, id)
-	}
-	settle(alice, bob, 7_000_000_000)
-	settle(bob, alice, 2_500_000_000)
-	settle(dave, alice, 1)
-	settle(bob, carol, 9)
+	f.settle(alice, bob, 7_000_000_000)
+	f.settle(bob, alice, 2_500_000_000)
+	f.settle(dave, alice, 1)
+	f.settle(bob, carol, 9)
 
 	friends, err := f.svc.ListFriends(f.ctx, alice.ID, 10, "")
 	if err != nil || len(friends) != 2 {
@@ -550,6 +554,17 @@ func TestListFriendsNetBalance(t *testing.T) {
 	if none, _ := f.svc.ListFriends(f.ctx, dave.ID, 10, ""); len(none) != 0 {
 		t.Fatalf("dave friends = %+v", none)
 	}
+}
+
+func TestListFriendsNetOverflow(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.register("alice"), f.register("bob")
+	f.befriend(alice, bob)
+	f.settle(alice, bob, math.MaxInt64)
+	f.settle(alice, bob, 1)
+
+	_, err := f.svc.ListFriends(f.ctx, alice.ID, 10, "")
+	wantErr(t, err, accounting.ErrOverflow)
 }
 
 func TestRemoveFriend(t *testing.T) {
