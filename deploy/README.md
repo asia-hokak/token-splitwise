@@ -8,8 +8,9 @@ The deployment is two containers from `deploy/compose.yaml`:
 | `db` | `postgres:18-alpine`, uid 70, data in the `pgdata` volume | none: only on the `internal: true` network |
 
 Both containers run with a read-only root filesystem, all capabilities dropped and
-`no-new-privileges`. The server is also capped at 1 GiB of memory and 256 processes, and
-its log at five 10 MB `json-file` files, overriding the Docker daemon's default log driver.
+`no-new-privileges`, and each keeps its log in five 10 MB `json-file` files, overriding the
+Docker daemon's default log driver. The server is also capped at 1 GiB of memory and 256
+processes.
 No reverse proxy, cache or orchestrator is involved.
 
 All commands below run from the repository root, where `.env` lives. Each `docker compose`
