@@ -727,7 +727,8 @@ export interface paths {
          *     and `rate_limited` do not.
          *     The server sends each request to the upstream at most once: it never retries an upstream
          *     5xx, timeout or connection failure.
-         *     Prompt and response bodies are not persisted.
+         *     Prompt and response bodies are not persisted, and the server never logs request or
+         *     response bodies, credentials, passwords, session tokens or API keys.
          */
         post: operations["proxyChatCompletions"];
         delete?: never;
