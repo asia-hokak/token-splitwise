@@ -577,7 +577,7 @@ func notifyGrantees(ctx context.Context, q storage.Querier, p shareParties, kind
 }
 
 // where is a fixed SQL fragment over shares s, never user input.
-func (s *Service) revokeShares(ctx context.Context, tx pgx.Tx, where string, args []any, title, body string) ([]string, error) {
+func (s *Service) revokeShares(ctx context.Context, tx pgx.Tx, where string, args []any, body string) ([]string, error) {
 	rows, err := tx.Query(ctx, `UPDATE shares s SET status = 'revoked', updated_at = now()
 		WHERE s.status NOT IN ('revoked', 'expired') AND (`+where+`)
 		RETURNING s.id::text, s.lender_id::text, COALESCE(s.grantee_user_id::text, ''), COALESCE(s.grantee_group_id::text, '')`,
@@ -594,7 +594,7 @@ func (s *Service) revokeShares(ctx context.Context, tx pgx.Tx, where string, arg
 	}
 	ids := make([]string, 0, len(revoked))
 	for _, p := range revoked {
-		if err := notifyGrantees(ctx, tx, p, "share_changed", title, body); err != nil {
+		if err := notifyGrantees(ctx, tx, p, "share_changed", "Share revoked", body); err != nil {
 			return nil, err
 		}
 		ids = append(ids, p.id)
@@ -605,7 +605,7 @@ func (s *Service) revokeShares(ctx context.Context, tx pgx.Tx, where string, arg
 func (s *Service) RevokeDirectShares(ctx context.Context, tx pgx.Tx, a, b string) error {
 	_, err := s.revokeShares(ctx, tx,
 		`(s.lender_id = $1 AND s.grantee_user_id = $2) OR (s.lender_id = $2 AND s.grantee_user_id = $1)`,
-		[]any{a, b}, "Share revoked", "A share ended because the friendship ended.")
+		[]any{a, b}, "A share ended because the friendship ended.")
 	return err
 }
 
@@ -616,6 +616,6 @@ func (s *Service) RevokeGroupShares(ctx context.Context, tx pgx.Tx, groupID, len
 		return fmt.Errorf("resource: hide providers from group: %w", err)
 	}
 	_, err := s.revokeShares(ctx, tx, `s.grantee_group_id = $1 AND s.lender_id = $2`,
-		[]any{groupID, lenderID}, "Share revoked", "A group share ended because its lender left the group.")
+		[]any{groupID, lenderID}, "A group share ended because its lender left the group.")
 	return err
 }
