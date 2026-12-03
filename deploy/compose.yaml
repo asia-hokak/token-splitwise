@@ -47,6 +47,12 @@ services:
       - no-new-privileges:true
     mem_limit: 1g
     pids_limit: 256
+    # Every request logs a line, and Docker's json-file default never rotates.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
 
   db:
     image: postgres:18-alpine
