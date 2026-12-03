@@ -436,6 +436,88 @@ describe('Borrow page', () => {
     )
   })
 
+  test('a counter-offer already decided elsewhere refreshes the request list', async () => {
+    let decided = false
+    serve({
+      borrow: () => page([askable]),
+      outgoing: () =>
+        page([decided ? { ...countered, status: 'accepted' } : countered]),
+      post: () => {
+        decided = true
+        return Response.json(
+          {
+            error: {
+              code: 'conflict',
+              message: 'This request is no longer open.',
+            },
+          },
+          { status: 409 }
+        )
+      },
+    })
+    renderPage(<Borrow />)
+
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Review counter-offer for OpenAI Pro',
+      })
+    )
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Accept counter-offer' })
+    )
+    await within(dialog).findByRole('alert')
+
+    const requests = screen.getByRole('table', {
+      name: 'Your access requests',
+      hidden: true,
+    })
+    await waitFor(() => expect(requests.textContent).toContain('Accepted'))
+    expect(
+      within(requests).queryByRole('button', {
+        name: 'Review counter-offer for OpenAI Pro',
+        hidden: true,
+      }) === null
+    ).toBe(true)
+  })
+
+  test('an Ask refused because a request is already open refreshes the list', async () => {
+    let asked = false
+    serve({
+      borrow: () =>
+        page([asked ? { ...askable, pending_request_id: 'r_1' } : askable]),
+      post: () => {
+        asked = true
+        return Response.json(
+          {
+            error: {
+              code: 'conflict',
+              message: 'You already asked for this provider.',
+            },
+          },
+          { status: 409 }
+        )
+      },
+    })
+    renderPage(<Borrow />)
+
+    await sharedTable()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Send request' })
+    )
+    await within(dialog).findByRole('alert')
+
+    const table = screen.getByRole('table', {
+      name: 'Providers shared with you',
+      hidden: true,
+    })
+    await waitFor(() => expect(table.textContent).toContain('Requested'))
+  })
+
   test('the group filter lists groups from every page', async () => {
     serve({
       groups: (query) =>

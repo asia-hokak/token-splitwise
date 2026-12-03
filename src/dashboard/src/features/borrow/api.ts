@@ -82,7 +82,7 @@ export function useAskForAccess() {
           body,
         })
       ),
-    onSuccess: () => invalidateBorrow(queryClient),
+    onSettled: () => invalidateBorrow(queryClient),
   })
 }
 
@@ -105,6 +105,6 @@ export function useRespondToCounterOffer() {
               params: { path: { requestId } },
             })
       ),
-    onSuccess: () => invalidateBorrow(queryClient),
+    onSettled: () => invalidateBorrow(queryClient),
   })
 }
