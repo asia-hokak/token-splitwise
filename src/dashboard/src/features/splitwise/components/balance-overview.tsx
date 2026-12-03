@@ -1,0 +1,189 @@
+import {
+  type Money as MoneyValue,
+  negateMoney,
+  toNano,
+} from '@token-splitwise/sdk'
+import {
+  CircleAlert,
+  HandCoins,
+  type LucideIcon,
+  Scale,
+  User,
+  Users,
+  Wallet,
+} from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Money } from '@/components/money'
+import { EmptyState } from '@/components/states/empty-state'
+import { ErrorState } from '@/components/states/error-state'
+import { type BalanceEntry, useBalances } from '../queries'
+import { useSplitwise } from './splitwise-provider'
+
+function signOf(money: MoneyValue): -1 | 0 | 1 | null {
+  try {
+    const nano = toNano(money)
+    return nano < 0n ? -1 : nano > 0n ? 1 : 0
+  } catch {
+    return null
+  }
+}
+
+function StatCard({
+  title,
+  icon: Icon,
+  children,
+}: {
+  title: string
+  icon: LucideIcon
+  children: React.ReactNode
+}) {
+  return (
+    <Card className='gap-2'>
+      <CardHeader className='flex flex-row items-center justify-between'>
+        <CardTitle className='text-sm font-medium'>{title}</CardTitle>
+        <Icon className='size-4 text-muted-foreground' aria-hidden />
+      </CardHeader>
+      <CardContent className='text-2xl font-bold'>{children}</CardContent>
+    </Card>
+  )
+}
+
+function BalanceRow({ entry }: { entry: BalanceEntry }) {
+  const { setDialog } = useSplitwise()
+  const { counterparty, net } = entry
+  const name = counterparty.display_name ?? counterparty.id
+  const sign = signOf(net)
+  const Icon = counterparty.type === 'group' ? Users : User
+  const summary =
+    sign === null
+      ? 'Balance unavailable'
+      : sign < 0
+        ? 'You owe'
+        : sign > 0
+          ? 'Owes you'
+          : 'Settled up'
+
+  return (
+    <li className='flex flex-wrap items-center gap-x-3 gap-y-2 py-3'>
+      <Icon className='size-4 shrink-0 text-muted-foreground' aria-hidden />
+      <div className='min-w-0 flex-1'>
+        <p className='truncate font-medium'>{name}</p>
+        <p className='text-xs text-muted-foreground'>
+          {counterparty.type === 'group' ? 'Group' : 'Friend'} · {summary}
+        </p>
+      </div>
+      <Money value={net} signed />
+      {sign === -1 && counterparty.type === 'user' && (
+        <Button
+          variant='outline'
+          size='sm'
+          onClick={() =>
+            setDialog({
+              type: 'settle-up',
+              defaults: {
+                toUserId: counterparty.id,
+                amount: negateMoney(net).amount,
+              },
+            })
+          }
+        >
+          Settle up
+          <span className='sr-only'> with {name}</span>
+        </Button>
+      )}
+    </li>
+  )
+}
+
+export function BalanceOverview() {
+  const { setDialog } = useSplitwise()
+  const balances = useBalances()
+
+  if (balances.isPending) {
+    return (
+      <div
+        role='status'
+        aria-busy='true'
+        className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'
+      >
+        <span className='sr-only'>Loading balances…</span>
+        {[0, 1, 2].map((index) => (
+          <Skeleton key={index} aria-hidden className='h-28 rounded-xl' />
+        ))}
+      </div>
+    )
+  }
+
+  if (balances.isError) {
+    return (
+      <Card>
+        <ErrorState
+          title="Couldn't load your balances."
+          description={balances.error.message}
+          onRetry={() => void balances.refetch()}
+        />
+      </Card>
+    )
+  }
+
+  const summary = balances.data
+  return (
+    <>
+      <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
+        <StatCard title='Total balance' icon={Scale}>
+          <Money value={summary.total} signed />
+        </StatCard>
+        <StatCard title='You owe' icon={Wallet}>
+          <Money value={summary.you_owe} />
+        </StatCard>
+        <StatCard title='You are owed' icon={HandCoins}>
+          <Money value={summary.you_are_owed} />
+        </StatCard>
+      </div>
+
+      {summary.unresolved_count > 0 && (
+        <p className='flex items-center gap-2 text-sm text-muted-foreground'>
+          <CircleAlert className='size-4 shrink-0 text-warning' aria-hidden />
+          {summary.unresolved_count === 1
+            ? '1 usage event is unresolved and not counted in these balances yet.'
+            : `${summary.unresolved_count} usage events are unresolved and not counted in these balances yet.`}
+        </p>
+      )}
+
+      <Card className='gap-2'>
+        <CardHeader>
+          <CardTitle>
+            <h2>Balances</h2>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {summary.entries.length === 0 ? (
+            <EmptyState
+              title='You are all settled up'
+              description='Balances with friends and groups appear here once someone uses a shared provider.'
+              action={
+                <Button
+                  variant='outline'
+                  onClick={() => setDialog({ type: 'settle-up', defaults: {} })}
+                >
+                  Record a payment
+                </Button>
+              }
+            />
+          ) : (
+            <ul className='divide-y'>
+              {summary.entries.map((entry) => (
+                <BalanceRow
+                  key={`${entry.counterparty.type}:${entry.counterparty.id}`}
+                  entry={entry}
+                />
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+    </>
+  )
+}
