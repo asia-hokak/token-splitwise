@@ -95,7 +95,7 @@ const PASSWORD = text(PASSWORD_KEYS[0]);
 const LAST_EVENT_ID: Values = { at: [hex(64)] };
 
 const SKIPPED: [RegExp, string][] = [
-  [/^(createSettlement|respondSettlement|listSettlements) /, "settlement bounds belong to the settlement suite"],
+  [/^(createSettlement|respondSettlement) /, "settlement bounds belong to the settlement suite"],
   [/ path:\w+ pattern$/, "out-of-range path ids are in tests/security/input-validation.test.ts; an in-range unknown id only reaches 404"],
   [/ (body|query):[\w.]*(_id|_ids\[\]|\.id) pattern$/, "must name an existing object, and the server picks its id length"],
   [/^(updateShare|createShareRequest|counterShareRequest) body:(terms\.)?usd_limit\.amount pattern$/, "the same PositiveMoney schema as createShare"],
