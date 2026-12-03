@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_USAGE } from "../mocks/upstream";
+import { nano, once, upstreamCalls, usd } from "../e2e/helpers";
 import {
   BASE,
   chat,
@@ -8,8 +9,6 @@ import {
   friendsPair,
   getShare,
   lendPriced,
-  nano,
-  once,
   openStream,
   PER_USER_IN_FLIGHT,
   poll,
@@ -17,8 +16,6 @@ import {
   shareUsage,
   tally,
   TEST_TIMEOUT_MS,
-  upstreamCalls,
-  usd,
 } from "./helpers";
 
 const CONCURRENT = PER_USER_IN_FLIGHT;

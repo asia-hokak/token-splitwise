@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import plugin from "../../../src/opencode-plugin/src/tui";
 import {
+  BASE,
   type Json,
   type Pair,
   PRICED_MODEL,
@@ -17,7 +18,7 @@ import { envFor, scriptedTui } from "./helpers";
 
 const ASK_MODEL = "plugin-notifier-ask";
 
-describe.skipIf(!process.env.TS_E2E_BASE_URL)("the plugin's notifier against the server", () => {
+describe.skipIf(!BASE)("the plugin's notifier against the server", () => {
   let pair: Pair;
   let share: Json;
   let request: Json;

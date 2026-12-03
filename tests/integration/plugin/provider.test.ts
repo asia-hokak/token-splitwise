@@ -59,7 +59,7 @@ async function expectRefused(res: Response, status: number, code: string, retry:
   expect(body.error.message).toMatch(/\S/);
 }
 
-describe.skipIf(!process.env.TS_E2E_BASE_URL)("the plugin's provider against the server", () => {
+describe.skipIf(!BASE)("the plugin's provider against the server", () => {
   test(
     "lists a direct share as <share_id>/<model> named after the lender and the lender's provider as theirs, and a chat through the share reaches the lender's upstream and is billed exactly",
     async () => {

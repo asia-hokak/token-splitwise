@@ -1,3 +1,4 @@
+import { nano, randomHex, url } from "../e2e/helpers";
 import type { MockUpstream } from "../mocks/upstream";
 
 export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "") || undefined;
@@ -23,20 +24,6 @@ export type Json = any;
 type User = { id: string; handle: string; bearer: string; key: string };
 type Result = { status: number; text: string; body: Json };
 type StreamResult = { status: number; text: string; done: boolean; content: string; error?: string };
-
-function url(path: string): string {
-  const atRoot = path.startsWith("/v1/") || path === "/healthz";
-  return `${BASE}${atRoot ? "" : "/api"}${path}`;
-}
-
-function randomHex(bytes: number): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-export function once<T>(fn: () => Promise<T>): () => Promise<T> {
-  let pending: Promise<T> | undefined;
-  return () => (pending ??= fn());
-}
 
 function fail5xx(what: string, status: number, text: string): void {
   if (status >= 500) throw new Error(`${what}: server returned ${status}: ${text.slice(0, 500)}`);
@@ -90,38 +77,6 @@ export async function poll<T>(what: string, read: () => Promise<T>, done: (v: T)
     }
     await Bun.sleep(200);
   }
-}
-
-export async function within<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what} did not finish within ${ms} ms`)), ms);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// Money is exact BigInt nano-USD, never a float.
-const MONEY_AMOUNT = /^-?(0|[1-9][0-9]{0,9})(\.[0-9]{1,9})?$/;
-
-export function nano(money: Json): bigint {
-  if (money?.currency !== "USD" || typeof money.amount !== "string" || !MONEY_AMOUNT.test(money.amount)) {
-    throw new Error(`not a contract Money value: ${JSON.stringify(money)}`);
-  }
-  const negative = money.amount.startsWith("-");
-  const [whole, fraction = ""] = money.amount.replace("-", "").split(".");
-  const value = BigInt(whole) * 1_000_000_000n + BigInt(fraction.padEnd(9, "0"));
-  return negative ? -value : value;
-}
-
-export function usd(nanoUsd: bigint): { amount: string; currency: "USD" } {
-  if (nanoUsd <= 0n) throw new Error(`usd() formats positive amounts only, got ${nanoUsd}`);
-  const digits = nanoUsd.toString().padStart(10, "0");
-  const fraction = digits.slice(-9).replace(/0+$/, "");
-  return { amount: fraction ? `${digits.slice(0, -9)}.${fraction}` : digits.slice(0, -9), currency: "USD" };
 }
 
 async function newUser(): Promise<User> {
@@ -201,10 +156,6 @@ export function createShare(pair: Pair, providerId: string, idempotencyKey: stri
       ...terms,
     },
   });
-}
-
-export function upstreamCalls(mock: MockUpstream, credential: string) {
-  return mock.requests.filter((r) => r.headers.authorization === `Bearer ${credential}`);
 }
 
 function chatBody(model: string, stream: boolean, extra: Record<string, unknown>) {

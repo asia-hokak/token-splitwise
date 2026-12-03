@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, TEST_TIMEOUT_MS, type User, befriend, call, must, newUser, once, poll, url } from "./helpers";
+import { BASE, type Frame, TEST_TIMEOUT_MS, type User, befriend, call, must, newUser, once, poll, pumpFrames, sendFriendRequest, url } from "./helpers";
 
-type Frame = { id?: string; data: string };
 type Cursor = { header?: string; query?: string };
 
 // The contract's 10 s: delivery may run that far out of id order, and a resume replays that far back.
@@ -20,27 +19,8 @@ async function connectEvents(user: User, cursor: Cursor = {}) {
     throw new Error(`GET /events: expected HTTP 200, got ${res.status}`);
   }
   const frames: Frame[] = [];
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
   // Rejects only when close() aborts the fetch.
-  (async () => {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) return;
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-      for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
-        const frame: Frame = { data: "" };
-        const data: string[] = [];
-        for (const line of buffer.slice(0, end).split("\n")) {
-          if (line.startsWith("id:")) frame.id = line.slice(3).trim();
-          else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
-        }
-        buffer = buffer.slice(end + 2);
-        if (data.length) frames.push({ ...frame, data: data.join("\n") });
-      }
-    }
-  })().catch(() => undefined);
+  pumpFrames(res.body, frames).catch(() => undefined);
   return {
     frames,
     close: () => controller.abort(),
@@ -50,10 +30,6 @@ async function connectEvents(user: User, cursor: Cursor = {}) {
 
 async function notifications(user: User) {
   return must(await call("GET", "/notifications?limit=100", { session: user.session }), 200, "list notifications").items;
-}
-
-async function sendFriendRequest(from: User, to: User) {
-  must(await call("POST", "/friend-requests", { session: from.session, body: { handle: to.handle } }), 201, "send friend request");
 }
 
 const lookBack = once(async () => {
@@ -221,11 +197,7 @@ describe.skipIf(!BASE)("friend request notifications", () => {
     "accepting notifies the requester with friend_request_accepted about that request; declining notifies no one",
     async () => {
       const [requester, decliner, accepter] = [await newUser(), await newUser(), await newUser()];
-      const declined = must(
-        await call("POST", "/friend-requests", { session: requester.session, body: { handle: decliner.handle } }),
-        201,
-        "send friend request",
-      );
+      const declined = await sendFriendRequest(requester, decliner);
       must(await call("POST", `/friend-requests/${declined.id}/decline`, { session: decliner.session }), 200, "decline friend request");
       const accepted = await befriend(requester, accepter);
 

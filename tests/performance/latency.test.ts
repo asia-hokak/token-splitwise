@@ -1,18 +1,17 @@
 import { describe, expect, test } from "bun:test";
+import { once, within } from "../e2e/helpers";
 import {
   BASE,
   chat,
   friendsPair,
   lendPriced,
   must,
-  once,
   type Pair,
   PER_USER_IN_FLIGHT,
   PRICED_MODEL,
   streamChat,
   tally,
   TEST_TIMEOUT_MS,
-  within,
 } from "./helpers";
 
 const SAMPLES = 50;

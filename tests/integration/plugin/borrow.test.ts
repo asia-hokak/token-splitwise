@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import {
+  BASE,
   type Json,
   type Pair,
   PRICED_MODEL,
@@ -16,7 +17,7 @@ import { modelRows, selectOptions, slash } from "./helpers";
 const ASK_MODEL = "plugin-borrow-ask";
 const DAY_MS = 86_400_000;
 
-describe.skipIf(!process.env.TS_E2E_BASE_URL)("/borrow against the server", () => {
+describe.skipIf(!BASE)("/borrow against the server", () => {
   let pair: Pair;
   let shared: Json;
   let unshared: Json;

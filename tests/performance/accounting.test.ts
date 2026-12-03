@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { nano, upstreamCalls } from "../e2e/helpers";
 import {
   BASE,
   chat,
@@ -6,14 +7,12 @@ import {
   friendsPair,
   getShare,
   lendPriced,
-  nano,
   netWith,
   PER_USER_IN_FLIGHT,
   poll,
   shareUsage,
   streamChat,
   TEST_TIMEOUT_MS,
-  upstreamCalls,
 } from "./helpers";
 
 const CONCURRENT = PER_USER_IN_FLIGHT;

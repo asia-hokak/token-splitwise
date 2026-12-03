@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, TEST_TIMEOUT_MS, type User, call, must, newUser, poll, url } from "./helpers";
+import { BASE, type Frame, TEST_TIMEOUT_MS, type User, call, must, newUser, poll, pumpFrames, sendFriendRequest, url } from "./helpers";
 
 const SETTLE_MS = 500;
 const HEADERS_TIMEOUT_MS = 10_000;
@@ -7,29 +7,7 @@ const RECONNECT_CYCLES = 24;
 const BACKGROUND_EVENTS = 16;
 const CONCURRENT_STREAMS = 4;
 
-type Frame = { id?: string; data: string };
 type Stream = { status: number; text: string; frames: Frame[]; close: () => Promise<void> };
-
-async function pump(body: ReadableStream<Uint8Array>, frames: Frame[]): Promise<void> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return;
-    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-    for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
-      const frame: Frame = { data: "" };
-      const data: string[] = [];
-      for (const line of buffer.slice(0, end).split("\n")) {
-        if (line.startsWith("id:")) frame.id = line.slice(3).trim();
-        else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
-      }
-      buffer = buffer.slice(end + 2);
-      if (data.length) frames.push({ ...frame, data: data.join("\n") });
-    }
-  }
-}
 
 async function open(user: User, lastEventId?: string, signal?: AbortSignal): Promise<Stream> {
   const controller = new AbortController();
@@ -43,7 +21,7 @@ async function open(user: User, lastEventId?: string, signal?: AbortSignal): Pro
     return { status: res.status, text: await res.text(), frames, close: async () => undefined };
   }
   // Rejects only once close() aborts the fetch; awaiting it means no frame lands after close().
-  const reading = pump(res.body, frames).catch(() => undefined);
+  const reading = pumpFrames(res.body, frames).catch(() => undefined);
   return {
     status: 200,
     text: "",
@@ -100,10 +78,6 @@ function expectWellFormed(frames: Frame[]): void {
   }
 }
 
-async function notify(from: User, to: User): Promise<void> {
-  must(await call("POST", "/friend-requests", { session: from.session, body: { handle: to.handle } }), 201, "send friend request");
-}
-
 async function oldestFirst(user: User): Promise<string[]> {
   const page = must(await call("GET", "/notifications?limit=100", { session: user.session }), 200, "list notifications");
   return page.items.map((n: { id: string }) => n.id).reverse();
@@ -143,13 +117,13 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
       const [target, seeder, ...senders] = await users(2 + RECONNECT_CYCLES + BACKGROUND_EVENTS);
       const offline = senders.slice(0, RECONNECT_CYCLES);
       const background = senders.slice(RECONNECT_CYCLES);
-      await notify(seeder, target);
+      await sendFriendRequest(seeder, target);
       const [seed] = await oldestFirst(target);
 
       const producing = (async () => {
         for (const sender of background) {
           await Bun.sleep(Math.random() * 250);
-          await notify(sender, target);
+          await sendFriendRequest(sender, target);
         }
       })();
 
@@ -161,7 +135,7 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
         await stream.close();
         received.push(...stream.frames);
         cursor = received.at(-1)?.id ?? cursor;
-        await notify(sender, target);
+        await sendFriendRequest(sender, target);
       }
       await producing;
 
@@ -184,7 +158,7 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
     `${CONCURRENT_STREAMS} concurrent streams of one user each see every event and never another user's`,
     async () => {
       const [alice, bob, seeder, ...senders] = await users(3 + 12);
-      await Promise.all([notify(seeder, alice), notify(seeder, bob)]);
+      await Promise.all([sendFriendRequest(seeder, alice), sendFriendRequest(seeder, bob)]);
       const [[aliceSeed], [bobSeed]] = await Promise.all([oldestFirst(alice), oldestFirst(bob)]);
 
       const aliceStreams = await Promise.all(Array.from({ length: CONCURRENT_STREAMS }, () => connect(alice, aliceSeed)));
@@ -192,7 +166,7 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
       try {
         await Promise.all(
           [alice, bob].map(async (target) => {
-            for (const sender of senders) await notify(sender, target);
+            for (const sender of senders) await sendFriendRequest(sender, target);
           }),
         );
         const aliceExpected = after(await oldestFirst(alice), aliceSeed);
@@ -218,16 +192,16 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
     "the latest id replays nothing new, another user's id replays the caller's later events, a never-issued id replays nothing",
     async () => {
       const [alice, bob, s1, s2, s3, ...liveSenders] = await users(5 + 2);
-      await notify(s1, bob);
-      await notify(s1, alice);
+      await sendFriendRequest(s1, bob);
+      await sendFriendRequest(s1, alice);
       const [aliceFirst] = await oldestFirst(alice);
-      await notify(s2, bob);
-      await notify(s2, alice);
+      await sendFriendRequest(s2, bob);
+      await sendFriendRequest(s2, alice);
 
       const bobEarlier = await oldestFirst(bob);
       const latest = await connect(bob, bobEarlier.at(-1));
       try {
-        await notify(s3, bob);
+        await sendFriendRequest(s3, bob);
         const live = (await oldestFirst(bob)).slice(-1);
         expectDelivered(await settled(latest, live), live, bobEarlier);
       } finally {
@@ -261,7 +235,7 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
         try {
           await Bun.sleep(SETTLE_MS);
           expect(streams.map((s, j) => [batch[j], ids(s.frames)])).toEqual(batch.map((id) => [id, []]));
-          await notify(liveSenders[i / CONCURRENT_STREAMS], bob);
+          await sendFriendRequest(liveSenders[i / CONCURRENT_STREAMS], bob);
           const live = (await oldestFirst(bob)).slice(-1);
           const seen = await Promise.all(streams.map((s) => settled(s, live)));
           expect(seen.map((got, j) => [batch[j], [...new Set(got)]])).toEqual(batch.map((id) => [id, live]));
@@ -281,9 +255,9 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
     "after abruptly aborted streams the server still accepts and serves fresh streams",
     async () => {
       const [target, seeder, ...senders] = await users(2 + 6);
-      await notify(seeder, target);
+      await sendFriendRequest(seeder, target);
       const [seed] = await oldestFirst(target);
-      for (const sender of senders.slice(0, 5)) await notify(sender, target);
+      for (const sender of senders.slice(0, 5)) await sendFriendRequest(sender, target);
       const expected = after(await oldestFirst(target), seed);
 
       const statuses = new Set<number>();
@@ -308,7 +282,7 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
       const fresh = await acceptedStreams(target, seed);
       try {
         for (const seen of await Promise.all(fresh.map((s) => settled(s, expected)))) expectDelivered(seen, expected, [seed]);
-        await notify(senders[5], target);
+        await sendFriendRequest(senders[5], target);
         const live = after(await oldestFirst(target), seed);
         for (const seen of await Promise.all(fresh.map((s) => settled(s, live)))) expectDelivered(seen, live, [seed]);
       } finally {

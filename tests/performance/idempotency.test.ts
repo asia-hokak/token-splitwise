@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { once, usd } from "../e2e/helpers";
 import {
   BASE,
   call,
@@ -10,12 +11,10 @@ import {
   mockProvider,
   must,
   netWith,
-  once,
   type Pair,
   poll,
   tally,
   TEST_TIMEOUT_MS,
-  usd,
 } from "./helpers";
 
 const SETTLEMENT = 1_000n;

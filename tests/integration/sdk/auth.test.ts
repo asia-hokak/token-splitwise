@@ -1,20 +1,18 @@
 import { describe, expect, test } from "bun:test";
+import { SESSION_COOKIE, randomHex, within } from "../../e2e/helpers";
 import {
   API,
   ApiError,
   BASE,
   ORIGIN,
-  SESSION_COOKIE,
   TEST_TIMEOUT_MS,
   bearer,
   createClient,
-  randomHex,
   register,
   rejected,
   step,
   streamEvents,
   unwrap,
-  within,
   wire,
 } from "./helpers";
 

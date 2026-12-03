@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import {
+  BASE,
   type Json,
   type Pair,
   PRICED_MODEL,
@@ -25,7 +26,7 @@ const COST_NANO = 180_000n;
 const COST_TEXT = "$0.00018";
 
 // Ordered: the steps run up, record and confirm one debt.
-describe.skipIf(!process.env.TS_E2E_BASE_URL)("/splitwise against the server", () => {
+describe.skipIf(!BASE)("/splitwise against the server", () => {
   let pair: Pair;
   let lenderName: string;
   let borrowerName: string;

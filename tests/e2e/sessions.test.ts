@@ -1,18 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, type HttpResult, SESSION_COOKIE, type Session, TEST_TIMEOUT_MS, call, must, poll, randomHex, readSSE, url, within } from "./helpers";
+import { BASE, type HttpResult, SESSION_COOKIE, type Session, TEST_TIMEOUT_MS, call, meStatus, must, poll, randomHex, readSSE, sessionCookie, url, within } from "./helpers";
 
 const KEY_CAP = 25;
 // The contract says "at once"; 5 s absorbs a loaded machine yet still fails a periodic sweep.
 const REVOKED_STREAM_END_MS = 5_000;
 
 type Account = { handle: string; password: string; session: Session };
-
-function sessionCookie(res: HttpResult) {
-  const raw = res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`));
-  if (!raw) return undefined;
-  const [pair, ...attrs] = raw.split(";").map((part) => part.trim());
-  return { value: pair.slice(SESSION_COOKIE.length + 1), attrs: attrs.map((a) => a.toLowerCase()) };
-}
 
 function clearsSessionCookie(res: HttpResult): boolean {
   const cookie = sessionCookie(res);
@@ -37,10 +30,6 @@ async function login(handle: string, password: string): Promise<HttpResult> {
 
 async function newSession(account: Account): Promise<Session> {
   return { bearer: must(await login(account.handle, account.password), 200, `login ${account.handle}`).token };
-}
-
-async function meStatus(session: Session): Promise<number> {
-  return (await call("GET", "/me", { session })).status;
 }
 
 async function createKey(account: Account): Promise<HttpResult> {

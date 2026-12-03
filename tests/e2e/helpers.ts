@@ -82,6 +82,17 @@ export function must(res: HttpResult, status: number, what: string): Json {
   return res.body;
 }
 
+export function sessionCookie(res: HttpResult) {
+  const raw = res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`));
+  if (!raw) return undefined;
+  const [pair, ...attrs] = raw.split(";").map((part) => part.trim());
+  return { value: pair.slice(SESSION_COOKIE.length + 1), attrs: attrs.map((a) => a.toLowerCase()) };
+}
+
+export async function meStatus(session: Session): Promise<number> {
+  return (await call("GET", "/me", { session })).status;
+}
+
 export function timeoutSetting(name: string, contractDefaultS: number): number {
   const raw = process.env[name];
   if (raw === undefined) return contractDefaultS * 1000;
@@ -145,12 +156,12 @@ export async function newUser(): Promise<User> {
   return { id: session.user.id, handle, session: auth, key: created.secret };
 }
 
+export async function sendFriendRequest(from: User, to: User): Promise<Json> {
+  return must(await call("POST", "/friend-requests", { session: from.session, body: { handle: to.handle } }), 201, "send friend request");
+}
+
 export async function befriend(from: User, to: User): Promise<Json> {
-  const request = must(
-    await call("POST", "/friend-requests", { session: from.session, body: { handle: to.handle } }),
-    201,
-    "send friend request",
-  );
+  const request = await sendFriendRequest(from, to);
   return must(await call("POST", `/friend-requests/${request.id}/accept`, { session: to.session }), 200, "accept friend request");
 }
 
@@ -306,6 +317,29 @@ export async function probeReservation(p: Pair): Promise<{ lent: Lent & { share:
   mock.setScenario(PRICED_MODEL, { stallAfterChunks: PROBE_DELTAS });
   const lent = await lend(p, [PRICED_MODEL], { ...PROBE_TERMS, usd_limit: usd(1_000_000_000n) });
   return { lent, ...(await abandonStream(p, lent.share)) };
+}
+
+export type Frame = { id?: string; data: string };
+
+export async function pumpFrames(body: ReadableStream<Uint8Array>, frames: Frame[]): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+    for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
+      const frame: Frame = { data: "" };
+      const data: string[] = [];
+      for (const line of buffer.slice(0, end).split("\n")) {
+        if (line.startsWith("id:")) frame.id = line.slice(3).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+      }
+      buffer = buffer.slice(end + 2);
+      if (data.length) frames.push({ ...frame, data: data.join("\n") });
+    }
+  }
 }
 
 export type StreamResult = { data: string[]; done: boolean; error?: string };

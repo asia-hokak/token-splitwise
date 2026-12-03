@@ -1,12 +1,12 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { type Json, type Pair, TEST_TIMEOUT_MS, call, createMockProvider, friendsPair, must, nano } from "../../e2e/helpers";
+import { BASE, type Json, type Pair, TEST_TIMEOUT_MS, call, createMockProvider, friendsPair, must, nano } from "../../e2e/helpers";
 import { modelRows, slash } from "./helpers";
 
 const SHARE_MODEL = "plugin-lend-share";
 const ASK_MODEL = "plugin-lend-ask";
 const DAY_MS = 86_400_000;
 
-describe.skipIf(!process.env.TS_E2E_BASE_URL)("/lend against the server", () => {
+describe.skipIf(!BASE)("/lend against the server", () => {
   let pair: Pair;
   let borrowerName: string;
 

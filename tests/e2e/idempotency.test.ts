@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, type Json, TEST_TIMEOUT_MS, type User, call, expectRejected, friendsPair, mockUpstream, must, randomHex } from "./helpers";
+import { BASE, type Json, TEST_TIMEOUT_MS, type User, call, createMockProvider, expectRejected, friendsPair, must, randomHex } from "./helpers";
 
 const MODEL = "e2e-idem-model";
 
@@ -11,30 +11,12 @@ async function listed(user: User, path: string): Promise<Json[]> {
   return must(await call("GET", `${path}${path.includes("?") ? "&" : "?"}limit=100`, { session: user.session }), 200, `GET ${path}`).items;
 }
 
-async function visibleProvider(owner: User): Promise<Json> {
-  return must(
-    await call("POST", "/providers", {
-      session: owner.session,
-      body: {
-        kind: "openai_compatible",
-        display_name: `e2e idem ${randomHex(3)}`,
-        base_url: `${(await mockUpstream()).url}/v1`,
-        credential: `e2e-cred-${crypto.randomUUID()}`,
-        models: [MODEL],
-        visibility: "friends",
-      },
-    }),
-    201,
-    "create provider",
-  );
-}
-
 describe.skipIf(!BASE)("Idempotency-Key reused with a different body", () => {
   test(
     "POST /shares is 409 idempotency_conflict and creates no second share",
     async () => {
       const { lender, borrower } = await friendsPair();
-      const provider = await visibleProvider(lender);
+      const provider = (await createMockProvider(lender, [MODEL])).provider;
       const key = `e2e-idem-${randomHex(8)}`;
       const body = {
         provider_id: provider.id,
@@ -56,7 +38,7 @@ describe.skipIf(!BASE)("Idempotency-Key reused with a different body", () => {
     "POST /share-requests is 409 idempotency_conflict and creates no second request",
     async () => {
       const { lender, borrower } = await friendsPair();
-      const provider = await visibleProvider(lender);
+      const provider = (await createMockProvider(lender, [MODEL])).provider;
       const key = `e2e-idem-${randomHex(8)}`;
       const body = { provider_id: provider.id, terms: { ends_at: new Date(Date.now() + 3_600_000).toISOString(), models: [MODEL] } };
       const asked = must(await post(borrower, "/share-requests", key, body), 201, "create share request");

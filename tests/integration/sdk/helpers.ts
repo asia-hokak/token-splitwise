@@ -1,11 +1,11 @@
 import { ApiError, createClient, streamEvents, unwrap, type ApiClient, type StreamedEvent } from "@token-splitwise/sdk";
+import { SESSION_COOKIE, randomHex, within } from "../../e2e/helpers";
 
 export * from "@token-splitwise/sdk";
 
 export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "") || undefined;
 export const API = `${BASE}/api`;
 export const ORIGIN = process.env.TS_E2E_ALLOWED_ORIGIN || "http://localhost:5173";
-export const SESSION_COOKIE = "__Host-ts_session";
 export const TEST_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const WAIT_MS = 10_000;
@@ -103,10 +103,6 @@ export function bearer(token: string): ApiClient {
   return createClient({ baseUrl: API, auth: { type: "bearer", getToken: () => token } });
 }
 
-export function randomHex(bytes = 5): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 export async function register(): Promise<Member> {
   const w = wire();
   let token: string | undefined;
@@ -145,18 +141,6 @@ export async function poll<T>(what: string, read: () => T | Promise<T>, done: (v
 
 function bigints(_key: string, value: unknown): unknown {
   return typeof value === "bigint" ? `${value}n` : value;
-}
-
-export async function within<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what} did not happen within ${ms} ms`)), ms);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export type Listener = {
