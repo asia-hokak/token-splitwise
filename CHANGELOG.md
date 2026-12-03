@@ -24,6 +24,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   no longer makes every dashboard request that changes something, sign-in included, fail
   with 403. Browsers leave the default port out of `Origin`, so `:443` on `https` and `:80`
   on `http` are now dropped from `TS_PUBLIC_URL` and `TS_ALLOWED_ORIGINS`.
+- **Deploy:** Compose gives the server 20 seconds to stop (`stop_grace_period`), not 10, so
+  Docker no longer kills it before its 15-second shutdown books in-flight `/v1` requests.
 
 ## [0.1.0] - 2026-12-04
 
