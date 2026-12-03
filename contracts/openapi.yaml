@@ -1643,7 +1643,7 @@ components:
         lender: { $ref: "#/components/schemas/UserRef" }
         group_id: { $ref: "#/components/schemas/Id", description: Set when the request was admitted through a group share; absent for a direct share or your own provider. }
         tokens: { $ref: "#/components/schemas/TokenUsage", description: Absent when unresolved_usage. }
-        cost: { $ref: "#/components/schemas/Money", description: Absent unless resolved. }
+        cost: { $ref: "#/components/schemas/Money", description: "Absent unless resolved. Once resolved, cost and pricing never change: a later rate card version applies only to later requests." }
         pricing:
           type: object
           required: [source, version]

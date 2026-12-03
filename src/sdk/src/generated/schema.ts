@@ -1069,7 +1069,7 @@ export interface components {
             group_id?: components["schemas"]["Id"];
             /** @description Absent when unresolved_usage. */
             tokens?: components["schemas"]["TokenUsage"];
-            /** @description Absent unless resolved. */
+            /** @description Absent unless resolved. Once resolved, cost and pricing never change: a later rate card version applies only to later requests. */
             cost?: components["schemas"]["Money"];
             pricing?: {
                 /** @description Where the rate came from, e.g. the provider's official pricing page. `openai_compatible` usage is priced only from an explicitly loaded rate card for that model; otherwise it stays unresolved_pricing. */
