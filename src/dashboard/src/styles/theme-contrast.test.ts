@@ -80,6 +80,7 @@ function pairs(tokens: Tokens) {
     list.set(`ring on ${surface}`, GRAPHIC)
   }
   list.set('sidebar-ring on sidebar', GRAPHIC)
+  list.set('ring on accent', GRAPHIC)
   for (const ink of CHARTS) list.set(`${ink} on background`, GRAPHIC)
   return list
 }

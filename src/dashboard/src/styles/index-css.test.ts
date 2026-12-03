@@ -9,3 +9,11 @@ test('a focused tab panel shows the ring that ui/tabs.tsx removes', async () => 
   )
   expect(rule?.[1]?.includes('var(--ring)') ?? false).toBe(true)
 })
+
+test('a highlighted menu item shows a ring outline, not only a background', async () => {
+  const css = await Bun.file(`${import.meta.dir}/index.css`).text()
+  const rule = css.match(
+    /\n\[data-slot='dropdown-menu-item'\]:focus,\n\[data-slot='dropdown-menu-checkbox-item'\]:focus \{([^}]*)\}/
+  )
+  expect(/outline: 2px solid var\(--ring\);/.test(rule?.[1] ?? '')).toBe(true)
+})
