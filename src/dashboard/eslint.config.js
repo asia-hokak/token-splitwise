@@ -17,6 +17,20 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/lib/zod.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          name: 'zod',
+          message:
+            "Import z from '@/lib/zod' so the CSP-safe config runs first.",
+        },
+      ],
+    },
+  },
+  {
     // A failing matcher on a DOM node makes bun:test serialise the whole
     // happy-dom graph, which reached GBs of memory inside waitFor.
     files: ['**/*.test.{ts,tsx}'],

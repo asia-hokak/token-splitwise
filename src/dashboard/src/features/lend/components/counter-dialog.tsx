@@ -3,7 +3,7 @@ import type { components } from '@token-splitwise/sdk'
 import { LoaderCircle } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
-import { z } from 'zod'
+import { z } from '@/lib/zod'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,

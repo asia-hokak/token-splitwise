@@ -3,8 +3,8 @@ import { Link, getRouteApi } from '@tanstack/react-router'
 import { unwrap } from '@token-splitwise/sdk'
 import { Loader2 } from 'lucide-react'
 import { useForm } from 'react-hook-form'
-import { z } from 'zod'
 import { api, isUnauthorized } from '@/lib/api'
+import { z } from '@/lib/zod'
 import { Button } from '@/components/ui/button'
 import {
   Form,

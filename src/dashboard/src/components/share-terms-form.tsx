@@ -1,6 +1,6 @@
 import { type components, parsePositiveAmount } from '@token-splitwise/sdk'
 import { type Control, type FieldValues, type Path } from 'react-hook-form'
-import { z } from 'zod'
+import { z } from '@/lib/zod'
 import {
   FormControl,
   FormDescription,

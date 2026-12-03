@@ -3,7 +3,7 @@ import { ApiError, type components } from '@token-splitwise/sdk'
 import { LoaderCircle } from 'lucide-react'
 import { useForm, useWatch } from 'react-hook-form'
 import { toast } from 'sonner'
-import { z } from 'zod'
+import { z } from '@/lib/zod'
 import { useGroupOptions } from '@/hooks/use-options'
 import { Button } from '@/components/ui/button'
 import {

@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, test } from 'bun:test'
 import { useForm } from 'react-hook-form'
-import { z } from 'zod'
+import { z } from '@/lib/zod'
 import { Button } from '@/components/ui/button'
 import {
   Form,

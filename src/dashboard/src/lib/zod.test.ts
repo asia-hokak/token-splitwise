@@ -1,6 +1,5 @@
 import { expect, spyOn, test } from 'bun:test'
-import { z } from 'zod'
-import './zod-config'
+import { z } from './zod'
 
 test('building and parsing an object schema never compiles code', () => {
   const compile = spyOn(globalThis, 'Function')
