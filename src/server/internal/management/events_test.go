@@ -1,0 +1,217 @@
+package management
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
+)
+
+type frame struct{ id, data string }
+
+type stream struct {
+	frames chan frame
+	closed chan struct{}
+	cancel context.CancelFunc
+}
+
+func openStream(t *testing.T, srv *httptest.Server, userID, lastEventID string) (*stream, *http.Response) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/events", nil)
+	req.Header.Set("Authorization", "Bearer "+userID)
+	if lastEventID != "" {
+		req.Header.Set("Last-Event-ID", lastEventID)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 {
+		cancel()
+		resp.Body.Close()
+		return nil, resp
+	}
+	s := &stream{frames: make(chan frame, 100), closed: make(chan struct{}), cancel: cancel}
+	t.Cleanup(func() { cancel(); resp.Body.Close() })
+	go func() {
+		defer close(s.closed)
+		r := bufio.NewReader(resp.Body)
+		var f frame
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			line = strings.TrimRight(line, "\n")
+			switch {
+			case line == "" && f.data != "":
+				s.frames <- f
+				f = frame{}
+			case strings.HasPrefix(line, "id: "):
+				f.id = strings.TrimPrefix(line, "id: ")
+			case strings.HasPrefix(line, "data: "):
+				f.data = strings.TrimPrefix(line, "data: ")
+			}
+		}
+	}()
+	return s, resp
+}
+
+func (s *stream) next(t *testing.T) frame {
+	t.Helper()
+	select {
+	case f := <-s.frames:
+		return f
+	case <-time.After(5 * time.Second):
+		t.Fatal("no event within 5s")
+		return frame{}
+	}
+}
+
+func (s *stream) none(t *testing.T, wait time.Duration) {
+	t.Helper()
+	select {
+	case f := <-s.frames:
+		t.Fatalf("unexpected event %+v", f)
+	case <-time.After(wait):
+	}
+}
+
+func newEventServer(t *testing.T) (*pgxpool.Pool, *eventHub, *httptest.Server) {
+	t.Helper()
+	pool := storagetest.NewDB(t)
+	hub := newEventHub(pool)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { hub.listen(ctx); close(stopped) }()
+	srv := httptest.NewServer(dbHandler(t, pool, append(notificationRoutes(pool), hub.route())))
+	t.Cleanup(func() {
+		hub.close()
+		srv.Close()
+		cancel()
+		<-stopped
+	})
+	waitListening(t, pool)
+	return pool, hub, srv
+}
+
+// waitListening blocks until the hub's LISTEN is active, so a NOTIFY cannot predate it.
+func waitListening(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		var n int
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND query = 'LISTEN `+notifyChannel+`'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 1 {
+			return
+		}
+	}
+	t.Fatal("hub never started listening")
+}
+
+func TestEventsReplayAfterLastEventID(t *testing.T) {
+	pool, _, srv := newEventServer(t)
+	alice := newUserID(t, pool, "alice")
+	oldest := notify(t, pool, alice, "oldest")
+	middle := notify(t, pool, alice, "middle")
+	newest := notify(t, pool, alice, "newest")
+
+	s, _ := openStream(t, srv, alice, oldest)
+	for _, want := range []string{middle, newest} {
+		f := s.next(t)
+		var ev struct {
+			Type         string `json:"type"`
+			Notification struct {
+				ID, Kind string
+			} `json:"notification"`
+		}
+		if err := json.Unmarshal([]byte(f.data), &ev); err != nil {
+			t.Fatal(err)
+		}
+		if f.id != want || ev.Type != "notification" || ev.Notification.ID != want || ev.Notification.Kind != "friend_request" {
+			t.Fatalf("frame %+v, want id %s", f, want)
+		}
+	}
+	s.none(t, 300*time.Millisecond)
+}
+
+func TestEventsLiveOnlyWithoutLastEventID(t *testing.T) {
+	pool, _, srv := newEventServer(t)
+	alice, bob := newUserID(t, pool, "alice"), newUserID(t, pool, "bob")
+	notify(t, pool, alice, "before connecting")
+
+	s, _ := openStream(t, srv, alice, "")
+	s.none(t, 300*time.Millisecond)
+	notify(t, pool, bob, "someone else's")
+	live := notify(t, pool, alice, "live")
+	if f := s.next(t); f.id != live {
+		t.Fatalf("first frame %+v, want the live notification %s", f, live)
+	}
+}
+
+func TestEventsRejects(t *testing.T) {
+	pool, _, srv := newEventServer(t)
+	alice := newUserID(t, pool, "alice")
+
+	for _, bad := range []string{"../x", "a b", strings.Repeat("a", 65)} {
+		if _, resp := openStream(t, srv, alice, bad); resp.StatusCode != 400 {
+			t.Errorf("Last-Event-ID %q = %d", bad, resp.StatusCode)
+		}
+	}
+	for range maxStreamsPerUser {
+		if s, resp := openStream(t, srv, alice, ""); s == nil {
+			t.Fatalf("stream refused early: %d", resp.StatusCode)
+		}
+	}
+	_, resp := openStream(t, srv, alice, "")
+	if resp.StatusCode != 429 || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("stream over the cap = %d", resp.StatusCode)
+	}
+	if _, resp := openStream(t, srv, newUserID(t, pool, "bob"), ""); resp.StatusCode != 200 {
+		t.Fatalf("cap is not per user: %d", resp.StatusCode)
+	}
+}
+
+func TestEventsHubReconnects(t *testing.T) {
+	pool, _, srv := newEventServer(t)
+	alice := newUserID(t, pool, "alice")
+	s, _ := openStream(t, srv, alice, "")
+
+	if _, err := pool.Exec(context.Background(), `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+		WHERE datname = current_database() AND query = 'LISTEN `+notifyChannel+`'`); err != nil {
+		t.Fatal(err)
+	}
+	// Inserted while the listener may be down: the re-read on reconnect must still deliver it.
+	missed := notify(t, pool, alice, "while reconnecting")
+	if f := s.next(t); f.id != missed {
+		t.Fatalf("after reconnect got %+v, want %s", f, missed)
+	}
+	waitListening(t, pool)
+	live := notify(t, pool, alice, "after reconnect")
+	if f := s.next(t); f.id != live {
+		t.Fatalf("got %+v, want %s", f, live)
+	}
+}
+
+func TestEventsCloseEndsStreams(t *testing.T) {
+	pool, hub, srv := newEventServer(t)
+	s, _ := openStream(t, srv, newUserID(t, pool, "alice"), "")
+	hub.close()
+	select {
+	case <-s.closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream still open after hub.close")
+	}
+}

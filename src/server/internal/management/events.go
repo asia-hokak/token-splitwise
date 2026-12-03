@@ -1,0 +1,227 @@
+package management
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
+)
+
+const (
+	notifyChannel      = "ts_notifications"
+	maxStreamsPerUser  = 5
+	heartbeatEvery     = 25 * time.Second
+	replayBatch        = 100
+	listenBackoffStart = 100 * time.Millisecond
+	listenBackoffMax   = 10 * time.Second
+	zeroID             = "00000000-0000-0000-0000-000000000000"
+)
+
+// eventHub fans NOTIFY wake-ups out to the user's open streams. A wake-up means "re-read":
+// payloads carry only the user id, and streams query their own rows.
+type eventHub struct {
+	pool *pgxpool.Pool
+	done chan struct{}
+
+	mu        sync.Mutex
+	streams   map[string]map[chan struct{}]struct{}
+	closeOnce sync.Once
+}
+
+func newEventHub(pool *pgxpool.Pool) *eventHub {
+	return &eventHub{pool: pool, done: make(chan struct{}), streams: map[string]map[chan struct{}]struct{}{}}
+}
+
+// subscribe returns a wake channel; it holds at most one pending wake-up, so bursts coalesce.
+func (h *eventHub) subscribe(userID string) (chan struct{}, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.streams[userID]) >= maxStreamsPerUser {
+		return nil, false
+	}
+	if h.streams[userID] == nil {
+		h.streams[userID] = map[chan struct{}]struct{}{}
+	}
+	wake := make(chan struct{}, 1)
+	h.streams[userID][wake] = struct{}{}
+	return wake, true
+}
+
+func (h *eventHub) unsubscribe(userID string, wake chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.streams[userID], wake)
+	if len(h.streams[userID]) == 0 {
+		delete(h.streams, userID)
+	}
+}
+
+func (h *eventHub) wake(userID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.streams[userID] {
+		select {
+		case c <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (h *eventHub) wakeAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, user := range h.streams {
+		for c := range user {
+			select {
+			case c <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+// close ends every stream so http.Server.Shutdown does not wait for them.
+func (h *eventHub) close() { h.closeOnce.Do(func() { close(h.done) }) }
+
+// listen holds one dedicated connection on LISTEN until ctx ends, reconnecting with backoff.
+func (h *eventHub) listen(ctx context.Context) {
+	backoff := listenBackoffStart
+	for ctx.Err() == nil {
+		err := h.listenOnce(ctx, func() { backoff = listenBackoffStart })
+		if ctx.Err() != nil {
+			return
+		}
+		slog.Warn("notification listener lost; reconnecting", "error", err, "retry_in", backoff.String())
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, listenBackoffMax)
+	}
+}
+
+func (h *eventHub) listenOnce(ctx context.Context, connected func()) error {
+	conn, err := pgx.ConnectConfig(ctx, h.pool.Config().ConnConfig.Copy())
+	if err != nil {
+		return err
+	}
+	defer conn.Close(context.WithoutCancel(ctx))
+	if _, err := conn.Exec(ctx, "LISTEN "+notifyChannel); err != nil {
+		return err
+	}
+	connected()
+	// Anything committed while we were not listening was missed: every stream re-reads.
+	h.wakeAll()
+	for {
+		n, err := conn.WaitForNotification(ctx)
+		if err != nil {
+			return err
+		}
+		h.wake(n.Payload)
+	}
+}
+
+func (h *eventHub) route() api.Route {
+	return api.Route{Pattern: "GET /events", Auth: api.Session, Handler: h.serveEvents}
+}
+
+func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
+	ctx, userID := r.Context(), api.UserID(r.Context())
+	cursor := ""
+	if v := r.Header.Get("Last-Event-ID"); v != "" {
+		id, ok := api.ParseID(v)
+		if !ok {
+			api.Validation(w, map[string]string{"Last-Event-ID": "must be a notification id"})
+			return
+		}
+		cursor = id
+	}
+
+	wake, ok := h.subscribe(userID)
+	if !ok {
+		api.RateLimited(w, 30*time.Second)
+		return
+	}
+	defer h.unsubscribe(userID, wake)
+
+	// Subscribe before taking the starting point, so nothing committed in between is lost.
+	if cursor == "" {
+		err := h.pool.QueryRow(ctx, `SELECT COALESCE((SELECT id FROM notifications WHERE user_id = $1
+			ORDER BY id DESC LIMIT 1), $2::uuid)::text`, userID, zeroID).Scan(&cursor)
+		if err != nil {
+			api.Internal(w, r, err)
+			return
+		}
+	}
+
+	rc := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	if err := rc.Flush(); err != nil {
+		return
+	}
+
+	heartbeat := time.NewTicker(heartbeatEvery)
+	defer heartbeat.Stop()
+	for {
+		next, err := h.send(ctx, w, rc, userID, cursor)
+		if err != nil {
+			if ctx.Err() == nil && !errors.Is(err, errClientGone) {
+				slog.ErrorContext(ctx, "event stream", "request_id", api.RequestID(ctx), "error", err)
+			}
+			return
+		}
+		cursor = next
+		select {
+		case <-ctx.Done():
+			return
+		case <-h.done:
+			return
+		case <-wake:
+		case <-heartbeat.C:
+			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil || rc.Flush() != nil {
+				return
+			}
+		}
+	}
+}
+
+var errClientGone = errors.New("client gone")
+
+func (h *eventHub) send(ctx context.Context, w http.ResponseWriter, rc *http.ResponseController, userID, cursor string) (string, error) {
+	for {
+		batch, err := notificationsAfter(ctx, h.pool, userID, cursor, replayBatch)
+		if err != nil {
+			return cursor, err
+		}
+		for _, n := range batch {
+			data, err := json.Marshal(struct {
+				Type         string       `json:"type"`
+				Notification notification `json:"notification"`
+			}{"notification", n})
+			if err != nil {
+				return cursor, err
+			}
+			if _, err := fmt.Fprintf(w, "id: %s\ndata: %s\n\n", n.ID, data); err != nil {
+				return cursor, errClientGone
+			}
+			cursor = n.ID
+		}
+		if len(batch) > 0 && rc.Flush() != nil {
+			return cursor, errClientGone
+		}
+		if len(batch) < replayBatch {
+			return cursor, nil
+		}
+	}
+}
