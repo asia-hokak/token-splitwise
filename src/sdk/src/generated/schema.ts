@@ -685,7 +685,8 @@ export interface paths {
          *     stream silent for `TS_UPSTREAM_IDLE_TIMEOUT` (default 120s) → 502 `upstream_error`
          *     before any bytes are sent; once a stream has started it ends with an SSE error event
          *     with code `upstream_error` instead. A stream also ends that way once it has run for
-         *     `TS_UPSTREAM_MAX_DURATION` (default 60m), whatever the upstream sends.
+         *     `TS_UPSTREAM_MAX_DURATION` (default 60m), whatever the upstream sends. Upstream
+         *     response headers over 64 KiB → 502 `upstream_error`.
          *     A request that ends before its final usage arrives (upstream timeout or error, client
          *     disconnect, or cancellation) is recorded as unresolved usage, never priced from
          *     partial counts; on a USD-limited share its whole reservation stays counted against
@@ -1201,6 +1202,8 @@ export interface components {
         /**
          * @description Rate limited by this server: code `rate_limited`, always with Retry-After. Only
          *     /v1/chat/completions also uses `upstream_rate_limited`, for the provider's own 429.
+         *     Per-address limits use the connection's address; `X-Forwarded-For` counts only when that
+         *     address is in `TS_TRUSTED_PROXIES`, and then the rightmost hop not in it is the client.
          */
         TooManyRequests: {
             headers: {
@@ -2596,7 +2599,7 @@ export interface operations {
                 "application/json": {
                     /** @description `<share_or_provider_id>/<model>`: an Id (≤64) plus a model name (≤128). */
                     model: string;
-                    /** @description At most 10000 messages, and at most 1000 content parts in each; more is 400 `validation_failed`. */
+                    /** @description At most 10000 messages, at most 1000 content parts in each and 20000 in all; more is 400 `validation_failed`. */
                     messages: Record<string, never>[];
                     stream?: boolean;
                     max_tokens?: number;
