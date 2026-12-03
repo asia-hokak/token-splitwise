@@ -232,8 +232,16 @@ func assertGenericErrorEnd(t *testing.T, body, code string) {
 	last := decode(t, events[len(events)-1])
 	e, _ := last["error"].(map[string]any)
 	msg, _ := e["message"].(string)
-	if len(e) != 3 || e["code"] != code || e["type"] != code {
-		t.Fatalf("last event = %v, want exactly message, type %q and code %q", last, code, code)
+	typ := map[string]string{
+		"share_revoked":   "permission_denied",
+		"share_expired":   "permission_denied",
+		"limit_exhausted": "insufficient_quota",
+	}[code]
+	if typ == "" {
+		typ = code
+	}
+	if len(e) != 3 || e["code"] != code || e["type"] != typ {
+		t.Fatalf("last event = %v, want exactly message, type %q and code %q", last, typ, code)
 	}
 	assertSentence(t, code, msg)
 	if strings.Contains(body, "[DONE]") {

@@ -86,8 +86,19 @@ func (s *sseWriter) send(data []byte) error {
 
 // Upstream error details never reach the client.
 func (s *sseWriter) sendError(code, message string) {
-	b, _ := json.Marshal(map[string]map[string]string{"error": {"message": message, "type": code, "code": code}})
+	b, _ := json.Marshal(map[string]map[string]string{"error": {"message": message, "type": sseErrorType(code), "code": code}})
 	_ = s.send(b)
+}
+
+// OpenAI-compatible clients retry by type; these types tell them a retry cannot help.
+func sseErrorType(code string) string {
+	switch code {
+	case "share_revoked", "share_expired":
+		return "permission_denied"
+	case "limit_exhausted":
+		return "insufficient_quota"
+	}
+	return code
 }
 
 // stopCode gives a stream the server stopped the code admission returns for the same cause.

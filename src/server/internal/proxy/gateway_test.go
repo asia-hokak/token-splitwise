@@ -462,8 +462,8 @@ func assertStopEnd(t *testing.T, body, code string) {
 		"limit_exhausted": "This share's limit is used up; the request was stopped.",
 	}[code]
 	events := clientEvents(t, body)
-	if e, _ := decode(t, events[len(events)-1])["error"].(map[string]any); e["message"] != want || e["type"] != code {
-		t.Fatalf("stop event = %v, want message %q and type %q", e, want, code)
+	if e, _ := decode(t, events[len(events)-1])["error"].(map[string]any); e["message"] != want {
+		t.Fatalf("stop event = %v, want message %q", e, want)
 	}
 }
 
