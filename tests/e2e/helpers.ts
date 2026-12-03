@@ -170,7 +170,13 @@ export async function createMockProvider(owner: User, models: string[]): Promise
   return { provider: res.body, credential };
 }
 
-export type ShareTerms = { models: string[]; ends_at?: string; request_limit?: number };
+export type ShareTerms = {
+  models: string[];
+  ends_at?: string;
+  request_limit?: number;
+  usd_limit?: ReturnType<typeof usd>;
+  max_output_tokens?: number;
+};
 
 export async function createShare(lender: User, providerId: string, grantee: User, terms: ShareTerms): Promise<Json> {
   return must(
