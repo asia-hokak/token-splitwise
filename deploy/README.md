@@ -219,7 +219,8 @@ table of contents; the rehearsal below is what proves the data comes back.
 ### Restore
 
 The script refuses to run while the server is running. It starts `db` if needed, then
-restores with `pg_restore --clean --if-exists --no-owner --exit-on-error`:
+restores with `pg_restore --clean --if-exists --no-owner --single-transaction`, so a restore
+that fails part-way rolls back and leaves the database as it was:
 
 ```sh
 docker compose -f deploy/compose.yaml --env-file .env stop server

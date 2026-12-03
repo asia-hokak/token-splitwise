@@ -35,7 +35,7 @@ restore() {
     die "the server is running; stop it first (docker compose ... stop server)"
   docker compose up -d --wait db
   docker compose exec -T db sh -c \
-    'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --exit-on-error' \
+    'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --single-transaction' \
     <"$file"
   echo "Restored $file. Start the server with the same TS_CREDENTIAL_ENCRYPTION_KEY as the backup:"
   echo "  docker compose -f deploy/compose.yaml --env-file .env up -d --wait"
