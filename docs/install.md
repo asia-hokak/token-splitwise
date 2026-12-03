@@ -56,7 +56,8 @@ the repository.
 ```sh
 pw="$(openssl rand -hex 16)"
 docker run -d --rm --name ts-dev-pg -p 127.0.0.1:55432:5432 \
-  -e POSTGRES_PASSWORD="$pw" postgres:18-alpine
+  -e POSTGRES_PASSWORD="$pw" \
+  postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
 until docker exec ts-dev-pg pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
 export TS_TEST_DATABASE_URL="postgres://postgres:${pw}@127.0.0.1:55432/postgres?sslmode=disable"
 go test ./...

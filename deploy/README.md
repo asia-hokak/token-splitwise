@@ -103,7 +103,9 @@ it empty for an SSH tunnel, which adds no `X-Forwarded-For`. Never set `0.0.0.0/
 
 When `TS_TLS_CERT_FILE` and `TS_TLS_KEY_FILE` are both set, the server serves HTTPS only
 (TLS 1.2 minimum, with HSTS) on its single port. A plain HTTP request gets `400 Client sent
-an HTTP request to an HTTPS server`. Setting only one of the pair is a startup error.
+an HTTP request to an HTTPS server`. Setting only one of the pair is a startup error. The
+server also sends HSTS without its own TLS when `TS_PUBLIC_URL` is `https://`, as behind a
+TLS-terminating proxy.
 
 1. Put the PEM certificate chain and private key in one host directory, for example
    `/etc/token-splitwise/tls`. They must be regular files: certbot's `live/` directory holds
@@ -249,8 +251,8 @@ that bumps the pin. To bump one, pull the new tag, read its digest with
 `docker image inspect --format '{{json .RepoDigests}}' <image:tag>` or
 `docker buildx imagetools inspect <image:tag>`, and replace the `@sha256:` part everywhere
 it appears: `deploy/Dockerfile` (the `FROM` lines and the `# syntax=` line),
-`deploy/compose.yaml`, `deploy/release-check.sh`, `.github/workflows/ci.yml`, and
-`PG_IMAGE` in `tests/scripts/e2e-env.sh` once it carries a digest. Bumping
+`deploy/compose.yaml`, `deploy/release-check.sh`, `.github/workflows/ci.yml`,
+`PG_IMAGE` in `tests/scripts/e2e-env.sh`, and `docs/install.md`. Bumping
 `postgres:18-alpine` within 18 brings minor and security releases only. A major PostgreSQL
 upgrade cannot reuse the data volume. Instead: dump, stop, point `deploy/compose.yaml` at the
 new major, start on a new empty volume, restore.
