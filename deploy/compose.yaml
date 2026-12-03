@@ -43,6 +43,8 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 256
 
   db:
     image: postgres:18-alpine
