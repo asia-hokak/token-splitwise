@@ -44,6 +44,8 @@ const STOP_WITHIN_MS = 10_000;
 const HOUR_MS = 3_600_000;
 const PRICED_INPUT_TOKENS = 10;
 const PRICED_COST = BigInt(PRICED_INPUT_TOKENS) * INPUT_TOKEN_NANO;
+const OUTPUT_CAP = 100;
+const CAP_MODEL = "e2e-enforce-output-cap";
 
 function changeState(p: Pair, shareId: string, action: string): Promise<HttpResult> {
   return call("POST", `/shares/${shareId}/${action}`, { session: p.lender.session });
@@ -534,6 +536,36 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const lent = await lend({ lender: p.lender, borrower: other }, [model], { models: [model] });
       expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 404);
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(0);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  const capLent = {
+    capped: once(async () => lend(await pair(), [CAP_MODEL], { models: [CAP_MODEL], max_output_tokens: OUTPUT_CAP })),
+    uncapped: once(async () => lend(await pair(), [CAP_MODEL], { models: [CAP_MODEL] })),
+  };
+
+  test.each([
+    ["capped", "neither field", OUTPUT_CAP, {}],
+    ["capped", "max_tokens below the cap", 40, { max_tokens: 40 }],
+    ["capped", "max_tokens above the cap", OUTPUT_CAP, { max_tokens: 250 }],
+    ["capped", "only max_completion_tokens above the cap", OUTPUT_CAP, { max_completion_tokens: 250 }],
+    ["capped", "both, max_completion_tokens the smaller and below the cap", 40, { max_tokens: 250, max_completion_tokens: 40 }],
+    ["capped", "both, max_tokens the smaller and below the cap", 30, { max_tokens: 30, max_completion_tokens: 250 }],
+    ["uncapped", "neither field", 4096, {}],
+    ["uncapped", "max_tokens above 4096", 5000, { max_tokens: 5000 }],
+  ] as const)(
+    "%s share: a request with %s reaches the openai_compatible upstream with max_tokens %d",
+    async (kind, _, expected, limits) => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const lent = await capLent[kind]();
+      const before = upstreamCalls(mock, lent.credential).length;
+      const body = { model: `${lent.share.id}/${CAP_MODEL}`, messages: [{ role: "user", content: "e2e ping" }], ...limits };
+      must(await call("POST", "/v1/chat/completions", { key: p.borrower.key, body }), 200, "chat");
+      const calls = upstreamCalls(mock, lent.credential);
+      expect(calls).toHaveLength(before + 1);
+      expect((calls.at(-1)?.body as Json).max_tokens).toBe(expected);
     },
     TEST_TIMEOUT_MS,
   );
