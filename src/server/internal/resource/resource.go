@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -33,14 +30,7 @@ var (
 	ErrCredentialUnavailable = errors.New("resource: the provider's credential cannot be decrypted")
 )
 
-// validationError messages are keyed by contract field name and safe to show to clients.
-type validationError struct {
-	Fields map[string]string
-}
-
-func (e *validationError) Error() string {
-	return "resource: invalid " + strings.Join(slices.Sorted(maps.Keys(e.Fields)), ", ")
-}
+type validationError = api.ValidationError
 
 type fieldErrors map[string]string
 
@@ -57,13 +47,7 @@ func (f fieldErrors) err() error {
 	return &validationError{Fields: f}
 }
 
-// conflictError is errConflict with a message the handler shows the caller as is.
-type conflictError struct{ message string }
-
-func (e *conflictError) Error() string        { return "resource: conflict: " + e.message }
-func (e *conflictError) Is(target error) bool { return target == errConflict }
-
-func conflict(message string) error { return &conflictError{message} }
+func conflict(message string) error { return &api.ConflictError{Kind: errConflict, Message: message} }
 
 // Service methods take an authenticated user id and scope every query by it.
 type Service struct {

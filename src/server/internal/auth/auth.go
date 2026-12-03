@@ -5,9 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,26 +27,13 @@ var (
 	errForbidden = errors.New("auth: forbidden")
 )
 
-// validationError maps contract field names to client-safe messages.
-type validationError struct {
-	Fields map[string]string
-}
-
-func (e *validationError) Error() string {
-	return "auth: invalid " + strings.Join(slices.Sorted(maps.Keys(e.Fields)), ", ")
-}
+type validationError = api.ValidationError
 
 func invalid(field, message string) error {
 	return &validationError{Fields: map[string]string{field: message}}
 }
 
-// conflictError is errConflict with a message the handler shows the caller as is.
-type conflictError struct{ message string }
-
-func (e *conflictError) Error() string        { return "auth: conflict: " + e.message }
-func (e *conflictError) Is(target error) bool { return target == errConflict }
-
-func conflict(message string) error { return &conflictError{message} }
+func conflict(message string) error { return &api.ConflictError{Kind: errConflict, Message: message} }
 
 // ShareRevoker runs in the caller's tx, so a failed revocation rolls the relationship change back.
 type ShareRevoker interface {

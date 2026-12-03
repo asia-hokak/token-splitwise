@@ -39,22 +39,11 @@ func Routes(svc *Service) []api.Route {
 }
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
-	var ve *validationError
-	var ce *conflictError
-	switch {
-	case errors.As(err, &ve):
-		api.Validation(w, ve.Fields)
-	case errors.Is(err, ErrNotFound):
-		api.NotFound(w)
-	case errors.Is(err, errForbidden):
+	if errors.Is(err, errForbidden) {
 		api.Error(w, http.StatusForbidden, "forbidden", "you can share only with friends and your groups")
-	case errors.As(err, &ce):
-		api.Error(w, http.StatusConflict, "conflict", ce.message)
-	case errors.Is(err, errConflict):
-		api.Error(w, http.StatusConflict, "conflict", api.ConflictMessage)
-	default:
-		api.Internal(w, r, err)
+		return
 	}
+	api.ServiceError(w, r, err, ErrNotFound, errConflict)
 }
 
 func pathID(w http.ResponseWriter, r *http.Request, name string) (string, bool) {

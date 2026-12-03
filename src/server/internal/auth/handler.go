@@ -53,27 +53,18 @@ func (h *handler) routes() []api.Route {
 }
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
-	var ve *validationError
-	var ce *conflictError
 	switch {
-	case errors.As(err, &ve):
-		api.Validation(w, ve.Fields)
 	case errors.Is(err, errUnauthenticated):
 		api.Error(w, http.StatusUnauthorized, "unauthorized", "invalid handle or password")
 	case errors.Is(err, errForbidden):
 		api.Error(w, http.StatusForbidden, "forbidden", "your role does not allow this")
-	case errors.Is(err, errNotFound):
-		api.NotFound(w)
+	// Before ServiceError: errTooManyAPIKeys wraps errConflict.
 	case errors.Is(err, errTooManyAPIKeys):
 		api.Error(w, http.StatusConflict, "conflict", fmt.Sprintf("you already have %d active API keys; revoke one first", maxAPIKeys))
-	case errors.As(err, &ce):
-		api.Error(w, http.StatusConflict, "conflict", ce.message)
-	case errors.Is(err, errConflict):
-		api.Error(w, http.StatusConflict, "conflict", api.ConflictMessage)
 	case errors.Is(err, errKDFBusy):
 		api.RateLimited(w, kdfWait)
 	default:
-		api.Internal(w, r, err)
+		api.ServiceError(w, r, err, errNotFound, errConflict)
 	}
 }
 

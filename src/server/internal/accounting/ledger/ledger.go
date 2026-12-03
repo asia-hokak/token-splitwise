@@ -3,9 +3,6 @@ package ledger
 
 import (
 	"errors"
-	"maps"
-	"slices"
-	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -19,30 +16,13 @@ var (
 	ErrConflict  = errors.New("ledger: conflict")
 )
 
-type ValidationError struct {
-	Fields map[string]string
-}
-
-func (e *ValidationError) Error() string {
-	var b strings.Builder
-	b.WriteString("ledger: invalid input")
-	for _, k := range slices.Sorted(maps.Keys(e.Fields)) {
-		b.WriteString("; " + k + ": " + e.Fields[k])
-	}
-	return b.String()
-}
+type ValidationError = api.ValidationError
 
 func invalid(field, message string) error {
 	return &ValidationError{Fields: map[string]string{field: message}}
 }
 
-// conflictError is ErrConflict with a message the handler shows the caller as is.
-type conflictError struct{ message string }
-
-func (e *conflictError) Error() string        { return "ledger: conflict: " + e.message }
-func (e *conflictError) Is(target error) bool { return target == ErrConflict }
-
-func conflict(message string) error { return &conflictError{message} }
+func conflict(message string) error { return &api.ConflictError{Kind: ErrConflict, Message: message} }
 
 // List methods return up to p.Limit+1 rows for api.NewPage, which turns the extra row into
 // next_cursor.
