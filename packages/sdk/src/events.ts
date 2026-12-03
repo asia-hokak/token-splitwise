@@ -7,7 +7,8 @@ export type Notification = components['schemas']['Notification']
 type NotificationKind = components['schemas']['NotificationKind']
 type SubjectType = NonNullable<Notification['subject']>['type']
 
-const ID_PATTERN = /^[0-9A-Za-z_-]{1,64}$/
+/** The contract's `Id` pattern. Shared with the event stream; not exported from the package. */
+export const ID_PATTERN = /^[0-9A-Za-z_-]{1,64}$/
 // RFC 3339 date-time, as the contract's `format: date-time` requires.
 const TIMESTAMP_PATTERN =
   /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/

@@ -20,3 +20,8 @@ export {
   type Money,
 } from './money'
 export { parseEvent, type Event, type Notification } from './events'
+export {
+  streamEvents,
+  type StreamedEvent,
+  type StreamEventsOptions,
+} from './event-stream'
