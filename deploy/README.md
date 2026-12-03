@@ -8,7 +8,8 @@ The deployment is two containers from `deploy/compose.yaml`:
 | `db` | `postgres:18-alpine`, uid 70, data in the `pgdata` volume | none: only on the `internal: true` network |
 
 Both containers run with a read-only root filesystem, all capabilities dropped and
-`no-new-privileges`. No reverse proxy, cache or orchestrator is involved.
+`no-new-privileges`. The server is also capped at 1 GiB of memory and 256 processes. No
+reverse proxy, cache or orchestrator is involved.
 
 All commands below run from the repository root, where `.env` lives. Each `docker compose`
 command names both files: `-f deploy/compose.yaml --env-file .env`. Without `--env-file`,
@@ -35,7 +36,7 @@ containers.
    | `TS_DATABASE_URL` | `postgres://<POSTGRES_USER>:<POSTGRES_PASSWORD>@db:5432/<POSTGRES_DB>?sslmode=disable`. The host is `db`, not `localhost`. `sslmode=disable` is acceptable only because this traffic never leaves the internal Compose network. |
    | `TS_CREDENTIAL_ENCRYPTION_KEY` | `openssl rand -base64 32`. **Back it up separately from the database** (see Key rotation). |
    | `TS_PUBLIC_URL` | The URL users type, e.g. `https://splitwise.example.org`. |
-   | `TS_PUBLISH_ADDR` | Optional. Defaults to `127.0.0.1:8080`. Do not set a non-loopback address until TLS is configured. |
+   | `TS_PUBLISH_ADDR` | Optional. Defaults to `127.0.0.1:8080`. Do not set a non-loopback address without TLS (see below). |
 
    `TS_HTTP_ADDR` in `.env` is for running the server outside Docker. Compose ignores it and
    sets `0.0.0.0:8080` inside the container. Only the variables listed in
@@ -54,42 +55,60 @@ containers.
 - The database publishes no port and is attached only to an `internal` network, so no other
   host can reach it. The Docker host itself can still reach the container's bridge IP, which
   is normal Linux bridge behaviour.
-- The server is published on loopback by default. To serve other machines, terminate TLS in
-  the server itself. A reverse proxy is out of scope by design.
+- The server is published on loopback by default and serves plain HTTP.
 
-### Server-side TLS (to be implemented in the server)
+> **Never publish the server on a non-loopback address without TLS.** Plain HTTP sends
+> passwords, session cookies and API keys in clear text. Either enable the server's own TLS
+> below, or keep `TS_PUBLISH_ADDR` on loopback and put a TLS-terminating reverse proxy or an
+> SSH tunnel (`ssh -L 8080:127.0.0.1:8080 host`) in front of it.
 
-The server does not speak TLS yet. Until it does, keep `TS_PUBLISH_ADDR` on loopback and
-reach it over an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 host`) or a private network.
+### Server-side TLS
 
-Proposed contract for the server (the variables are already in `.env.example`):
+When `TS_TLS_CERT_FILE` and `TS_TLS_KEY_FILE` are both set, the server serves HTTPS only
+(TLS 1.2 minimum, with HSTS) on its single port. A plain HTTP request gets `400 Client sent
+an HTTP request to an HTTPS server`. Setting only one of the pair is a startup error.
 
-| Variable | Meaning |
-|---|---|
-| `TS_TLS_CERT_FILE` | Path inside the container to a PEM certificate chain. When set together with `TS_TLS_KEY_FILE`, the server serves HTTPS only on `TS_HTTP_ADDR`. |
-| `TS_TLS_KEY_FILE` | Path inside the container to the matching PEM private key. Setting only one of the pair is a startup error. |
+1. Put the PEM certificate chain and private key in one host directory, for example
+   `/etc/token-splitwise/tls`. They must be regular files: certbot's `live/` directory holds
+   symlinks into `archive/` that do not resolve inside the container, so copy the files from a
+   deploy hook instead of mounting `live/`.
+2. The server runs as uid 65532 and must be able to read the key. Keep the key unreadable to
+   anyone else:
 
-Expected server behaviour: TLS 1.2 minimum, certificate re-read when the files change (so
-renewal needs no restart), HSTS once TLS is on.
+   ```sh
+   chmod 755 /etc/token-splitwise/tls
+   chown root:65532 /etc/token-splitwise/tls/privkey.pem
+   chmod 640 /etc/token-splitwise/tls/privkey.pem
+   chmod 644 /etc/token-splitwise/tls/fullchain.pem
+   ```
 
-Once it exists, deploy it with a local override file that is not committed. Compose loads it
-only when named, so add `-f deploy/compose.override.yaml` after `-f deploy/compose.yaml` in
-every command. Certificates must be readable by uid 65532.
+   (`setfacl -m u:65532:r privkey.pem` works too.) If the key is unreadable, the server logs
+   `open /run/tls/privkey.pem: permission denied`, exits, and the health check fails.
+3. In `.env`:
 
-```yaml
-# deploy/compose.override.yaml
-services:
-  server:
-    environment:
-      TS_TLS_CERT_FILE: /run/tls/fullchain.pem
-      TS_TLS_KEY_FILE: /run/tls/privkey.pem
-    volumes:
-      - /etc/token-splitwise/tls:/run/tls:ro
-```
+   ```sh
+   TS_TLS_DIR=/etc/token-splitwise/tls
+   TS_TLS_CERT_FILE=/run/tls/fullchain.pem
+   TS_TLS_KEY_FILE=/run/tls/privkey.pem
+   TS_PUBLIC_URL=https://splitwise.example.org
+   TS_PUBLISH_ADDR=0.0.0.0:443
+   ```
 
-Then set `TS_PUBLISH_ADDR=0.0.0.0:443` and `TS_PUBLIC_URL=https://<host>` in `.env`. The
-container keeps listening on 8080, so it needs no privileged port. Obtain and renew
-certificates with any ACME client on the host that writes to the mounted directory.
+   The container keeps listening on 8080, so it needs no privileged port.
+4. Add `-f deploy/compose.tls.yaml` after `-f deploy/compose.yaml` in **every** command. It
+   mounts `TS_TLS_DIR` read-only at `/run/tls` and refuses to start if any of the three
+   variables is empty or the directory does not exist.
+
+   ```sh
+   docker compose -f deploy/compose.yaml -f deploy/compose.tls.yaml --env-file .env up -d --build --wait
+   curl -fsS https://splitwise.example.org/healthz
+   ```
+
+The health check switches to HTTPS by itself; it probes loopback, so it skips certificate
+verification and trusts only the status code.
+
+The server reads the certificate once at startup. After renewing it, restart the server:
+`docker compose -f deploy/compose.yaml -f deploy/compose.tls.yaml --env-file .env restart server`.
 
 ## Upgrade
 
@@ -222,7 +241,7 @@ docker compose -f deploy/compose.yaml --env-file .env -p ts-restore-test down -v
 - The server image declares no `HEALTHCHECK`, because it has no shell. `compose.yaml`
   health-checks the server with `["/app/server", "healthcheck"]`, which GETs `/healthz` on
   loopback and exits 0 or 1. A bare `docker run` reports the server as running, not healthy.
-- The server does not read `TS_DASHBOARD_DIR` (set to `/app/dashboard` in the image) or the
-  TLS variables yet. They are proposals for the server to adopt.
-- How schema migrations run (on startup or as a separate command) is decided by the storage
-  work. This guide assumes they run on server startup.
+- The server does not reload its TLS certificate; renewal needs a restart (see Server-side
+  TLS).
+- Schema migrations run on every server start, before it listens, and there is no separate
+  migrate command or down-migration. Roll back a schema change by restoring a backup.
