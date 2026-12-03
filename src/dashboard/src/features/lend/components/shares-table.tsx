@@ -116,7 +116,9 @@ const columns = helper.columns([
     id: 'provider',
     header: 'Provider',
     cell: ({ row }) => (
-      <span className='font-medium'>{row.original.provider.display_name}</span>
+      <span className='block w-max max-w-56 font-medium wrap-anywhere whitespace-normal'>
+        {row.original.provider.display_name}
+      </span>
     ),
   }),
   helper.display({
@@ -126,7 +128,7 @@ const columns = helper.columns([
       const isGroup = row.original.grantee.type === 'group'
       const Icon = isGroup ? Users : User
       return (
-        <span className='inline-flex items-center gap-1.5'>
+        <span className='inline-flex w-max max-w-56 items-center gap-1.5 wrap-anywhere whitespace-normal'>
           <Icon aria-hidden className='size-4 text-muted-foreground' />
           <span className='sr-only'>{isGroup ? 'Group' : 'Friend'}:</span>
           {granteeName(row.original)}

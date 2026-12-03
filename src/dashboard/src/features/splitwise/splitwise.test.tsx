@@ -1,6 +1,7 @@
 import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
 import { renderPage } from '@/test/render'
+import { cell, wraps, wrapsText } from '@/test/wrap'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { components } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, test } from 'bun:test'
@@ -560,5 +561,50 @@ describe('Settle up', () => {
 
     await within(dialog).findByText('Amount exceeds the limit.')
     expect(amountInput(dialog).getAttribute('aria-invalid')).toBe('true')
+  })
+})
+
+describe('long names wrap instead of being cut', () => {
+  test('a balance row', async () => {
+    serve()
+    renderSplitwise()
+
+    const name = (await screen.findAllByText('Ana')).find((el) =>
+      el.closest('li')
+    )
+    expect(name ? wraps(name) : false).toBe(true)
+  })
+
+  test.each([
+    ['Expenses', 'Expenses', 'Expense', 0, 'You owe Ana'],
+    ['Activity', 'Usage activity', 'Request', 0, 'used Ana'],
+    ['Settlements', 'Settlements', 'Payment', 0, 'Ana'],
+    ['Settlements', 'Settlements', 'Actions', 1, 'Ana'],
+  ])('%s › %s › %s, row %i', async (tab, caption, column, row, text) => {
+    serve({
+      'GET /api/usage': () =>
+        Response.json(
+          page([
+            {
+              id: 'ue_1',
+              occurred_at: '2026-11-30T10:00:00Z',
+              provider_id: 'p_1',
+              model: 'gpt-5',
+              borrower: ME,
+              lender: ANA,
+              resolution: 'unresolved_pricing',
+              own_resource: false,
+              tokens: { input: 1, output: 1 },
+            },
+          ])
+        ),
+    })
+    renderSplitwise()
+    openTab(tab)
+
+    const table = await screen.findByRole('table', { name: caption })
+    await waitFor(() =>
+      expect(wrapsText(cell(table, column, row), text)).toBe(true)
+    )
   })
 })

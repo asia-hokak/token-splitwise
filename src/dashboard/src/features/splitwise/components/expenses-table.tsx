@@ -133,7 +133,11 @@ export function ExpensesTable() {
                     <TableCell>
                       <DateTime value={expense.occurred_at} />
                     </TableCell>
-                    <TableCell>{describe(expense, me?.id)}</TableCell>
+                    <TableCell>
+                      <span className='block w-max max-w-56 wrap-anywhere whitespace-normal'>
+                        {describe(expense, me?.id)}
+                      </span>
+                    </TableCell>
                     <TableCell>
                       <Badge variant='outline'>
                         {expense.kind === 'usage' ? 'Usage' : 'Settlement'}

@@ -47,7 +47,7 @@ function Actions({
   // Only the recipient may decide; the server answers the proposer with 403.
   if (settlement.to.id !== meId) {
     return (
-      <span className='text-xs text-muted-foreground'>
+      <span className='inline-block w-max max-w-56 text-xs wrap-anywhere whitespace-normal text-muted-foreground'>
         Waiting for {settlement.to.display_name}
       </span>
     )
@@ -118,7 +118,7 @@ export function SettlementsTable() {
                     <DateTime value={settlement.created_at} />
                   </TableCell>
                   <TableCell>
-                    <p>
+                    <p className='w-max max-w-56 wrap-anywhere whitespace-normal'>
                       {nameFor(settlement.from, me?.id)} paid{' '}
                       {settlement.to.id === me?.id
                         ? 'you'

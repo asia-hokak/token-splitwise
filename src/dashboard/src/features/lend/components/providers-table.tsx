@@ -63,7 +63,7 @@ const columns = helper.columns([
     id: 'provider',
     header: 'Provider',
     cell: ({ row }) => (
-      <div className='flex flex-col'>
+      <div className='flex w-max max-w-56 flex-col wrap-anywhere whitespace-normal'>
         <span className='font-medium'>{row.original.display_name}</span>
         <span className='text-xs text-muted-foreground'>
           {providerKindLabels[row.original.kind]}

@@ -40,7 +40,7 @@ const columns = helper.columns([
     id: 'provider',
     header: 'Provider',
     cell: ({ row }) => (
-      <div className='flex flex-col'>
+      <div className='flex w-max max-w-56 flex-col wrap-anywhere whitespace-normal'>
         <span className='font-medium'>
           {row.original.provider.display_name}
         </span>
@@ -54,7 +54,7 @@ const columns = helper.columns([
     id: 'owner',
     header: 'Owner',
     cell: ({ row }) => (
-      <div className='flex flex-col'>
+      <div className='flex w-max max-w-56 flex-col wrap-anywhere whitespace-normal'>
         <span>{row.original.owner.display_name}</span>
         <span className='text-xs text-muted-foreground'>
           @{row.original.owner.handle}
@@ -69,7 +69,7 @@ const columns = helper.columns([
       const { via } = row.original
       const Icon = via.type === 'group' ? Users : User
       return (
-        <span className='inline-flex items-center gap-1.5'>
+        <span className='inline-flex w-max max-w-56 items-center gap-1.5 wrap-anywhere whitespace-normal'>
           <Icon aria-hidden className='size-4 text-muted-foreground' />
           <span className='sr-only'>
             {via.type === 'group' ? 'Group' : 'Friend'}:

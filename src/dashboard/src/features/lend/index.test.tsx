@@ -1,6 +1,7 @@
 import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
 import { renderPage } from '@/test/render'
+import { cell, wrapsText } from '@/test/wrap'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { components } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
@@ -984,5 +985,26 @@ describe('Incoming share requests', () => {
     const row = await requestRow()
     expect(row.textContent).toContain('Counter-offer')
     expect(within(row).queryAllByRole('button').length).toBe(0)
+  })
+})
+
+describe('long names wrap instead of being cut', () => {
+  test.each([
+    ['Your providers', 'Provider', 'Claude Team'],
+    ['Your shares', 'Provider', 'Claude Team'],
+    ['Your shares', 'Shared with', 'Bob'],
+    ['Requests for your providers', 'From', 'Bob'],
+    ['Requests for your providers', 'From', 'Lab'],
+    ['Requests for your providers', 'Provider', 'Claude Team'],
+  ])('%s › %s: %s', async (caption, column, text) => {
+    serve({
+      shares: () => page([activeShare]),
+      incoming: () =>
+        page([{ ...pendingRequest, group: { id: 'g_lab', name: 'Lab' } }]),
+    })
+    renderPage(<Lend />)
+
+    const found = await table(caption)
+    await waitFor(() => expect(wrapsText(cell(found, column), text)).toBe(true))
   })
 })

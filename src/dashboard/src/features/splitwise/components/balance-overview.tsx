@@ -68,8 +68,8 @@ function BalanceRow({ entry }: { entry: BalanceEntry }) {
   return (
     <li className='flex flex-wrap items-center gap-x-3 gap-y-2 py-3'>
       <Icon className='size-4 shrink-0 text-muted-foreground' aria-hidden />
-      <div className='min-w-0 flex-1'>
-        <p className='truncate font-medium'>{name}</p>
+      <div className='min-w-40 flex-1'>
+        <p className='font-medium wrap-anywhere'>{name}</p>
         <p className='text-xs text-muted-foreground'>
           {counterparty.type === 'group' ? 'Group' : 'Friend'} · {summary}
         </p>

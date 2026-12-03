@@ -1,6 +1,7 @@
 import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
 import { renderPage } from '@/test/render'
+import { cell, wrapsText } from '@/test/wrap'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { components } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, test } from 'bun:test'
@@ -613,5 +614,28 @@ describe('Borrow page', () => {
 
     await waitFor(() => expect(groupIds).toContain('g_lab'))
     expect(groupIds[0]).toBeNull()
+  })
+})
+
+describe('long names wrap instead of being cut', () => {
+  test.each([
+    ['Providers shared with you', 'Provider', 0, 'Claude Team'],
+    ['Providers shared with you', 'Owner', 0, 'Ana'],
+    ['Providers shared with you', 'Shared through', 1, 'Lab'],
+    ['Your access requests', 'Provider', 0, 'OpenAI Pro'],
+    ['Your access requests', 'Provider', 0, 'Lab'],
+    ['Your access requests', 'Owner', 0, 'Ana'],
+  ])('%s › %s, row %i: %s', async (caption, column, row, text) => {
+    serve({
+      borrow: () => page([usable, askable]),
+      outgoing: () =>
+        page([{ ...countered, group: { id: 'g_lab', name: 'Lab' } }]),
+    })
+    renderPage(<Borrow />)
+
+    const table = await screen.findByRole('table', { name: caption })
+    await waitFor(() =>
+      expect(wrapsText(cell(table, column, row), text)).toBe(true)
+    )
   })
 })

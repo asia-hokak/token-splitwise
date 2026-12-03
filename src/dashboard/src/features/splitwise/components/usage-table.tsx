@@ -149,7 +149,7 @@ function UsageResults({ role }: { role: UsageRole }) {
                   </TableCell>
                   <TableCell>
                     <p className='font-medium'>{event.model}</p>
-                    <p className='text-xs text-muted-foreground'>
+                    <p className='w-max max-w-56 text-xs wrap-anywhere whitespace-normal text-muted-foreground'>
                       {event.own_resource
                         ? 'Your own provider · no debt'
                         : `${nameFor(event.borrower, me?.id)} used ${nameFor(event.lender, me?.id)}’s provider`}

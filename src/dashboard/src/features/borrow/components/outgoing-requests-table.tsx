@@ -48,7 +48,7 @@ const columns = helper.columns([
     id: 'provider',
     header: 'Provider',
     cell: ({ row }) => (
-      <div className='flex flex-col'>
+      <div className='flex w-max max-w-56 flex-col wrap-anywhere whitespace-normal'>
         <span className='font-medium'>{row.original.providerName}</span>
         {row.original.group && (
           <span className='text-xs text-muted-foreground'>
@@ -61,7 +61,11 @@ const columns = helper.columns([
   helper.display({
     id: 'owner',
     header: 'Owner',
-    cell: ({ row }) => row.original.owner.display_name,
+    cell: ({ row }) => (
+      <span className='block w-max max-w-56 wrap-anywhere whitespace-normal'>
+        {row.original.owner.display_name}
+      </span>
+    ),
   }),
   helper.display({
     id: 'terms',
