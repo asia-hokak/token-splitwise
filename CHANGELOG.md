@@ -58,6 +58,23 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   arrive up to 10 seconds out of id order, and after a reconnect one already received can
   arrive again. Clients deduplicate by notification id, as the dashboard and the OpenCode
   plugin now do.
+- **Server:** `TS_UPSTREAM_ALLOW_INSECURE_HOSTS` entries the upstream guard cannot parse
+  (such as `ab-:8080`, `999:8080` or `127.1:8080`) now stop the server at startup instead of
+  being silently ignored, and entries the guard accepts but config used to refuse (such as
+  `mock.:8080`) are now accepted. The startup warning lists entries in the guard's form.
+- **Server:** dashboard assets of 1 KiB or more are sent gzip-compressed to clients that
+  accept it, with `Vary: Accept-Encoding`; the dashboard's entry script goes from about
+  380 kB to about 125 kB over the wire. API, event-stream and `/v1` responses are never
+  compressed.
+- **Dashboard:** a rate-limited form says how long to wait, such as "Too many requests. Try
+  again in 1 minute.", instead of the server's raw message.
+- **Server, notifications:** share, share-request and provider-delete notifications name
+  who acted and the provider, such as "Alice revoked your share of Mock OpenAI.", and quote
+  group names exactly as written.
+- **OpenCode plugin:** `/models` names a model before its owner and provider, such as
+  "gpt-4o · Alice's Mock OpenAI", and `/borrow`, `/lend` and `/splitwise` rows put the
+  amount, state or provider before people's names, so OpenCode's row width cuts names rather
+  than facts.
 
 ### Removed
 
