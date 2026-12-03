@@ -114,6 +114,7 @@ func TestParseChatRequest(t *testing.T) {
 		"null message":        `{"model":"m","messages":[null]}`,
 		"10001 messages":      `{"model":"m","messages":[` + repeatJSON(`{}`, 10001) + `]}`,
 		"1001 content parts":  `{"model":"m","messages":[{"role":"user","content":[` + repeatJSON(`{"type":"text","text":"a"}`, 1001) + `]}]}`,
+		"20001 parts in all":  `{"model":"m","messages":[` + repeatJSON(`{"content":[`+repeatJSON(`{}`, 1000)+`]}`, 20) + `,{"content":[{}]}]}`,
 	}
 	for name, body := range rejects {
 		t.Run(name, func(t *testing.T) {
@@ -135,9 +136,9 @@ func TestParseChatRequest(t *testing.T) {
 	if _, err := ParseChatRequest([]byte(`{"model":"` + strings.Repeat("é", 193) + `",` + msgs + `,"max_tokens":1000000}`)); err != nil {
 		t.Fatalf("request at the bounds rejected: %v", err)
 	}
-	atCaps := `{"model":"m","messages":[` + repeatJSON(`{}`, 9999) + `,{"role":"user","content":[` + repeatJSON(`{"type":"text","text":"a"}`, 1000) + `]}]}`
+	atCaps := `{"model":"m","messages":[` + repeatJSON(`{}`, 9980) + `,` + repeatJSON(`{"role":"user","content":[`+repeatJSON(`{"type":"text","text":"a"}`, 1000)+`]}`, 20) + `]}`
 	if _, err := ParseChatRequest([]byte(atCaps)); err != nil {
-		t.Fatalf("10000 messages with 1000 parts rejected: %v", err)
+		t.Fatalf("10000 messages with 20000 parts, 1000 in each, rejected: %v", err)
 	}
 }
 

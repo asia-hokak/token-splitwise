@@ -616,6 +616,7 @@ func TestGatewayRequestValidation(t *testing.T) {
 	for name, messages := range map[string]string{
 		"10001 messages":     repeatJSON(`{"role":"user","content":"hi"}`, 10001),
 		"1001 content parts": `{"role":"user","content":[` + repeatJSON(`{"type":"text","text":"a"}`, 1001) + `]}`,
+		"20001 parts in all": repeatJSON(`{"role":"user","content":[`+repeatJSON(`{}`, 1000)+`]}`, 20) + `,{"role":"user","content":[{}]}`,
 	} {
 		if rec := g.chatAs(g.ctx, g.borrower, `{"model":"`+g.shareID+`/m","messages":[`+messages+`]}`); rec.Code != http.StatusBadRequest ||
 			decodeErrorCode(t, rec) != "validation_failed" || !strings.Contains(rec.Body.String(), `"messages"`) {

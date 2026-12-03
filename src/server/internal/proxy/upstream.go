@@ -44,6 +44,7 @@ const (
 	maxOutputTokens = 1_000_000
 	maxMessages     = 10_000
 	maxContentParts = 1_000
+	maxTotalParts   = 20_000
 
 	maxResponseBytes = 10 << 20
 	maxEventBytes    = 1 << 20
@@ -209,6 +210,7 @@ func parseMessages(raw json.RawMessage) ([]chatMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	_, _ = dec.Token()
 	var messages []chatMessage
+	total := 0
 	for dec.More() {
 		if len(messages) == maxMessages {
 			return nil, invalid("messages", "must have at most 10000 messages")
@@ -219,10 +221,11 @@ func parseMessages(raw json.RawMessage) ([]chatMessage, error) {
 		if dec.Decode(&m) != nil || m == nil {
 			return nil, invalid("messages", "each message must be an object")
 		}
-		parts, err := parseContentParts(m.Content)
+		parts, err := parseContentParts(m.Content, total)
 		if err != nil {
 			return nil, err
 		}
+		total += len(parts)
 		messages = append(messages, chatMessage{Parts: parts})
 	}
 	if len(messages) == 0 {
@@ -231,7 +234,7 @@ func parseMessages(raw json.RawMessage) ([]chatMessage, error) {
 	return messages, nil
 }
 
-func parseContentParts(content json.RawMessage) ([]contentPart, error) {
+func parseContentParts(content json.RawMessage, earlierParts int) ([]contentPart, error) {
 	if !bytes.HasPrefix(content, []byte("[")) {
 		return nil, nil
 	}
@@ -242,6 +245,9 @@ func parseContentParts(content json.RawMessage) ([]contentPart, error) {
 	for dec.More() {
 		if len(parts) == maxContentParts {
 			return nil, invalid("messages", "each message must have at most 1000 content parts")
+		}
+		if earlierParts+len(parts) == maxTotalParts {
+			return nil, invalid("messages", "must have at most 20000 content parts in all")
 		}
 		p = contentPart{}
 		_ = dec.Decode(&p) // a part that is not an object still counts, as an attachment
