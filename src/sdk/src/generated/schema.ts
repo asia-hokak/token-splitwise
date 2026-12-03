@@ -1146,7 +1146,27 @@ export interface components {
          *     with subject the share, when a share's `requests_used` (on admission) or `spent`
          *     (on settle) goes from below 80% of its limit to at least 80%, or from below the limit to
          *     at least the limit; each fires once per crossing, and a usage that crosses both sends
-         *     only `share_limit_reached`.
+         *     only `share_limit_reached`. `share_expired` goes to the same people, with subject the
+         *     share, when a share passes `ends_at`.
+         *     Share notices name people by display name and quote a group name exactly; a group share
+         *     appends ` The share is with the group "<group>".` to the body. Titles and bodies, with
+         *     `<limit>` being `USD` or `request` and `<event>` being `is close to its <limit> limit`,
+         *     `reached its <limit> limit` or `expired`:
+         *     - `share_limit_near` "Share limit almost used", `share_limit_reached` "Share limit
+         *       reached", `share_expired` "Share expired". The lender's body is `<borrower>'s share
+         *       of your <provider> <event>.`, or `The share of your <provider> <event>.` for a group
+         *       share; a grantee's body is `Your share of <provider> from <lender> <event>.`
+         *     - `share_changed` "Share revoked" after DELETE /friends: to the other party if they were
+         *       the share's borrower, `You and <lender> are no longer friends, so your share of
+         *       <provider> ended.`; to the lender when the borrower removed the friendship,
+         *       `<borrower> ended your friendship, so your share of <provider> with them ended.`
+         *     - `share_changed` "Share revoked" after a member is removed from or leaves a group, for
+         *       each group share that member lent: to every other member, `<lender> is no longer in
+         *       the group, so your share of <provider> ended.`
+         *     - `share_changed` "Removed from group" to a member an owner or admin removed, once for
+         *       each of the group's shares they could use: `You were removed from the group
+         *       "<group>", so you can no longer use <lender>'s share of <provider>.`
+         *     The user whose action caused a share notice is never sent it.
          * @enum {string}
          */
         NotificationKind: "friend_request" | "friend_request_accepted" | "password_changed" | "share_request" | "share_request_decided" | "share_created" | "share_changed" | "share_limit_near" | "share_limit_reached" | "share_expired" | "settlement_proposed" | "settlement_decided";
