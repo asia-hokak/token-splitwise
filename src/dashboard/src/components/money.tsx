@@ -1,8 +1,10 @@
-import { formatUsd, toNano } from '@token-splitwise/sdk'
+import {
+  type Money as MoneyValue,
+  formatUsd,
+  toNano,
+} from '@token-splitwise/sdk'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
-
-type MoneyValue = { amount: string; currency: 'USD' }
 
 // Exact display: every fraction digit, at least 2, never rounded. Null when
 // the SDK rejects the amount.
