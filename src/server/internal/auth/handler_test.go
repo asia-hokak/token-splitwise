@@ -398,6 +398,14 @@ func TestAPIKeysHTTP(t *testing.T) {
 	wantError(t, h.do(alice, "DELETE", "/me/api-keys/sec_unknown_id", ""), 404, "not_found")
 	want(t, h.do(alice, "DELETE", "/me/api-keys/"+strings.ToUpper(ids[0]), ""), http.StatusNoContent)
 	wantError(t, h.do(alice, "DELETE", "/me/api-keys/"+ids[0], ""), 404, "not_found")
+
+	for range maxAPIKeys - 2 {
+		want(t, h.do(alice, "POST", "/me/api-keys", `{"name":"more"}`), http.StatusCreated)
+	}
+	rec = h.do(alice, "POST", "/me/api-keys", `{"name":"one too many"}`)
+	if wantError(t, rec, 409, "conflict"); !strings.Contains(rec.Body.String(), "revoke one first") {
+		t.Fatalf("409 body = %s", rec.Body)
+	}
 }
 
 func TestFriendsHTTP(t *testing.T) {

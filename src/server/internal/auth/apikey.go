@@ -8,10 +8,17 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
 // Stored in clear: "tsk_" + 48 bits, leaving 208 secret bits.
 const apiKeyDisplayPrefix = 12
+
+// Counts unrevoked keys only; revoking one frees a slot.
+const maxAPIKeys = 25
+
+var errTooManyAPIKeys = fmt.Errorf("%w: api key limit reached", ErrConflict)
 
 // Throttles last_used_at so the proxy hot path does not write on every request.
 const lastUsedGranularity = time.Minute
@@ -31,11 +38,28 @@ func (s *Service) CreateAPIKey(ctx context.Context, userID, name string) (APIKey
 	}
 	secret, digest := newToken(apiKeyPrefix)
 	k := APIKey{Name: name, Prefix: secret[:apiKeyDisplayPrefix]}
-	err := s.pool.QueryRow(ctx, `INSERT INTO api_keys (user_id, name, prefix, key_hash)
-		VALUES ($1, $2, $3, $4) RETURNING id, created_at`, userID, name, k.Prefix, digest,
-	).Scan(&k.ID, &k.CreatedAt)
+	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := lockUser(ctx, tx, userID); err != nil {
+			return err
+		}
+		var active int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE user_id = $1 AND revoked_at IS NULL`,
+			userID).Scan(&active); err != nil {
+			return fmt.Errorf("auth: count api keys: %w", err)
+		}
+		if active >= maxAPIKeys {
+			return errTooManyAPIKeys
+		}
+		err := tx.QueryRow(ctx, `INSERT INTO api_keys (user_id, name, prefix, key_hash)
+			VALUES ($1, $2, $3, $4) RETURNING id, created_at`, userID, name, k.Prefix, digest,
+		).Scan(&k.ID, &k.CreatedAt)
+		if err != nil {
+			return fmt.Errorf("auth: insert api key: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return APIKey{}, "", fmt.Errorf("auth: insert api key: %w", err)
+		return APIKey{}, "", err
 	}
 	return k, secret, nil
 }

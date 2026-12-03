@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -62,6 +63,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		api.Error(w, http.StatusForbidden, "forbidden", "your role does not allow this")
 	case errors.Is(err, ErrNotFound):
 		api.NotFound(w)
+	case errors.Is(err, errTooManyAPIKeys):
+		api.Error(w, http.StatusConflict, "conflict", fmt.Sprintf("you already have %d active API keys; revoke one first", maxAPIKeys))
 	case errors.Is(err, ErrConflict):
 		api.Error(w, http.StatusConflict, "conflict", "this conflicts with the current state")
 	case errors.Is(err, errKDFBusy):

@@ -495,6 +495,48 @@ func TestAPIKeys(t *testing.T) {
 	}
 }
 
+func TestConcurrentAPIKeyCreatesRespectCap(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.register("alice"), f.register("bob")
+
+	const n = maxAPIKeys + 5
+	keys := make([]APIKey, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { keys[i], _, errs[i] = f.svc.CreateAPIKey(f.ctx, alice.ID, "k") })
+	}
+	wg.Wait()
+	var created []APIKey
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			created = append(created, keys[i])
+		case !errors.Is(err, ErrConflict):
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	var active int
+	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM api_keys WHERE user_id = $1 AND revoked_at IS NULL`, alice.ID).Scan(&active); err != nil {
+		t.Fatal(err)
+	}
+	if len(created) != maxAPIKeys || active != maxAPIKeys {
+		t.Fatalf("created = %d, active = %d; want %d", len(created), active, maxAPIKeys)
+	}
+
+	if _, _, err := f.svc.CreateAPIKey(f.ctx, bob.ID, "k"); err != nil {
+		t.Fatalf("alice's cap blocked bob: %v", err)
+	}
+	if err := f.svc.RevokeAPIKey(f.ctx, alice.ID, created[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.svc.CreateAPIKey(f.ctx, alice.ID, "k"); err != nil {
+		t.Fatalf("create after revoking one: %v", err)
+	}
+	_, _, err := f.svc.CreateAPIKey(f.ctx, alice.ID, "k")
+	wantErr(t, err, ErrConflict)
+}
+
 func TestFriendRequestLifecycle(t *testing.T) {
 	f := newFixture(t)
 	alice, bob, carol := f.register("alice"), f.register("bob"), f.register("carol")
