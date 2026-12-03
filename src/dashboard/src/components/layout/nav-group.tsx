@@ -11,7 +11,7 @@ import type { NavGroup as NavGroupProps } from './types'
 
 export function NavGroup({ title, items }: NavGroupProps) {
   const pathname = useLocation({ select: (location) => location.pathname })
-  const { setOpenMobile } = useSidebar()
+  const { isMobile, setOpenMobile } = useSidebar()
 
   return (
     <SidebarGroup>
@@ -23,7 +23,13 @@ export function NavGroup({ title, items }: NavGroupProps) {
           const active = pathname === item.url
           return (
             <SidebarMenuItem key={item.url}>
-              <SidebarMenuButton asChild isActive={active} tooltip={item.title}>
+              {/* A tooltip, even hidden, opens on focus and eats the first
+                  Escape meant for the mobile sheet. */}
+              <SidebarMenuButton
+                asChild
+                isActive={active}
+                tooltip={isMobile ? undefined : item.title}
+              >
                 <Link
                   to={item.url}
                   aria-current={active ? 'page' : undefined}

@@ -162,6 +162,36 @@ describe('app shell', () => {
     }
   })
 
+  test.each([
+    ['/lend', 'Lend', 'Lend'],
+    ['/does-not-exist', 'Borrow', 'Page not found'],
+  ])(
+    'the mobile menu opened on %s focuses the %s link',
+    async (path, focused, heading) => {
+      const { happyDOM } = window as unknown as {
+        happyDOM: { setViewport: (size: { width: number }) => void }
+      }
+      const previousWidth = window.innerWidth
+      happyDOM.setViewport({ width: 390 })
+      try {
+        renderAt(path)
+        await screen.findByRole('heading', { level: 1, name: heading })
+        fireEvent.click(
+          within(screen.getByRole('banner')).getByRole('button', {
+            name: 'Toggle Sidebar',
+          })
+        )
+        const sheet = await screen.findByRole('dialog', { name: 'Sidebar' })
+        const link = within(
+          within(sheet).getByRole('navigation', { name: 'Primary' })
+        ).getByRole('link', { name: focused })
+        await waitFor(() => expect(document.activeElement === link).toBe(true))
+      } finally {
+        happyDOM.setViewport({ width: previousWidth })
+      }
+    }
+  )
+
   test('an unknown route renders the 404 page inside the shell', async () => {
     renderAt('/does-not-exist')
     await screen.findByRole('heading', { level: 1, name: 'Page not found' })
