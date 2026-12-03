@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -39,6 +41,7 @@ func Run(ctx context.Context) error {
 		slog.Warn("test-only upstream exception is active: these hosts may be reached over plain http on private addresses; never use this in a shared deployment",
 			"variable", "TS_UPSTREAM_ALLOW_INSECURE_HOSTS", "hosts", cfg.UpstreamAllowInsecureHosts)
 	}
+	warnPlainHTTPPublicURL(slog.Default(), cfg.PublicURL)
 
 	pool, err := storage.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -78,6 +81,20 @@ func Run(ctx context.Context) error {
 	}
 	go hub.listen(ctx)
 	return serve(ctx, cfg, handler, hub.close)
+}
+
+// loadConfig rejects a TS_PUBLIC_URL with userinfo, so its host is safe to log.
+func warnPlainHTTPPublicURL(log *slog.Logger, publicURL string) {
+	u, err := url.Parse(publicURL)
+	if err != nil || u.Scheme != "http" {
+		return
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback() {
+		return
+	}
+	log.Warn("plain http public URL on a non-loopback host: browsers drop the Secure session cookie, so nobody can sign in; serve it over https",
+		"variable", "TS_PUBLIC_URL", "host", host)
 }
 
 // Bounds how late an expired share's in-flight requests are cancelled and its parties notified;

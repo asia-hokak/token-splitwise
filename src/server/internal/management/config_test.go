@@ -1,6 +1,7 @@
 package management
 
 import (
+	"bytes"
 	"log/slog"
 	"slices"
 	"strings"
@@ -212,6 +213,31 @@ func TestHSTSFollowsTLSOrPublicURL(t *testing.T) {
 		}
 		if got := c.hsts(); got != tt.want {
 			t.Errorf("%s tls=%v: hsts = %v, want %v", tt.publicURL, tt.tls, got, tt.want)
+		}
+	}
+}
+
+// The session cookie is always Secure, so browsers drop it on a plain-http public host.
+func TestWarnPlainHTTPPublicURL(t *testing.T) {
+	tests := []struct {
+		publicURL string
+		warn      bool
+	}{
+		{"http://example.org", true},
+		{"http://localhost:8080", false},
+		{"http://127.0.0.1", false},
+		{"http://127.3.4.5:8080/base/", false},
+		{"http://[::1]:8080", false},
+		{"https://example.org", false},
+	}
+	for _, tt := range tests {
+		var logs bytes.Buffer
+		warnPlainHTTPPublicURL(slog.New(slog.NewJSONHandler(&logs, nil)), tt.publicURL)
+		if got := strings.Contains(logs.String(), `"level":"WARN"`); got != tt.warn {
+			t.Errorf("%s: warned = %v, want %v; logs: %s", tt.publicURL, got, tt.warn, logs.String())
+		}
+		if tt.warn && !strings.Contains(logs.String(), `"host":"example.org"`) {
+			t.Errorf("%s: warning does not name the host: %s", tt.publicURL, logs.String())
 		}
 	}
 }
