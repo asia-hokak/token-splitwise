@@ -403,3 +403,12 @@ func TestGuardAllowListThroughHTTPClient(t *testing.T) {
 		t.Fatal("GET to loopback without allow-list succeeded")
 	}
 }
+
+func TestValidateBaseURLDoesNotRevealInternalDNS(t *testing.T) {
+	g := testGuard(&fakeResolver{records: map[string][]string{"db.corp.example": {"10.0.0.5"}}})
+	_, internal := g.ValidateBaseURL(t.Context(), "https://db.corp.example/v1")
+	_, missing := g.ValidateBaseURL(t.Context(), "https://nothing.corp.example/v1")
+	if internal == nil || missing == nil || internal.Error() != missing.Error() {
+		t.Fatalf("internal name: %v; unresolvable name: %v; want the same error", internal, missing)
+	}
+}

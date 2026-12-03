@@ -171,13 +171,15 @@ func (g *Guard) checkPublicHost(ctx context.Context, host string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, resolveTimeout)
 	defer cancel()
+	// One message for both failures, so the answer does not reveal internal DNS names.
+	unusable := errors.New("host name must resolve only to public addresses")
 	addrs, err := g.resolver.LookupNetIP(ctx, "ip", host)
 	if err != nil || len(addrs) == 0 {
-		return errors.New("host name does not resolve")
+		return unusable
 	}
 	for _, a := range addrs {
 		if !isPublicAddr(a) {
-			return errors.New("host name resolves to a private, loopback, link-local or reserved address")
+			return unusable
 		}
 	}
 	return nil
