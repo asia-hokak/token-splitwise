@@ -13,13 +13,14 @@ if (BASE && !ENABLED) {
 const MAX_ATTEMPTS = 50;
 
 describe.skipIf(!ENABLED)("login rate limiting", () => {
-  test(`repeated failed logins reach 429 with an integer Retry-After within ${MAX_ATTEMPTS} attempts`, async () => {
+  test(`repeated failed logins reach 429 rate_limited with an integer Retry-After within ${MAX_ATTEMPTS} attempts`, async () => {
     const user = await registerUser();
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       const res = await call("POST", "/auth/login", {
         body: { handle: user.handle, password: `wrong-${crypto.randomUUID()}`, session_mode: "bearer" },
       });
       if (res.status === 429) {
+        expect(res.body?.error?.code).toBe("rate_limited");
         const retryAfter = res.headers.get("retry-after") ?? "";
         expect(retryAfter).toMatch(/^[0-9]+$/);
         expect(Number(retryAfter)).toBeGreaterThanOrEqual(1);

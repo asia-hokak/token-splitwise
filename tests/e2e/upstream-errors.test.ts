@@ -39,9 +39,10 @@ const STATUS_CASES: [string, number, "json" | "html" | "huge", boolean][] = [
   ["500 with an 8 MiB body", 500, "huge", false],
 ];
 const STATUS_MODELS = STATUS_CASES.map((_, i) => M(`status-${i}`));
-const RATE_LIMIT_CASES: [number, string][] = [
+const RATE_LIMIT_CASES: [number | undefined, string][] = [
   [7, "7"],
   [99_999, String(MAX_RETRY_AFTER_S)],
+  [undefined, "1"],
 ];
 const RATE_LIMIT_MODELS = RATE_LIMIT_CASES.map((_, i) => M(`rate-limit-${i}`));
 const [M_HANG, M_SLOW] = [M("hang"), M("slow")];
@@ -96,7 +97,7 @@ function expectError(res: Omit<Proxied, "ms">, what: string, status = 502, code 
   expect(body.error.code).toBe(code);
 }
 
-function expectNothingFromUpstream(res: Proxied, lent: Lent, mock: MockUpstream): void {
+function expectNothingFromUpstream(res: Omit<Proxied, "ms">, lent: Lent, mock: MockUpstream): void {
   const whole = `${JSON.stringify([...res.headers])}\n${res.text}`;
   expect(whole).not.toContain(lent.credential);
   expect(whole).not.toContain(new URL(mock.url).host);
@@ -141,7 +142,7 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
   );
 
   test.each(RATE_LIMIT_CASES.map((c, i) => [...c, RATE_LIMIT_MODELS[i]] as const))(
-    "upstream 429 with Retry-After %d: 429 upstream_rate_limited with Retry-After %s",
+    "upstream 429 with Retry-After %p: 429 upstream_rate_limited with Retry-After %s",
     async (retryAfter, expected, model) => {
       const { pair, lent, mock } = await setup();
       mock.setScenario(model, { status: 429, retryAfter, errorBody: upstreamBody("json", lent.credential, mock.url) });
@@ -202,7 +203,11 @@ describe.skipIf(!BASE)("broken upstream streams through the proxy", () => {
         const res = await openStream(pair.borrower.key, `${lent.share.id}/${model}`, controller.signal);
         if (res.status === 200) {
           // Any silence on a started stream is bounded by the idle timeout.
-          await within(readSSE(res), IDLE_TIMEOUT_MS + MARGIN_MS, "the client stream ending");
+          const stream = await within(readSSE(res), IDLE_TIMEOUT_MS + MARGIN_MS, "the client stream ending");
+          if (fault.stallAfterChunks !== undefined) {
+            expect(JSON.parse(stream.data.at(-1) ?? "{}").error?.code).toBe("upstream_error");
+            expectNothingFromUpstream({ status: res.status, headers: res.headers, text: stream.data.join("\n") }, lent, mock);
+          }
         } else {
           expectError({ status: res.status, headers: res.headers, text: await res.text() }, "broken stream");
         }
