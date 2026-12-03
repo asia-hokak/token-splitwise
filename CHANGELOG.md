@@ -41,6 +41,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   401 for a missing or invalid API key, 429 `rate_limited` and 500 `internal`, are plain
   sentences that say what to do next. Error codes, statuses and headers are unchanged, and
   the management API keeps its wording.
+- **Server, notifications:** `/api/events` delivers each notification at least once: one can
+  arrive up to 10 seconds out of id order, and after a reconnect one already received can
+  arrive again. Clients deduplicate by notification id, as the dashboard and the OpenCode
+  plugin now do.
 
 ### Removed
 
@@ -75,6 +79,31 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   repeats a generic message above them.
 - **SDK:** event timestamps with an impossible date (such as `2024-04-31`) or hour 24 are
   rejected instead of rolled over.
+- **Server, notifications:** a notification that commits late, after one with a higher id
+  was already streamed, is still sent on `/api/events` if its id is within 10 seconds of
+  that one. Before, it was stored and listed but its live event never came.
+- **Server, notifications:** each `/api/events` write has a 30-second deadline, and a write
+  that misses it ends the stream. Before, a client that kept the stream open but stopped
+  reading could hold it forever: it outlived logout or a password change and held shutdown
+  for its full grace period.
+- **Dashboard:** a page that crashes shows a page error with Try again inside the app,
+  sidebar intact, instead of a session error that blanked the whole app. The error's own
+  message is never shown.
+- **Dashboard:** Escape no longer closes the dialog that shows a new API key once, so the
+  key cannot be lost before it is copied. Done and the close button still close it.
+- **Dashboard:** the friend and group pickers fail at once when a list is longer than 20
+  pages, instead of retrying it twice, 60 requests in all, before showing the error.
+- **Dashboard:** a notification the event stream delivers again gets one toast and one
+  round of refetches.
+- **Dashboard:** a sign-in or sign-up `redirect` whose path decodes to `//host` or holds a
+  backslash, such as `/%2F%2Fevil.example` or `/%5Cevil.example`, is refused, so a later
+  decode cannot turn it into a redirect to another origin. A double-encoded slash or
+  backslash, or a malformed escape, is refused too; a refused value goes to the home page,
+  as before.
+- **Dashboard:** Borrow refreshes after removing a member from a group or accepting a
+  friend request, instead of showing the old rows until its next refetch.
+- **OpenCode plugin:** a notification the event stream delivers again, for example after a
+  reconnect, is toasted once.
 
 ## [0.1.1] - 2026-12-04
 
