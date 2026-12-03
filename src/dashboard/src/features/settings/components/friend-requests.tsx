@@ -91,7 +91,7 @@ function RequestList({ direction }: { direction: 'incoming' | 'outgoing' }) {
                 key={request.id}
                 className='flex flex-wrap items-center justify-between gap-2 py-3'
               >
-                <div>
+                <div className='min-w-40 flex-1 wrap-anywhere'>
                   <p className='font-medium'>{other.display_name}</p>
                   <p className='text-sm text-muted-foreground'>
                     @{other.handle} · <DateOnly value={request.created_at} />

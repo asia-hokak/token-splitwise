@@ -102,7 +102,9 @@ function MembersList({
                 return (
                   <TableRow key={member.user.id}>
                     <TableCell>
-                      <p className='font-medium'>{member.user.display_name}</p>
+                      <p className='w-max max-w-56 font-medium wrap-anywhere whitespace-normal'>
+                        {member.user.display_name}
+                      </p>
                       <p className='text-muted-foreground'>
                         @{member.user.handle}
                       </p>
@@ -194,7 +196,7 @@ export function GroupDetail({
         <CardHeader className='flex flex-wrap items-start justify-between gap-2'>
           <div className='grid gap-1.5'>
             <CardTitle className='flex flex-wrap items-center gap-2'>
-              <h2>{current.name}</h2>
+              <h2 className='wrap-anywhere'>{current.name}</h2>
               <RoleBadge role={current.my_role} />
             </CardTitle>
             {current.description && (

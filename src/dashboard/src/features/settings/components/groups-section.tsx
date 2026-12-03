@@ -81,7 +81,9 @@ export function GroupsSection() {
                 {items.map((group) => (
                   <TableRow key={group.id}>
                     <TableCell>
-                      <p className='font-medium'>{group.name}</p>
+                      <p className='w-max max-w-56 font-medium wrap-anywhere whitespace-normal'>
+                        {group.name}
+                      </p>
                       {group.description && (
                         <p className='max-w-64 truncate text-muted-foreground'>
                           {group.description}

@@ -991,6 +991,7 @@ describe('Incoming share requests', () => {
 describe('long names wrap instead of being cut', () => {
   test.each([
     ['Your providers', 'Provider', 'Claude Team'],
+    ['Your providers', 'Models', 'claude-sonnet'],
     ['Your shares', 'Provider', 'Claude Team'],
     ['Your shares', 'Shared with', 'Bob'],
     ['Requests for your providers', 'From', 'Bob'],

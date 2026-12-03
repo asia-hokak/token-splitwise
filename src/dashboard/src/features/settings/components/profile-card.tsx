@@ -28,7 +28,9 @@ export function ProfileCard() {
           <dl className='grid gap-4 sm:grid-cols-3'>
             <div>
               <dt className='text-sm text-muted-foreground'>Display name</dt>
-              <dd className='font-medium'>{me.data.display_name}</dd>
+              <dd className='font-medium wrap-anywhere'>
+                {me.data.display_name}
+              </dd>
             </div>
             <div>
               <dt className='text-sm text-muted-foreground'>Handle</dt>

@@ -75,7 +75,7 @@ const columns = helper.columns([
     id: 'models',
     header: 'Models',
     cell: ({ row }) => (
-      <span className='block max-w-64 wrap-anywhere whitespace-normal'>
+      <span className='block w-max max-w-64 wrap-anywhere whitespace-normal'>
         {row.original.models
           .map((model) => model.display_name ?? model.id)
           .join(', ')}

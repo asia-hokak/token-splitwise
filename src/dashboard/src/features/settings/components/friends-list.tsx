@@ -64,7 +64,9 @@ export function FriendsList() {
                 {items.map((friend) => (
                   <TableRow key={friend.user.id}>
                     <TableCell>
-                      <p className='font-medium'>{friend.user.display_name}</p>
+                      <p className='w-max max-w-56 font-medium wrap-anywhere whitespace-normal'>
+                        {friend.user.display_name}
+                      </p>
                       <p className='text-muted-foreground'>
                         @{friend.user.handle}
                       </p>

@@ -86,7 +86,7 @@ const columns = helper.columns([
       const { models } = row.original.provider
       const hidden = models.length - MODELS_SHOWN
       return (
-        <span className='block max-w-56 wrap-anywhere whitespace-normal'>
+        <span className='block w-max max-w-56 wrap-anywhere whitespace-normal'>
           {models
             .slice(0, MODELS_SHOWN)
             .map((model) => model.display_name ?? model.id)

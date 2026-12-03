@@ -76,7 +76,11 @@ export function ApiKeysSection() {
               <TableBody>
                 {items.map((key) => (
                   <TableRow key={key.id}>
-                    <TableCell className='font-medium'>{key.name}</TableCell>
+                    <TableCell className='font-medium'>
+                      <span className='block w-max max-w-56 wrap-anywhere whitespace-normal'>
+                        {key.name}
+                      </span>
+                    </TableCell>
                     <TableCell className='font-mono'>{key.prefix}…</TableCell>
                     <TableCell>
                       <DateOnly value={key.created_at} />

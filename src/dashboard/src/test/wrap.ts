@@ -4,9 +4,13 @@
 
 export function wraps(element: Element) {
   for (let el: Element | null = element; el; el = el.parentElement) {
-    // Table cells are whitespace-nowrap; a wrapping name must undo that.
+    // Table cells are whitespace-nowrap; a wrapping name must undo that, and
+    // w-max stops its column shrinking to one character when the table overflows.
     if (el.classList.contains('wrap-anywhere')) {
-      return !el.closest('td') || el.classList.contains('whitespace-normal')
+      if (!el.closest('td')) return true
+      return ['whitespace-normal', 'w-max'].every((c) =>
+        el.classList.contains(c)
+      )
     }
     if (el.tagName === 'TD' || el.tagName === 'LI') return false
   }

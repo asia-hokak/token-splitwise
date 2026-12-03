@@ -1,4 +1,5 @@
 import { mockFetch } from '@/test/fetch-mock'
+import { cell, wraps, wrapsText } from '@/test/wrap'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   act,
@@ -735,6 +736,28 @@ describe('Groups', () => {
       expect(callsTo('GET', '/api/groups/g_1').length).toBeGreaterThan(before)
     )
   })
+
+  test('long names wrap: Groups › Group', async () => {
+    serveGroup(GROUP)
+    renderWithProviders(<GroupsSection />)
+
+    const table = await screen.findByRole('table', { name: 'Groups' })
+    expect(wrapsText(cell(table, 'Group'), 'GPU pool')).toBe(true)
+  })
+
+  test('long names wrap: the group heading and Member cells', async () => {
+    serveGroup(GROUP)
+    renderWithProviders(<GroupsSection />)
+    await openGroup('GPU pool')
+
+    expect(wraps(screen.getByRole('heading', { name: 'GPU pool' }))).toBe(true)
+    const table = await screen.findByRole('table', {
+      name: 'Members of GPU pool',
+    })
+    await waitFor(() =>
+      expect(wrapsText(cell(table, 'Member', 1), 'Bob')).toBe(true)
+    )
+  })
 })
 
 describe('Security', () => {
@@ -1029,4 +1052,67 @@ describe('dialog focus', () => {
 
     await focusReturnsTo(trigger)
   })
+})
+
+describe('long names wrap instead of being cut', () => {
+  test('the profile display name', async () => {
+    serve({ 'GET /api/me': () => Response.json(ME) })
+    renderWithProviders(<Settings />)
+
+    expect(wraps(await screen.findByText('Mia'))).toBe(true)
+  })
+
+  test('API keys › Name', async () => {
+    serve({ 'GET /api/me/api-keys': () => Response.json(page([KEY])) })
+    renderWithProviders(<ApiKeysSection />)
+
+    const table = await screen.findByRole('table', { name: 'API keys' })
+    expect(wrapsText(cell(table, 'Name'), 'Laptop')).toBe(true)
+  })
+
+  test('Friends › Friend', async () => {
+    serve({
+      'GET /api/friends': () =>
+        Response.json(
+          page([
+            {
+              user: ANA,
+              since: '2026-04-02T00:00:00Z',
+              net: { amount: '0', currency: 'USD' },
+            },
+          ])
+        ),
+    })
+    renderWithProviders(<FriendsList />)
+
+    const table = await screen.findByRole('table', { name: 'Friends' })
+    expect(wrapsText(cell(table, 'Friend'), 'Ana')).toBe(true)
+  })
+
+  test.each(['incoming', 'outgoing'])(
+    'a friend request, %s',
+    async (direction) => {
+      const request: Schemas['FriendRequest'] = {
+        id: 'r_1',
+        from: direction === 'incoming' ? ANA : ME_REF,
+        to: direction === 'incoming' ? ME_REF : ANA,
+        status: 'pending',
+        created_at: '2026-04-01T00:00:00Z',
+      }
+      serve({
+        'GET /api/friend-requests': (r) =>
+          Response.json(
+            page(
+              new URL(r.url).searchParams.get('direction') === direction
+                ? [request]
+                : []
+            )
+          ),
+        'GET /api/friends': () => Response.json(page([])),
+      })
+      renderWithProviders(<FriendRequests />)
+
+      expect(wraps(await screen.findByText('Ana'))).toBe(true)
+    }
+  )
 })

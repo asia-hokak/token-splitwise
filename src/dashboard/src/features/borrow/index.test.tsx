@@ -622,6 +622,7 @@ describe('long names wrap instead of being cut', () => {
     ['Providers shared with you', 'Provider', 0, 'Claude Team'],
     ['Providers shared with you', 'Owner', 0, 'Ana'],
     ['Providers shared with you', 'Shared through', 1, 'Lab'],
+    ['Providers shared with you', 'Models', 0, 'claude-sonnet'],
     ['Your access requests', 'Provider', 0, 'OpenAI Pro'],
     ['Your access requests', 'Provider', 0, 'Lab'],
     ['Your access requests', 'Owner', 0, 'Ana'],
