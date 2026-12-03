@@ -24,6 +24,15 @@ services:
     networks:
       - backend
       - egress
+    healthcheck:
+      # Exec form: the distroless image has no shell.
+      test: ["CMD", "/app/server", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      # Migrations run before the server listens.
+      start_period: 30s
+      start_interval: 2s
     read_only: true
     tmpfs:
       - /tmp

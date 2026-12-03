@@ -42,7 +42,7 @@ containers.
    `deploy/compose.yaml` reach a container, so the server never sees `POSTGRES_PASSWORD`
    directly.
 
-3. Build and start, waiting for the database health check:
+3. Build and start, waiting for the database and server health checks:
 
    ```sh
    docker compose -f deploy/compose.yaml --env-file .env up -d --build --wait
@@ -219,10 +219,9 @@ docker compose -f deploy/compose.yaml --env-file .env -p ts-restore-test down -v
 
 ## Known gaps
 
-- The server image has no shell, so neither the image nor Compose health-checks the server.
-  Compose reports it as running, not healthy. Proposed fix: a `healthcheck` mode in the
-  server binary that GETs `/healthz` on loopback and exits 0 or 1, so Compose can call
-  `["/app/server", "healthcheck"]`.
+- The server image declares no `HEALTHCHECK`, because it has no shell. `compose.yaml`
+  health-checks the server with `["/app/server", "healthcheck"]`, which GETs `/healthz` on
+  loopback and exits 0 or 1. A bare `docker run` reports the server as running, not healthy.
 - The server does not read `TS_DASHBOARD_DIR` (set to `/app/dashboard` in the image) or the
   TLS variables yet. They are proposals for the server to adopt.
 - How schema migrations run (on startup or as a separate command) is decided by the storage

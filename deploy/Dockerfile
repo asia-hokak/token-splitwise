@@ -19,7 +19,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
 
-# No HEALTHCHECK: distroless has no shell to run one (see deploy/README.md, Known gaps).
+# No HEALTHCHECK in the image: compose.yaml runs `/app/server healthcheck`.
 FROM gcr.io/distroless/static-debian13:nonroot
 
 COPY --from=server /out/server /app/server
