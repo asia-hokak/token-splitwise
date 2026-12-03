@@ -1,7 +1,15 @@
 import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
 import { PAGE_LIMIT, askTerms, fitsModelId } from './borrow'
 import { CommandError } from './errors'
-import { count, day, modelSummary, plain, selectWide, usd } from './format'
+import {
+  count,
+  day,
+  modelSummary,
+  plain,
+  selectWide,
+  usd,
+  wholeWordsThatFit,
+} from './format'
 import type { SelectOption, Ui } from './tui'
 
 type Provider = components['schemas']['Provider']
@@ -32,6 +40,7 @@ const ACTION_LABELS: Record<ShareAction, string> = {
 }
 const SHARE_DAYS = [1, 7, 30] as const
 const MAX_TERMS_MODELS = 100
+const REQUEST_ROW_PROVIDER_WIDTH = 24
 const CREDENTIAL_MISSING = 'credential missing — re-enter it in the dashboard'
 
 interface Page<Item> {
@@ -340,17 +349,17 @@ async function answerRequest(
   }
   const groupOf = (request: ShareRequest) =>
     request.group && label(request.group.name, request.group.id)
-  const asks = (request: ShareRequest) => {
+  const asks = (request: ShareRequest, name: string) => {
     const group = groupOf(request)
     const scope = group === undefined ? '' : ` for group ${group}`
-    return `${nameOf(request)}${scope} · asked by ${label(request.requester.display_name, request.requester.handle)}`
+    return `${name}${scope} · asked by ${label(request.requester.display_name, request.requester.handle)}`
   }
   const request = await selectWide(
     ui,
     {
       title: firstPage('Requests for access', requests),
       options: requests.items.map((item) => ({
-        title: asks(item),
+        title: asks(item, shortProviderName(nameOf(item))),
         value: item,
         description:
           item.message === undefined
@@ -368,7 +377,7 @@ async function answerRequest(
   const provider = nameOf(request)
   const group = groupOf(request)
   const decision = await selectWide<Decision>(ui, {
-    title: asks(request),
+    title: asks(request, provider),
     options: [
       {
         title: 'Accept',
@@ -443,6 +452,19 @@ function label(text: string | undefined, fallback: string): string {
 
 function providerName(provider: Provider): string {
   return label(provider.display_name, provider.id)
+}
+
+// OpenCode cuts a row title at about 60 columns: a long provider name would hide who asked.
+function shortProviderName(name: string): string {
+  if (Bun.stringWidth(name) <= REQUEST_ROW_PROVIDER_WIDTH) return name
+  const words = wholeWordsThatFit(name, REQUEST_ROW_PROVIDER_WIDTH)
+  if (words !== undefined) return words
+  let kept = ''
+  for (const char of name) {
+    if (Bun.stringWidth(`${kept}${char}…`) > REQUEST_ROW_PROVIDER_WIDTH) break
+    kept += char
+  }
+  return `${kept}…`
 }
 
 function granteeName(grantee: Grantee): string {

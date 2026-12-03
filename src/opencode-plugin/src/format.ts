@@ -87,7 +87,10 @@ function fitDescription<Value>(
   return { ...option, description }
 }
 
-function wholeWordsThatFit(text: string, room: number): string | undefined {
+export function wholeWordsThatFit(
+  text: string,
+  room: number
+): string | undefined {
   const words = text.split(' ')
   for (let kept = words.length - 1; kept > 0; kept--) {
     const shortened = `${words.slice(0, kept).join(' ')}…`

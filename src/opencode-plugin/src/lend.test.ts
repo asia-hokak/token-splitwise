@@ -544,6 +544,54 @@ describe('lend: requests for access', () => {
     ).toBeLessThanOrEqual(60)
   })
 
+  test('shortens a long provider name in the list so the requester stays in view', async () => {
+    const provider = {
+      ...PROVIDER,
+      display_name:
+        "Bob's Second Provider For Requests From Friends And Groups",
+    }
+    const requester = { ...USER, display_name: LONGEST_NAME }
+    const row = `Bob's Second Provider… · asked by ${LONGEST_NAME}`
+    const { ctx, shown } = fakeContext(['Requests for access', row, undefined])
+    const { fetchImpl } = server({
+      providers: [provider],
+      requests: [
+        { ...REQUEST, requester },
+        { ...GROUP_REQUEST, id: 'r-2', requester },
+      ],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    const titles = shown[1]?.options?.map((o) => o.title) ?? []
+    expect(titles).toEqual([
+      row,
+      `Bob's Second Provider… for group Hackers · asked by ${LONGEST_NAME}`,
+    ])
+    for (const title of titles) {
+      expect(columnsThrough(title, 'asked by')).toBeLessThanOrEqual(60)
+    }
+    expect(shown[2]?.title).toBe(
+      `${provider.display_name} · asked by ${LONGEST_NAME}`
+    )
+  })
+
+  test.each([
+    ['Work Claude', 'Work Claude'],
+    ['Exactly Twenty-Four Cols', 'Exactly Twenty-Four Cols'],
+    ['Supercalifragilisticexpialidocious Provider', 'Supercalifragilisticexp…'],
+    ['東京チームの共有プロバイダー', '東京チームの共有プロバ…'],
+  ])('lists provider %p in a request row as %p', async (name, shortened) => {
+    const { ctx, shown } = fakeContext(['Requests for access', undefined])
+    const { fetchImpl } = server({
+      providers: [{ ...PROVIDER, display_name: name }],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown[1]?.options?.[0]?.title).toBe(`${shortened} · asked by Bob`)
+  })
+
   test('a request that can no longer be accepted says why', async () => {
     const { ctx, toasts } = fakeContext([
       'Requests for access',
