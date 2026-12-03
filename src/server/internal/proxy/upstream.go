@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -54,6 +55,8 @@ type ValidationError struct {
 }
 
 func (e *ValidationError) Error() string { return e.Field + ": " + e.Message }
+
+const audioUnsupported = "audio input and output are not supported"
 
 func invalid(field, msg string) error { return &ValidationError{Field: field, Message: msg} }
 
@@ -130,6 +133,25 @@ func ParseChatRequest(body []byte) (ChatRequest, error) {
 		var obj map[string]json.RawMessage
 		if json.Unmarshal(m, &obj) != nil || obj == nil {
 			return ChatRequest{}, invalid("messages", "each message must be an object")
+		}
+		var parts []struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(obj["content"], &parts)
+		for _, p := range parts {
+			if p.Type == "input_audio" {
+				return ChatRequest{}, invalid("messages", audioUnsupported)
+			}
+		}
+	}
+	// Audio is billed at rates the rate cards and reservations do not model.
+	if present(fields, "audio") {
+		return ChatRequest{}, invalid("audio", audioUnsupported)
+	}
+	if present(fields, "modalities") {
+		var modalities []string
+		if json.Unmarshal(fields["modalities"], &modalities) != nil || slices.ContainsFunc(modalities, func(m string) bool { return m != "text" }) {
+			return ChatRequest{}, invalid("modalities", `only "text" is supported`)
 		}
 	}
 	if present(fields, "stream") && json.Unmarshal(fields["stream"], &req.Stream) != nil {

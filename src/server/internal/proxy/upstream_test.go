@@ -105,6 +105,9 @@ func TestParseChatRequest(t *testing.T) {
 		"fractional max":      `{"model":"m",` + msgs + `,"max_completion_tokens":1.5}`,
 		"priority tier":       `{"model":"m",` + msgs + `,"service_tier":"priority"}`,
 		"stream_options list": `{"model":"m",` + msgs + `,"stream":true,"stream_options":[]}`,
+		"audio output":        `{"model":"m",` + msgs + `,"audio":{"voice":"alloy","format":"wav"}}`,
+		"audio modality":      `{"model":"m",` + msgs + `,"modalities":["text","audio"]}`,
+		"audio input":         `{"model":"m","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}]}]}`,
 	}
 	for name, body := range rejects {
 		t.Run(name, func(t *testing.T) {
