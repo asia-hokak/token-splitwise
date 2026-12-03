@@ -260,6 +260,36 @@ describe('Borrow page', () => {
     expect(keys[1]).toBe(keys[0] as string)
   })
 
+  test('an Ask whose key was reused with another body says so', async () => {
+    serve({
+      borrow: () => page([askable]),
+      post: () =>
+        Response.json(
+          {
+            error: {
+              code: 'idempotency_conflict',
+              message: 'Idempotency-Key reused with a different body.',
+            },
+          },
+          { status: 409 }
+        ),
+    })
+    renderPage(<Borrow />)
+
+    await sharedTable()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Send request' })
+    )
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'This request was already sent with different data. Close the dialog and try again.'
+    )
+  })
+
   test('Ask rejects a limit that is not above zero', async () => {
     const api = serve({ borrow: () => page([askable]) })
     renderPage(<Borrow />)

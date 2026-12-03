@@ -2,6 +2,7 @@ import type {
   InfiniteData,
   UseInfiniteQueryResult,
 } from '@tanstack/react-query'
+import { ApiError } from '@token-splitwise/sdk'
 import { LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ErrorState } from '@/components/states/error-state'
@@ -18,6 +19,9 @@ type PagedSectionProps<T> = {
 }
 
 export function errorMessage(error: unknown) {
+  if (error instanceof ApiError && error.code === 'idempotency_conflict') {
+    return 'This request was already sent with different data. Close the dialog and try again.'
+  }
   return error instanceof Error && error.message
     ? error.message
     : 'Something went wrong. Try again.'
