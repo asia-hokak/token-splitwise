@@ -95,7 +95,7 @@ tmp/                     scratch space — git-ignored, never committed
 | Proxy, resources, auth, management API | in progress, not on `main` |
 | Dashboard (`src/dashboard`) | shell on `main`: layout, sidebar, theming, data table and state components, with tests; every page is a placeholder |
 | `tests/` | black-box e2e and security suites on `main`, run against a server via `tests/scripts/e2e-env.sh` |
-| OpenCode plugin | in progress, not on `main` |
+| OpenCode plugin (`src/opencode-plugin`) | provider on `main`: adds the proxy's `/v1` models to OpenCode, with tests; slash commands and notifications planned |
 
 ## Security
 

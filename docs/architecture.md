@@ -16,7 +16,7 @@ store.
 |---|---|---|
 | Server | `src/server/` | main: `cmd/server` serves only `GET /healthz`. It does not open the database yet |
 | Dashboard | `src/dashboard/` | main: shell scaffold (layout, sidebar, theming, data table, state components); every page is a placeholder. [`deploy/Dockerfile`](../deploy/Dockerfile) builds it into `/app/dashboard` |
-| OpenCode plugin | none yet | planned: custom provider pointed at `/v1`, plus `/borrow`, `/lend`, `/splitwise` and notifications |
+| OpenCode plugin | `src/opencode-plugin/` | main: OpenCode provider `token-splitwise` pointed at `/v1`, its models read from `GET /v1/models` with a `tsk_` key; the server URL must be https unless loopback. Planned: `/borrow`, `/lend`, `/splitwise` and notifications |
 | Shared SDK | `src/sdk/` | main: typed client generated from the contract, bigint money helpers, and an `/api/events` reader that resumes with `Last-Event-ID` |
 | Schema | `src/server/migrations/` | main: `0001_init.sql`. In progress: `0002` to `0004` |
 
