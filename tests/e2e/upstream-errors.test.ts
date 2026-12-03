@@ -23,6 +23,7 @@ import {
   poll,
   probeReservation,
   readSSE,
+  timeoutSetting,
   url,
   usageEvents,
   usageIds,
@@ -76,13 +77,6 @@ const STREAM_FAULTS: [string, Scenario][] = [
   ["a stall past the idle timeout", { stallAfterChunks: 1 }],
 ];
 const STREAM_MODELS = STREAM_FAULTS.map((_, i) => M(`stream-fault-${i}`));
-
-function timeoutSetting(name: string, contractDefaultS: number): number {
-  const raw = process.env[name];
-  if (raw === undefined) return contractDefaultS * 1000;
-  if (!/^[1-9][0-9]*$/.test(raw)) throw new Error(`${name} must be a positive integer of seconds, got ${JSON.stringify(raw)}`);
-  return Number(raw) * 1000;
-}
 
 type Proxied = { status: number; headers: Headers; text: string; ms: number };
 

@@ -79,6 +79,13 @@ export function must(res: HttpResult, status: number, what: string): Json {
   return res.body;
 }
 
+export function timeoutSetting(name: string, contractDefaultS: number): number {
+  const raw = process.env[name];
+  if (raw === undefined) return contractDefaultS * 1000;
+  if (!/^[1-9][0-9]*$/.test(raw)) throw new Error(`${name} must be a positive integer of seconds, got ${JSON.stringify(raw)}`);
+  return Number(raw) * 1000;
+}
+
 export async function poll<T>(what: string, read: () => Promise<T>, done: (v: T) => boolean, timeoutMs = POLL_TIMEOUT_MS): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {

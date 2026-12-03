@@ -13,6 +13,8 @@ readonly FIXTURE=tests/fixtures/rate-card.sql
 readonly RATE_LIMIT_CMD=(bun test tests/security/rate-limit.test.ts)
 readonly DEFAULT_HEADER_TIMEOUT=5s
 readonly DEFAULT_IDLE_TIMEOUT=30s
+# Longer than any one test file runs, so only a run that sets it short can reach it.
+readonly DEFAULT_MAX_DURATION=15m
 
 usage() {
   cat <<EOF
@@ -71,9 +73,9 @@ Exported to the command:
                           tell the SPA fallback from a JSON 404. Unset with --no-dashboard.
   TS_E2E_NO_DASHBOARD     1 with --no-dashboard or --dns-stub, else unset
   TS_E2E_DNS_STUB_URL     with --dns-stub, http://<ip>:8053 of the stub's stats endpoint
-  TS_E2E_UPSTREAM_HEADER_TIMEOUT_S, TS_E2E_UPSTREAM_IDLE_TIMEOUT_S
-                          the server's TS_UPSTREAM_HEADER_TIMEOUT and TS_UPSTREAM_IDLE_TIMEOUT
-                          in whole seconds
+  TS_E2E_UPSTREAM_HEADER_TIMEOUT_S, TS_E2E_UPSTREAM_IDLE_TIMEOUT_S, TS_E2E_UPSTREAM_MAX_DURATION_S
+                          the server's TS_UPSTREAM_HEADER_TIMEOUT, TS_UPSTREAM_IDLE_TIMEOUT and
+                          TS_UPSTREAM_MAX_DURATION in whole seconds
   TS_E2E_HTTPS_PUBLIC_URL 1 with --https-public-url, else unset
   TS_E2E_KEY_PHASE        with --restart-with-new-key, before or after; else unset
   TS_E2E_STATE_FILE       with --restart-with-new-key, a path in the runtime dir (not created) for
@@ -81,9 +83,9 @@ Exported to the command:
 
 Server environment: only PATH, HOME, the TS_* settings generated here (a fresh random
 credential key, loopback ports, debug logging, no TLS, the synthetic dashboard unless
---no-dashboard, the mock upstream allowed over plain http unless --dns-stub, short upstream
-timeouts TS_UPSTREAM_HEADER_TIMEOUT=$DEFAULT_HEADER_TIMEOUT and
-TS_UPSTREAM_IDLE_TIMEOUT=$DEFAULT_IDLE_TIMEOUT unless set in your environment) and any other
+--no-dashboard, the mock upstream allowed over plain http unless --dns-stub, upstream limits
+TS_UPSTREAM_HEADER_TIMEOUT=$DEFAULT_HEADER_TIMEOUT, TS_UPSTREAM_IDLE_TIMEOUT=$DEFAULT_IDLE_TIMEOUT and
+TS_UPSTREAM_MAX_DURATION=$DEFAULT_MAX_DURATION unless set in your environment) and any other
 TS_* variable already in your environment that this script does not set itself, so a
 test-only server flag can be added without editing this script.
 TS_E2E_* and TS_PERSIST_REQUEST_BODIES are never passed to the server, so request-body
@@ -97,8 +99,8 @@ Environment knobs:
                           stays under the registration limit
   TS_E2E_SKIP_FIXTURES=1  do not apply $FIXTURE (for a server that does not
                           create the schema on start)
-  TS_UPSTREAM_HEADER_TIMEOUT, TS_UPSTREAM_IDLE_TIMEOUT
-                          override the short test defaults above; a Go duration of one
+  TS_UPSTREAM_HEADER_TIMEOUT, TS_UPSTREAM_IDLE_TIMEOUT, TS_UPSTREAM_MAX_DURATION
+                          override the test defaults above; a Go duration of one
                           positive integer and unit (s, m or h), e.g. 300s
   GOCACHE, GOMODCACHE     default to \$ROOT/tmp/cache/go-build and \$ROOT/tmp/cache/go-mod
 
@@ -184,10 +186,13 @@ duration_s() { # <Go duration>: a positive integer and one unit, s, m or h
 }
 upstream_header_timeout=${TS_UPSTREAM_HEADER_TIMEOUT:-$DEFAULT_HEADER_TIMEOUT}
 upstream_idle_timeout=${TS_UPSTREAM_IDLE_TIMEOUT:-$DEFAULT_IDLE_TIMEOUT}
+upstream_max_duration=${TS_UPSTREAM_MAX_DURATION:-$DEFAULT_MAX_DURATION}
 header_timeout_s=$(duration_s "$upstream_header_timeout") ||
   usage_error "TS_UPSTREAM_HEADER_TIMEOUT must be a positive integer and one unit (s, m, h), got '$upstream_header_timeout'"
 idle_timeout_s=$(duration_s "$upstream_idle_timeout") ||
   usage_error "TS_UPSTREAM_IDLE_TIMEOUT must be a positive integer and one unit (s, m, h), got '$upstream_idle_timeout'"
+max_duration_s=$(duration_s "$upstream_max_duration") ||
+  usage_error "TS_UPSTREAM_MAX_DURATION must be a positive integer and one unit (s, m, h), got '$upstream_max_duration'"
 readonly ONE_FILE_HINT="the server allows 100 registrations per hour per IP and every test registers fresh users from 127.0.0.1, so one server serves one test file: pass -- bun test ./tests/<suite>/<file>.test.ts, run every file with tests/scripts/gate.sh <server-worktree>, or set TS_E2E_ALLOW_MULTI_FILE=1"
 ((${#cmd[@]})) || usage_error "missing -- <command...>; $ONE_FILE_HINT"
 if [[ ${TS_E2E_ALLOW_MULTI_FILE:-} != 1 ]]; then
@@ -390,7 +395,8 @@ start_server() {
       TS_DASHBOARD_DIR=$dashboard_dir \
       TS_UPSTREAM_ALLOW_INSECURE_HOSTS=${mock_port:+127.0.0.1:$mock_port} \
       TS_UPSTREAM_HEADER_TIMEOUT=$upstream_header_timeout \
-      TS_UPSTREAM_IDLE_TIMEOUT=$upstream_idle_timeout
+      TS_UPSTREAM_IDLE_TIMEOUT=$upstream_idle_timeout \
+      TS_UPSTREAM_MAX_DURATION=$upstream_max_duration
     if ((dns_stub)); then
       env_args=()
       while IFS= read -r name; do env_args+=(-e "$name"); done < <(compgen -e -X '!TS_*')
@@ -411,7 +417,7 @@ start_server() {
   done
   log "server healthy"
 }
-log "starting server on $base_url${mock_port:+ (mock upstream port $mock_port)}, upstream header timeout $upstream_header_timeout, idle timeout $upstream_idle_timeout"
+log "starting server on $base_url${mock_port:+ (mock upstream port $mock_port)}, upstream header timeout $upstream_header_timeout, idle timeout $upstream_idle_timeout, max duration $upstream_max_duration"
 start_server
 
 if ((skip_fixtures)); then
@@ -426,7 +432,8 @@ fi
 
 unset TS_E2E_MOCK_PORT TS_E2E_DASHBOARD_MARKER TS_E2E_NO_DASHBOARD TS_E2E_DNS_STUB_URL TS_E2E_KEY_PHASE TS_E2E_STATE_FILE
 export TS_E2E_BASE_URL=$base_url TS_E2E_ALLOWED_ORIGIN=$ALLOWED_ORIGIN TS_E2E_DB_CONTAINER=$CONTAINER \
-  TS_E2E_UPSTREAM_HEADER_TIMEOUT_S=$header_timeout_s TS_E2E_UPSTREAM_IDLE_TIMEOUT_S=$idle_timeout_s
+  TS_E2E_UPSTREAM_HEADER_TIMEOUT_S=$header_timeout_s TS_E2E_UPSTREAM_IDLE_TIMEOUT_S=$idle_timeout_s \
+  TS_E2E_UPSTREAM_MAX_DURATION_S=$max_duration_s
 if ((dns_stub)); then
   export TS_E2E_DNS_STUB_URL=http://$stub_ip:8053
 else

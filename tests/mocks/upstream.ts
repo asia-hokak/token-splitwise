@@ -9,6 +9,7 @@ export type MockUsage = {
 export type Scenario = {
   usage?: MockUsage | null; // null omits usage entirely
   stallAfterChunks?: number; // stream only: then hang, never end, until the client disconnects
+  keepAliveMs?: number; // with stallAfterChunks: send KEEP_ALIVE_FRAME this often while stalled
   // Stream only, after this many content chunks: no finish, usage or terminator follows.
   endAfterChunks?: number;
   endAbruptly?: boolean; // with endAfterChunks: drop the connection instead of a clean end of body
@@ -42,6 +43,7 @@ export interface MockUpstream {
 export const DEFAULT_CONTENT = "hello from mock";
 export const DEFAULT_USAGE: MockUsage = { prompt_tokens: 10, completion_tokens: 5 };
 export const MALFORMED_FRAME = "data: {not json\n\n";
+export const KEEP_ALIVE_FRAME = ": keep-alive\n\n";
 export const PADDING_HEADER = "x-mock-padding";
 const DEFAULT_WAIT_MS = 10_000;
 
@@ -146,7 +148,8 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
     const malformedAt = afterChunks(s.malformedFrameAfterChunks);
     if (malformedAt !== null) frames.splice(malformedAt, 0, MALFORMED_FRAME);
     const endAt = afterChunks(s.endAfterChunks);
-    return sseResponse(endAt === null ? frames : frames.slice(0, endAt), afterChunks(s.stallAfterChunks), padding, {
+    const sent = endAt === null ? frames : frames.slice(0, endAt);
+    return sseResponse(sent, { stallAt: afterChunks(s.stallAfterChunks), keepAliveMs: s.keepAliveMs, headers: padding }, {
       onStall: () => stalls.emit(model, rec),
       onCancel: markAborted,
       onDone: () => {
@@ -296,6 +299,8 @@ function checkScenario(s: Scenario): Scenario {
   );
   if (streamFaults.length > 1) fail(`at most one of ${streamFaults.join(", ")} may be set`);
   if (s.endAbruptly !== undefined && s.endAfterChunks === undefined) fail("endAbruptly needs endAfterChunks");
+  if (s.keepAliveMs !== undefined && !(isCount(s.keepAliveMs) && s.keepAliveMs > 0)) fail(`keepAliveMs must be a positive integer, got ${s.keepAliveMs}`);
+  if (s.keepAliveMs !== undefined && s.stallAfterChunks === undefined) fail("keepAliveMs needs stallAfterChunks");
   if (s.errorBody !== undefined && s.status === undefined) fail("errorBody needs status");
   if (s.retryAfter !== undefined && s.status === undefined) fail("retryAfter needs status");
   if (s.paddingHeaders !== undefined && !s.paddingHeaders.every(isCount)) fail("paddingHeaders must be non-negative integers");
@@ -432,14 +437,14 @@ function anthropicFrames(id: number, model: string, content: string, usage: Mock
 
 function sseResponse(
   frames: string[],
-  stallAt: number | null,
-  headers: Record<string, string>,
+  opts: { stallAt: number | null; keepAliveMs?: number; headers: Record<string, string> },
   // onDone returns false to leave the stream open after the last frame.
   hooks: { onStall(): void; onCancel(): void; onDone(): boolean },
 ): Response {
   const encoder = new TextEncoder();
   let next = 0;
   let release: (() => void) | undefined;
+  let keepAlive: ReturnType<typeof setInterval> | undefined;
   // Pending until cancel, so pull is not called again and the stream stays open.
   const hold = () =>
     new Promise<void>((r) => {
@@ -447,8 +452,18 @@ function sseResponse(
     });
   const stream = new ReadableStream<Uint8Array>({
     pull(controller) {
-      if (next === stallAt) {
+      if (next === opts.stallAt) {
         hooks.onStall();
+        if (opts.keepAliveMs !== undefined) {
+          const frame = encoder.encode(KEEP_ALIVE_FRAME);
+          keepAlive = setInterval(() => {
+            try {
+              controller.enqueue(frame);
+            } catch {
+              clearInterval(keepAlive); // the stream was torn down without a cancel
+            }
+          }, opts.keepAliveMs).unref();
+        }
         return hold();
       }
       if (next === frames.length) return hold();
@@ -456,11 +471,12 @@ function sseResponse(
       if (next === frames.length && hooks.onDone()) controller.close();
     },
     cancel() {
+      clearInterval(keepAlive);
       hooks.onCancel();
       release?.();
     },
   });
   return new Response(stream, {
-    headers: { ...headers, "content-type": "text/event-stream", "cache-control": "no-cache" },
+    headers: { ...opts.headers, "content-type": "text/event-stream", "cache-control": "no-cache" },
   });
 }

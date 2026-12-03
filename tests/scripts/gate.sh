@@ -7,6 +7,7 @@ readonly SCRIPT_DIR ROOT
 readonly E2E=$SCRIPT_DIR/e2e-env.sh
 readonly LIVE_PATTERN='TS_E2E_BASE_URL|from "[^"]*/helpers"'
 readonly RUN_TIMEOUT=${GATE_RUN_TIMEOUT:-900}
+readonly MAX_DURATION_ENV=(TS_UPSTREAM_MAX_DURATION=4s TS_UPSTREAM_HEADER_TIMEOUT=30s TS_UPSTREAM_IDLE_TIMEOUT=30s)
 
 usage() {
   cat <<EOF
@@ -23,6 +24,8 @@ Release gate: runs every tests/**/*.test.ts, one run per file and mode, from $RO
   rate-limit    tests/security/rate-limit.test.ts only this way: TS_E2E_RATE_LIMIT=1, the
                 separate-session form of e2e-env.sh --with-rate-limit
   dns-stub      tests/security/rebinding.test.ts only this way: e2e-env.sh --dns-stub
+  max-duration  tests/e2e/max-duration.test.ts only this way, with these in the environment:
+                ${MAX_DURATION_ENV[*]}
   new-key       tests/e2e/credential-key.test.ts only this way: e2e-env.sh --restart-with-new-key;
                 its counts add up the before and after runs
 
@@ -116,6 +119,9 @@ for file in tests/**/*.test.ts; do
       ;;
     tests/security/rebinding.test.ts)
       run "$file" dns-stub "$E2E" --dns-stub "$worktree" -- bun test "./$file"
+      ;;
+    tests/e2e/max-duration.test.ts)
+      run "$file" max-duration env "${MAX_DURATION_ENV[@]}" "$E2E" "$worktree" -- bun test "./$file"
       ;;
     tests/e2e/credential-key.test.ts)
       run "$file" new-key "$E2E" --restart-with-new-key "$worktree" -- bun test "./$file"

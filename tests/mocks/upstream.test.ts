@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { DEFAULT_CONTENT, MALFORMED_FRAME, type MockUpstream, PADDING_HEADER, type Scenario, startMockUpstream } from "./upstream";
+import {
+  DEFAULT_CONTENT,
+  KEEP_ALIVE_FRAME,
+  MALFORMED_FRAME,
+  type MockUpstream,
+  PADDING_HEADER,
+  type Scenario,
+  startMockUpstream,
+} from "./upstream";
 
 let mock: MockUpstream;
 beforeEach(async () => {
@@ -9,11 +17,12 @@ afterEach(async () => {
   await mock.close();
 });
 
-function post(path: string, body: unknown, headers: Record<string, string> = {}) {
+function post(path: string, body: unknown, headers: Record<string, string> = {}, signal?: AbortSignal) {
   return fetch(mock.url + path, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
+    signal,
   });
 }
 
@@ -156,6 +165,26 @@ test("client abort during a stall marks the request aborted and resolves waitFor
   expect(aborted.aborted).toBe(true);
 });
 
+test("keepAliveMs sends keep-alive frames while stalled, and nothing else, until the client aborts", async () => {
+  mock.setScenario("m", { stallAfterChunks: 1, keepAliveMs: 50, content: "one two three" });
+  const ac = new AbortController();
+  const res = await post("/v1/chat/completions", { model: "m", messages: [], stream: true }, {}, ac.signal);
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let received = "";
+  while (received.split(KEEP_ALIVE_FRAME).length < 4) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error("stream ended while stalled");
+    received += decoder.decode(value);
+  }
+  expect(received).toContain('"one"');
+  expect(received).not.toContain("two");
+  expect(received.slice(received.indexOf(KEEP_ALIVE_FRAME)).replaceAll(KEEP_ALIVE_FRAME, "")).toBe("");
+
+  ac.abort();
+  expect((await mock.waitForAbort("m", 5_000)).aborted).toBe(true);
+});
+
 test("forced status returns that status with an error body", async () => {
   mock.setScenario("m", { status: 503 });
   const res = await post("/v1/chat/completions", { model: "m", messages: [] });
@@ -274,6 +303,8 @@ test.each<[Scenario, string]>([
   [{ status: 429, retryAfter: -1 }, "retryAfter must be a non-negative integer"],
   [{ status: 500, paddingHeaders: [1] }, "paddingHeaders cannot be combined with status"],
   [{ paddingHeaders: [1.5] }, "paddingHeaders must be non-negative integers"],
+  [{ stallAfterChunks: 1, keepAliveMs: 0 }, "keepAliveMs must be a positive integer"],
+  [{ keepAliveMs: 50 }, "keepAliveMs needs stallAfterChunks"],
 ])("setScenario rejects %j", (scenario, message) => {
   expect(() => mock.setScenario("m", scenario)).toThrow(message);
 });
