@@ -22,11 +22,14 @@ export async function requireSession(queryClient: QueryClient, href: string) {
 // Asks the server directly rather than the cache: a cached user may belong to
 // a session that has just ended, and a 401 here must not reach the
 // session-expiry listener while the app shell is still mounted.
-export async function redirectIfSignedIn(queryClient: QueryClient) {
+export async function redirectIfSignedIn(
+  queryClient: QueryClient,
+  target: string | undefined
+) {
   const user = await unwrap(api.GET('/me')).catch(() => undefined)
   if (!user) return
   queryClient.setQueryData(meQueryOptions.queryKey, user)
-  throw redirect({ to: '/', replace: true })
+  throw redirect({ href: target ?? '/', replace: true })
 }
 
 // Only same-origin, in-app paths. URL parsing normalises tabs, backslashes and

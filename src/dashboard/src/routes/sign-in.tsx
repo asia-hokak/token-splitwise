@@ -4,6 +4,7 @@ import { SignIn } from '@/features/auth/sign-in'
 
 export const Route = createFileRoute('/sign-in')({
   validateSearch: validateAuthSearch,
-  beforeLoad: ({ context }) => redirectIfSignedIn(context.queryClient),
+  beforeLoad: ({ context, search }) =>
+    redirectIfSignedIn(context.queryClient, search.redirect),
   component: SignIn,
 })

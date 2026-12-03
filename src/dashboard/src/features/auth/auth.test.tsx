@@ -200,6 +200,18 @@ describe('sign in', () => {
     await screen.findByRole('heading', { level: 1, name: 'Borrow' })
     expect(router.state.location.pathname).toBe('/borrow')
   })
+
+  test.each([
+    ['/sign-in?redirect=%2Flend', '/lend'],
+    ['/sign-up?redirect=%2Flend', '/lend'],
+    ['/sign-in?redirect=%2F%2Fevil.example', '/borrow'],
+  ])('a signed-in user visiting %s lands on %s', async (path, expected) => {
+    routes({ 'GET /api/me': () => Response.json(testUser) })
+    const { router } = renderApp(path)
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(expected))
+    expect(router.state.location.search).toEqual({})
+  })
 })
 
 describe('sign up', () => {
