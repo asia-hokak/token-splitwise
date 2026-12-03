@@ -25,7 +25,8 @@ import (
 const shutdownTimeout = 15 * time.Second
 
 // After this, in-flight requests are cancelled so a proxy stream books the usage already
-// billed upstream; it must end well inside Docker's 10s stop grace before SIGKILL.
+// billed upstream; it must end well inside the stop grace before SIGKILL: 20s under our
+// Compose file, 10s for a plain docker run.
 const inFlightGrace = 5 * time.Second
 
 func Run(ctx context.Context) error {
