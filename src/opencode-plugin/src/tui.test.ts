@@ -14,7 +14,7 @@ const listBorrow: Command = async (_ui, client) => {
 }
 
 describe('setupCommands', () => {
-  test('registers /borrow as a slash command', () => {
+  test('registers /borrow and /lend as slash commands', () => {
     const { ctx } = fakeContext()
     let commands: readonly SlashCommand[] = []
     setupCommands(
@@ -26,7 +26,10 @@ describe('setupCommands', () => {
       fetch
     )
 
-    expect(commands.map((command) => command.slash.name)).toEqual(['borrow'])
+    expect(commands.map((command) => command.slash.name)).toEqual([
+      'borrow',
+      'lend',
+    ])
     expect(plugin.id).toBe('token-splitwise')
   })
 })

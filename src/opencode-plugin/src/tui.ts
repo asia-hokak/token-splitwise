@@ -2,6 +2,7 @@ import type { ApiClient } from '@token-splitwise/sdk'
 import { borrow } from './borrow'
 import { type Env, createApiClient, loadConfig } from './config'
 import { CommandError, failureMessage } from './errors'
+import { lend } from './lend'
 import { startNotifier } from './notifier'
 import { PROVIDER_ID } from './server'
 
@@ -122,6 +123,12 @@ export function setupCommands(
       title: 'Borrow: providers shared with you',
       slash: { name: 'borrow' },
       run: run(borrow),
+    },
+    {
+      id: 'token-splitwise.lend',
+      title: 'Lend: share your providers',
+      slash: { name: 'lend' },
+      run: run(lend),
     },
   ]
   // The default "base" mode is not active while the prompt has focus, so slash completion

@@ -1,0 +1,451 @@
+import { describe, expect, test } from 'bun:test'
+import { lend } from './lend'
+import { ENV, fakeContext, stubFetch } from './test-support'
+import { runCommand } from './tui'
+
+const ESC = String.fromCharCode(0x1b)
+const RLO = String.fromCharCode(0x202e)
+const USER = { id: 'u-bob', handle: 'bob', display_name: 'Bob' }
+const PROVIDER = {
+  id: 'p-1',
+  kind: 'anthropic',
+  display_name: 'Work Claude',
+  models: [{ id: 'claude-a', display_name: 'Claude A' }, { id: 'claude-b' }],
+  visibility: 'friends',
+  credential_set: true,
+  created_at: '2026-12-01T00:00:00Z',
+}
+const TERMS = { ends_at: '2026-12-31T00:00:00Z', models: ['claude-a'] }
+const SHARE = {
+  id: 's-1',
+  provider: { id: 'p-1', kind: 'anthropic', display_name: 'Work Claude' },
+  lender: { id: 'u-me', handle: 'me', display_name: 'Me' },
+  grantee: { type: 'user', id: 'u-bob', display_name: 'Bob' },
+  status: 'active',
+  approval_mode: 'auto',
+  terms: TERMS,
+  spent: { amount: '1.25', currency: 'USD' },
+  requests_used: 3,
+  created_at: '2026-12-01T00:00:00Z',
+}
+const REQUEST = {
+  id: 'r-1',
+  provider_id: 'p-1',
+  requester: USER,
+  owner: SHARE.lender,
+  status: 'pending',
+  terms: TERMS,
+  message: 'for the hackathon',
+  created_at: '2026-12-02T00:00:00Z',
+}
+
+interface Fixture {
+  providers?: unknown[]
+  shares?: unknown[]
+  requests?: unknown[]
+  friends?: unknown[]
+  groups?: unknown[]
+  reply?: (request: Request) => Response
+}
+
+function server(fixture: Fixture = {}) {
+  return stubFetch((request) => {
+    const path = new URL(request.url).pathname.replace(/^\/api/, '')
+    if (request.method === 'GET') {
+      const lists: Record<string, unknown[] | undefined> = {
+        '/providers': fixture.providers ?? [PROVIDER],
+        '/shares': fixture.shares ?? [SHARE],
+        '/share-requests': fixture.requests ?? [REQUEST],
+        '/friends': fixture.friends ?? [
+          {
+            user: USER,
+            since: '2026-01-01T00:00:00Z',
+            net: { amount: '0', currency: 'USD' },
+          },
+        ],
+        '/groups': fixture.groups ?? [],
+      }
+      const items = lists[path]
+      if (items !== undefined)
+        return Response.json({ items, next_cursor: null })
+    }
+    if (fixture.reply) return fixture.reply(request)
+    return Response.json(
+      { error: { code: 'not_found', message: 'no route' } },
+      { status: 404 }
+    )
+  })
+}
+
+function posts(requests: Request[]) {
+  return requests.filter((request) => request.method === 'POST')
+}
+
+describe('lend: share a provider', () => {
+  test('creates the share with an idempotency key and the chosen terms', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Share a provider',
+      'Work Claude',
+      'Bob',
+      'Claude A',
+      '7 days',
+      '$12.50',
+      'Ask first',
+      true,
+    ])
+    const { fetchImpl, requests } = server({
+      reply: () =>
+        Response.json({ ...SHARE, approval_mode: 'ask' }, { status: 201 }),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    const [create] = posts(requests)
+    expect(create?.url).toBe('https://splitwise.test/api/shares')
+    expect(create?.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/)
+    const body = await create?.json()
+    expect(body).toMatchObject({
+      provider_id: 'p-1',
+      grantee: { type: 'user', id: 'u-bob' },
+      approval_mode: 'ask',
+      models: ['claude-a'],
+      usd_limit: { amount: '12.5', currency: 'USD' },
+    })
+    expect(Date.parse(body.ends_at) - Date.now()).toBeGreaterThan(
+      6.9 * 86_400_000
+    )
+    expect(toasts).toEqual([
+      {
+        title: 'Shared',
+        message: 'Bob can now ask for Work Claude.',
+        variant: 'success',
+      },
+    ])
+  })
+
+  test('sends no usd_limit when the limit is left blank', async () => {
+    const { ctx } = fakeContext([
+      'Share a provider',
+      'Work Claude',
+      'Bob',
+      'All models',
+      '1 day',
+      '',
+      'Right away',
+      true,
+    ])
+    const { fetchImpl, requests } = server({
+      reply: () => Response.json(SHARE, { status: 201 }),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    const body = await posts(requests)[0]?.json()
+    expect(body.models).toEqual(['claude-a', 'claude-b'])
+    expect(body).not.toHaveProperty('usd_limit')
+  })
+
+  test.each(['abc', '0', '-5', '1.0000000001', '1e3'])(
+    'rejects the USD limit %p before sending anything',
+    async (limit) => {
+      const { ctx, toasts } = fakeContext([
+        'Share a provider',
+        'Work Claude',
+        'Bob',
+        'Claude A',
+        '7 days',
+        limit,
+      ])
+      const { fetchImpl, requests } = server()
+
+      await runCommand(ctx, ENV, fetchImpl, lend)
+
+      expect(posts(requests)).toHaveLength(0)
+      expect(toasts.map((toast) => toast.variant)).toEqual(['error'])
+      expect(toasts[0]?.message).toContain('USD limit')
+    }
+  )
+
+  test('offers only model ids the contract accepts', async () => {
+    const many = Array.from({ length: 101 }, (_, i) => ({ id: `m-${i}` }))
+    const { ctx, shown } = fakeContext([
+      'Share a provider',
+      'Work Claude',
+      'Bob',
+      undefined,
+    ])
+    const { fetchImpl } = server({
+      providers: [
+        { ...PROVIDER, models: [...many, { id: '' }, { id: 'x'.repeat(129) }] },
+      ],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    const titles = shown[3]?.options?.map((option) => option.title) ?? []
+    expect(titles).toHaveLength(101)
+    expect(titles).not.toContain('All models')
+  })
+
+  test('sends nothing when the confirmation is cancelled', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Share a provider',
+      'Work Claude',
+      'Bob',
+      'Claude A',
+      '7 days',
+      '',
+      'Right away',
+      false,
+    ])
+    const { fetchImpl, requests } = server()
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(posts(requests)).toHaveLength(0)
+    expect(toasts).toEqual([])
+  })
+
+  test('points to the dashboard when there is no provider to share', async () => {
+    const { ctx, toasts } = fakeContext(['Share a provider'])
+    const { fetchImpl } = server({ providers: [] })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(toasts).toEqual([
+      {
+        title: 'Nothing to share',
+        message: 'Register a provider on the dashboard first.',
+        variant: 'info',
+      },
+    ])
+  })
+
+  test('shows the server validation message from the error envelope', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Share a provider',
+      'Work Claude',
+      'Bob',
+      'Claude A',
+      '7 days',
+      '',
+      'Right away',
+      true,
+    ])
+    const { fetchImpl } = server({
+      reply: () =>
+        Response.json(
+          {
+            error: {
+              code: 'validation_failed',
+              message: `ends_at${RLO} is in the past`,
+            },
+          },
+          { status: 400 }
+        ),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'The server rejected the request: ends_at  is in the past',
+    ])
+  })
+})
+
+describe('lend: your shares', () => {
+  test('skips a share with a status this client does not know', async () => {
+    const { ctx, shown } = fakeContext([undefined])
+    const { fetchImpl } = server({
+      shares: [SHARE, { ...SHARE, id: 's-3', status: 'archived' }],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown[0]?.options?.[1]?.description).toBe(
+      '1 active, paused or scheduled'
+    )
+  })
+
+  test('offers only the actions the share status allows', async () => {
+    const { ctx, shown } = fakeContext([
+      'Your shares',
+      'Work Claude → Bob',
+      undefined,
+    ])
+    const { fetchImpl } = server({
+      shares: [
+        { ...SHARE, status: 'paused' },
+        { ...SHARE, id: 's-2', status: 'revoked' },
+      ],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown[1]?.options).toHaveLength(1)
+    expect(shown[2]?.options?.map((option) => option.title)).toEqual([
+      'Resume',
+      'Revoke',
+    ])
+  })
+
+  test('pauses an active share', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Your shares',
+      'Work Claude → Bob',
+      'Pause',
+    ])
+    const { fetchImpl, requests } = server({
+      reply: () => Response.json({ ...SHARE, status: 'paused' }),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(posts(requests).map((request) => request.url)).toEqual([
+      'https://splitwise.test/api/shares/s-1/pause',
+    ])
+    expect(toasts[0]?.message).toBe('Work Claude → Bob is now paused.')
+  })
+
+  test('revokes only after confirmation', async () => {
+    const cancelled = fakeContext([
+      'Your shares',
+      'Work Claude → Bob',
+      'Revoke',
+      false,
+    ])
+    const first = server()
+    await runCommand(cancelled.ctx, ENV, first.fetchImpl, lend)
+    expect(posts(first.requests)).toHaveLength(0)
+    expect(cancelled.shown.at(-1)?.kind).toBe('confirm')
+
+    const confirmed = fakeContext([
+      'Your shares',
+      'Work Claude → Bob',
+      'Revoke',
+      true,
+    ])
+    const second = server({
+      reply: () => Response.json({ ...SHARE, status: 'revoked' }),
+    })
+    await runCommand(confirmed.ctx, ENV, second.fetchImpl, lend)
+    expect(posts(second.requests).map((request) => request.url)).toEqual([
+      'https://splitwise.test/api/shares/s-1/revoke',
+    ])
+    expect(confirmed.toasts[0]?.variant).toBe('success')
+  })
+
+  test('turns a 409 into a retry hint', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Your shares',
+      'Work Claude → Bob',
+      'Pause',
+    ])
+    const { fetchImpl } = server({
+      reply: () =>
+        Response.json(
+          { error: { code: 'conflict', message: 'cannot pause' } },
+          { status: 409 }
+        ),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(toasts.map((toast) => toast.variant)).toEqual(['error'])
+    expect(toasts[0]?.message).toStartWith('That changed in the meantime.')
+  })
+})
+
+describe('lend: requests for access', () => {
+  test('lists pending incoming requests and accepts one', async () => {
+    const { ctx, shown, toasts } = fakeContext([
+      'Requests for access',
+      'Bob asks for Work Claude',
+      'Accept',
+    ])
+    const { fetchImpl, requests } = server({
+      reply: () =>
+        Response.json({ ...REQUEST, status: 'accepted', share_id: 's-9' }),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    const list = requests.find((request) =>
+      request.url.includes('/share-requests?')
+    )
+    expect(new URL(list?.url ?? '').searchParams.get('direction')).toBe(
+      'incoming'
+    )
+    expect(new URL(list?.url ?? '').searchParams.get('status')).toBe('pending')
+    expect(shown[1]?.options?.[0]?.description).toContain('“for the hackathon”')
+    expect(posts(requests).map((request) => request.url)).toEqual([
+      'https://splitwise.test/api/share-requests/r-1/accept',
+    ])
+    expect(toasts[0]).toEqual({
+      title: 'Request accepted',
+      message: 'Bob can now use Work Claude.',
+      variant: 'success',
+    })
+  })
+
+  test('declines a request', async () => {
+    const { ctx } = fakeContext([
+      'Requests for access',
+      'Bob asks for Work Claude',
+      'Decline',
+    ])
+    const { fetchImpl, requests } = server({
+      reply: () => Response.json({ ...REQUEST, status: 'declined' }),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(posts(requests).map((request) => request.url)).toEqual([
+      'https://splitwise.test/api/share-requests/r-1/decline',
+    ])
+  })
+
+  test('counters with new terms as the request body', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Requests for access',
+      'Bob asks for Work Claude',
+      'Propose different terms',
+      'claude-b',
+      '1 day',
+      '2',
+    ])
+    const { fetchImpl, requests } = server({
+      reply: () => Response.json({ ...REQUEST, status: 'countered' }),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    const [counter] = posts(requests)
+    expect(counter?.url).toBe(
+      'https://splitwise.test/api/share-requests/r-1/counter'
+    )
+    expect(await counter?.json()).toMatchObject({
+      models: ['claude-b'],
+      usd_limit: { amount: '2', currency: 'USD' },
+    })
+    expect(toasts[0]?.title).toBe('Terms sent')
+  })
+
+  test('shows names from other users as plain, bounded text', async () => {
+    const hostile = {
+      ...USER,
+      display_name: `${ESC}[31mEve${RLO}${'x'.repeat(500)}`,
+    }
+    const { ctx, shown } = fakeContext(['Requests for access', undefined])
+    const { fetchImpl } = server({
+      requests: [{ ...REQUEST, requester: hostile }],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    const title = shown[1]?.options?.[0]?.title ?? ''
+    expect(title).not.toContain(ESC)
+    expect(title).not.toContain(RLO)
+    expect(title.length).toBeLessThan(260)
+  })
+})
