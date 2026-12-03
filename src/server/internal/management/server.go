@@ -10,13 +10,13 @@ import (
 	"os"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting/ledger"
 	"github.com/asia-hokak/token-splitwise/server/internal/auth"
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
+	"github.com/asia-hokak/token-splitwise/server/internal/resource"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
@@ -60,7 +60,7 @@ func Run(ctx context.Context) error {
 		deps.dashboard = root.FS()
 	}
 
-	routes, hub, err := wire(ctx, pool, deps, unwiredRevoker{})
+	routes, hub, err := wire(ctx, cfg, pool, deps)
 	if err != nil {
 		return err
 	}
@@ -72,15 +72,28 @@ func Run(ctx context.Context) error {
 	return serve(ctx, cfg, handler, hub.close)
 }
 
+// Bounds how late an expired share's in-flight requests are cancelled and its parties notified;
+// admission already rejects it from ends_at on.
+const shareSweepInterval = 2 * time.Second
+
 // wire is the one place domains are assembled: authenticators onto deps, routes returned.
-func wire(ctx context.Context, pool *pgxpool.Pool, deps *handlerDeps, revoker auth.ShareRevoker) ([]api.Route, *eventHub, error) {
-	if revoker == nil {
-		return nil, nil, errors.New("wire: share revoker is required")
-	}
+// Background work it starts stops with ctx.
+func wire(ctx context.Context, cfg Config, pool *pgxpool.Pool, deps *handlerDeps) ([]api.Route, *eventHub, error) {
 	if err := ledger.LoadRateCards(ctx, pool, accounting.AnthropicRateCards()); err != nil {
 		return nil, nil, err
 	}
-	authService := auth.New(pool, revoker)
+	sealer, err := resource.NewSealer(cfg.CredentialKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	resources := resource.New(pool, sealer, resource.NewGuard(cfg.UpstreamAllowInsecureHosts))
+	// Reservations held by requests that died with the previous process would block shares forever.
+	if err := resource.ResetReservations(ctx, pool); err != nil {
+		return nil, nil, err
+	}
+	go resources.RunSweeper(ctx, shareSweepInterval)
+
+	authService := auth.New(pool, resources)
 	deps.sessionAuth = authService.AuthenticateSession
 	deps.proxyKeyAuth = authService.AuthenticateProxyKey
 
@@ -90,20 +103,6 @@ func wire(ctx context.Context, pool *pgxpool.Pool, deps *handlerDeps, revoker au
 	routes = append(routes, auth.Routes(authService)...)
 	routes = append(routes, ledger.NewHandler(ledger.New(pool)).Routes()...)
 	return routes, hub, nil
-}
-
-// unwiredRevoker fails closed until resource provides revocation: unfriending or leaving a
-// group then rolls back instead of leaving shares usable.
-type unwiredRevoker struct{}
-
-var errRevokerUnwired = errors.New("share revocation is not wired")
-
-func (unwiredRevoker) RevokeDirectShares(context.Context, pgx.Tx, string, string) error {
-	return errRevokerUnwired
-}
-
-func (unwiredRevoker) RevokeGroupShares(context.Context, pgx.Tx, string, string) error {
-	return errRevokerUnwired
 }
 
 func serve(ctx context.Context, cfg Config, handler http.Handler, onShutdown func()) error {
