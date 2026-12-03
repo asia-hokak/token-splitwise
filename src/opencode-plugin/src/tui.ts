@@ -5,6 +5,7 @@ import { CommandError, failureMessage } from './errors'
 import { lend } from './lend'
 import { startNotifier } from './notifier'
 import { PROVIDER_ID } from './server'
+import { splitwise } from './splitwise'
 
 // Hand-typed slice of @opencode/plugin/tui 2.4.1 (Context.ui, keymap, storage), for the
 // same reason as the slice in server.ts.
@@ -129,6 +130,12 @@ export function setupCommands(
       title: 'Lend: share your providers',
       slash: { name: 'lend' },
       run: run(lend),
+    },
+    {
+      id: 'token-splitwise.splitwise',
+      title: 'Splitwise: balances, expenses and settle up',
+      slash: { name: 'splitwise' },
+      run: run(splitwise),
     },
   ]
   // The default "base" mode is not active while the prompt has focus, so slash completion
