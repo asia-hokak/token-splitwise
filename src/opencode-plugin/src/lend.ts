@@ -1,4 +1,9 @@
-import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
+import {
+  type ApiClient,
+  ApiError,
+  type components,
+  unwrap,
+} from '@token-splitwise/sdk'
 import { PAGE_LIMIT, askTerms, fitsModelId } from './borrow'
 import { CommandError } from './errors'
 import { count, day, modelSummary, plain, selectWide, usd } from './format'
@@ -385,7 +390,16 @@ async function answerRequest(
       })
       if (confirmed !== true) return
     }
-    await unwrap(client.POST('/share-requests/{requestId}/accept', path))
+    try {
+      await unwrap(client.POST('/share-requests/{requestId}/accept', path))
+    } catch (error) {
+      // 409 also covers terms, friendship or group that no longer hold, where a plain rerun fails again.
+      if (error instanceof ApiError && error.status === 409)
+        throw new CommandError(
+          'This request can no longer be accepted: it may have been withdrawn or answered, its end date may have passed, or you are no longer friends or in the same group. Run /lend again to see it; if it is still waiting, propose different terms or decline it.'
+        )
+      throw error
+    }
     success(
       ui,
       'Request accepted',

@@ -439,6 +439,33 @@ describe('lend: requests for access', () => {
     expect(shown.map((dialog) => dialog.kind)).not.toContain('confirm')
   })
 
+  test('a request that can no longer be accepted points to counter or decline', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Requests for access',
+      'Bob asks for Work Claude',
+      'Accept',
+    ])
+    const { fetchImpl } = server({
+      reply: () =>
+        Response.json(
+          {
+            error: {
+              code: 'conflict',
+              message: 'this conflicts with the current state',
+            },
+          },
+          { status: 409 }
+        ),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(toasts.map((toast) => toast.variant)).toEqual(['error'])
+    expect(toasts[0]?.message).toBe(
+      'This request can no longer be accepted: it may have been withdrawn or answered, its end date may have passed, or you are no longer friends or in the same group. Run /lend again to see it; if it is still waiting, propose different terms or decline it.'
+    )
+  })
+
   test('accepts a group request only after confirming the whole group gets it', async () => {
     const { ctx, shown, toasts } = fakeContext([
       'Requests for access',
