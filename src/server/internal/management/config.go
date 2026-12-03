@@ -137,7 +137,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		for _, entry := range strings.Split(raw, ",") {
 			p, ok := parseTrustedProxy(strings.TrimSpace(entry))
 			if !ok {
-				bad("TS_TRUSTED_PROXIES", "each entry must be an IPv4 or IPv6 address or CIDR prefix; no empty entries, hostnames or ports")
+				bad("TS_TRUSTED_PROXIES", "each entry must be an IPv4 or IPv6 address or CIDR prefix; no empty entries, hostnames or ports, and no /0 prefix that trusts every address")
 				c.TrustedProxies = nil
 				break
 			}
@@ -193,7 +193,7 @@ func parseTrustedProxy(s string) (netip.Prefix, bool) {
 	if p.Addr().Is4In6() && p.Bits() >= 96 {
 		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 	}
-	return p.Masked(), true
+	return p.Masked(), p.Bits() != 0
 }
 
 // parseOrigin never surfaces url.Parse errors: their text contains the value.

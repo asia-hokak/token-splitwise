@@ -51,7 +51,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 
 func TestLoadConfigTrustedProxies(t *testing.T) {
 	env := validEnv()
-	env["TS_TRUSTED_PROXIES"] = " 10.0.0.0/8 , 192.0.2.10,2001:db8::/32 ,::ffff:172.16.0.0/108, ::ffff:192.0.2.11, fe80::1%eth0, 10.1.2.3/16 "
+	env["TS_TRUSTED_PROXIES"] = " 10.0.0.0/8 , 192.0.2.10,2001:db8::/32 ,::ffff:172.16.0.0/108, ::ffff:192.0.2.11, fe80::1%eth0, 10.1.2.3/16, 0.0.0.0/1, ::1 "
 	c, err := loadConfig(getenvFrom(env))
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestLoadConfigTrustedProxies(t *testing.T) {
 	for _, p := range c.TrustedProxies {
 		got = append(got, p.String())
 	}
-	want := []string{"10.0.0.0/8", "192.0.2.10/32", "2001:db8::/32", "172.16.0.0/12", "192.0.2.11/32", "fe80::1/128", "10.1.0.0/16"}
+	want := []string{"10.0.0.0/8", "192.0.2.10/32", "2001:db8::/32", "172.16.0.0/12", "192.0.2.11/32", "fe80::1/128", "10.1.0.0/16", "0.0.0.0/1", "::1/128"}
 	if !slices.Equal(got, want) {
 		t.Errorf("trusted proxies = %v, want %v", got, want)
 	}
@@ -162,6 +162,10 @@ func TestLoadConfigRejects(t *testing.T) {
 		{"TS_TRUSTED_PROXIES", "10.0.0.0/8:80"},
 		{"TS_TRUSTED_PROXIES", "2001:db8::/129"},
 		{"TS_TRUSTED_PROXIES", "10.0.0.1 10.0.0.2"},
+		{"TS_TRUSTED_PROXIES", "0.0.0.0/0"},
+		{"TS_TRUSTED_PROXIES", "::/0"},
+		{"TS_TRUSTED_PROXIES", "::ffff:0:0/96"},
+		{"TS_TRUSTED_PROXIES", "10.0.0.0/8,0.0.0.0/0,::1"},
 		{"TS_UPSTREAM_MAX_DURATION", "3600"},
 		{"TS_UPSTREAM_MAX_DURATION", "0s"},
 		{"TS_UPSTREAM_MAX_DURATION", "-1h"},
