@@ -87,6 +87,22 @@ async function stopMidStream(p: Pair, model: string, terms: Partial<ShareTerms>,
   }
 }
 
+async function stopMidRequest(p: Pair, model: string, terms: Partial<ShareTerms>, stop: (lent: Lent & { share: Json }) => Promise<unknown>) {
+  const mock = await mockUpstream();
+  const lent = await lend(p, [model], { models: [model], ...terms });
+  mock.setScenario(model, { headerDelayMs: 2 * STOP_WITHIN_MS });
+  const body = { model: `${lent.share.id}/${model}`, max_tokens: PROBE_TERMS.max_output_tokens, messages: [{ role: "user", content: "e2e ping" }] };
+  const pending = call("POST", "/v1/chat/completions", { key: p.borrower.key, body });
+  const [upstream] = await poll(
+    `the request on ${model} reaching the upstream`,
+    async () => upstreamCalls(mock, lent.credential),
+    (calls) => calls.length > 0,
+  );
+  await stop(lent);
+  const res = await within(pending, STOP_WITHIN_MS, `the request on ${model} ending`);
+  return { res, upstream, aborted: await mock.waitForAbort(model, STOP_WITHIN_MS) };
+}
+
 describe.skipIf(!BASE)("share enforcement", () => {
   const pair = once(friendsPair);
 
@@ -200,6 +216,49 @@ describe.skipIf(!BASE)("share enforcement", () => {
         expect((await readSSE(res)).done).toBe(true);
       });
       expectStreamError(r.stream, "limit_exhausted");
+      expect(r.aborted).toBe(r.upstream);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "revoking a share mid-request ends a non-streaming request with 403 share_revoked, final, and cancels the upstream request",
+    async () => {
+      const p = await pair();
+      const r = await stopMidRequest(p, "e2e-enforce-nonstream-revoke", {}, async (lent) => must(await changeState(p, lent.share.id, "revoke"), 200, "revoke share"));
+      expectFinal(r.res, 403, "share_revoked");
+      expect(r.aborted).toBe(r.upstream);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a share expiring mid-request ends a non-streaming request with 403 share_expired, final, and cancels the upstream request",
+    async () => {
+      const endsAt = Date.now() + 2_000;
+      const r = await stopMidRequest(await pair(), "e2e-enforce-nonstream-expiry", { ends_at: new Date(endsAt).toISOString() }, () =>
+        Bun.sleep(Math.max(0, endsAt - Date.now())),
+      );
+      expectFinal(r.res, 403, "share_expired");
+      expect(r.aborted).toBe(r.upstream);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "another request's priced usage reaching the USD limit ends a non-streaming request with 402 limit_exhausted, final, and cancels the upstream request",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const { spent: reservation } = await probeReservation(p);
+      const limit = 2n * reservation;
+      const r = await stopMidRequest(p, PRICED_MODEL, { ...PROBE_TERMS, usd_limit: usd(limit) }, async (lent) => {
+        mock.setScenario(PRICED_MODEL, { usage: { prompt_tokens: Number(limit / INPUT_TOKEN_NANO) + 1, completion_tokens: 0 } });
+        const res = await openProbeStream(p.borrower.key, lent.share.id, AbortSignal.timeout(15_000));
+        expect(res.status).toBe(200);
+        expect((await readSSE(res)).done).toBe(true);
+      });
+      expectFinal(r.res, 402, "limit_exhausted");
       expect(r.aborted).toBe(r.upstream);
     },
     TEST_TIMEOUT_MS,
