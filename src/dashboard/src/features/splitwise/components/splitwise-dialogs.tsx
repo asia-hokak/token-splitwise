@@ -1,9 +1,13 @@
+import { Suspense, lazy } from 'react'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { formatUsd } from '@/components/money'
 import { useRespondSettlement } from '../queries'
-import { SettleUpDialog } from './settle-up-dialog'
 import { useSplitwise } from './splitwise-provider'
+
+const SettleUpDialog = lazy(() =>
+  import('./settle-up-dialog').then((m) => ({ default: m.SettleUpDialog }))
+)
 
 export function SplitwiseDialogs() {
   const { dialog, setDialog } = useSplitwise()
@@ -11,7 +15,11 @@ export function SplitwiseDialogs() {
   const close = () => setDialog(null)
 
   if (dialog?.type === 'settle-up') {
-    return <SettleUpDialog defaults={dialog.defaults} onClose={close} />
+    return (
+      <Suspense fallback={null}>
+        <SettleUpDialog defaults={dialog.defaults} onClose={close} />
+      </Suspense>
+    )
   }
   if (dialog === null) return null
 
