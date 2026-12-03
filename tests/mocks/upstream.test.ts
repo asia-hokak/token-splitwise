@@ -222,6 +222,17 @@ test("endAbruptly drops the connection after the kept chunks and is not a client
   expect(mock.requests[0].aborted).toBe(false);
 });
 
+test.each([false, true])("resetBeforeResponse drops the connection before any status line and is not a client abort (stream %p)", async (stream) => {
+  mock.setScenario("m", { resetBeforeResponse: true });
+  const failure = await post("/v1/chat/completions", { model: "m", messages: [], stream }).then(
+    (res) => `HTTP ${res.status}`,
+    (err: unknown) => String(err),
+  );
+  expect(failure).toContain("ECONNRESET");
+  expect(mock.requests).toHaveLength(1);
+  expect(mock.requests[0].aborted).toBe(false);
+});
+
 test("malformedFrameAfterChunks inserts one non-JSON frame and otherwise completes", async () => {
   mock.setScenario("m", { usage, content: "a b", malformedFrameAfterChunks: 1 });
   const res = await post("/v1/chat/completions", {
@@ -248,6 +259,7 @@ test.each<[Scenario, string]>([
   [{ retryAfter: 7 }, "retryAfter needs status"],
   [{ status: 429, retryAfter: -1 }, "retryAfter must be a non-negative integer"],
   [{ status: 500, paddingHeaders: [1] }, "paddingHeaders cannot be combined with status"],
+  [{ status: 500, resetBeforeResponse: true }, "resetBeforeResponse cannot be combined with status"],
   [{ paddingHeaders: [1.5] }, "paddingHeaders must be non-negative integers"],
   [{ stallAfterChunks: 1, keepAliveMs: 0 }, "keepAliveMs must be a positive integer"],
   [{ keepAliveMs: 50 }, "keepAliveMs needs stallAfterChunks"],

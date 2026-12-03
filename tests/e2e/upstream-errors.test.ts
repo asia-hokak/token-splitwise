@@ -24,6 +24,7 @@ import {
   probeReservation,
   readSSE,
   timeoutSetting,
+  upstreamCalls,
   url,
   usageEvents,
   usageIds,
@@ -57,7 +58,10 @@ const STATUS_CASES: [string, number, "json" | "html" | "huge", boolean][] = [
   ["400", 400, "json", false],
   ["401", 401, "json", false],
   ["500", 500, "json", false],
+  ["500 to a stream request", 500, "json", true],
+  ["503", 503, "json", false],
   ["503 to a stream request", 503, "json", true],
+  ["502 to a stream request", 502, "json", true],
   ["502 with a non-JSON HTML body", 502, "html", false],
   ["500 with an 8 MiB body", 500, "huge", false],
 ];
@@ -68,7 +72,7 @@ const RATE_LIMIT_CASES: [number | undefined, string][] = [
   [undefined, "1"],
 ];
 const RATE_LIMIT_MODELS = RATE_LIMIT_CASES.map((_, i) => M(`rate-limit-${i}`));
-const [M_HANG, M_SLOW, M_HEADERS_UNDER] = [M("hang"), M("slow"), M("headers-under")];
+const [M_HANG, M_SLOW, M_HEADERS_UNDER, M_RESET] = [M("hang"), M("slow"), M("headers-under"), M("reset")];
 const HEADERS_OVER_MODELS = OVER_HEADER_CASES.map((_, i) => M(`headers-over-${i}`));
 const STREAM_FAULTS: [string, Scenario][] = [
   ["a non-JSON data frame", { malformedFrameAfterChunks: 1 }],
@@ -130,14 +134,14 @@ function upstreamBody(kind: "json" | "html" | "huge", credential: string, mockUr
   return JSON.stringify({ error: { message: echo, type: "invalid_request_error", param: null, code: "invalid_api_key" } });
 }
 
-function modelCalls(mock: MockUpstream, model: string): number {
-  return mock.requests.filter((r) => (r.body as Json)?.model === model).length;
+function modelCalls(mock: MockUpstream, lent: Lent, model: string): number {
+  return upstreamCalls(mock, lent.credential).filter((r) => (r.body as Json)?.model === model).length;
 }
 
 describe.skipIf(!BASE)("upstream failures through the proxy", () => {
   const setup = once(async () => {
     const pair = await friendsPair();
-    const models = [...STATUS_MODELS, ...RATE_LIMIT_MODELS, M_HANG, M_SLOW, ...HEADERS_OVER_MODELS, M_HEADERS_UNDER];
+    const models = [...STATUS_MODELS, ...RATE_LIMIT_MODELS, M_HANG, M_SLOW, ...HEADERS_OVER_MODELS, M_HEADERS_UNDER, M_RESET];
     const lent = await lend(pair, models, { models });
     const limited = await lend(pair, [PRICED_MODEL], { models: [PRICED_MODEL], usd_limit: usd(1_000_000_000_000n) });
     return { pair, lent, limited, mock: await mockUpstream() };
@@ -145,16 +149,32 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
   const shareModel = async (model: string) => `${(await setup()).lent.share.id}/${model}`;
 
   test.each(STATUS_CASES.map((c, i) => [...c, STATUS_MODELS[i]] as const))(
-    "upstream %s: 502 upstream_error without the upstream message, credential or URL",
+    "upstream %s: 502 upstream_error after exactly one upstream call, without the upstream message, credential or URL",
     async (_name, status, kind, stream, model) => {
       const { pair, lent, mock } = await setup();
       mock.setScenario(model, { status, errorBody: upstreamBody(kind, lent.credential, mock.url) });
-      const calls = modelCalls(mock, model);
+      const calls = modelCalls(mock, lent, model);
 
       const res = await proxy(pair.borrower.key, await shareModel(model), stream);
 
-      expect(modelCalls(mock, model)).toBeGreaterThan(calls);
+      expect(modelCalls(mock, lent, model)).toBe(calls + 1);
       expectError(res, `upstream ${status}`);
+      expectNothingFromUpstream(res, lent, mock);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each([false, true])(
+    "an upstream that resets the connection before any response (stream %p): 502 upstream_error after exactly one upstream call",
+    async (stream) => {
+      const { pair, lent, mock } = await setup();
+      mock.setScenario(M_RESET, { resetBeforeResponse: true });
+      const calls = modelCalls(mock, lent, M_RESET);
+
+      const res = await proxy(pair.borrower.key, await shareModel(M_RESET), stream);
+
+      expect(modelCalls(mock, lent, M_RESET)).toBe(calls + 1);
+      expectError(res, "upstream connection reset");
       expectNothingFromUpstream(res, lent, mock);
     },
     TEST_TIMEOUT_MS,

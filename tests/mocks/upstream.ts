@@ -14,6 +14,7 @@ export type Scenario = {
   endAbruptly?: boolean; // with endAfterChunks: drop the connection instead of a clean end of body
   malformedFrameAfterChunks?: number; // stream only: one non-JSON data frame, then the rest as usual
   headerDelayMs?: number; // before any response; a client disconnect ends the wait
+  resetBeforeResponse?: boolean; // drop the connection without sending a status line
   status?: number;
   errorBody?: string; // with status: sent verbatim as application/json, parseable or not
   retryAfter?: number; // with status: sent as the Retry-After header, in seconds
@@ -108,6 +109,12 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
     req.signal.addEventListener("abort", markAborted);
 
     if (s.headerDelayMs) await delay(s.headerDelayMs, req.signal);
+    if (s.resetBeforeResponse) {
+      finished = true;
+      server.timeout(req, 1);
+      await new Promise((resolve) => req.signal.addEventListener("abort", resolve));
+      return new Response(null);
+    }
     if (s.status !== undefined) {
       finished = true;
       const init = {
@@ -290,6 +297,7 @@ function checkScenario(s: Scenario): Scenario {
   if (s.retryAfter !== undefined && s.status === undefined) fail("retryAfter needs status");
   if (s.paddingHeaders !== undefined && !s.paddingHeaders.every(isCount)) fail("paddingHeaders must be non-negative integers");
   if (s.paddingHeaders !== undefined && s.status !== undefined) fail("paddingHeaders cannot be combined with status");
+  if (s.resetBeforeResponse !== undefined && s.status !== undefined) fail("resetBeforeResponse cannot be combined with status");
   const u = s.usage;
   if (u) {
     for (const k of ["prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens"] as const) {
