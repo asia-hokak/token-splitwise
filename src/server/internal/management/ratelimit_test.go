@@ -37,13 +37,13 @@ func TestRateLimitMiddleware(t *testing.T) {
 	}
 }
 
-// The black-box suites register ~25 users from one IP and log each in, then expect 429
+// The black-box suites register ~31 users from one IP and log each in, then expect 429
 // within 50 failed logins for one handle.
 func TestDefaultLimitsFitOneSharedIP(t *testing.T) {
 	limits := defaultLimiters()
 	perAccount := api.NewLoginLimiter()
 	const ip = "127.0.0.1"
-	for i := range 25 {
+	for i := range 31 {
 		handle := fmt.Sprint("user_", i)
 		if ok, _ := limits[api.RegisterLimit].Allow(ip); !ok {
 			t.Fatalf("registration %d limited", i)
@@ -68,4 +68,17 @@ func TestDefaultLimitsFitOneSharedIP(t *testing.T) {
 		}
 	}
 	t.Fatal("50 failed logins for one handle were never limited")
+}
+
+func TestProxyLimitBurstAndRate(t *testing.T) {
+	lim := defaultLimiters()[api.ProxyLimit]
+	for i := range 600 {
+		if ok, _ := lim.Allow(testUser); !ok {
+			t.Fatalf("request %d of the burst limited", i+1)
+		}
+	}
+	ok, retry := lim.Allow(testUser)
+	if ok || retry <= 0 || retry > 100*time.Millisecond {
+		t.Fatalf("request 601 = %v retry %v, want limited for at most 100ms (600/min)", ok, retry)
+	}
 }
