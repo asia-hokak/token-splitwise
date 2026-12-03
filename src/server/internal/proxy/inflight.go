@@ -48,10 +48,10 @@ func (r *Registry) Register(shareID, borrowerID string, cancel context.CancelCau
 }
 
 // CancelShares never cancels own-resource requests, even when given "".
-func (r *Registry) CancelShares(shareIDs []string) {
+func (r *Registry) CancelShares(stopped map[string]error) {
 	var cancels []context.CancelCauseFunc
 	r.mu.Lock()
-	for _, id := range shareIDs {
+	for id := range stopped {
 		if id == "" {
 			continue
 		}
@@ -105,12 +105,12 @@ func (r *Registry) grants() []resource.Grant {
 }
 
 // Watchdog cancels in-flight requests whose share must stop, or whose borrower may no
-// longer use the share. Check returns the subset of the grants' shares that is revoked,
-// expired, past ends_at or USD-exhausted, and the grants whose borrower has lost access.
+// longer use the share. Check maps each of the grants' shares that must stop to its
+// admission error, and returns the grants whose borrower has lost access.
 type Watchdog struct {
 	Registry *Registry
 	Every    time.Duration
-	Check    func(ctx context.Context, grants []resource.Grant) (shares []string, revoked []resource.Grant, err error)
+	Check    func(ctx context.Context, grants []resource.Grant) (stopped map[string]error, revoked []resource.Grant, err error)
 	Log      *slog.Logger // nil means slog.Default()
 }
 
@@ -134,7 +134,7 @@ func (w Watchdog) Run(ctx context.Context) {
 		}
 		// A hung check must not stall cancellation past the next tick.
 		checkCtx, cancel := context.WithTimeout(ctx, w.Every)
-		shares, revoked, err := w.Check(checkCtx, grants)
+		stopped, revoked, err := w.Check(checkCtx, grants)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -143,7 +143,7 @@ func (w Watchdog) Run(ctx context.Context) {
 			log.Error("proxy watchdog: share check failed", "grants", len(grants), "error", err)
 			continue
 		}
-		w.Registry.CancelShares(shares)
+		w.Registry.CancelShares(stopped)
 		w.Registry.CancelGrants(revoked)
 	}
 }

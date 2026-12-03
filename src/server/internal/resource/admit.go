@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -334,11 +333,12 @@ func ResetReservations(ctx context.Context, q storage.Querier) error {
 // Grant is one borrower's use of one share.
 type Grant struct{ ShareID, BorrowerID string }
 
-// StoppedGrants is the proxy watchdog's check. shares are those whose in-flight requests
-// must all be cancelled: revoked, expired, past ends_at, USD-exhausted or of a deleted
-// provider, but not paused or request-limit-exhausted. removed are the grants on a group
-// share whose borrower is no longer a member of the group.
-func (s *Service) StoppedGrants(ctx context.Context, grants []Grant) (shares []string, removed []Grant, err error) {
+// StoppedGrants is the proxy watchdog's check. stopped maps each share whose in-flight
+// requests must all be cancelled to its admission error: ErrShareRevoked (revoked, or of a
+// deleted provider), ErrShareExpired (expired or past ends_at) or ErrLimitExhausted (USD
+// limit spent). Paused and request-limit-exhausted shares are not stopped. removed are the
+// grants on a group share whose borrower is no longer a member of the group.
+func (s *Service) StoppedGrants(ctx context.Context, grants []Grant) (stopped map[string]error, removed []Grant, err error) {
 	var shareIDs, borrowerIDs []string
 	for _, g := range grants {
 		if isID(g.ShareID) && isID(g.BorrowerID) {
@@ -348,31 +348,35 @@ func (s *Service) StoppedGrants(ctx context.Context, grants []Grant) (shares []s
 	if len(shareIDs) == 0 {
 		return nil, nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT g.share_id::text, g.borrower_id::text, x.stopped
+	rows, err := s.pool.Query(ctx, `SELECT g.share_id::text, g.borrower_id::text, x.reason
 		FROM unnest($1::uuid[], $2::uuid[]) AS g(share_id, borrower_id)
 		JOIN shares s ON s.id = g.share_id JOIN providers p ON p.id = s.provider_id
-		CROSS JOIN LATERAL (SELECT s.status IN ('revoked', 'expired') OR s.ends_at <= $3
-			OR p.deleted_at IS NOT NULL OR COALESCE(s.spent_nano >= s.usd_limit_nano, false) AS stopped) x
-		WHERE x.stopped OR (s.grantee_group_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM group_members gm
+		CROSS JOIN LATERAL (SELECT CASE
+			WHEN s.status = 'revoked' OR p.deleted_at IS NOT NULL THEN 'revoked'
+			WHEN s.status = 'expired' OR s.ends_at <= $3 THEN 'expired'
+			WHEN s.spent_nano >= s.usd_limit_nano THEN 'exhausted' END AS reason) x
+		WHERE x.reason IS NOT NULL OR (s.grantee_group_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM group_members gm
 			WHERE gm.group_id = s.grantee_group_id AND gm.user_id = g.borrower_id))
 		ORDER BY 1, 2`, shareIDs, borrowerIDs, s.clock())
 	if err != nil {
 		return nil, nil, fmt.Errorf("resource: stopped grants: %w", err)
 	}
+	reasons := map[string]error{"revoked": ErrShareRevoked, "expired": ErrShareExpired, "exhausted": ErrLimitExhausted}
+	stopped = map[string]error{}
 	var g Grant
-	var stopped bool
-	_, err = pgx.ForEachRow(rows, []any{&g.ShareID, &g.BorrowerID, &stopped}, func() error {
-		if stopped {
-			shares = append(shares, g.ShareID)
-		} else {
+	var reason *string
+	_, err = pgx.ForEachRow(rows, []any{&g.ShareID, &g.BorrowerID, &reason}, func() error {
+		if reason == nil {
 			removed = append(removed, g)
+		} else {
+			stopped[g.ShareID] = reasons[*reason]
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("resource: stopped grants: %w", err)
 	}
-	return slices.Compact(shares), removed, nil
+	return stopped, removed, nil
 }
 
 type UsableModel struct {
@@ -468,6 +472,6 @@ func (s *Service) sweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.sharesStopped(expired)
+	s.sharesStopped(expired, ErrShareExpired)
 	return nil
 }

@@ -85,8 +85,9 @@ func TestShareStateMachine(t *testing.T) {
 					t.Fatalf("got %q, %v; want %q", got.Status, err, to)
 				}
 				calls := f.stoppedCalls()[before:]
-				if action == ActionRevoke && (len(calls) != 1 || fmt.Sprint(calls[0]) != fmt.Sprint([]string{sh.ID})) {
-					t.Fatalf("OnSharesStopped calls = %v", calls)
+				if action == ActionRevoke && (len(calls) != 1 || fmt.Sprint(calls[0]) != fmt.Sprint([]string{sh.ID}) ||
+					f.stopReason(sh.ID) != ErrShareRevoked) {
+					t.Fatalf("OnSharesStopped calls = %v, reason %v", calls, f.stopReason(sh.ID))
 				}
 				if action != ActionRevoke && len(calls) != 0 {
 					t.Fatalf("OnSharesStopped called on %s", action)
@@ -279,8 +280,9 @@ func TestRevokerAndProviderDelete(t *testing.T) {
 		t.Fatalf("deleted provider keeps a usable credential (%d bytes)", len(ct))
 	}
 	calls := f.stoppedCalls()
-	if len(calls) != 1 || fmt.Sprint(calls[0]) != fmt.Sprint([]string{toCarol.ID}) {
-		t.Fatalf("OnSharesStopped calls after delete = %v, want one call with %s", calls, toCarol.ID)
+	if len(calls) != 1 || fmt.Sprint(calls[0]) != fmt.Sprint([]string{toCarol.ID}) || f.stopReason(toCarol.ID) != ErrShareRevoked {
+		t.Fatalf("OnSharesStopped calls after delete = %v, reason %v; want one call with %s, revoked",
+			calls, f.stopReason(toCarol.ID), toCarol.ID)
 	}
 	if f.shareStatus(toCarol.ID) != StatusRevoked {
 		t.Fatal("share of a deleted provider still active")

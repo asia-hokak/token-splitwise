@@ -403,7 +403,7 @@ func (s *Service) DeleteProvider(ctx context.Context, ownerID, id string) error 
 		return err
 	}
 	s.forgetUnreadable(id)
-	s.sharesStopped(stopped)
+	s.sharesStopped(stopped, ErrShareRevoked)
 	return nil
 }
 

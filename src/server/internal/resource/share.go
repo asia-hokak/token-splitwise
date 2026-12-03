@@ -517,7 +517,7 @@ func (s *Service) ChangeShareState(ctx context.Context, lenderID, id, action str
 		return Share{}, err
 	}
 	if action == ActionRevoke {
-		s.sharesStopped([]string{id})
+		s.sharesStopped([]string{id}, ErrShareRevoked)
 	}
 	return s.GetShare(ctx, lenderID, id)
 }

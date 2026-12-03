@@ -71,10 +71,11 @@ type Service struct {
 	unreadableMu sync.Mutex
 	unreadable   map[string]bool
 
-	// OnSharesStopped runs after the commit that revoked or expired shares; pausing does not call it.
+	// OnSharesStopped runs after the commit that revoked or expired shares, with each share's
+	// admission error (ErrShareRevoked or ErrShareExpired); pausing does not call it.
 	// Revocations through the auth.ShareRevoker methods commit in the caller's transaction, so they
 	// reach the proxy through StoppedGrants instead. Set it before the service is used.
-	OnSharesStopped func(shareIDs []string)
+	OnSharesStopped func(stopped map[string]error)
 }
 
 func New(pool *pgxpool.Pool, sealer *Sealer, guard *Guard) *Service {
@@ -87,10 +88,15 @@ func New(pool *pgxpool.Pool, sealer *Sealer, guard *Guard) *Service {
 // Truncated to PostgreSQL's precision so stored and in-memory times compare equal.
 func (s *Service) clock() time.Time { return s.now().UTC().Truncate(time.Microsecond) }
 
-func (s *Service) sharesStopped(ids []string) {
-	if len(ids) > 0 && s.OnSharesStopped != nil {
-		s.OnSharesStopped(ids)
+func (s *Service) sharesStopped(ids []string, reason error) {
+	if len(ids) == 0 || s.OnSharesStopped == nil {
+		return
 	}
+	stopped := make(map[string]error, len(ids))
+	for _, id := range ids {
+		stopped[id] = reason
+	}
+	s.OnSharesStopped(stopped)
 }
 
 type UserRef struct {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -310,7 +310,7 @@ func TestSweeperAndUsableModels(t *testing.T) {
 		t.Fatal("sweep did not start and expire shares")
 	}
 	calls := f.stoppedCalls()
-	if len(calls) != 1 || len(calls[0]) != 2 {
+	if len(calls) != 1 || len(calls[0]) != 2 || f.stopReason(ending.ID) != ErrShareExpired || f.stopReason(paused.ID) != ErrShareExpired {
 		t.Fatalf("OnSharesStopped calls = %v, want one call with two expired shares", calls)
 	}
 	for user, want := range map[string]int{alice: 2, bob: 1, carol: 1} {
@@ -486,9 +486,9 @@ func TestStoppedGrantsStopsWholeShares(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{revoked, expired, pastEnd, usdSpent, ofDeleted}
-	slices.Sort(want)
-	if fmt.Sprint(got) != fmt.Sprint(want) || len(removed) != 0 {
+	want := map[string]error{revoked: ErrShareRevoked, expired: ErrShareExpired, pastEnd: ErrShareExpired,
+		usdSpent: ErrLimitExhausted, ofDeleted: ErrShareRevoked}
+	if !maps.Equal(got, want) || len(removed) != 0 {
 		t.Fatalf("StoppedGrants = %v, %v; want %v and no removed grants", got, removed, want)
 	}
 }
@@ -530,8 +530,8 @@ func TestStoppedGrantsRemovesFormerMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(shares) != fmt.Sprint([]string{revoked}) {
-		t.Errorf("shares = %v, want [%s] once", shares, revoked)
+	if want := map[string]error{revoked: ErrShareRevoked}; !maps.Equal(shares, want) {
+		t.Errorf("stopped = %v, want %v", shares, want)
 	}
 	if want := []Grant{{toG, carol}}; fmt.Sprint(removed) != fmt.Sprint(want) {
 		t.Errorf("removed = %v, want %v", removed, want)

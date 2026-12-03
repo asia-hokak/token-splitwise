@@ -38,9 +38,9 @@ type Deps struct {
 	Pool      *pgxpool.Pool
 	Resources Resources
 	Settle    func(ctx context.Context, tx pgx.Tx, shareID string, reservedNano int64, cost *accounting.Money) (stopInFlight bool, err error)
-	// StoppedGrants returns the shares whose in-flight requests must all be cancelled and
-	// the grants whose borrower may no longer use the share.
-	StoppedGrants func(ctx context.Context, grants []resource.Grant) (shares []string, revoked []resource.Grant, err error)
+	// StoppedGrants maps each share whose in-flight requests must all be cancelled to its
+	// admission error, and returns the grants whose borrower may no longer use the share.
+	StoppedGrants func(ctx context.Context, grants []resource.Grant) (stopped map[string]error, revoked []resource.Grant, err error)
 	Usage         UsageRecorder
 	// RateCard returns nil, nil when the model has no card at that time.
 	RateCard      func(ctx context.Context, q storage.Querier, kind, model string, at time.Time) (*accounting.RateCard, error)
@@ -58,7 +58,7 @@ const (
 
 // Routes serves /v1 and, until ctx ends, polls StoppedGrants to cancel in-flight requests.
 // cancelShares cancels them at once, for a revoke that should not wait for the next poll.
-func Routes(ctx context.Context, d Deps) (routes []api.Route, cancelShares func(shareIDs []string)) {
+func Routes(ctx context.Context, d Deps) (routes []api.Route, cancelShares func(stopped map[string]error)) {
 	h := newHandler(d)
 	go h.runWatchdog(ctx)
 	return h.routes(), h.registry.CancelShares
@@ -374,7 +374,7 @@ func (h *handler) record(reqCtx context.Context, userID, model string, start tim
 		return
 	}
 	if stop {
-		h.registry.CancelShares([]string{adm.ShareID})
+		h.registry.CancelShares(map[string]error{adm.ShareID: resource.ErrLimitExhausted})
 	}
 }
 

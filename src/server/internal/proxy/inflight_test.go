@@ -28,7 +28,7 @@ func TestRegistryCancelShares(t *testing.T) {
 	r.Register("b", "u", cancelB)
 	r.Register("", "u", cancelOwn)
 
-	r.CancelShares([]string{"a", "", "missing"})
+	r.CancelShares(map[string]error{"a": resource.ErrShareExpired, "": resource.ErrShareRevoked, "missing": resource.ErrShareRevoked})
 
 	if ctxA1.Err() == nil || ctxA2.Err() == nil {
 		t.Error("requests on share a were not cancelled")
@@ -47,7 +47,7 @@ func TestRegistryUnregister(t *testing.T) {
 	unregister := r.Register("a", "u", func(error) { calls.Add(1) })
 	unregister()
 	unregister()
-	r.CancelShares([]string{"a"})
+	r.CancelShares(map[string]error{"a": resource.ErrShareRevoked})
 	if calls.Load() != 0 {
 		t.Errorf("unregistered request cancelled %d times", calls.Load())
 	}
@@ -77,7 +77,7 @@ func TestRegistryCancelDuringChurn(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for range 300 {
-				r.CancelShares([]string{"s0", "s1", ""})
+				r.CancelShares(map[string]error{"s0": resource.ErrShareRevoked, "s1": resource.ErrShareRevoked, "": resource.ErrShareRevoked})
 			}
 		})
 	}
@@ -112,12 +112,12 @@ func TestWatchdogCancelsStoppedSharesAndRevokedGrants(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		Watchdog{Registry: &r, Every: 5 * time.Millisecond, Check: func(_ context.Context, grants []resource.Grant) ([]string, []resource.Grant, error) {
+		Watchdog{Registry: &r, Every: 5 * time.Millisecond, Check: func(_ context.Context, grants []resource.Grant) (map[string]error, []resource.Grant, error) {
 			select {
 			case asked <- grants:
 			default:
 			}
-			return []string{"b"}, []resource.Grant{{ShareID: "a", BorrowerID: "u1"}}, nil
+			return map[string]error{"b": resource.ErrLimitExhausted}, []resource.Grant{{ShareID: "a", BorrowerID: "u1"}}, nil
 		}}.Run(runCtx)
 	}()
 
@@ -161,11 +161,11 @@ func TestWatchdogKeepsGoingAfterCheckError(t *testing.T) {
 		Watchdog{
 			Registry: &r, Every: 5 * time.Millisecond,
 			Log: slog.New(slog.NewTextHandler(&logs, nil)),
-			Check: func(context.Context, []resource.Grant) ([]string, []resource.Grant, error) {
+			Check: func(context.Context, []resource.Grant) (map[string]error, []resource.Grant, error) {
 				if calls.Add(1) == 1 {
 					return nil, nil, errors.New("database unavailable")
 				}
-				return []string{"a"}, nil, nil
+				return map[string]error{"a": resource.ErrShareRevoked}, nil, nil
 			},
 		}.Run(runCtx)
 	}()
@@ -191,7 +191,7 @@ func TestWatchdogSkipsCheckWithoutShares(t *testing.T) {
 	var calls atomic.Int32
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	Watchdog{Registry: &r, Every: time.Millisecond, Check: func(context.Context, []resource.Grant) ([]string, []resource.Grant, error) {
+	Watchdog{Registry: &r, Every: time.Millisecond, Check: func(context.Context, []resource.Grant) (map[string]error, []resource.Grant, error) {
 		calls.Add(1)
 		return nil, nil, nil
 	}}.Run(ctx)

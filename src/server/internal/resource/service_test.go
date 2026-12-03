@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -24,8 +26,9 @@ type fixture struct {
 	s    *Service
 	now  time.Time
 
-	mu      sync.Mutex
-	stopped [][]string
+	mu          sync.Mutex
+	stopped     [][]string
+	stopReasons map[string]error
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -38,10 +41,14 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{t: t, ctx: context.Background(), pool: pool, now: time.Now().UTC().Truncate(time.Second)}
 	f.s = New(pool, sealer, NewGuard([]string{"127.0.0.1:8443"}))
 	f.s.now = func() time.Time { return f.now }
-	f.s.OnSharesStopped = func(ids []string) {
+	f.s.OnSharesStopped = func(stopped map[string]error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.stopped = append(f.stopped, ids)
+		f.stopped = append(f.stopped, slices.Sorted(maps.Keys(stopped)))
+		if f.stopReasons == nil {
+			f.stopReasons = map[string]error{}
+		}
+		maps.Copy(f.stopReasons, stopped)
 	}
 	return f
 }
@@ -163,6 +170,12 @@ func (f *fixture) stoppedCalls() [][]string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([][]string(nil), f.stopped...)
+}
+
+func (f *fixture) stopReason(shareID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stopReasons[shareID]
 }
 
 func wantErr(t *testing.T, err, want error) {
