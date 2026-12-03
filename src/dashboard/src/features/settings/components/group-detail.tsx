@@ -27,6 +27,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { formatDate } from '@/components/date-time'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { ErrorState } from '@/components/states/error-state'
@@ -40,7 +41,7 @@ import {
   useRemoveGroupMember,
   useUpdateGroup,
 } from '../queries'
-import { describeError, formatDate, isStatus } from '../utils'
+import { describeError, isStatus } from '../utils'
 import { GroupFormDialog } from './group-form-dialog'
 import { RoleBadge } from './role-badge'
 

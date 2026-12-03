@@ -1,14 +1,8 @@
 import type { components } from '@token-splitwise/sdk'
+import { formatDate } from '@/components/date-time'
 import { Money } from '@/components/money'
 
 type ShareTerms = components['schemas']['ShareTerms']
-
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
-
-export function formatDate(timestamp: string) {
-  const date = new Date(timestamp)
-  return Number.isNaN(date.getTime()) ? '—' : dateFormat.format(date)
-}
 
 export function formatPeriod(terms: Pick<ShareTerms, 'starts_at' | 'ends_at'>) {
   const end = formatDate(terms.ends_at)

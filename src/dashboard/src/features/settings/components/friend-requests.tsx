@@ -14,6 +14,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { formatDate } from '@/components/date-time'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import {
@@ -22,7 +23,7 @@ import {
   useRespondFriendRequest,
   useSendFriendRequest,
 } from '../queries'
-import { describeError, formatDate, isStatus } from '../utils'
+import { describeError, isStatus } from '../utils'
 
 const formSchema = z.object({
   handle: z

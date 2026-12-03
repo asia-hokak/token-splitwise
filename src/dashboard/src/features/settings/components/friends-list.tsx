@@ -13,11 +13,11 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { formatDate } from '@/components/date-time'
 import { Money } from '@/components/money'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { type Friend, useFriends, useRemoveFriend } from '../queries'
-import { formatDate } from '../utils'
 
 export function FriendsList() {
   const friends = useFriends()

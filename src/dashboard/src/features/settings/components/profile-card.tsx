@@ -1,8 +1,9 @@
 import { useMe } from '@/hooks/use-me'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { formatDate } from '@/components/date-time'
 import { ErrorState } from '@/components/states/error-state'
 import { LoadingState } from '@/components/states/loading-state'
-import { describeError, formatDate } from '../utils'
+import { describeError } from '../utils'
 
 export function ProfileCard() {
   const me = useMe()

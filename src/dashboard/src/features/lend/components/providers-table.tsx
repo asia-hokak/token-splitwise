@@ -7,8 +7,8 @@ import {
   type DataTableFeatures,
   dataTableFeatures,
 } from '@/components/data-table/features'
+import { formatDate } from '@/components/date-time'
 import { providerKindLabels } from '@/components/provider-kind'
-import { formatDate } from '@/components/share-terms'
 import { visibilityLabels } from '../data/data'
 import { useLend } from './lend-provider'
 

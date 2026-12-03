@@ -7,8 +7,9 @@ import {
   type DataTableFeatures,
   dataTableFeatures,
 } from '@/components/data-table/features'
+import { formatDate } from '@/components/date-time'
 import { StatusBadge, shareRequestStatuses } from '@/components/share-status'
-import { ShareLimits, formatDate, formatPeriod } from '@/components/share-terms'
+import { ShareLimits, formatPeriod } from '@/components/share-terms'
 import { useBorrow } from './borrow-provider'
 
 type ShareRequest = components['schemas']['ShareRequest']

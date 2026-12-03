@@ -10,9 +10,3 @@ export function describeError(error: unknown) {
 export function isStatus(error: unknown, status: number) {
   return error instanceof ApiError && error.status === status
 }
-
-export function formatDate(timestamp: string) {
-  return new Date(timestamp).toLocaleDateString(undefined, {
-    dateStyle: 'medium',
-  })
-}

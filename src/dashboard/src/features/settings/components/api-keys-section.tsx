@@ -13,10 +13,10 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { formatDate } from '@/components/date-time'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { type ApiKey, useApiKeys, useRevokeApiKey } from '../queries'
-import { formatDate } from '../utils'
 import { CreateApiKeyDialog } from './create-api-key-dialog'
 
 export function ApiKeysSection() {
