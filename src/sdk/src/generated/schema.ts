@@ -2491,7 +2491,9 @@ export interface operations {
             query?: {
                 /**
                  * @description Same as `Last-Event-ID`, for a client opening a new EventSource, which cannot set
-                 *     that header. When both are sent, the header wins.
+                 *     that header. A non-empty `Last-Event-ID` header is used and this parameter is then
+                 *     ignored. An empty or absent value means no resume; a malformed value that is used
+                 *     is 400 `validation_failed`, keyed by the parameter's name.
                  */
                 last_event_id?: components["schemas"]["Id"];
             };
