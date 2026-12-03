@@ -94,6 +94,10 @@ func wire(ctx context.Context, cfg Config, pool *pgxpool.Pool, deps *handlerDeps
 	if err := resource.ResetReservations(ctx, pool); err != nil {
 		return nil, nil, err
 	}
+	// Diagnostic only: admission still refuses an unusable credential if this check could not run.
+	if err := resources.CheckCredentials(ctx); err != nil {
+		slog.ErrorContext(ctx, "startup credential check failed", "err", err)
+	}
 
 	authService := auth.New(pool, resources)
 	deps.sessionAuth = authService.AuthenticateSession
