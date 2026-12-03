@@ -18,11 +18,19 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `keep_current`, and `POST /api/me/password` revokes the other sessions and shares login's
   rate limit. A user keeps at most 50 sessions, a new one evicting the oldest, and 25 active
   API keys, with 409 `conflict` on the 26th.
+- **Dashboard:** Settings can log out other sessions and change the password, and says a
+  user may have at most 25 API keys when creating one more is refused. Lend flags a provider
+  with no usable credential and opens its edit dialog at the API key field.
+- **OpenCode plugin:** `/lend` flags a provider with no usable credential, in the provider
+  list and in the share confirmation.
 
 ### Changed
 
 - **Dashboard:** form dialogs and inline forms load only when opened or shown, so Borrow,
   Lend, Splitwise and Settings each load about 40 kB (gzip) less on first visit.
+- **Contract:** `credential_set` is also false, and the proxy returns 502
+  `credential_unavailable`, when the server's key cannot decrypt a stored credential. The
+  server does not implement this yet, so clients flag only a provider with no credential.
 
 ### Fixed
 
