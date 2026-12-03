@@ -331,3 +331,41 @@ func TestRouteValidation(t *testing.T) {
 		t.Error("session route accepted without an authenticator")
 	}
 }
+
+func TestAuthBeforeBodyValidation(t *testing.T) {
+	decode := func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Name string }
+		if api.Decode(w, r, &body) {
+			w.WriteHeader(http.StatusCreated)
+		}
+	}
+	h := newTestHandler(t, testDeps(), []api.Route{{Pattern: "POST /groups", Auth: api.Session, Handler: decode}})
+	post := func(contentType, body string, opts ...reqOpt) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/groups", strings.NewReader(body))
+		req.Header.Set("Content-Type", contentType)
+		for _, o := range opts {
+			o(req)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	bearer := withHeader("Authorization", "Bearer "+sessionToken)
+	tests := []struct {
+		name, contentType, body string
+		opts                    []reqOpt
+		status                  int
+		code                    string
+	}{
+		{"no credentials, invalid body", "text/plain", "{", nil, 401, "unauthorized"},
+		{"wrong session, unknown field", "application/json", `{"admin":true}`, []reqOpt{withHeader("Authorization", "Bearer tss_wrong")}, 401, "unauthorized"},
+		{"valid JSON as text/plain", "text/plain", `{"name":"a"}`, []reqOpt{bearer}, 400, "validation_failed"},
+		{"valid JSON", "application/json", `{"name":"a"}`, []reqOpt{bearer}, 201, ""},
+	}
+	for _, tt := range tests {
+		rec := post(tt.contentType, tt.body, tt.opts...)
+		if rec.Code != tt.status || (tt.code != "" && errorCode(t, rec) != tt.code) {
+			t.Errorf("%s: %d %s", tt.name, rec.Code, rec.Body)
+		}
+	}
+}
