@@ -1,0 +1,21 @@
+{
+  "name": "@token-splitwise/opencode-plugin",
+  "version": "0.0.0",
+  "private": true,
+  "description": "OpenCode plugin that adds the Token Splitwise proxy as a provider",
+  "type": "module",
+  "exports": {
+    ".": "./src/server.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@token-splitwise/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,166 @@
+import { loadConfig, type Env } from './config'
+
+export const PROVIDER_ID = 'token-splitwise'
+export const MAX_MODELS = 200
+const MODELS_TIMEOUT_MS = 5_000
+// No "#": OpenCode parses `provider/model#variant`, so a "#" would split the id.
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$/
+
+// Hand-typed slice of @opencode/plugin 2.4.1 (Context, ProviderEditor.add) and @opencode/schema
+// (Provider.Info, Model.Info): the real package would pull effect and the AI SDK into devDeps.
+export interface ProviderInfo {
+  id: string
+  name: string
+  activation: 'enabled'
+  package: string
+  settings: { baseURL: string; apiKey: string; provider: string }
+}
+
+export interface ModelInfo {
+  id: string
+  modelID: string
+  providerID: string
+  name: string
+  capabilities: { tools: boolean; input: string[]; output: string[] }
+  variants: never[]
+  time: { released: number }
+  cost: never[]
+  status: 'active'
+  enabled: boolean
+  limit: { context: number; output: number }
+}
+
+export interface ProviderEditor {
+  add(input: { info: ProviderInfo; models: readonly ModelInfo[] }): void
+}
+
+export interface PluginContext {
+  readonly options: Readonly<Record<string, unknown>>
+  readonly provider: {
+    transform(callback: (editor: ProviderEditor) => void): Promise<unknown>
+  }
+}
+
+export type ModelList =
+  | { readonly ok: true; readonly ids: readonly string[]; readonly skipped: number }
+  | { readonly ok: false; readonly reason: string }
+
+export default {
+  id: PROVIDER_ID,
+  setup: (ctx: PluginContext) => setupProvider(ctx, process.env, fetch),
+}
+
+/**
+ * Adds provider `token-splitwise` pointing at `<server>/v1` with the proxy key. Models are
+ * read once, here; if that fails the provider is still added, without models, and a
+ * warning says why. A missing or invalid configuration adds nothing and warns.
+ */
+export async function setupProvider(
+  ctx: PluginContext,
+  env: Env,
+  fetchImpl: typeof fetch
+): Promise<void> {
+  const loaded = loadConfig(ctx.options, env)
+  if (loaded.status === 'not_configured') {
+    warn(`not configured: ${loaded.reason}`)
+    return
+  }
+  const { proxyBaseUrl, apiKey } = loaded.config
+  if (apiKey === undefined) {
+    warn('TOKEN_SPLITWISE_API_KEY is not set; the Token Splitwise provider was not added')
+    return
+  }
+
+  const models = await fetchModelList(proxyBaseUrl, apiKey, fetchImpl)
+  if (!models.ok) {
+    warn(`${models.reason}; the provider was added without models`)
+  } else if (models.skipped > 0) {
+    warn(`ignored ${models.skipped} model entries from GET /v1/models (invalid id, duplicate or over ${MAX_MODELS})`)
+  }
+  const ids = models.ok ? models.ids : []
+
+  await ctx.provider.transform((editor) => {
+    editor.add({
+      info: {
+        id: PROVIDER_ID,
+        name: 'Token Splitwise',
+        activation: 'enabled',
+        package: '@opencode/ai/providers/openai-compatible',
+        settings: { baseURL: proxyBaseUrl, apiKey, provider: PROVIDER_ID },
+      },
+      models: ids.map(toModelInfo),
+    })
+  })
+}
+
+export async function fetchModelList(
+  proxyBaseUrl: string,
+  apiKey: string,
+  fetchImpl: typeof fetch
+): Promise<ModelList> {
+  let response: Response
+  try {
+    response = await fetchImpl(`${proxyBaseUrl}/models`, {
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+      // A redirect could carry the key to another origin.
+      redirect: 'error',
+      signal: AbortSignal.timeout(MODELS_TIMEOUT_MS),
+    })
+  } catch (error) {
+    const timedOut = error instanceof Error && error.name === 'TimeoutError'
+    return {
+      ok: false,
+      reason: timedOut
+        ? `GET /v1/models timed out after ${MODELS_TIMEOUT_MS / 1000}s`
+        : 'GET /v1/models failed: the server could not be reached',
+    }
+  }
+  if (!response.ok) {
+    const hint = response.status === 401 ? ' (check TOKEN_SPLITWISE_API_KEY)' : ''
+    return { ok: false, reason: `GET /v1/models returned HTTP ${response.status}${hint}` }
+  }
+  let body: unknown
+  try {
+    body = await response.json()
+  } catch {
+    return { ok: false, reason: 'GET /v1/models returned a body that is not JSON' }
+  }
+  return parseModelList(body)
+}
+
+export function parseModelList(body: unknown): ModelList {
+  if (!isRecord(body) || body.object !== 'list' || !Array.isArray(body.data)) {
+    return { ok: false, reason: 'GET /v1/models returned an unexpected body' }
+  }
+  const ids = new Set<string>()
+  for (const item of body.data) {
+    if (ids.size === MAX_MODELS) break
+    if (isRecord(item) && typeof item.id === 'string' && MODEL_ID.test(item.id)) ids.add(item.id)
+  }
+  return { ok: true, ids: [...ids], skipped: body.data.length - ids.size }
+}
+
+// Same defaults as Model.Info.default in @opencode/schema; the proxy does not report limits.
+function toModelInfo(id: string): ModelInfo {
+  return {
+    id,
+    modelID: id,
+    providerID: PROVIDER_ID,
+    name: id,
+    capabilities: { tools: true, input: ['text', 'image'], output: ['text'] },
+    variants: [],
+    time: { released: 0 },
+    cost: [],
+    status: 'active',
+    enabled: true,
+    limit: { context: 200_000, output: 32_000 },
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function warn(message: string): void {
+  console.warn(`[token-splitwise] ${message}`)
+}
