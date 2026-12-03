@@ -658,8 +658,8 @@ export interface paths {
          *     the provider's own 429, with its Retry-After capped at 3600, or 1 when it sends none.
          *     Timeouts: no response headers within `TS_UPSTREAM_HEADER_TIMEOUT` (default 300s), or a
          *     stream silent for `TS_UPSTREAM_IDLE_TIMEOUT` (default 120s) → 502 `upstream_error`
-         *     before any bytes are sent; once a stream has started it ends with an SSE event
-         *     `{"error": {"code": "upstream_error", ...}}` instead.
+         *     before any bytes are sent; once a stream has started it ends with an SSE error event
+         *     with code `upstream_error` instead.
          *     A request that ends before its final usage arrives (upstream timeout or error, client
          *     disconnect, or cancellation) is recorded as unresolved usage, never priced from
          *     partial counts; on a USD-limited share its whole reservation stays counted against
@@ -672,9 +672,16 @@ export interface paths {
          *     reservation before forwarding, and cancels the upstream request on revoke, expiry or
          *     exhaustion. Removing a member from a group, or the member leaving, cancels that
          *     member's in-flight requests on the group's shares within about a second; other members
-         *     are unaffected. A started stream the server stops ends with
-         *     `{"error": {"code": <code>}}`, using the admission code for the reason: `share_revoked`
-         *     (revoked, member removed, provider deleted), `share_expired` or `limit_exhausted`. Prompt and response bodies are not persisted.
+         *     are unaffected. A started stream the server stops ends with an SSE error event using
+         *     the admission code for the reason: `share_revoked` (revoked, member removed, provider
+         *     deleted), `share_expired` or `limit_exhausted`.
+         *     SSE error event: `data: {"error": {"message": <text>, "type": <code>, "code": <code>}}`,
+         *     all three always present; `message` is plain language a user can act on, and clients
+         *     show it as is.
+         *     Errors that a retry cannot fix (400, 402, 403, 404 and 502 `credential_unavailable`)
+         *     carry `x-should-retry: false`; `upstream_error`, `upstream_rate_limited` and
+         *     `rate_limited` do not.
+         *     Prompt and response bodies are not persisted.
          */
         post: operations["proxyChatCompletions"];
         delete?: never;
