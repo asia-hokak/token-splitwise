@@ -1114,8 +1114,9 @@ export interface components {
          *     after a successful POST /me/password, with no subject; it is in-app only.
          *     `share_limit_near` and `share_limit_reached` go to the lender and every grantee user,
          *     with subject the share, when a share's `requests_used` (on admission) or `spent`
-         *     (on settle) crosses 80% of its limit, or the limit itself; each fires once per
-         *     crossing, and a usage that crosses both sends only `share_limit_reached`.
+         *     (on settle) goes from below 80% of its limit to at least 80%, or from below the limit to
+         *     at least the limit; each fires once per crossing, and a usage that crosses both sends
+         *     only `share_limit_reached`.
          * @enum {string}
          */
         NotificationKind: "friend_request" | "friend_request_accepted" | "password_changed" | "share_request" | "share_request_decided" | "share_created" | "share_changed" | "share_limit_near" | "share_limit_reached" | "share_expired" | "settlement_proposed" | "settlement_decided";
