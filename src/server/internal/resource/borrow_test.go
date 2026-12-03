@@ -193,16 +193,30 @@ func TestShareRequestFlows(t *testing.T) {
 		}
 	})
 
-	t.Run("decline and withdraw", func(t *testing.T) {
+	t.Run("decline", func(t *testing.T) {
 		r, _ := ask(bob, p.ID, "")
-		r, err := f.s.DeclineShareRequest(f.ctx, alice, r.ID)
-		if err != nil || r.Status != RequestDeclined {
-			t.Fatalf("owner decline = %q, %v", r.Status, err)
+		_, err := f.s.DeclineShareRequest(f.ctx, bob, r.ID)
+		wantErr(t, err, ErrConflict)
+		_, err = f.s.DeclineShareRequest(f.ctx, eve, r.ID)
+		wantErr(t, err, ErrNotFound)
+		bobNotes := f.notifications(bob, "share_request_decided")
+		r, err = f.s.DeclineShareRequest(f.ctx, alice, r.ID)
+		if err != nil || r.Status != RequestDeclined || f.notifications(bob, "share_request_decided") != bobNotes+1 {
+			t.Fatalf("owner declines pending = %q, %v", r.Status, err)
 		}
+		_, err = f.s.DeclineShareRequest(f.ctx, alice, r.ID)
+		wantErr(t, err, ErrConflict)
+
 		r, _ = ask(bob, p.ID, "")
+		if _, err := f.s.CounterShareRequest(f.ctx, alice, r.ID, f.terms("model-b")); err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.s.DeclineShareRequest(f.ctx, alice, r.ID)
+		wantErr(t, err, ErrConflict)
+		aliceNotes := f.notifications(alice, "share_request_decided")
 		r, err = f.s.DeclineShareRequest(f.ctx, bob, r.ID)
-		if err != nil || r.Status != RequestWithdrawn {
-			t.Fatalf("requester decline = %q, %v", r.Status, err)
+		if err != nil || r.Status != RequestDeclined || f.notifications(alice, "share_request_decided") != aliceNotes+1 {
+			t.Fatalf("requester declines counter = %q, %v", r.Status, err)
 		}
 	})
 
@@ -234,7 +248,7 @@ func TestShareRequestFlows(t *testing.T) {
 		_, err = f.s.AcceptShareRequest(f.ctx, alice, r.ID)
 		f.now = saved
 		wantErr(t, err, ErrConflict)
-		if _, err := f.s.DeclineShareRequest(f.ctx, bob, r.ID); err != nil {
+		if _, err := f.s.DeclineShareRequest(f.ctx, alice, r.ID); err != nil {
 			t.Fatal(err)
 		}
 	})

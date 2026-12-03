@@ -330,6 +330,7 @@ func TestShareRequestRoutes(t *testing.T) {
 	f.want(http.StatusConflict, asker, "POST", "/share-requests/"+id+"/decline", "")
 
 	second := f.want(http.StatusCreated, asker, "POST", "/share-requests", ask)["id"].(string)
+	f.want(http.StatusConflict, asker, "POST", "/share-requests/"+second+"/decline", "")
 	if got := f.want(http.StatusOK, owner, "POST", "/share-requests/"+second+"/decline", "")["status"]; got != "declined" {
 		t.Fatalf("declined status = %v", got)
 	}

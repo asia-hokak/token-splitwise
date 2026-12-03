@@ -284,15 +284,17 @@ func (s *Service) DeclineShareRequest(ctx context.Context, userID, id string) (S
 		if err != nil {
 			return err
 		}
-		if !isOpen(r.Status) {
-			return conflict("the request is " + r.Status)
+		var other, title string
+		switch {
+		case userID == r.Owner.ID && r.Status == RequestPending:
+			other, title = r.Requester.ID, "Share request declined"
+		case userID == r.Requester.ID && r.Status == RequestCountered:
+			other, title = r.Owner.ID, "Counter-proposal declined"
+		default:
+			return conflict("you cannot decline a request that is " + r.Status)
 		}
-		status, other, title := RequestDeclined, r.Requester.ID, "Share request declined"
-		if userID == r.Requester.ID {
-			status, other, title = RequestWithdrawn, r.Owner.ID, "Share request withdrawn"
-		}
-		if _, err := tx.Exec(ctx, `UPDATE share_requests SET status = $2, updated_at = $3 WHERE id = $1`,
-			r.ID, status, s.clock()); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE share_requests SET status = 'declined', updated_at = $2 WHERE id = $1`,
+			r.ID, s.clock()); err != nil {
 			return fmt.Errorf("resource: decline share request: %w", err)
 		}
 		return notifyRequestParty(ctx, tx, other, r.ID, title)
