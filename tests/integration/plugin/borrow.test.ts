@@ -11,7 +11,7 @@ import {
   must,
   nano,
 } from "../../e2e/helpers";
-import { selectOptions, slash } from "./helpers";
+import { modelRows, selectOptions, slash } from "./helpers";
 
 const ASK_MODEL = "plugin-borrow-ask";
 const DAY_MS = 86_400_000;
@@ -44,11 +44,12 @@ describe.skipIf(!process.env.TS_E2E_BASE_URL)("/borrow against the server", () =
   );
 
   test(
-    "Ask with a USD limit creates a pending request the lender sees with the same terms",
+    "Ask lists a model with no display name by its id alone, and with a USD limit creates a pending request the lender sees with the same terms",
     async () => {
       const asked = Date.now();
       const tui = await slash(pair.borrower, "borrow", [unshared.display_name, "All models", "7 days", "2.50", true]);
       expect(tui.toasts.map((t) => t.title)).toEqual(["Request sent"]);
+      expect(modelRows(tui.shown)).toEqual([{ title: ASK_MODEL, description: undefined }]);
 
       const incoming = must(
         await call("GET", "/share-requests?direction=incoming&status=pending", { session: pair.lender.session }),

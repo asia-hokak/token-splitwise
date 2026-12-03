@@ -90,3 +90,9 @@ export async function slash(user: User, name: string, answers: Answer[]) {
   expect(tui.answersLeft()).toBe(0);
   return tui;
 }
+
+export function modelRows(shown: Shown[]) {
+  const picker = shown.find((s) => s.kind === "select" && s.options?.[0]?.title === "All models");
+  if (!picker?.options) throw new Error(`no model picker; shown: ${shown.map((s) => s.title).join(" | ")}`);
+  return picker.options.slice(1).map(({ title, description }) => ({ title, description }));
+}

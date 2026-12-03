@@ -61,18 +61,24 @@ async function expectRefused(res: Response, status: number, code: string, retry:
 
 describe.skipIf(!process.env.TS_E2E_BASE_URL)("the plugin's provider against the server", () => {
   test(
-    "lists a direct share as <share_id>/<model>, and a chat through it reaches the lender's upstream and is billed exactly",
+    "lists a direct share as <share_id>/<model> named after the lender and the lender's provider as theirs, and a chat through the share reaches the lender's upstream and is billed exactly",
     async () => {
       const mock = await mockUpstream();
       const marker = `plugin-provider-${crypto.randomUUID()}`;
       mock.setScenario(PRICED_MODEL, { content: marker, usage: USAGE });
       const pair = await friendsPair();
-      const { share, credential } = await lend(pair, [PRICED_MODEL], { models: [PRICED_MODEL] });
+      const { share, credential, provider } = await lend(pair, [PRICED_MODEL], { models: [PRICED_MODEL] });
       const borrower = pair.borrower;
 
       const { info, models } = await addedProvider(borrower.key);
       expect(info.settings.baseURL).toBe(`${BASE}/v1`);
-      expect(models.map((m) => m.id)).toEqual([`${share.id}/${PRICED_MODEL}`]);
+      expect(models.map((m) => [m.id, m.name])).toEqual([
+        [`${share.id}/${PRICED_MODEL}`, `${pair.lender.handle}'s ${provider.display_name} · ${PRICED_MODEL}`],
+      ]);
+      const lenders = await addedProvider(pair.lender.key);
+      expect(lenders.models.map((m) => [m.id, m.name])).toEqual([
+        [`${provider.id}/${PRICED_MODEL}`, `Your ${provider.display_name} · ${PRICED_MODEL}`],
+      ]);
 
       const seen = await usageIds(borrower);
       const res = await fetch(`${info.settings.baseURL}/chat/completions`, {

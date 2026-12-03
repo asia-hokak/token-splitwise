@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { type Json, type Pair, TEST_TIMEOUT_MS, call, createMockProvider, friendsPair, must, nano } from "../../e2e/helpers";
-import { slash } from "./helpers";
+import { modelRows, slash } from "./helpers";
 
 const SHARE_MODEL = "plugin-lend-share";
 const ASK_MODEL = "plugin-lend-ask";
@@ -21,7 +21,7 @@ describe.skipIf(!process.env.TS_E2E_BASE_URL)("/lend against the server", () => 
   });
 
   test(
-    "shares a provider (auto, $1.50, 7 days), then pauses and resumes it",
+    "shares a provider (auto, $1.50, 7 days), listing a model with no display name by its id alone, then pauses and resumes it",
     async () => {
       const { provider } = await createMockProvider(pair.lender, [SHARE_MODEL]);
       const shared = Date.now();
@@ -36,6 +36,7 @@ describe.skipIf(!process.env.TS_E2E_BASE_URL)("/lend against the server", () => 
         true,
       ]);
       expect(created.toasts.map((t) => t.title)).toEqual(["Shared"]);
+      expect(modelRows(created.shown)).toEqual([{ title: SHARE_MODEL, description: undefined }]);
 
       const mine = (await shares()).filter((s) => s.provider.id === provider.id);
       expect(mine).toHaveLength(1);
