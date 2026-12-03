@@ -16,6 +16,7 @@ import { Money } from '@/components/money'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { type Settlement, nameFor, useSettlements } from '../queries'
+import { GroupLabel } from './group-label'
 import { useSplitwise } from './splitwise-provider'
 
 const statusDisplay = {
@@ -124,6 +125,7 @@ export function SettlementsTable() {
                         ? 'you'
                         : settlement.to.display_name}
                     </p>
+                    <GroupLabel groupId={settlement.group_id} />
                     {settlement.note && (
                       <p className='max-w-64 truncate text-xs text-muted-foreground'>
                         {settlement.note}

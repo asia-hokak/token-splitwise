@@ -564,6 +564,76 @@ describe('Settle up', () => {
   })
 })
 
+describe('group rows name their group', () => {
+  const LAB = {
+    id: 'g_1',
+    name: 'Lab',
+    member_count: 3,
+    my_role: 'member',
+    created_at: '2026-10-01T00:00:00Z',
+  }
+  const usage: Schemas['UsageEvent'] = {
+    id: 'ue_1',
+    occurred_at: '2026-11-30T10:00:00Z',
+    provider_id: 'p_1',
+    model: 'gpt-5',
+    borrower: ME,
+    lender: ANA,
+    resolution: 'unresolved_pricing',
+    own_resource: false,
+  }
+
+  function serveGroupRows() {
+    serve({
+      'GET /api/groups': () => Response.json(page([LAB])),
+      'GET /api/expenses': () =>
+        Response.json(
+          page([
+            { ...EXPENSE, group_id: 'g_1' },
+            { ...EXPENSE, id: 'e_2' },
+            { ...EXPENSE, id: 'e_3', group_id: 'g_gone' },
+          ])
+        ),
+      'GET /api/usage': () =>
+        Response.json(
+          page([
+            { ...usage, group_id: 'g_1' },
+            { ...usage, id: 'ue_2' },
+            { ...usage, id: 'ue_3', group_id: 'g_gone' },
+          ])
+        ),
+      'GET /api/settlements': () =>
+        Response.json(
+          page([
+            { ...TO_ME, group_id: 'g_1' },
+            { ...FROM_ME },
+            { ...FROM_ME, id: 's_3', group_id: 'g_gone' },
+          ])
+        ),
+    })
+  }
+
+  test.each([
+    ['Expenses', 'Expenses', 'Expense'],
+    ['Activity', 'Usage activity', 'Request'],
+    ['Settlements', 'Settlements', 'Payment'],
+  ])('%s › %s › %s', async (tab, caption, column) => {
+    serveGroupRows()
+    renderSplitwise()
+    openTab(tab)
+
+    const table = await screen.findByRole('table', { name: caption })
+    await waitFor(() =>
+      expect(cell(table, column, 0).textContent).toContain('Group: Lab')
+    )
+    expect(wrapsText(cell(table, column, 0), 'Group: Lab')).toBe(true)
+    expect(cell(table, column, 1).textContent).not.toContain('Group')
+    expect(cell(table, column, 2).textContent).toContain(
+      "A group you're not in"
+    )
+  })
+})
+
 describe('long names wrap instead of being cut', () => {
   test('a balance row', async () => {
     serve()

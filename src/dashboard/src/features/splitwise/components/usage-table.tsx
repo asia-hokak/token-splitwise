@@ -18,6 +18,7 @@ import { Money } from '@/components/money'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { type UsageEvent, type UsageRole, nameFor, useUsage } from '../queries'
+import { GroupLabel } from './group-label'
 
 const tokenCount = new Intl.NumberFormat()
 
@@ -154,6 +155,7 @@ function UsageResults({ role }: { role: UsageRole }) {
                         ? 'Your own provider · no debt'
                         : `${nameFor(event.borrower, me?.id)} used ${nameFor(event.lender, me?.id)}’s provider`}
                     </p>
+                    <GroupLabel groupId={event.group_id} />
                     {event.outcome && event.outcome !== 'completed' && (
                       <p className='text-xs text-muted-foreground'>
                         {event.outcome === 'cancelled'

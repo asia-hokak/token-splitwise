@@ -25,6 +25,7 @@ import {
   useBalances,
   useExpenses,
 } from '../queries'
+import { GroupLabel } from './group-label'
 
 function filterValue(filter: ExpenseFilter) {
   return filter.type === 'all' ? 'all' : `${filter.type}:${filter.id}`
@@ -137,6 +138,7 @@ export function ExpensesTable() {
                       <span className='block w-max max-w-56 wrap-anywhere whitespace-normal'>
                         {describe(expense, me?.id)}
                       </span>
+                      <GroupLabel groupId={expense.group_id} />
                     </TableCell>
                     <TableCell>
                       <Badge variant='outline'>
