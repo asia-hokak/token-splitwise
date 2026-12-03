@@ -36,7 +36,7 @@ type handlerDeps struct {
 	sessionAuth    SessionAuthenticator
 	proxyKeyAuth   ProxyKeyAuthenticator
 	pool           *pgxpool.Pool
-	limiters       map[api.RateLimit]*limiter
+	limiters       map[api.RateLimit]api.Limiter
 }
 
 func (d *handlerDeps) base(next http.Handler) http.Handler {
@@ -129,11 +129,11 @@ func (d *handlerDeps) route(rt api.Route) http.Handler {
 		}
 		if lim != nil {
 			key := api.UserID(r.Context())
-			if rt.RateLimit == api.AuthLimit {
-				key = clientIP(r)
+			if perIP(rt.RateLimit) {
+				key = api.ClientIP(r)
 			}
-			if allowed, retryAfter := lim.allow(key); !allowed {
-				writeRateLimited(w, retryAfter)
+			if allowed, retryAfter := lim.Allow(key); !allowed {
+				api.RateLimited(w, retryAfter)
 				return
 			}
 		}

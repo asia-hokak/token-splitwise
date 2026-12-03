@@ -59,7 +59,7 @@ func (d *handlerDeps) checkRoute(rt api.Route) (string, error) {
 		return "", fmt.Errorf("idempotency store not wired")
 	case rt.RateLimit != api.NoLimit && d.limiters[rt.RateLimit] == nil:
 		return "", fmt.Errorf("unknown rate limit")
-	case rt.RateLimit != api.NoLimit && rt.RateLimit != api.AuthLimit && rt.Auth == api.Public:
+	case rt.RateLimit != api.NoLimit && !perIP(rt.RateLimit) && rt.Auth == api.Public:
 		return "", fmt.Errorf("per-user rate limit on a public route")
 	}
 	return method + " " + p, nil

@@ -10,69 +10,13 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 )
 
-type fakeClock struct{ t time.Time }
-
-func (c *fakeClock) now() time.Time { return c.t }
-
-func TestLimiterBurstAndRefill(t *testing.T) {
-	clock := &fakeClock{t: time.Unix(1_700_000_000, 0)}
-	l := newLimiter(limiterPolicy{Burst: 3, Window: 3 * time.Second}, clock.now)
-	for i := range 3 {
-		if ok, _ := l.allow("a"); !ok {
-			t.Fatalf("request %d within burst was limited", i)
-		}
-	}
-	ok, retry := l.allow("a")
-	if ok || retry <= 0 || retry > time.Second {
-		t.Fatalf("4th request: ok=%v retry=%v", ok, retry)
-	}
-	if ok, _ := l.allow("b"); !ok {
-		t.Fatal("keys are not independent")
-	}
-	clock.t = clock.t.Add(time.Second)
-	if ok, _ := l.allow("a"); !ok {
-		t.Fatal("token not refilled after 1s")
-	}
-}
-
-func TestLimiterEvictsIdleKeys(t *testing.T) {
-	clock := &fakeClock{t: time.Unix(1_700_000_000, 0)}
-	l := newLimiter(limiterPolicy{Burst: 5, Window: time.Minute}, clock.now)
-	for i := range 1000 {
-		l.allow(fmt.Sprint("client-", i))
-	}
-	if len(l.buckets) != 1000 {
-		t.Fatalf("buckets = %d", len(l.buckets))
-	}
-	clock.t = clock.t.Add(2 * time.Minute)
-	l.allow("fresh")
-	if len(l.buckets) != 1 {
-		t.Fatalf("idle buckets not evicted: %d left", len(l.buckets))
-	}
-}
-
-func TestLimiterBoundedKeys(t *testing.T) {
-	clock := &fakeClock{t: time.Unix(1_700_000_000, 0)}
-	l := newLimiter(limiterPolicy{Burst: 5, Window: time.Hour}, clock.now)
-	for i := range maxLimiterKeys {
-		l.allow(fmt.Sprint(i))
-	}
-	if ok, _ := l.allow("one-too-many"); ok {
-		t.Fatal("new key admitted beyond the memory bound")
-	}
-	if ok, _ := l.allow("0"); !ok {
-		t.Fatal("existing key refused at the bound")
-	}
-}
-
 func TestRateLimitMiddleware(t *testing.T) {
 	d := testDeps()
-	clock := &fakeClock{t: time.Unix(1_700_000_000, 0)}
-	d.limiters[api.AuthLimit] = newLimiter(limiterPolicy{Burst: 2, Window: time.Minute}, clock.now)
+	d.limiters[api.LoginIPLimit] = api.NewLimiter(2, time.Minute)
 	h := newTestHandler(t, d, []api.Route{
-		{Pattern: "POST /auth/login", Auth: api.Public, RateLimit: api.AuthLimit, Handler: whoami},
+		{Pattern: "POST /auth/login", Auth: api.Public, RateLimit: api.LoginIPLimit, Handler: whoami},
 	})
-	login := func(remote string, forwarded string) *httptest.ResponseRecorder {
+	login := func(remote, forwarded string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "/api/auth/login", nil)
 		req.RemoteAddr = remote
 		if forwarded != "" {
@@ -91,9 +35,37 @@ func TestRateLimitMiddleware(t *testing.T) {
 	if rec := login("192.0.2.2:1000", ""); rec.Code != 200 {
 		t.Fatalf("other IP limited: %d", rec.Code)
 	}
-	login("[2001:db8::1]:1", "")
-	login("[2001:db8::2]:1", "")
-	if rec := login("[2001:db8::ffff]:1", ""); rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("IPv6 addresses in one /64 not grouped: %d", rec.Code)
+}
+
+// The black-box suites register ~25 users from one IP and log each in, then expect 429
+// within 50 failed logins for one handle.
+func TestDefaultLimitsFitOneSharedIP(t *testing.T) {
+	limits := defaultLimiters()
+	perAccount := api.NewLoginLimiter()
+	const ip = "127.0.0.1"
+	for i := range 25 {
+		handle := fmt.Sprint("user_", i)
+		if ok, _ := limits[api.RegisterLimit].Allow(ip); !ok {
+			t.Fatalf("registration %d limited", i)
+		}
+		for range 2 {
+			ipOK, _ := limits[api.LoginIPLimit].Allow(ip)
+			accountOK, _ := perAccount.Allow(handle + "|" + ip)
+			if !ipOK || !accountOK {
+				t.Fatalf("login for %s limited", handle)
+			}
+		}
 	}
+	for attempt := 1; attempt <= 50; attempt++ {
+		if ok, _ := limits[api.LoginIPLimit].Allow(ip); !ok {
+			t.Fatalf("per-IP backstop hit first, at attempt %d", attempt)
+		}
+		if ok, retry := perAccount.Allow("victim|" + ip); !ok {
+			if attempt > 11 || retry < time.Second {
+				t.Fatalf("429 at attempt %d with retry %v", attempt, retry)
+			}
+			return
+		}
+	}
+	t.Fatal("50 failed logins for one handle were never limited")
 }

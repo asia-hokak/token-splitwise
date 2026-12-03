@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 )
@@ -26,7 +25,7 @@ const (
 func testDeps() *handlerDeps {
 	d := &handlerDeps{
 		allowedOrigins: map[string]bool{listedOrigin: true},
-		limiters:       map[api.RateLimit]*limiter{},
+		limiters:       defaultLimiters(),
 		sessionAuth: func(_ context.Context, token string) (string, string, error) {
 			switch token {
 			case sessionToken:
@@ -42,9 +41,6 @@ func testDeps() *handlerDeps {
 			}
 			return "", api.ErrUnauthenticated
 		},
-	}
-	for kind, p := range defaultLimits {
-		d.limiters[kind] = newLimiter(p, time.Now)
 	}
 	return d
 }

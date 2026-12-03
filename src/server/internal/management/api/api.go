@@ -20,8 +20,9 @@ const (
 type RateLimit int
 
 const (
-	NoLimit   RateLimit = iota
-	AuthLimit           // per client IP; the others are per user
+	NoLimit       RateLimit = iota
+	RegisterLimit           // per client IP, as is LoginIPLimit; the others are per user
+	LoginIPLimit
 	FriendRequestLimit
 	ShareRequestLimit
 	ProxyLimit

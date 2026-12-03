@@ -42,13 +42,10 @@ func Run(ctx context.Context) error {
 		allowedOrigins: map[string]bool{},
 		tls:            cfg.TLS(),
 		pool:           pool,
-		limiters:       map[api.RateLimit]*limiter{},
+		limiters:       defaultLimiters(),
 	}
 	for _, o := range cfg.AllowedOrigins {
 		deps.allowedOrigins[o] = true
-	}
-	for kind, p := range defaultLimits {
-		deps.limiters[kind] = newLimiter(p, time.Now)
 	}
 	if cfg.DashboardDir != "" {
 		root, err := os.OpenRoot(cfg.DashboardDir)
