@@ -363,6 +363,34 @@ describe('/borrow', () => {
     ])
   })
 
+  test('lists a model by its id once when it has no display name', async () => {
+    const { ctx, shown } = fakeContext(['Bob Anthropic', undefined])
+    const { fetchImpl } = server([
+      item({
+        provider: {
+          ...item().provider,
+          models: [
+            { id: 'ts-mock-priced' },
+            { id: 'claude-haiku-4-5', display_name: 'Claude Haiku 4.5' },
+          ],
+        },
+      }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(
+      shown[1]?.options?.map(({ title, description }) => ({
+        title,
+        description,
+      }))
+    ).toEqual([
+      { title: 'All models', description: '2 models' },
+      { title: 'ts-mock-priced', description: undefined },
+      { title: 'Claude Haiku 4.5', description: 'claude-haiku-4-5' },
+    ])
+  })
+
   test('Ask through a group sends its group_id and names the group', async () => {
     const { ctx, shown } = fakeContext([
       'Bob Anthropic',

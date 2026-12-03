@@ -169,11 +169,15 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
         value: available,
         description: count(available.length, 'model'),
       },
-      ...item.provider.models.map((model) => ({
-        title: plain(model.display_name, plain(model.id)),
-        value: [model.id],
-        description: plain(model.id),
-      })),
+      ...item.provider.models.map((model) => {
+        const id = plain(model.id)
+        const name = plain(model.display_name, id)
+        return {
+          title: name,
+          value: [model.id],
+          ...(name !== id && { description: id }),
+        }
+      }),
     ],
   })
   if (models === undefined) return

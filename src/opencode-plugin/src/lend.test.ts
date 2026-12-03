@@ -163,6 +163,29 @@ describe('lend: share a provider', () => {
     }
   )
 
+  test('lists a model by its id once when it has no display name', async () => {
+    const { ctx, shown } = fakeContext([
+      'Share a provider',
+      'Work Claude',
+      'Bob',
+      undefined,
+    ])
+    const { fetchImpl } = server()
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(
+      shown[3]?.options?.map(({ title, description }) => ({
+        title,
+        description,
+      }))
+    ).toEqual([
+      { title: 'All models', description: '2 models' },
+      { title: 'Claude A', description: 'claude-a' },
+      { title: 'claude-b', description: undefined },
+    ])
+  })
+
   test('offers only model ids the contract accepts', async () => {
     const many = Array.from({ length: 101 }, (_, i) => ({ id: `m-${i}` }))
     const { ctx, shown } = fakeContext([

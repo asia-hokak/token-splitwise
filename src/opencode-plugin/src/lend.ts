@@ -242,11 +242,15 @@ async function pickTerms(
     title,
     options: [
       ...all,
-      ...usable.map((model) => ({
-        title: label(model.display_name, model.id),
-        value: [model.id],
-        description: plain(model.id),
-      })),
+      ...usable.map((model) => {
+        const id = plain(model.id)
+        const name = label(model.display_name, model.id)
+        return {
+          title: name,
+          value: [model.id],
+          ...(name !== id && { description: id }),
+        }
+      }),
     ],
   })
   if (models === undefined) return undefined
