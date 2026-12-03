@@ -17,7 +17,6 @@ export type DataTableFilter = {
 
 type DataTableToolbarProps<TData extends RowData> = {
   table: ReactTable<DataTableFeatures, TData>
-  /** Placeholder and accessible name of the search box. */
   searchLabel: string
   filters?: readonly DataTableFilter[]
 }

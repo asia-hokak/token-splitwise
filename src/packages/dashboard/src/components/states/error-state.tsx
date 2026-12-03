@@ -3,7 +3,6 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 
 type ErrorStateProps = {
-  /** What failed, e.g. "Couldn't load your loans." */
   title: string
   description?: React.ReactNode
   onRetry: () => void

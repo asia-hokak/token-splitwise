@@ -17,17 +17,11 @@ type ConfirmDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   title: React.ReactNode
-  /** Name the object being acted on, e.g. "Revoke the share with @ana?". */
   description: React.ReactNode
-  /**
-   * May return a promise: the dialog stays open and disabled until it
-   * settles, closes on success, and shows the error message on rejection.
-   */
   onConfirm: () => void | Promise<void>
   confirmLabel?: string
   cancelLabel?: string
   destructive?: boolean
-  /** Blocks confirm, e.g. until a precondition in `children` is met. */
   disabled?: boolean
   children?: React.ReactNode
 }

@@ -42,7 +42,6 @@ const SHARES: Share[] = [
 ]
 const NO_SHARES: Share[] = []
 
-// Mirrors how a page owns table state (later: in the URL).
 function SharesTable({ data = SHARES }: { data?: Share[] }) {
   const [sorting, setSorting] = useState<SortingState>([])
   const [globalFilter, setGlobalFilter] = useState('')
@@ -126,7 +125,6 @@ describe('DataTable', () => {
     const th = screen.getByRole('columnheader', { name: 'Name' })
     const button = within(th).getByRole('button', { name: 'Name' })
     expect(th.getAttribute('aria-sort')).toBe('none')
-    // Non-sortable columns carry no aria-sort.
     expect(
       screen
         .getByRole('columnheader', { name: 'Status' })
@@ -199,7 +197,6 @@ describe('DataTableToolbar', () => {
     render(<SharesTable />)
     openMenu('Status')
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Paused' }))
-    // The menu stays open so several values can be checked.
     expect(
       screen
         .getByRole('menuitemcheckbox', { name: 'Paused' })

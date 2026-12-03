@@ -13,10 +13,7 @@ type DataTableColumnHeaderProps<
   className?: string
 }
 
-/**
- * A header that toggles sorting (ascending, descending, off). DataTable puts
- * the matching `aria-sort` on the enclosing <th>.
- */
+// aria-sort belongs on the enclosing <th>, so DataTable sets it, not this.
 export function DataTableColumnHeader<
   TData extends RowData,
   TValue extends CellData,

@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { cn } from '@/lib/utils'
 
-// The container scrolls horizontally so wide tables never break a 375px layout.
 function Table({ className, ...props }: React.ComponentProps<'table'>) {
   return (
     <div

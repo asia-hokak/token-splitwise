@@ -2,10 +2,8 @@ import { Inbox, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 type EmptyStateProps = {
-  /** What is empty, e.g. "No loans yet". */
   title: string
   description?: React.ReactNode
-  /** The primary action that fills this surface, usually a <Button>. */
   action?: React.ReactNode
   icon?: LucideIcon
   className?: string

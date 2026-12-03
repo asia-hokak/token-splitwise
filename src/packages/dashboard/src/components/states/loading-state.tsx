@@ -2,9 +2,7 @@ import { cn } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/skeleton'
 
 type LoadingStateProps = {
-  /** Announced to screen readers, e.g. "Loading balances…". */
   label?: string
-  /** Skeleton rows to draw; roughly match the content being loaded. */
   rows?: number
   className?: string
 }

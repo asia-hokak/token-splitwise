@@ -35,7 +35,6 @@ function useFormField() {
   const { getFieldState } = useFormContext()
   const formState = useFormState({ name: fieldContext?.name })
 
-  // Upstream defaults these contexts to `{}` and so never reaches its guard.
   if (!fieldContext || !itemContext) {
     throw new Error('useFormField should be used within <FormField><FormItem>')
   }

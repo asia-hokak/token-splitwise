@@ -3,9 +3,6 @@ import { CheckIcon } from 'lucide-react'
 import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui'
 import { cn } from '@/lib/utils'
 
-// Trimmed to the parts the data-table toolbar uses; add sub-menus, radio
-// groups and shortcuts from upstream when a page needs them.
-
 function DropdownMenu({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {

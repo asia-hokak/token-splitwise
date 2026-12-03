@@ -82,7 +82,6 @@ describe('ConfirmDialog', () => {
     ).toBe(true)
     expect(openState()).toBe('open')
 
-    // A second click while pending is ignored.
     fireEvent.click(confirm)
     expect(onConfirm).toHaveBeenCalledTimes(1)
 

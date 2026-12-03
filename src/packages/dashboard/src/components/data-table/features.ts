@@ -17,22 +17,10 @@ import {
   tableFeatures,
 } from '@tanstack/react-table'
 
-/** `label` names the column in the view options menu. */
 export type DataTableColumnMeta = { label?: string }
 
-/**
- * The one feature set every data table shares, so the generic parts in this
- * folder can rely on sorting, filtering, paging and visibility APIs.
- *
- * Pages pass it to `useTable({ features: dataTableFeatures, ... })` and own
- * the state (`state` + `on*Change`) so it can live in the URL. For server-side
- * data set `manualPagination` / `manualSorting` / `manualFiltering`.
- *
- * Set `meta.label` on hideable columns.
- * Faceted filters expect their column to use `filterFn: 'arrHas'`.
- * Money columns hold decimal strings: give them an explicit sortFn rather than
- * relying on text order.
- */
+// Money amounts are decimal strings: these sortFns would order them as text,
+// so money columns need their own sortFn.
 export const dataTableFeatures = tableFeatures({
   columnFilteringFeature,
   globalFilteringFeature,

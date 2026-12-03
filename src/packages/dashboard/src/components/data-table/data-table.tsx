@@ -16,9 +16,7 @@ import type { DataTableFeatures } from './features'
 
 type DataTableProps<TData extends RowData> = {
   table: ReactTable<DataTableFeatures, TData>
-  /** Rendered in a full-width row when there are no rows, usually <EmptyState>. */
   empty: React.ReactNode
-  /** Accessible name for the table; visually hidden. */
   caption: string
 }
 

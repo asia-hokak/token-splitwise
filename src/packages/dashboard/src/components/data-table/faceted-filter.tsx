@@ -18,7 +18,7 @@ export type DataTableFilterOption = {
 }
 
 type DataTableFacetedFilterProps<TData extends RowData> = {
-  /** The column needs `filterFn: 'arrHas'`. */
+  // v9's arrIncludesSome expects array row values; scalars need 'arrHas'.
   column: Column<DataTableFeatures, TData, unknown>
   title: string
   options: readonly DataTableFilterOption[]
