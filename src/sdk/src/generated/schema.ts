@@ -890,6 +890,13 @@ export interface components {
             models: string[];
             visibility: components["schemas"]["ProviderVisibility"];
             visible_group_ids?: components["schemas"]["Id"][];
+            /**
+             * @description The credential is a subscription plan, not pay-per-use API access. Usage through it
+             *     is still valued at the model's official API price and still creates debt between
+             *     users, but its usage events are marked `subscription_equivalent`, because that value
+             *     is not what the owner actually pays. Changing it affects only later usage. Default false.
+             */
+            subscription?: boolean;
         };
         ProviderUpdate: {
             display_name?: string;
@@ -897,6 +904,8 @@ export interface components {
             models?: string[];
             visibility?: components["schemas"]["ProviderVisibility"];
             visible_group_ids?: components["schemas"]["Id"][];
+            /** @description See ProviderCreate. */
+            subscription?: boolean;
         };
         Provider: {
             id: components["schemas"]["Id"];
@@ -906,6 +915,8 @@ export interface components {
             models: components["schemas"]["Model"][];
             visibility: components["schemas"]["ProviderVisibility"];
             visible_group_ids?: components["schemas"]["Id"][];
+            /** @description See ProviderCreate. */
+            subscription: boolean;
             /** @description False when no credential is stored or the stored one cannot be decrypted with the server's current key (re-enter it with PATCH). The credential itself is never returned. */
             credential_set: boolean;
             created_at: components["schemas"]["Timestamp"];
@@ -1061,7 +1072,10 @@ export interface components {
             resolution: components["schemas"]["UsageResolution"];
             /** @description Borrower is the lender; tracked, creates no debt. */
             own_resource: boolean;
-            /** @description Cost is API-equivalent value of a subscription resource, not actual spend. */
+            /**
+             * @description Cost is the API-equivalent value of a subscription resource, not actual spend: the
+             *     provider had `subscription` set when the request was admitted.
+             */
             subscription_equivalent?: boolean;
             /** @enum {string} */
             outcome?: "completed" | "cancelled" | "upstream_error";

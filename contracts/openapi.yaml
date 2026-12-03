@@ -1435,6 +1435,13 @@ components:
         models: { type: array, minItems: 1, maxItems: 100, items: { type: string, minLength: 1, maxLength: 128 } }
         visibility: { $ref: "#/components/schemas/ProviderVisibility" }
         visible_group_ids: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/Id" } }
+        subscription:
+          type: boolean
+          description: |
+            The credential is a subscription plan, not pay-per-use API access. Usage through it
+            is still valued at the model's official API price and still creates debt between
+            users, but its usage events are marked `subscription_equivalent`, because that value
+            is not what the owner actually pays. Changing it affects only later usage. Default false.
     ProviderUpdate:
       type: object
       additionalProperties: false
@@ -1444,9 +1451,10 @@ components:
         models: { type: array, minItems: 1, maxItems: 100, items: { type: string, minLength: 1, maxLength: 128 } }
         visibility: { $ref: "#/components/schemas/ProviderVisibility" }
         visible_group_ids: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/Id" } }
+        subscription: { type: boolean, description: See ProviderCreate. }
     Provider:
       type: object
-      required: [id, kind, display_name, models, visibility, credential_set, created_at]
+      required: [id, kind, display_name, models, visibility, credential_set, subscription, created_at]
       properties:
         id: { $ref: "#/components/schemas/Id" }
         kind: { $ref: "#/components/schemas/ProviderKind" }
@@ -1455,6 +1463,7 @@ components:
         models: { type: array, items: { $ref: "#/components/schemas/Model" } }
         visibility: { $ref: "#/components/schemas/ProviderVisibility" }
         visible_group_ids: { type: array, items: { $ref: "#/components/schemas/Id" } }
+        subscription: { type: boolean, description: See ProviderCreate. }
         credential_set: { type: boolean, description: False when no credential is stored or the stored one cannot be decrypted with the server's current key (re-enter it with PATCH). The credential itself is never returned. }
         created_at: { $ref: "#/components/schemas/Timestamp" }
 
@@ -1637,7 +1646,9 @@ components:
         own_resource: { type: boolean, description: "Borrower is the lender; tracked, creates no debt." }
         subscription_equivalent:
           type: boolean
-          description: Cost is API-equivalent value of a subscription resource, not actual spend.
+          description: |
+            Cost is the API-equivalent value of a subscription resource, not actual spend: the
+            provider had `subscription` set when the request was admitted.
         outcome: { type: string, enum: [completed, cancelled, upstream_error] }
     BalanceEntry:
       type: object
