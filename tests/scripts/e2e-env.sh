@@ -16,16 +16,21 @@ readonly DEFAULT_IDLE_TIMEOUT=30s
 
 usage() {
   cat <<EOF
-Usage: tests/scripts/e2e-env.sh [--with-rate-limit] [--no-dashboard | --dns-stub] <server-worktree> [-- <command...>]
+Usage: tests/scripts/e2e-env.sh [--with-rate-limit] [--no-dashboard | --dns-stub] <server-worktree> -- <command...>
 
 Builds <server-worktree>/src/server (go build ./cmd/server), starts a throwaway $PG_IMAGE
 container and the server on 127.0.0.1, applies $FIXTURE, runs the command, and
 always cleans up (server, container, runtime dir), also on failure, Ctrl-C or SIGTERM.
 
 Command and working directory:
-  default:  bun test tests/e2e tests/security
-  cwd:      $ROOT
-            (the repo root that contains this script; a custom command runs there too)
+  command:  required; runs in $ROOT
+            (the repo root that contains this script), e.g.
+              tests/scripts/e2e-env.sh <wt> -- bun test ./tests/e2e/auth.test.ts
+  one file: the server allows 100 registrations per hour per IP, and every test registers
+            fresh users from 127.0.0.1, so one server serves about one test file. The
+            command must name exactly one *.test.ts file and no directory, else this exits
+            2 before starting anything. To run every file, one server each:
+              tests/scripts/gate.sh <server-worktree>
 
   --with-rate-limit   after the command, run the rate-limit suite on the same server:
                         TS_E2E_RATE_LIMIT=1 ${RATE_LIMIT_CMD[*]}
@@ -70,6 +75,9 @@ variables, plus the environment of the $PG_IMAGE image.
 The key and the database password are never printed or written to disk.
 
 Environment knobs:
+  TS_E2E_ALLOW_MULTI_FILE=1
+                          skip the one-file check, for a deliberate multi-file run that
+                          stays under the registration limit
   TS_E2E_SKIP_FIXTURES=1  do not apply $FIXTURE (for a server that does not
                           create the schema on start)
   TS_UPSTREAM_HEADER_TIMEOUT, TS_UPSTREAM_IDLE_TIMEOUT
@@ -152,7 +160,17 @@ header_timeout_s=$(duration_s "$upstream_header_timeout") ||
   usage_error "TS_UPSTREAM_HEADER_TIMEOUT must be a positive integer and one unit (s, m, h), got '$upstream_header_timeout'"
 idle_timeout_s=$(duration_s "$upstream_idle_timeout") ||
   usage_error "TS_UPSTREAM_IDLE_TIMEOUT must be a positive integer and one unit (s, m, h), got '$upstream_idle_timeout'"
-((${#cmd[@]})) || cmd=(bun test tests/e2e tests/security)
+readonly ONE_FILE_HINT="the server allows 100 registrations per hour per IP and every test registers fresh users from 127.0.0.1, so one server serves one test file: pass -- bun test ./tests/<suite>/<file>.test.ts, run every file with tests/scripts/gate.sh <server-worktree>, or set TS_E2E_ALLOW_MULTI_FILE=1"
+((${#cmd[@]})) || usage_error "missing -- <command...>; $ONE_FILE_HINT"
+if [[ ${TS_E2E_ALLOW_MULTI_FILE:-} != 1 ]]; then
+  test_files=0
+  for word in "${cmd[@]}"; do
+    [[ $word == *.test.ts ]] && test_files=$((test_files + 1))
+    [[ $word == /* ]] || word=$ROOT/$word
+    [[ -d $word ]] && test_files=2
+  done
+  ((test_files == 1)) || usage_error "the command must name exactly one *.test.ts file and no directory; $ONE_FILE_HINT"
+fi
 [[ -f $worktree/src/server/go.mod ]] || usage_error "not a server worktree (no src/server/go.mod): $worktree"
 worktree=$(cd -- "$worktree" && pwd -P)
 
@@ -314,7 +332,7 @@ if ((!no_dashboard)); then
 EOF
 fi
 
-log "starting server on $base_url${mock_port:+ (mock upstream port $mock_port)}"
+log "starting server on $base_url${mock_port:+ (mock upstream port $mock_port)}, upstream header timeout $upstream_header_timeout, idle timeout $upstream_idle_timeout"
 (
   while IFS= read -r name; do
     case $name in
