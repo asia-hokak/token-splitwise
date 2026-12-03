@@ -28,7 +28,6 @@ type Admission struct {
 	ProviderID      string
 	ProviderKind    string
 	BaseURL         string
-	Model           string
 	LenderID        string
 	GroupID         string
 	Credential      []byte // decrypted: never log or persist it
@@ -156,7 +155,7 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 		return Admission{}, ErrLimitExhausted
 	}
 
-	a := Admission{ShareID: id, ProviderID: providerID, ProviderKind: kind, BaseURL: baseURL, Model: model,
+	a := Admission{ShareID: id, ProviderID: providerID, ProviderKind: kind, BaseURL: baseURL,
 		LenderID: p.lender, GroupID: p.group, MaxOutputTokens: effectiveMaxOutput(req.MaxOutputTokens, maxOutput)}
 	if usdLimit != nil {
 		var reserve accounting.Money
@@ -203,7 +202,7 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 }
 
 func (s *Service) admitOwn(ctx context.Context, tx pgx.Tx, userID, id, model string, req AdmitRequest) (Admission, error) {
-	a := Admission{ProviderID: id, Model: model, LenderID: userID, MaxOutputTokens: effectiveMaxOutput(req.MaxOutputTokens, nil)}
+	a := Admission{ProviderID: id, LenderID: userID, MaxOutputTokens: effectiveMaxOutput(req.MaxOutputTokens, nil)}
 	var (
 		cred         credentialRow
 		modelAllowed bool

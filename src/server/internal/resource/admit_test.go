@@ -139,10 +139,12 @@ func TestAdmitReservesAndSettles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if a.ShareID != sh.ID || a.ProviderID != p.ID || a.LenderID != alice || a.ProviderKind != kindAnthropic ||
-		a.Model != "model-b" || a.MaxOutputTokens != 1000 || asked != 1000 || askedKind != kindAnthropic || a.ReservedNano != 300_000_000 ||
+		a.MaxOutputTokens != 1000 || asked != 1000 || askedKind != kindAnthropic || a.ReservedNano != 300_000_000 ||
 		string(a.Credential) != "synthetic-credential" {
 		t.Fatalf("admission = %+v (estimate asked for %d)", a, asked)
 	}
+	_, err = f.s.Admit(f.ctx, bob, sh.ID, "model-c", priced(1))
+	wantErr(t, err, ErrModelNotAllowed)
 	if reserved, _, used := f.reservation(sh.ID); reserved != 300_000_000 || used != 1 {
 		t.Fatalf("after admit reserved=%d used=%d", reserved, used)
 	}

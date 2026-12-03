@@ -264,7 +264,7 @@ func (f *fakeResources) Admit(ctx context.Context, userID, id, model string, req
 	if err != nil {
 		return resource.Admission{}, err
 	}
-	a := resource.Admission{ProviderID: g.provider, ProviderKind: f.kind, BaseURL: f.baseURL, Model: model,
+	a := resource.Admission{ProviderID: g.provider, ProviderKind: f.kind, BaseURL: f.baseURL,
 		LenderID: g.lender, Credential: []byte(fakeCredential), MaxOutputTokens: 16}
 	switch {
 	case id == g.shareID && (userID == g.borrower || userID == g.member):
