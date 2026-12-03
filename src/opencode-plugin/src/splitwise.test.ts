@@ -8,7 +8,7 @@ import {
   splitwise,
   usageChoice,
 } from './splitwise'
-import { ENV, fakeContext, stubFetch } from './test-support'
+import { ENV, fakeContext, posts, stubFetch } from './test-support'
 import { runCommand } from './tui'
 
 type BalanceSummary = components['schemas']['BalanceSummary']
@@ -115,9 +115,6 @@ function server({
     )
   })
 }
-
-const posts = (requests: Request[]) =>
-  requests.filter((request) => request.method === 'POST')
 
 describe('balanceMessage', () => {
   test('shows exact decimals, per friend and per group, and the unresolved count', () => {

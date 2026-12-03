@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { lend } from './lend'
-import { ENV, fakeContext, stubFetch } from './test-support'
+import { ENV, fakeContext, posts, stubFetch } from './test-support'
 import { runCommand } from './tui'
 
 const ESC = String.fromCharCode(0x1b)
@@ -76,10 +76,6 @@ function server(fixture: Fixture = {}) {
       { status: 404 }
     )
   })
-}
-
-function posts(requests: Request[]) {
-  return requests.filter((request) => request.method === 'POST')
 }
 
 describe('lend: share a provider', () => {

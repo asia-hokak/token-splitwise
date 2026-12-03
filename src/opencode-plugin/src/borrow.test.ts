@@ -1,7 +1,7 @@
 import type { components } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
 import { PAGE_LIMIT, askTerms, borrow, toOption } from './borrow'
-import { ENV, fakeContext, stubFetch } from './test-support'
+import { ENV, fakeContext, posts, stubFetch } from './test-support'
 import { runCommand } from './tui'
 
 type Borrowable = components['schemas']['Borrowable']
@@ -107,10 +107,6 @@ function server(
       { status: 404 }
     )
   })
-}
-
-function posts(requests: Request[]): Request[] {
-  return requests.filter((request) => request.method === 'POST')
 }
 
 describe('/borrow', () => {

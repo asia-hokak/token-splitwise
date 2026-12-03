@@ -79,3 +79,7 @@ export function stubFetch(
   }) as unknown as typeof fetch
   return { fetchImpl, requests }
 }
+
+export function posts(requests: Request[]): Request[] {
+  return requests.filter((request) => request.method === 'POST')
+}

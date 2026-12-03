@@ -16,15 +16,11 @@ import plugin, {
   parseModelList,
   setupProvider,
 } from './server'
+import { SESSION, ENV as SESSION_ENV, stubFetch } from './test-support'
 
-// Synthetic placeholders, not credentials.
+// Synthetic placeholder, not a credential.
 const KEY = 'tsk_test_0123456789abcdef'
-const SESSION = 'test-session-placeholder'
-const ENV = {
-  TOKEN_SPLITWISE_URL: 'https://splitwise.test/',
-  TOKEN_SPLITWISE_API_KEY: KEY,
-  TOKEN_SPLITWISE_SESSION_TOKEN: SESSION,
-}
+const ENV = { ...SESSION_ENV, TOKEN_SPLITWISE_API_KEY: KEY }
 
 interface Added {
   info: ProviderInfo
@@ -66,19 +62,6 @@ async function setup(
 async function waitFor(condition: () => boolean) {
   for (let tries = 0; tries < 400 && !condition(); tries++) await Bun.sleep(5)
   expect(condition()).toBe(true)
-}
-
-function stubFetch(
-  respond: (request: Request) => Response | Promise<Response>
-) {
-  const requests: Request[] = []
-  // Bun's `typeof fetch` also requires `preconnect`, which the plugin never calls.
-  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request = new Request(input, init)
-    requests.push(request)
-    return respond(request)
-  }) as unknown as typeof fetch
-  return { fetchImpl, requests }
 }
 
 const modelList = (ids: unknown[]) =>
