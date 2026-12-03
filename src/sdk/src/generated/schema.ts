@@ -638,9 +638,13 @@ export interface components {
             /**
              * @description Exact decimal, at most 10 integer and 9 fractional digits: the int64 nano-USD
              *     range the server stores (|x| < 9223372036.854775808). Aggregates such as balances
-             *     can exceed the 9-digit request cap. Never parse into a float.
+             *     can exceed the 9-digit request cap. Never parse into a float. Requests may carry
+             *     trailing fractional zeros; responses are canonical: no trailing fractional zeros,
+             *     no decimal point for whole amounts, and zero is `0` (so "10.00" comes back as "10").
+             *     Compare amounts by value, not by string.
              * @example 0.004125
-             * @example -12.50
+             * @example -12.5
+             * @example 10
              */
             amount: string;
             /** @constant */
