@@ -130,6 +130,24 @@ func TestInternalHidesError(t *testing.T) {
 	}
 }
 
+func TestConflictErrorTextOmitsMessage(t *testing.T) {
+	kind := errors.New("auth: conflict")
+	err := &ConflictError{Kind: kind, Message: "You are already friends with @mallory."}
+	if strings.Contains(err.Error(), "mallory") || !errors.Is(err, kind) {
+		t.Fatalf("Error() = %q, want only the kind and errors.Is to match it", err.Error())
+	}
+}
+
+func TestServiceErrorConflictSendsMessage(t *testing.T) {
+	kind := errors.New("auth: conflict")
+	msg := "You are already friends with @mallory."
+	rec := httptest.NewRecorder()
+	ServiceError(rec, httptest.NewRequest(http.MethodPost, "/x", nil), &ConflictError{Kind: kind, Message: msg}, errors.New("nf"), kind)
+	if got := decodeEnvelope(t, rec); rec.Code != http.StatusConflict || got.Code != "conflict" || got.Message != msg {
+		t.Fatalf("ServiceError = %d %+v, want 409 conflict %q", rec.Code, got, msg)
+	}
+}
+
 func TestInternalClientCancellation(t *testing.T) {
 	var logs bytes.Buffer
 	defer func(old *slog.Logger) { slog.SetDefault(old) }(slog.Default())

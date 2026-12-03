@@ -18,13 +18,14 @@ func (e *ValidationError) Error() string {
 }
 
 // ConflictError is a 409 whose Message the client sees as is. Kind is the owning package's
-// conflict sentinel, which errors.Is matches.
+// conflict sentinel, which errors.Is matches. Error() omits Message, which may hold a
+// user-chosen name, so it never reaches the internal-error log.
 type ConflictError struct {
 	Kind    error
 	Message string
 }
 
-func (e *ConflictError) Error() string        { return e.Kind.Error() + ": " + e.Message }
+func (e *ConflictError) Error() string        { return e.Kind.Error() }
 func (e *ConflictError) Is(target error) bool { return target == e.Kind }
 
 // ServiceError writes the answers services share: 400 for a *ValidationError, 404 for
