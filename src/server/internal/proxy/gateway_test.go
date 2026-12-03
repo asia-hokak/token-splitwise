@@ -146,7 +146,6 @@ func mockAnthropicStall(stalled chan<- struct{}) http.HandlerFunc {
 }
 
 type settleCall struct {
-	shareID  string
 	reserved int64
 	cost     *accounting.Money
 }
@@ -168,8 +167,8 @@ type gateway struct {
 }
 
 // newGateway seeds a lender, a borrower, an openai_compatible provider and an active
-// USD-capped share on real Postgres. Admit, Release and Settle are stand-ins that keep
-// shares.reserved_nano and spent_nano the way resource does.
+// USD-capped share on real Postgres. Admit and Release are stand-ins that keep
+// shares.reserved_nano the way resource does.
 func newGateway(t *testing.T) *gateway {
 	t.Helper()
 	pool := storagetest.NewDB(t)
@@ -246,7 +245,7 @@ func (g *gateway) exec(sql string, args ...any) {
 
 func (g *gateway) settle(ctx context.Context, tx pgx.Tx, shareID string, reserved int64, cost *accounting.Money) (bool, error) {
 	g.mu.Lock()
-	g.settles = append(g.settles, settleCall{shareID, reserved, cost})
+	g.settles = append(g.settles, settleCall{reserved, cost})
 	g.mu.Unlock()
 	return resource.Settle(ctx, tx, shareID, reserved, cost)
 }

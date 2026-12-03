@@ -49,7 +49,7 @@ func testUpstream(kind, baseURL string) upstream {
 	}
 }
 
-func chatRequest(t *testing.T, body, upstreamModel string, maxOutput int) ChatRequest {
+func chatRequest(t *testing.T, body, upstreamModel string, maxOutput int) parsedRequest {
 	t.Helper()
 	req, err := parseChatRequest([]byte(body))
 	if err != nil {

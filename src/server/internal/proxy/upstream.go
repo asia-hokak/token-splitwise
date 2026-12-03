@@ -81,7 +81,7 @@ type upstream struct {
 	MaxDuration time.Duration
 }
 
-type ChatRequest struct {
+type parsedRequest struct {
 	Fields    map[string]json.RawMessage
 	Messages  []chatMessage
 	Model     string // client-facing id, echoed in responses
@@ -139,49 +139,49 @@ func newClient(dial func(ctx context.Context, network, addr string) (net.Conn, e
 }
 
 // parseChatRequest checks only what every provider kind needs; upstream.do validates the rest.
-func parseChatRequest(body []byte) (ChatRequest, error) {
+func parseChatRequest(body []byte) (parsedRequest, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
-		return ChatRequest{}, invalid("body", "must be a JSON object")
+		return parsedRequest{}, invalid("body", "must be a JSON object")
 	}
-	req := ChatRequest{Fields: fields}
+	req := parsedRequest{Fields: fields}
 
 	if json.Unmarshal(fields["model"], &req.Model) != nil || req.Model == "" || utf8.RuneCountInString(req.Model) > maxModelChars {
-		return ChatRequest{}, invalid("model", "must be a string of 1 to 193 characters")
+		return parsedRequest{}, invalid("model", "must be a string of 1 to 193 characters")
 	}
 	var err error
 	if req.Messages, err = parseMessages(fields["messages"]); err != nil {
-		return ChatRequest{}, err
+		return parsedRequest{}, err
 	}
 	for _, m := range req.Messages {
 		if slices.ContainsFunc(m.Parts, func(p contentPart) bool { return p.Type == "input_audio" }) {
-			return ChatRequest{}, invalid("messages", audioUnsupported)
+			return parsedRequest{}, invalid("messages", audioUnsupported)
 		}
 	}
 	// Audio is billed at rates the rate cards and reservations do not model.
 	if present(fields, "audio") {
-		return ChatRequest{}, invalid("audio", audioUnsupported)
+		return parsedRequest{}, invalid("audio", audioUnsupported)
 	}
 	if present(fields, "modalities") {
 		var modalities []string
 		if json.Unmarshal(fields["modalities"], &modalities) != nil || slices.ContainsFunc(modalities, func(m string) bool { return m != "text" }) {
-			return ChatRequest{}, invalid("modalities", `only "text" is supported`)
+			return parsedRequest{}, invalid("modalities", `only "text" is supported`)
 		}
 	}
 	if present(fields, "stream") && json.Unmarshal(fields["stream"], &req.Stream) != nil {
-		return ChatRequest{}, invalid("stream", "must be a boolean")
+		return parsedRequest{}, invalid("stream", "must be a boolean")
 	}
 	if present(fields, "stream_options") {
 		var opts map[string]json.RawMessage
 		if json.Unmarshal(fields["stream_options"], &opts) != nil || opts == nil {
-			return ChatRequest{}, invalid("stream_options", "must be an object")
+			return parsedRequest{}, invalid("stream_options", "must be an object")
 		}
 	}
 	if present(fields, "n") {
 		var n int
 		if json.Unmarshal(fields["n"], &n) != nil || n != 1 {
 			// Each extra choice multiplies output cost beyond the reservation.
-			return ChatRequest{}, invalid("n", "only 1 is supported")
+			return parsedRequest{}, invalid("n", "only 1 is supported")
 		}
 	}
 	for _, name := range []string{"max_completion_tokens", "max_tokens"} {
@@ -190,7 +190,7 @@ func parseChatRequest(body []byte) (ChatRequest, error) {
 		}
 		var v int
 		if json.Unmarshal(fields[name], &v) != nil || v < 1 || v > maxOutputTokens {
-			return ChatRequest{}, invalid(name, "must be an integer from 1 to 1000000")
+			return parsedRequest{}, invalid(name, "must be an integer from 1 to 1000000")
 		}
 		if req.MaxTokens == 0 || v < req.MaxTokens {
 			req.MaxTokens = v
@@ -200,7 +200,7 @@ func parseChatRequest(body []byte) (ChatRequest, error) {
 		// A borrower must not buy unpriced tiers on a lender's credential.
 		var tier string
 		if json.Unmarshal(fields["service_tier"], &tier) != nil || (tier != "auto" && tier != "default") {
-			return ChatRequest{}, invalid("service_tier", `only "auto" and "default" are supported`)
+			return parsedRequest{}, invalid("service_tier", `only "auto" and "default" are supported`)
 		}
 	}
 	return req, nil
@@ -268,7 +268,7 @@ func present(fields map[string]json.RawMessage, name string) bool {
 
 // do never retries. Apart from *validationError, err is non-nil exactly when
 // Outcome is not completed; if !WroteResponse the gateway writes the error itself.
-func (u upstream) do(ctx context.Context, w http.ResponseWriter, req ChatRequest) (result, error) {
+func (u upstream) do(ctx context.Context, w http.ResponseWriter, req parsedRequest) (result, error) {
 	if u.Client == nil {
 		return result{}, errors.New("proxy: upstream has no HTTP client")
 	}

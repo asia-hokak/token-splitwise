@@ -10,7 +10,7 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
 
-func (u upstream) doOpenAI(ctx context.Context, w http.ResponseWriter, req ChatRequest) (result, error) {
+func (u upstream) doOpenAI(ctx context.Context, w http.ResponseWriter, req parsedRequest) (result, error) {
 	body, err := openAIRequestBody(u.Kind, req)
 	if err != nil {
 		return result{}, err
@@ -68,7 +68,7 @@ func (u upstream) doOpenAI(ctx context.Context, w http.ResponseWriter, req ChatR
 	return res, err
 }
 
-func openAIRequestBody(kind string, req ChatRequest) ([]byte, error) {
+func openAIRequestBody(kind string, req parsedRequest) ([]byte, error) {
 	fields := maps.Clone(req.Fields)
 	fields["model"] = mustJSON(req.UpstreamModel)
 	limit := mustJSON(req.MaxOutputTokens)

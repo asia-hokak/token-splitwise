@@ -277,8 +277,6 @@ func writeError(w http.ResponseWriter, r *http.Request, res result, err error) {
 	}
 }
 
-// The estimate runs while resource holds the share row lock: it must query through q, the
-// admission transaction, because a second pool connection per admit deadlocks under load.
 func (h *handler) estimator(model string, promptTokens int64, at time.Time) func(context.Context, storage.Querier, string, int) (accounting.Money, bool) {
 	return func(ctx context.Context, q storage.Querier, kind string, maxOutput int) (accounting.Money, bool) {
 		card, err := h.d.RateCard(ctx, q, kind, model, at)
@@ -308,7 +306,7 @@ const (
 
 // promptTokenBound must not undershoot: no byte-level token is shorter than one byte, and
 // the JSON framing of a message outweighs the chat template's tokens for it.
-func promptTokenBound(req ChatRequest) int64 {
+func promptTokenBound(req parsedRequest) int64 {
 	var n int64
 	for name, raw := range req.Fields {
 		if !controlFields[name] {

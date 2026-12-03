@@ -116,7 +116,7 @@ type watchdog struct {
 	Registry *registry
 	Every    time.Duration
 	Check    func(ctx context.Context, grants []resource.Grant) (stopped map[string]error, revoked []resource.Grant, err error)
-	Log      *slog.Logger // nil means slog.Default()
+	Log      *slog.Logger // test seam; nil means slog.Default()
 }
 
 // run blocks until ctx is done. A failed check is logged and retried on the next tick.

@@ -12,7 +12,7 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
 
-func (u upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req ChatRequest) (result, error) {
+func (u upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req parsedRequest) (result, error) {
 	body, err := anthropicRequestBody(req)
 	if err != nil {
 		return result{}, err
@@ -391,7 +391,7 @@ type openAIMessage struct {
 
 // Content Anthropic cannot take is rejected, never silently dropped; sampling
 // parameters it lacks (penalties, seed, logit bias) are ignored.
-func anthropicRequestBody(req ChatRequest) ([]byte, error) {
+func anthropicRequestBody(req parsedRequest) ([]byte, error) {
 	for _, name := range []string{"functions", "function_call", "response_format", "audio", "modalities", "logprobs", "top_logprobs", "prediction"} {
 		if present(req.Fields, name) {
 			return nil, invalid(name, "not supported for Anthropic providers")
