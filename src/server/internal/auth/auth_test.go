@@ -625,6 +625,83 @@ func TestFriendRequestLifecycle(t *testing.T) {
 	}
 }
 
+type notificationRow struct{ Kind, Title, Body, SubjectType, SubjectID string }
+
+// An empty subject means NULL: neither subject column admits an empty string.
+func (f *fixture) notifications(userID string) []notificationRow {
+	f.t.Helper()
+	rows, err := f.pool.Query(f.ctx, `SELECT kind, title, body, coalesce(subject_type, ''), coalesce(subject_id::text, '')
+		FROM notifications WHERE user_id = $1 ORDER BY id`, userID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[notificationRow])
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return out
+}
+
+func TestFriendRequestAcceptedNotification(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol := f.register("alice"), f.register("bob"), f.register("carol")
+
+	fr, err := f.svc.SendFriendRequest(f.ctx, alice.ID, bob.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.RespondFriendRequest(f.ctx, bob.ID, fr.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	want := notificationRow{"friend_request_accepted", "@bob accepted your friend request",
+		"BOB is now your friend.", "friend_request", fr.ID}
+	if got := f.notifications(alice.ID); len(got) != 1 || got[0] != want {
+		t.Fatalf("requester notifications = %+v, want [%+v]", got, want)
+	}
+	if got := f.notifications(bob.ID); len(got) != 1 || got[0].Kind != "friend_request" {
+		t.Fatalf("accepter notifications = %+v, want only the original friend_request", got)
+	}
+
+	declined, err := f.svc.SendFriendRequest(f.ctx, carol.ID, alice.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceBefore := len(f.notifications(alice.ID))
+	if _, err := f.svc.RespondFriendRequest(f.ctx, alice.ID, declined.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.notifications(carol.ID); len(got) != 0 {
+		t.Fatalf("decline notified the requester: %+v", got)
+	}
+	if got := len(f.notifications(alice.ID)); got != aliceBefore {
+		t.Fatalf("decline changed the decliner's notifications: %d, want %d", got, aliceBefore)
+	}
+}
+
+func TestFriendRequestAcceptRollsBackNotification(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.register("alice"), f.register("bob")
+	fr, err := f.svc.SendFriendRequest(f.ctx, alice.ID, bob.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A deferred trigger fails the commit, after the notification insert has succeeded.
+	f.exec(`CREATE FUNCTION fail_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'test: fail at commit'; END $$`)
+	f.exec(`CREATE CONSTRAINT TRIGGER fail_at_commit AFTER INSERT ON notifications
+		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_at_commit()`)
+
+	if _, err := f.svc.RespondFriendRequest(f.ctx, bob.ID, fr.ID, true); err == nil {
+		t.Fatal("accept succeeded despite the failing commit")
+	}
+	if got := f.notifications(alice.ID); len(got) != 0 {
+		t.Fatalf("notification survived the rollback: %+v", got)
+	}
+	if ok, _ := AreFriends(f.ctx, f.pool, alice.ID, bob.ID); ok {
+		t.Fatal("friendship survived the rollback")
+	}
+}
+
 func TestConcurrentFriendRequestsCreateOne(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.register("alice"), f.register("bob")

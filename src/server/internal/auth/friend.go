@@ -165,7 +165,14 @@ func (s *Service) RespondFriendRequest(ctx context.Context, userID, requestID st
 		if err != nil {
 			return fmt.Errorf("auth: insert friendship: %w", err)
 		}
-		return nil
+		return storage.InsertNotification(ctx, tx, storage.Notification{
+			UserID:      fr.From.ID,
+			Kind:        "friend_request_accepted",
+			Title:       "@" + fr.To.Handle + " accepted your friend request",
+			Body:        fr.To.DisplayName + " is now your friend.",
+			SubjectType: "friend_request",
+			SubjectID:   fr.ID,
+		})
 	})
 	if err != nil {
 		return FriendRequest{}, err
