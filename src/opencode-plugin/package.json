@@ -5,7 +5,8 @@
   "description": "OpenCode plugin that adds the Token Splitwise proxy as a provider",
   "type": "module",
   "exports": {
-    ".": "./src/server.ts"
+    ".": "./src/server.ts",
+    "./tui": "./src/tui.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
