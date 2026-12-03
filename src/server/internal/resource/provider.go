@@ -408,23 +408,31 @@ func (s *Service) deleteProvider(ctx context.Context, ownerID, id string) error 
 }
 
 func declineOpenRequests(ctx context.Context, tx pgx.Tx, providerID string) error {
-	rows, err := tx.Query(ctx, `UPDATE share_requests SET status = 'declined', updated_at = now()
-		WHERE provider_id = $1 AND status IN ('pending', 'countered') RETURNING id::text, requester_id::text`, providerID)
+	rows, err := tx.Query(ctx, `UPDATE share_requests r SET status = 'declined', updated_at = now()
+		WHERE r.provider_id = $1 AND r.status IN ('pending', 'countered')
+		RETURNING r.id::text, r.requester_id::text,
+			(SELECT u.display_name FROM users u WHERE u.id = r.owner_id),
+			(SELECT p.display_name FROM providers p WHERE p.id = r.provider_id),
+			COALESCE((SELECT g.name FROM groups g WHERE g.id = r.group_id), '')`, providerID)
 	if err != nil {
 		return fmt.Errorf("resource: decline open requests: %w", err)
 	}
-	type req struct{ id, requester string }
+	type req struct{ id, requester, ownerName, providerName, groupName string }
 	reqs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (req, error) {
 		var q req
-		return q, r.Scan(&q.id, &q.requester)
+		return q, r.Scan(&q.id, &q.requester, &q.ownerName, &q.providerName, &q.groupName)
 	})
 	if err != nil {
 		return fmt.Errorf("resource: decline open requests: %w", err)
 	}
 	for _, q := range reqs {
+		body := fmt.Sprintf("%s deleted %s, so your request for it was declined.", q.ownerName, q.providerName)
+		if q.groupName != "" {
+			body += requestGroupSentence(q.groupName)
+		}
 		if err := storage.InsertNotification(ctx, tx, storage.Notification{
 			UserID: q.requester, Kind: "share_request_decided", Title: "Share request declined",
-			Body: "The provider you asked for was deleted.", SubjectType: "share_request", SubjectID: q.id,
+			Body: body, SubjectType: "share_request", SubjectID: q.id,
 		}); err != nil {
 			return err
 		}

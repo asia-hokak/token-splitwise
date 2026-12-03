@@ -217,11 +217,15 @@ func (s *Service) createShareRequest(ctx context.Context, requesterID string, in
 	return created, nil
 }
 
+func requestGroupSentence(groupName string) string {
+	return fmt.Sprintf(" The request is for the group %q.", groupName)
+}
+
 // notifyRequestParty tells userID that actor did something to r; did reads "accepted your request".
 func notifyRequestParty(ctx context.Context, q storage.Querier, userID string, r shareRequest, actor userRef, did, title string) error {
 	body := fmt.Sprintf("%s %s for %s.", actor.DisplayName, did, r.ProviderName)
 	if r.GroupID != "" {
-		body += fmt.Sprintf(" The request is for the group %q.", r.GroupName)
+		body += requestGroupSentence(r.GroupName)
 	}
 	return storage.InsertNotification(ctx, q, storage.Notification{
 		UserID: userID, Kind: "share_request_decided", Title: title, Body: body,
