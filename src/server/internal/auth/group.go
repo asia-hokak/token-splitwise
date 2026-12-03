@@ -32,10 +32,6 @@ type groupMember struct {
 	JoinedAt time.Time
 }
 
-func MemberRole(ctx context.Context, q storage.Querier, groupID, userID string) (role string, ok bool, err error) {
-	return memberRole(ctx, q, groupID, userID, "")
-}
-
 // lock ("FOR SHARE"/"FOR UPDATE", never client text) holds the row until commit so a
 // concurrent removal cannot invalidate a permission check.
 func memberRole(ctx context.Context, q storage.Querier, groupID, userID, lock string) (string, bool, error) {
@@ -209,7 +205,7 @@ func (s *Service) listMembers(ctx context.Context, userID, groupID string, limit
 		return nil, errNotFound
 	}
 	if len(out) == 0 {
-		if _, ok, err := MemberRole(ctx, s.pool, groupID, userID); err != nil {
+		if _, ok, err := memberRole(ctx, s.pool, groupID, userID, ""); err != nil {
 			return nil, err
 		} else if !ok {
 			return nil, errNotFound

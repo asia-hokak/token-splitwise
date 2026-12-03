@@ -9,10 +9,7 @@ import (
 )
 
 func TestPasswordHashRoundTrip(t *testing.T) {
-	h, err := hashPassword("correct horse battery staple")
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := hashPassword("correct horse battery staple")
 	if !strings.HasPrefix(h, "$argon2id$v=19$m=65536,t=3,p=4$") {
 		t.Fatalf("unexpected PHC header: %q", h)
 	}
@@ -22,17 +19,14 @@ func TestPasswordHashRoundTrip(t *testing.T) {
 	if verifyPassword(h, "correct horse battery stapl") {
 		t.Error("wrong password accepted")
 	}
-	h2, _ := hashPassword("correct horse battery staple")
+	h2 := hashPassword("correct horse battery staple")
 	if h == h2 {
 		t.Error("two hashes of one password are equal: salt is not random")
 	}
 }
 
 func TestVerifyPasswordRejectsUnparseableHash(t *testing.T) {
-	good, err := hashPassword("pw")
-	if err != nil {
-		t.Fatal(err)
-	}
+	good := hashPassword("pw")
 	parts := strings.Split(good, "$")
 	for name, h := range map[string]string{
 		"empty":         "",
@@ -132,9 +126,7 @@ func TestKDFOneSlotPerClientIP(t *testing.T) {
 
 func BenchmarkHashPassword(b *testing.B) {
 	for b.Loop() {
-		if _, err := hashPassword("a reasonably long password"); err != nil {
-			b.Fatal(err)
-		}
+		hashPassword("a reasonably long password")
 	}
 }
 

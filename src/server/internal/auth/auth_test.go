@@ -862,11 +862,11 @@ func TestGroupBasics(t *testing.T) {
 	_, err = f.svc.addMember(f.ctx, owner.ID, g.ID, friend.ID)
 	wantErr(t, err, errConflict)
 
-	if role, ok, err := MemberRole(f.ctx, f.pool, g.ID, friend.ID); err != nil || !ok || role != roleMember {
-		t.Fatalf("MemberRole = %q, %v, %v", role, ok, err)
+	if role, ok, err := memberRole(f.ctx, f.pool, g.ID, friend.ID, ""); err != nil || !ok || role != roleMember {
+		t.Fatalf("memberRole = %q, %v, %v", role, ok, err)
 	}
-	if _, ok, err := MemberRole(f.ctx, f.pool, g.ID, stranger.ID); err != nil || ok {
-		t.Fatalf("stranger MemberRole ok = %v, %v", ok, err)
+	if _, ok, err := memberRole(f.ctx, f.pool, g.ID, stranger.ID, ""); err != nil || ok {
+		t.Fatalf("stranger memberRole ok = %v, %v", ok, err)
 	}
 
 	groups, err := f.svc.listGroups(f.ctx, owner.ID, 10, "")
@@ -1030,7 +1030,7 @@ func TestGroupRoleRules(t *testing.T) {
 				t.Fatalf("revoker calls = %v", calls)
 			}
 			if tc.act == remove && tc.target.ID != "" {
-				_, stillMember, err := MemberRole(f.ctx, f.pool, groupID, tc.target.ID)
+				_, stillMember, err := memberRole(f.ctx, f.pool, groupID, tc.target.ID, "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1058,7 +1058,7 @@ func TestRemoveMemberRollsBackWhenRevocationFails(t *testing.T) {
 	if err := f.svc.removeMember(f.ctx, owner.ID, g.ID, member.ID); !errors.Is(err, f.revoker.fail) {
 		t.Fatalf("err = %v, want the revoker's error", err)
 	}
-	if _, ok, _ := MemberRole(f.ctx, f.pool, g.ID, member.ID); !ok {
+	if _, ok, _ := memberRole(f.ctx, f.pool, g.ID, member.ID, ""); !ok {
 		t.Fatal("member removed although revocation failed")
 	}
 }

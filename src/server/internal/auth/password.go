@@ -36,16 +36,14 @@ var kdfWait = 2 * time.Second
 
 var errKDFBusy = errors.New("auth: no password hashing slot free")
 
-func hashPassword(password string) (string, error) {
+func hashPassword(password string) string {
 	salt := make([]byte, argonSaltLen)
-	if _, err := rand.Read(salt); err != nil {
-		return "", fmt.Errorf("auth: salt: %w", err)
-	}
+	_, _ = rand.Read(salt)
 	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemoryKiB, argonThreads, argonKeyLen)
 	b64 := base64.RawStdEncoding
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version, argonMemoryKiB, argonTime, argonThreads,
-		b64.EncodeToString(salt), b64.EncodeToString(key)), nil
+		b64.EncodeToString(salt), b64.EncodeToString(key))
 }
 
 var errBadHash = errors.New("auth: unparseable password hash")
@@ -83,13 +81,7 @@ func parseHash(encoded string) (iterations, memory uint32, threads uint8, salt, 
 }
 
 // An unknown handle is verified against dummyHash so it costs the same as a wrong password.
-var dummyHash = sync.OnceValue(func() string {
-	h, err := hashPassword(rand.Text())
-	if err != nil {
-		panic(err)
-	}
-	return h
-})
+var dummyHash = sync.OnceValue(func() string { return hashPassword(rand.Text()) })
 
 // kdfIP queues one client IP's hashes, so that IP holds at most one global slot.
 type kdfIP struct {
@@ -158,7 +150,7 @@ func (s *Service) hashPassword(ctx context.Context, clientIP, password string) (
 		return "", err
 	}
 	defer s.releaseKDF(clientIP)
-	return hashPassword(password)
+	return hashPassword(password), nil
 }
 
 func (s *Service) verifyPassword(ctx context.Context, clientIP, encoded, password string) (bool, error) {
