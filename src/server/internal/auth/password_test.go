@@ -140,3 +140,31 @@ func TestChangePassword(t *testing.T) {
 	}
 	wantFieldError(t, f.svc.ChangePassword(f.ctx, alice.ID, sess.ID, testPassword, newPassword), "current_password")
 }
+
+func TestPasswordChangedNotification(t *testing.T) {
+	f := newFixture(t)
+	alice, sess, err := f.svc.Register(f.ctx, "alice", "Alice", testPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.svc.Login(f.ctx, "alice", testPassword); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.LogoutAll(f.ctx, alice.ID, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantFieldError(t, f.svc.ChangePassword(f.ctx, alice.ID, sess.ID, "not-the-password", "another-password-456"),
+		"current_password")
+	if got := f.notifications(alice.ID); len(got) != 0 {
+		t.Fatalf("register, login, logout-all or a failed change notified: %+v", got)
+	}
+
+	if err := f.svc.ChangePassword(f.ctx, alice.ID, sess.ID, testPassword, "another-password-456"); err != nil {
+		t.Fatal(err)
+	}
+	want := notificationRow{Kind: "password_changed", Title: "Your password was changed",
+		Body: "All your other sessions were signed out. If this wasn't you, contact your server's admin."}
+	if got := f.notifications(alice.ID); len(got) != 1 || got[0] != want {
+		t.Fatalf("notifications = %+v, want [%+v]", got, want)
+	}
+}

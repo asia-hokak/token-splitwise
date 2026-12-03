@@ -168,6 +168,14 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID, current
 		if tag.RowsAffected() == 0 {
 			return wrong
 		}
-		return revokeSessions(ctx, tx, userID, sessionID)
+		if err := revokeSessions(ctx, tx, userID, sessionID); err != nil {
+			return err
+		}
+		return storage.InsertNotification(ctx, tx, storage.Notification{
+			UserID: userID,
+			Kind:   "password_changed",
+			Title:  "Your password was changed",
+			Body:   "All your other sessions were signed out. If this wasn't you, contact your server's admin.",
+		})
 	})
 }
