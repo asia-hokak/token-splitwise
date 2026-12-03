@@ -70,6 +70,17 @@ describe('app shell', () => {
     ).toBe('page')
   })
 
+  test('the skip link moves keyboard focus into the main content', async () => {
+    renderAt('/lend')
+    await screen.findByRole('heading', { level: 1, name: 'Lend' })
+
+    const skipLink = screen.getByRole('link', { name: 'Skip to main content' })
+    skipLink.focus()
+    fireEvent.click(skipLink)
+
+    expect(document.activeElement?.id ?? '').toBe('content')
+  })
+
   test('keeps one event stream open across pages and closes it on unmount', async () => {
     const realEventSource = globalThis.EventSource
     FakeEventSource.instances = []

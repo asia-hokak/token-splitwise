@@ -59,3 +59,10 @@
 .dark\:focus-visible\:ring-destructive\/40:focus-visible {
   --tw-ring-color: var(--ring);
 }
+
+/* Radix makes each tab panel a Tab stop and ui/tabs.tsx sets outline-none on
+   it; unlayered so it beats that utility. Matches TabsTrigger's ring. */
+[data-slot='tabs-content']:focus-visible {
+  outline: 1px solid var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);
+}
