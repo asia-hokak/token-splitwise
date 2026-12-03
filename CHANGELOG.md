@@ -23,20 +23,47 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with no usable credential and opens its edit dialog at the API key field.
 - **OpenCode plugin:** `/lend` flags a provider with no usable credential, in the provider
   list and in the share confirmation.
+- **Server, proxy:** `/v1` errors that a retry cannot fix carry `x-should-retry: false`, so
+  OpenAI-compatible clients such as OpenCode do not retry them: 400, 402, 403, 404, and 502
+  `credential_unavailable` or `upstream_blocked`. 429 `rate_limited` and
+  `upstream_rate_limited`, and 502 `upstream_error`, stay retryable.
+- **SDK:** `formatUsd(nano, { fractionDigits: 'exact' })` shows every significant fraction
+  digit, at least 2, without rounding.
+- **Tests and CI, Deploy:** CI's new `black-box` job and a `black-box` gate in
+  `deploy/release-check.sh` run the e2e, integration, security and performance suites
+  under `tests/` through `tests/scripts/gate.sh`.
 
 ### Changed
 
 - **Dashboard:** form dialogs and inline forms load only when opened or shown, so Borrow,
   Lend, Splitwise and Settings each load about 40 kB (gzip) less on first visit.
-- **Contract:** `credential_set` is also false, and the proxy returns 502
-  `credential_unavailable`, when the server's key cannot decrypt a stored credential. The
-  server does not implement this yet, so clients flag only a provider with no credential.
+- **Server, proxy:** `/v1` error messages, including those in stream error events, are plain
+  sentences that say what to do next. Error codes are unchanged.
+
+### Removed
+
+- **SDK:** `addMoney` and `compareMoney`, and the type exports `paths`, `ClientAuth`,
+  `ClientOptions`, `Event` and `FormatUsdOptions`, are no longer exported.
 
 ### Fixed
 
+- **Server, proxy:** a stored credential the server's key cannot decrypt, for example after a
+  restore under another `TS_CREDENTIAL_ENCRYPTION_KEY`, gets 502 `credential_unavailable`
+  instead of 500. Nothing is sent upstream, no usage is recorded and the reservation is
+  released. The server checks every stored credential at startup and logs one error with the
+  count; such providers report `credential_set` false until the credential is re-entered.
+- **Server, proxy:** a stream stopped because its share was revoked, its provider deleted,
+  the share expired or its USD limit ran out now ends with `share_revoked`, `share_expired` or
+  `limit_exhausted`, as the contract says, instead of `request_cancelled`.
 - **Server, proxy:** a member removed from a group, or leaving it, now has in-flight requests
   on the group's shares cancelled. A stream ends with a `share_revoked` event; a
   non-streaming request gets 502 `upstream_error`. Other members' requests continue.
+- **Dashboard:** lists no longer stay stale after a change: Lend's incoming requests refetch
+  after a provider is deleted or when accepting, declining or countering fails; Borrow's lists
+  refetch when asking or answering a counter-offer fails; friend balances in Settings refetch
+  after a settlement is proposed or decided, or on a `settlement_decided` event.
+- **Dashboard:** the delete-provider dialog says that borrowers' in-flight requests are
+  cancelled and the provider's open share requests are declined.
 - **Dashboard:** after the event stream reconnects, every list an event can change is
   refetched, not only notifications, so changes made while it was down appear.
 - **Dashboard:** Lend's incoming requests table fits at 1280px, with Decline in view.
