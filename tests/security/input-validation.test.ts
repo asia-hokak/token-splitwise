@@ -19,7 +19,7 @@ type Body = Record<string, unknown>;
 type Endpoint = { name: string; path: string; auth: boolean; body: () => Body; unknownField: Body };
 
 const BAD_MONEY: [string, unknown][] = [
-  ["10 integer digits", { amount: "1234567890", currency: "USD" }],
+  ["10 integer digits", { amount: "1000000000", currency: "USD" }],
   ["a JSON number amount", { amount: 1.5, currency: "USD" }],
   ["10 fractional digits", { amount: "0.0000000001", currency: "USD" }],
   ["a negative amount", { amount: "-1.00", currency: "USD" }],
@@ -141,8 +141,8 @@ describe.skipIf(!BASE)("input validation at the boundary", () => {
     expectStatus(await call("POST", "/shares", { token: V.token, body: { ...shareBody(), usd_limit: usdLimit } }), 400);
   });
 
-  test("share PATCH usd_limit of zero is 400 and the cap is unchanged", async () => {
-    const res = await call("PATCH", `/shares/${limitedShareId}`, { token: V.token, body: { usd_limit: { amount: "0", currency: "USD" } } });
+  test.each(["0", "1000000000"])("share PATCH usd_limit of %p is 400 and the cap is unchanged", async (amount) => {
+    const res = await call("PATCH", `/shares/${limitedShareId}`, { token: V.token, body: { usd_limit: { amount, currency: "USD" } } });
     expectStatus(res, 400);
     const after = await call("GET", `/shares/${limitedShareId}`, { token: V.token });
     expect(after.body.terms.usd_limit).toEqual({ amount: "10.00", currency: "USD" });

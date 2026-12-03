@@ -104,7 +104,7 @@ export async function within<T>(promise: Promise<T>, ms: number, what: string): 
 }
 
 // Money is compared as exact BigInt nano-USD, never as a float.
-const MONEY_AMOUNT = /^-?(0|[1-9][0-9]{0,8})(\.[0-9]{1,9})?$/;
+const MONEY_AMOUNT = /^-?(0|[1-9][0-9]{0,9})(\.[0-9]{1,9})?$/;
 
 export function nano(money: Json): bigint {
   if (money?.currency !== "USD" || typeof money.amount !== "string" || !MONEY_AMOUNT.test(money.amount)) {
