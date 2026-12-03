@@ -343,12 +343,14 @@ func TestRemovedMemberIsToldOfLostShares(t *testing.T) {
 	f.exec(`UPDATE users SET display_name = initcap(handle)`)
 	g := f.group("Night Shift", alice, bob, carol, dave)
 	empty := f.group("Day Shift", alice, erin)
-	p, q, r := f.provider(alice, visibilityFriends), f.provider(carol, visibilityFriends), f.provider(bob, visibilityFriends)
+	p, q, r, d := f.provider(alice, visibilityFriends), f.provider(carol, visibilityFriends), f.provider(bob, visibilityFriends), f.provider(dave, visibilityFriends)
 	f.exec(`UPDATE providers SET display_name = 'Mock OpenAI' WHERE id = $1`, p.ID)
 	f.exec(`UPDATE providers SET display_name = 'Mock Claude' WHERE id = $1`, q.ID)
 	f.exec(`UPDATE providers SET display_name = 'Bob GPT' WHERE id = $1`, r.ID)
+	f.exec(`UPDATE providers SET display_name = 'Dave GPT' WHERE id = $1`, d.ID)
 	fromAlice, fromCarol := f.share(alice, p.ID, toGroup(g), approvalAuto, f.terms()), f.share(carol, q.ID, toGroup(g), approvalAuto, f.terms())
 	fromBob, revoked := f.share(bob, r.ID, toGroup(g), approvalAuto, f.terms()), f.share(alice, p.ID, toGroup(g), approvalAuto, f.terms())
+	fromDave := f.share(dave, d.ID, toGroup(g), approvalAuto, f.terms())
 	f.exec(`UPDATE shares SET status = 'revoked' WHERE id = $1`, revoked.ID)
 	leave := func(groupID, member, actor string) {
 		t.Helper()
@@ -372,8 +374,12 @@ func TestRemovedMemberIsToldOfLostShares(t *testing.T) {
 	leave(g, bob, alice)
 	want(bob, fromAlice.ID, `Removed from group: You were removed from the group "Night Shift", so you can no longer use Alice's share of Mock OpenAI.`)
 	want(bob, fromCarol.ID, `Removed from group: You were removed from the group "Night Shift", so you can no longer use Carol's share of Mock Claude.`)
-	want(bob, fromBob.ID, "")
+	want(bob, fromBob.ID, `Removed from group: You were removed from the group "Night Shift", so your share of Bob GPT with it ended.`)
+	want(bob, fromDave.ID, `Removed from group: You were removed from the group "Night Shift", so you can no longer use Dave's share of Dave GPT.`)
 	want(bob, revoked.ID, "")
+	if n := f.notifications(bob, "share_changed"); n != 4 {
+		t.Fatalf("removed member got %d share notices, want 4", n)
+	}
 	want(alice, fromBob.ID, "")
 	for _, u := range []string{carol, dave} {
 		want(u, fromBob.ID, `Share revoked: Bob is no longer in the group, so your share of Bob GPT ended. The share is with the group "Night Shift".`)
@@ -386,6 +392,10 @@ func TestRemovedMemberIsToldOfLostShares(t *testing.T) {
 	leave(g, dave, dave)
 	want(dave, fromAlice.ID, "")
 	want(dave, fromCarol.ID, "")
+	want(dave, fromDave.ID, "")
+	for _, u := range []string{alice, carol} {
+		want(u, fromDave.ID, `Share revoked: Dave is no longer in the group, so your share of Dave GPT ended. The share is with the group "Night Shift".`)
+	}
 
 	leave(empty, erin, alice)
 	if n := f.notifications(erin, "share_changed"); n != 0 {

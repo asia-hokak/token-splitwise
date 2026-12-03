@@ -656,7 +656,7 @@ func (s *Service) RevokeDirectShares(ctx context.Context, tx pgx.Tx, actorID, ot
 }
 
 // RevokeGroupShares runs when memberID left the group or actorID removed them. It also hides
-// the member's providers from the group, and tells a removed member which shares they lost.
+// the member's providers from the group, and tells a removed member which shares they lost or lent.
 func (s *Service) RevokeGroupShares(ctx context.Context, tx pgx.Tx, groupID, memberID, actorID string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM provider_visible_groups v USING providers p
 		WHERE v.provider_id = p.id AND v.group_id = $1 AND p.owner_id = $2`, groupID, memberID); err != nil {
@@ -674,6 +674,13 @@ func (s *Service) RevokeGroupShares(ctx context.Context, tx pgx.Tx, groupID, mem
 		users = slices.DeleteFunc(users, func(u string) bool { return u == actorID })
 		body := fmt.Sprintf("%s is no longer in the group, so your share of %s ended.", p.lenderName, p.providerName)
 		if err := notifyUsers(ctx, tx, users, p.id, "share_changed", "Share revoked", body+inGroup(p.groupName)); err != nil {
+			return err
+		}
+		if memberID == actorID {
+			continue
+		}
+		body = fmt.Sprintf("You were removed from the group \"%s\", so your share of %s with it ended.", p.groupName, p.providerName)
+		if err := notifyUsers(ctx, tx, []string{memberID}, p.id, "share_changed", "Removed from group", body); err != nil {
 			return err
 		}
 	}
