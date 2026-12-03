@@ -2,10 +2,12 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { type Json, type Schema, deref, operations, validate } from "../integration/contract/schema";
 import { BASE, type HttpResult, TEST_TIMEOUT_MS, type User, befriend, call, lend, mockUpstream, must, newUser, once, randomHex, url } from "./helpers";
 
-type Values = { at: Json[]; over?: Json };
+type Values = { at: Json[]; beyond?: Json };
 type Case = {
   key: string;
-  values: Values;
+  values?: Values;
+  // Builds the values from the bound, so the case can be mirrored onto the matching lower bound.
+  make?: (key: string) => Values;
   ok: number;
   send: (value: Json) => Promise<HttpResult>;
   echo?: (body: Json) => Json;
@@ -14,13 +16,14 @@ type Case = {
 };
 
 const UPPER = ["maxLength", "maxItems", "maximum", "pattern"];
+const LOWER = ["minLength", "minItems", "minimum", "exclusiveMinimum"];
 
 // Keys read "<operationId> <in>:<field> <keyword>"; allOf/oneOf branches share their parent's key.
 function requestBounds(): Map<string, Schema[]> {
   const found = new Map<string, Schema[]>();
   const walk = (node: Json, at: string): void => {
     const schema = deref(node);
-    for (const kw of UPPER) if (schema[kw] !== undefined) found.set(`${at} ${kw}`, [...(found.get(`${at} ${kw}`) ?? []), schema]);
+    for (const kw of [...UPPER, ...LOWER]) if (schema[kw] !== undefined) found.set(`${at} ${kw}`, [...(found.get(`${at} ${kw}`) ?? []), schema]);
     for (const [name, sub] of Object.entries(schema.properties ?? {})) walk(sub, at.endsWith(":") ? `${at}${name}` : `${at}.${name}`);
     if (schema.items) walk(schema.items, `${at}[]`);
     for (const sub of [...(schema.allOf ?? []), ...(schema.oneOf ?? [])]) walk(sub, at);
@@ -40,7 +43,7 @@ const BOUNDS = requestBounds();
 
 function nodes(key: string): Schema[] {
   const found = BOUNDS.get(key);
-  if (!found) throw new Error(`"${key}" is not an upper bound in the contract`);
+  if (!found) throw new Error(`"${key}" is not a bound in the contract`);
   return found;
 }
 
@@ -49,35 +52,41 @@ function limit(key: string): number {
   return nodes(key)[0][keyword];
 }
 
+const isLower = (key: string) => LOWER.includes(key.slice(key.lastIndexOf(" ") + 1));
+const beyond = (key: string) => limit(key) + (isLower(key) ? -1 : 1);
+const LOWER_OF: Record<string, string> = { maxLength: "minLength", maxItems: "minItems", maximum: "minimum" };
+const lowerOf = (key: string) => key.replace(/ (maxLength|maxItems|maximum)$/, (_, kw: string) => ` ${LOWER_OF[kw]}`);
+
 // 2-, 3- and 4-byte UTF-8; the emoji is also a UTF-16 surrogate pair.
 const WIDE = ["é", "中", "😀"];
 const ascii = (n: number) => "a".repeat(n);
 const wide = (n: number) => Array.from({ length: n }, (_, i) => WIDE[i % WIDE.length]).join("");
 const hex = (n: number) => randomHex(Math.ceil(n / 2)).slice(0, n);
 
+// Multi-byte text is what over-counting (bytes, UTF-16 units) wrongly rejects at a maximum
+// and wrongly accepts below a minimum.
 function text(key: string, asciiOnly = false): Values {
   const n = limit(key);
-  return { at: asciiOnly ? [ascii(n)] : [ascii(n), wide(n)], over: ascii(n + 1) };
+  if (isLower(key)) return { at: [ascii(n)], beyond: asciiOnly ? ascii(n - 1) : wide(n - 1) };
+  return { at: asciiOnly ? [ascii(n)] : [ascii(n), wide(n)], beyond: ascii(n + 1) };
 }
 
 function randomText(key: string): Values {
-  const n = limit(key);
-  return { at: [hex(n)], over: hex(n + 1) };
+  return { at: [hex(limit(key))], beyond: hex(beyond(key)) };
 }
 
 function number(key: string): Values {
-  return { at: [limit(key)], over: limit(key) + 1 };
+  return { at: [limit(key)], beyond: beyond(key) };
 }
 
 function items(key: string, item: (i: number) => string): Values {
-  const n = limit(key);
   const make = (count: number) => Array.from({ length: count }, (_, i) => item(i));
-  return { at: [make(n)], over: make(n + 1) };
+  return { at: [make(limit(key))], beyond: make(beyond(key)) };
 }
 
 const MODEL = "bnd-model";
 const HANDLE_KEYS = ["register body:handle pattern", "login body:handle pattern", "sendFriendRequest body:handle pattern"];
-const HANDLE: Values = { at: [`b_${hex(30)}`], over: `b_${hex(31)}` };
+const HANDLE: Values = { at: [`b_${hex(30)}`], beyond: `b_${hex(31)}` };
 const PASSWORD_KEYS = ["register body:password maxLength", "login body:password maxLength"];
 const PASSWORD = text(PASSWORD_KEYS[0]);
 const LAST_EVENT_ID: Values = { at: [hex(64)] };
@@ -157,9 +166,11 @@ const sortedGroups = (body: Json) => [...body.visible_group_ids].sort();
 
 const terms = (fields: Json) => ({ ends_at: inOneHour(), models: [MODEL], ...fields });
 
-// The provider offers exactly what the terms name, so only the bound under test can make them invalid.
+// The provider offers what the terms name. A model just outside the provider's own bounds cannot be
+// offered, so those one-beyond share cases are also invalid by membership and their 400 is not attributable.
 async function providerOffering(models: string[]): Promise<{ id: string; models: string[] }> {
-  const usable = [...new Set(models)].filter((m) => [...m].length <= limit("createProvider body:models[] maxLength"));
+  const fits = (m: string) => [...m].length >= limit("createProvider body:models[] minLength") && [...m].length <= limit("createProvider body:models[] maxLength");
+  const usable = [...new Set(models)].filter(fits);
   const offered = usable.length ? usable.slice(0, limit("createProvider body:models maxItems")) : [MODEL];
   const provider = must(await post("/providers", await providerBody({ models: offered })), 201, "create a provider offering the models");
   return { id: provider.id, models: offered };
@@ -225,28 +236,28 @@ const TERMS_CASES: Case[] = TERMS_OPS.flatMap((op) => {
   return [
     {
       key: key("request_limit", "maximum"),
-      values: number(key("request_limit", "maximum")),
+      make: number,
       ok: op.ok,
       send: (v) => op.send({ request_limit: v }),
       echo: (b) => op.terms(b).request_limit,
     },
     {
       key: key("max_output_tokens", "maximum"),
-      values: number(key("max_output_tokens", "maximum")),
+      make: number,
       ok: op.ok,
       send: (v) => op.send({ max_output_tokens: v }),
       echo: (b) => op.terms(b).max_output_tokens,
     },
     {
       key: key("models", "maxItems"),
-      values: items(key("models", "maxItems"), modelId),
+      make: (k) => items(k, modelId),
       ok: op.ok,
       send: (v) => op.send({ models: v }),
       echo: (b) => [...op.terms(b).models].sort(),
     },
     {
       key: key("models[]", "maxLength"),
-      values: text(key("models[]", "maxLength")),
+      make: text,
       ok: op.ok,
       send: (v) => op.send({ models: [v] }),
       echo: (b) => op.terms(b).models[0],
@@ -259,80 +270,80 @@ const chatWith = (fields: Json) => call("POST", "/v1/chat/completions", { key: B
 const modelRefKey = "proxyChatCompletions body:model maxLength";
 const refOfLength = (n: number, name: (n: number) => string) => `${hex(64)}/${name(n - 65)}`;
 
-const CASES: Case[] = [
+const UPPER_CASES: Case[] = [
   {
     key: "register body:display_name maxLength",
-    values: text("register body:display_name maxLength"),
+    make: text,
     ok: 201,
     send: (v) => register({ display_name: v }),
     echo: (b) => b.user.display_name,
   },
-  { key: "createApiKey body:name maxLength", values: text("createApiKey body:name maxLength"), ok: 201, send: (v) => post("/me/api-keys", { name: v }), echo: (b) => b.name },
-  { key: "createGroup body:name maxLength", values: text("createGroup body:name maxLength"), ok: 201, send: (v) => post("/groups", { name: v }), echo: (b) => b.name },
+  { key: "createApiKey body:name maxLength", make: text, ok: 201, send: (v) => post("/me/api-keys", { name: v }), echo: (b) => b.name },
+  { key: "createGroup body:name maxLength", make: text, ok: 201, send: (v) => post("/groups", { name: v }), echo: (b) => b.name },
   {
     key: "createGroup body:description maxLength",
-    values: text("createGroup body:description maxLength"),
+    make: text,
     ok: 201,
     send: (v) => post("/groups", { name: "bnd", description: v }),
     echo: (b) => b.description,
   },
   {
     key: "updateGroup body:name maxLength",
-    values: text("updateGroup body:name maxLength"),
+    make: text,
     ok: 200,
     send: async (v) => patch(`/groups/${await sharedGroup()}`, { name: v }),
     echo: (b) => b.name,
   },
   {
     key: "updateGroup body:description maxLength",
-    values: text("updateGroup body:description maxLength"),
+    make: text,
     ok: 200,
     send: async (v) => patch(`/groups/${await sharedGroup()}`, { name: "bnd", description: v }),
     echo: (b) => b.description,
   },
   {
     key: "createProvider body:display_name maxLength",
-    values: text("createProvider body:display_name maxLength"),
+    make: text,
     ok: 201,
     send: async (v) => post("/providers", await providerBody({ display_name: v })),
     echo: (b) => b.display_name,
   },
   {
     key: "createProvider body:credential maxLength",
-    values: text("createProvider body:credential maxLength", true),
+    make: (k) => text(k, true),
     ok: 201,
     send: async (v) => post("/providers", await providerBody({ credential: v })),
   },
   {
     key: "createProvider body:models maxItems",
-    values: items("createProvider body:models maxItems", modelId),
+    make: (k) => items(k, modelId),
     ok: 201,
     send: async (v) => post("/providers", await providerBody({ models: v })),
     echo: modelIds,
   },
   {
     key: "updateProvider body:display_name maxLength",
-    values: text("updateProvider body:display_name maxLength"),
+    make: text,
     ok: 200,
     send: async (v) => patch(`/providers/${await freshProvider()}`, { display_name: v }),
     echo: (b) => b.display_name,
   },
   {
     key: "updateProvider body:credential maxLength",
-    values: text("updateProvider body:credential maxLength", true),
+    make: (k) => text(k, true),
     ok: 200,
     send: async (v) => patch(`/providers/${await freshProvider()}`, { credential: v }),
   },
   {
     key: "updateProvider body:models maxItems",
-    values: items("updateProvider body:models maxItems", modelId),
+    make: (k) => items(k, modelId),
     ok: 200,
     send: async (v) => patch(`/providers/${await freshProvider()}`, { models: v }),
     echo: modelIds,
   },
   {
     key: "createShare header:Idempotency-Key maxLength",
-    values: randomText("createShare header:Idempotency-Key maxLength"),
+    make: randomText,
     ok: 201,
     send: async (v) => post("/shares", await shareBody({}), A, { "idempotency-key": v }),
   },
@@ -345,32 +356,32 @@ const CASES: Case[] = [
   },
   {
     key: "createShareRequest header:Idempotency-Key maxLength",
-    values: randomText("createShareRequest header:Idempotency-Key maxLength"),
+    make: randomText,
     ok: 201,
     send: (v) => askFor({}, { "idempotency-key": v }),
   },
   {
     key: "createShareRequest body:message maxLength",
-    values: text("createShareRequest body:message maxLength"),
+    make: text,
     ok: 201,
     send: (v) => askFor({ message: v }, idempotent()),
     echo: (b) => b.message,
   },
   {
     key: "markNotificationsRead body:ids maxItems",
-    values: items("markNotificationsRead body:ids maxItems", () => hex(64)),
+    make: (k) => items(k, () => hex(64)),
     ok: 204,
     send: (v) => post("/notifications/read", { ids: v }),
   },
   {
     key: "markNotificationsRead body:ids[] pattern",
-    values: { at: [hex(64)], over: hex(65) },
+    values: { at: [hex(64)], beyond: hex(65) },
     ok: 204,
     send: (v) => post("/notifications/read", { ids: [v] }),
   },
   {
     key: baseUrlKey,
-    values: { at: [urlOfLength(PLACEHOLDER_ORIGIN, limit(baseUrlKey))], over: urlOfLength(PLACEHOLDER_ORIGIN, limit(baseUrlKey) + 1) },
+    values: { at: [urlOfLength(PLACEHOLDER_ORIGIN, limit(baseUrlKey))], beyond: urlOfLength(PLACEHOLDER_ORIGIN, limit(baseUrlKey) + 1) },
     ok: 201,
     prepare: async (v) => urlOfLength((await mockUpstream()).url, v.length),
     send: async (v) => post("/providers", await providerBody({ base_url: v })),
@@ -378,21 +389,21 @@ const CASES: Case[] = [
   },
   {
     key: "createProvider body:models[] maxLength",
-    values: text("createProvider body:models[] maxLength"),
+    make: text,
     ok: 201,
     send: async (v) => post("/providers", await providerBody({ models: [v] })),
     echo: (b) => modelIds(b)[0],
   },
   {
     key: "updateProvider body:models[] maxLength",
-    values: text("updateProvider body:models[] maxLength"),
+    make: text,
     ok: 200,
     send: async (v) => patch(`/providers/${await freshProvider()}`, { models: [v] }),
     echo: (b) => modelIds(b)[0],
   },
   {
     key: groupIdsKey,
-    values: groupValues(groupIdsKey),
+    make: groupValues,
     ok: 201,
     prepare: realGroups,
     send: async (v) => post("/providers", await providerBody({ visibility: "groups", visible_group_ids: v })),
@@ -400,7 +411,7 @@ const CASES: Case[] = [
   },
   {
     key: "updateProvider body:visible_group_ids maxItems",
-    values: groupValues("updateProvider body:visible_group_ids maxItems"),
+    make: groupValues,
     ok: 200,
     prepare: realGroups,
     send: async (v) => patch(`/providers/${await freshProvider()}`, { visibility: "groups", visible_group_ids: v }),
@@ -408,24 +419,38 @@ const CASES: Case[] = [
   },
   {
     key: "proxyChatCompletions body:max_tokens maximum",
-    values: number("proxyChatCompletions body:max_tokens maximum"),
+    make: number,
     ok: 200,
     send: async (v) => chatWith({ model: `${(await lent()).share.id}/${MODEL}`, max_tokens: v }),
   },
   // A well-formed `<id>/<model>` that names nothing is a 404 by contract, so a 400 can only come from the length.
   {
     key: modelRefKey,
-    values: { at: [refOfLength(limit(modelRefKey), ascii), refOfLength(limit(modelRefKey), wide)], over: refOfLength(limit(modelRefKey) + 1, ascii) },
+    values: { at: [refOfLength(limit(modelRefKey), ascii), refOfLength(limit(modelRefKey), wide)], beyond: refOfLength(limit(modelRefKey) + 1, ascii) },
     ok: 404,
     send: (v) => chatWith({ model: v }),
   },
   ...TERMS_CASES,
 ];
 
+const LOWER_ONLY_CASES: Case[] = [
+  { key: "register body:password minLength", make: text, ok: 201, send: (v) => register({ password: v }) },
+  // A well-formed wrong password is 401 by contract, so a 400 can only come from the length.
+  { key: "login body:password minLength", make: text, ok: 401, send: (v) => login(A.handle, v) },
+  { key: "proxyChatCompletions body:model minLength", make: text, ok: 404, send: (v) => chatWith({ model: v }) },
+];
+
+const CASES = [
+  ...UPPER_CASES,
+  ...UPPER_CASES.filter((c) => c.make && lowerOf(c.key) !== c.key && BOUNDS.has(lowerOf(c.key))).map((c) => ({ ...c, key: lowerOf(c.key) })),
+  ...LOWER_ONLY_CASES,
+].map((c) => ({ ...c, values: c.values ?? c.make!(c.key) }));
+
 const LIST_VALUES = new Map(
   LISTS.flatMap((op): [string, Values][] => [
     [`${op.id} query:limit maximum`, number(`${op.id} query:limit maximum`)],
-    [`${op.id} query:cursor maxLength`, { at: [], over: ascii(limit(`${op.id} query:cursor maxLength`) + 1) }],
+    [`${op.id} query:limit minimum`, number(`${op.id} query:limit minimum`)],
+    [`${op.id} query:cursor maxLength`, { at: [], beyond: ascii(limit(`${op.id} query:cursor maxLength`) + 1) }],
   ]),
 );
 
@@ -450,18 +475,18 @@ function lastReplaced(value: string): string {
 }
 
 describe("contract bounds: the case table matches the contract", () => {
-  test("every upper bound in a request schema is exercised here or skipped with a reason", () => {
+  test("every bound in a request schema is exercised here or skipped with a reason", () => {
     const untested = [...BOUNDS.keys()].filter((k) => !VALUES.has(k) && !SKIPPED.some(([re]) => re.test(k)));
     expect(untested).toEqual([]);
     expect([...VALUES.keys()].filter((k) => !BOUNDS.has(k))).toEqual([]);
     expect(SKIPPED.filter(([re]) => ![...BOUNDS.keys()].some((k) => re.test(k))).map(([re]) => String(re))).toEqual([]);
   });
 
-  test.each([...VALUES])("%s: values at the limit satisfy it and one past does not", (key, values) => {
+  test.each([...VALUES])("%s: values at the limit satisfy it and one beyond does not", (key, values) => {
     for (const value of values.at) {
       for (const schema of nodes(key)) expect(validate(schema, value)).toEqual([]);
     }
-    if (values.over !== undefined) expect(nodes(key).some((schema) => validate(schema, values.over).length > 0)).toBe(true);
+    if (values.beyond !== undefined) expect(nodes(key).some((schema) => validate(schema, values.beyond).length > 0)).toBe(true);
   });
 });
 
@@ -483,11 +508,11 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
         TEST_TIMEOUT_MS,
       );
     }
-    if (c.values.over !== undefined) {
-      test(`${c.key}: ${label(c.values.over)}, one past the limit, is 400 while the limit itself is ${c.ok}`, async () => {
+    if (c.values.beyond !== undefined) {
+      test(`${c.key}: ${label(c.values.beyond)}, one ${isLower(c.key) ? "below" : "past"} the limit, is 400 while the limit itself is ${c.ok}`, async () => {
         const prepare = c.prepare ?? (async (v: Json) => v);
         must(await c.send(await prepare(c.values.at[0])), c.ok, `${c.key} at the limit (control)`);
-        must(await c.send(await prepare(c.values.over)), 400, c.key);
+        must(await c.send(await prepare(c.values.beyond)), 400, c.key);
       }, TEST_TIMEOUT_MS);
     }
   }
@@ -501,9 +526,9 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
   }, TEST_TIMEOUT_MS);
 
   test(`${HANDLE_KEYS.join(", ")}: a handle one past the limit is 400`, async () => {
-    must(await register({ handle: HANDLE.over }), 400, "register");
-    must(await login(HANDLE.over, "pw-not-checked"), 400, "login");
-    must(await post("/friend-requests", { handle: HANDLE.over }), 400, "send friend request");
+    must(await register({ handle: HANDLE.beyond }), 400, "register");
+    must(await login(HANDLE.beyond, "pw-not-checked"), 400, "login");
+    must(await post("/friend-requests", { handle: HANDLE.beyond }), 400, "send friend request");
   }, TEST_TIMEOUT_MS);
 
   for (const password of PASSWORD.at) {
@@ -515,9 +540,9 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
     }, TEST_TIMEOUT_MS);
   }
 
-  test(`${PASSWORD_KEYS.join(", ")}: ${label(PASSWORD.over)}, one past the limit, is 400`, async () => {
-    must(await register({ password: PASSWORD.over }), 400, "register");
-    must(await login(A.handle, PASSWORD.over), 400, "login");
+  test(`${PASSWORD_KEYS.join(", ")}: ${label(PASSWORD.beyond)}, one past the limit, is 400`, async () => {
+    must(await register({ password: PASSWORD.beyond }), 400, "register");
+    must(await login(A.handle, PASSWORD.beyond), 400, "login");
   }, TEST_TIMEOUT_MS);
 
   test("streamEvents header:Last-Event-ID pattern: an id at the limit opens the stream", async () => {
@@ -537,12 +562,14 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
   const listPath = async (path: string) => (path.includes("{groupId}") ? path.replace("{groupId}", await sharedGroup()) : path);
 
   for (const op of LISTS) {
-    const { at, over } = LIST_VALUES.get(`${op.id} query:limit maximum`)!;
-    test(`${op.id} query:limit maximum: limit=${at[0]} is 200 and limit=${over} is 400`, async () => {
-      must(await call("GET", `${await listPath(op.path)}?limit=${at[0]}`, { session: A.session }), 200, `limit=${at[0]}`);
-      must(await call("GET", `${await listPath(op.path)}?limit=${over}`, { session: A.session }), 400, `limit=${over}`);
-    }, TEST_TIMEOUT_MS);
-    const cursor = LIST_VALUES.get(`${op.id} query:cursor maxLength`)!.over;
+    for (const keyword of ["maximum", "minimum"]) {
+      const { at, beyond } = LIST_VALUES.get(`${op.id} query:limit ${keyword}`)!;
+      test(`${op.id} query:limit ${keyword}: limit=${at[0]} is 200 and limit=${beyond} is 400`, async () => {
+        must(await call("GET", `${await listPath(op.path)}?limit=${at[0]}`, { session: A.session }), 200, `limit=${at[0]}`);
+        must(await call("GET", `${await listPath(op.path)}?limit=${beyond}`, { session: A.session }), 400, `limit=${beyond}`);
+      }, TEST_TIMEOUT_MS);
+    }
+    const cursor = LIST_VALUES.get(`${op.id} query:cursor maxLength`)!.beyond;
     test(`${op.id} query:cursor maxLength: a cursor of ${label(cursor)}, one past the limit, is 400`, async () => {
       must(await call("GET", `${await listPath(op.path)}?cursor=${cursor}`, { session: A.session }), 400, "long cursor");
     }, TEST_TIMEOUT_MS);
