@@ -3,18 +3,25 @@ import { DEFAULT_CONTENT, type MockUpstream, type Scenario } from "../mocks/upst
 import { validate } from "../integration/contract/schema";
 import {
   BASE,
+  PRICED_MODEL,
   TEST_TIMEOUT_MS,
   balances,
+  call,
   expectNotCountedAsZero,
   friendsPair,
   lend,
   mockUpstream,
+  must,
+  nano,
   newUsageEvent,
   once,
   openStream,
+  poll,
   readSSE,
   url,
+  usageEvents,
   usageIds,
+  usd,
   within,
   type Json,
   type Lent,
@@ -121,7 +128,8 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
     const pair = await friendsPair();
     const models = [...STATUS_MODELS, ...RATE_LIMIT_MODELS, M_HANG, M_SLOW];
     const lent = await lend(pair, models, { models });
-    return { pair, lent, mock: await mockUpstream() };
+    const limited = await lend(pair, [PRICED_MODEL], { models: [PRICED_MODEL], usd_limit: usd(1_000_000_000_000n) });
+    return { pair, lent, limited, mock: await mockUpstream() };
   });
   const shareModel = async (model: string) => `${(await setup()).lent.share.id}/${model}`;
 
@@ -137,6 +145,25 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
       expect(modelCalls(mock, model)).toBeGreaterThan(calls);
       expectError(res, `upstream ${status}`);
       expectNothingFromUpstream(res, lent, mock);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each(STATUS_CASES)(
+    "upstream %s on a USD-limited share costs nothing and releases its reservation",
+    async (_name, status, kind, stream) => {
+      const { pair, limited, mock } = await setup();
+      mock.setScenario(PRICED_MODEL, { status, errorBody: upstreamBody(kind, limited.credential, mock.url) });
+
+      expectError(await proxy(pair.borrower.key, `${limited.share.id}/${PRICED_MODEL}`, stream), `upstream ${status}`);
+
+      await poll(
+        "the share's spent to be zero",
+        async () => must(await call("GET", `/shares/${limited.share.id}`, { session: pair.lender.session }), 200, "get share").spent,
+        (spent) => nano(spent) === 0n,
+      );
+      const priced = (await usageEvents(pair.borrower)).filter((e) => e.share_id === limited.share.id && e.cost !== undefined && nano(e.cost) !== 0n);
+      expect(priced).toEqual([]);
     },
     TEST_TIMEOUT_MS,
   );
