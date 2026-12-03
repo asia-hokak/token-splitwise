@@ -171,11 +171,29 @@ test('coalesces a burst into one toast and saves the last id', async () => {
   expect(run.toasts).toEqual([
     {
       title: 'Token Splitwise',
-      message: '3 new notifications',
+      message: 'Title n1 (+2 more)',
       variant: 'info',
     },
   ])
   expect(run.saved).toEqual(['n3'])
+  run.controller.abort()
+  await run.done
+})
+
+test('counts a burst whose first title is blank', async () => {
+  const burst = [notification('n1', { title: ' \u200b\n' }), notification('n2')]
+  const run = start(
+    { events: [() => openStream(...burst)] },
+    { saved: { lastEventId: 'n0' } }
+  )
+  await until(() => run.saved.length === 1)
+  expect(run.toasts).toEqual([
+    {
+      title: 'Token Splitwise',
+      message: '2 new notifications',
+      variant: 'info',
+    },
+  ])
   run.controller.abort()
   await run.done
 })
@@ -231,7 +249,7 @@ test('counts only unseen notifications in a burst', async () => {
   )
   await until(() => run.saved.length === 2)
   expect(run.toasts.map((t) => t.message)).toEqual([
-    '2 new notifications',
+    'Title n1 (+1 more)',
     'Title n3',
   ])
   expect(run.saved).toEqual(['n1', 'n2'])
@@ -264,7 +282,7 @@ test('after a restart, toasts only what the replay adds to the previous run', as
   await until(() => first.saved.length === 1)
   first.controller.abort()
   await first.done
-  expect(first.toasts.map((t) => t.message)).toEqual(['2 new notifications'])
+  expect(first.toasts.map((t) => t.message)).toEqual(['Title n1 (+1 more)'])
 
   const replay = [notification('n1'), notification('n2'), notification('n3')]
   const second = start(

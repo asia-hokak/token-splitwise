@@ -182,7 +182,7 @@ async function present(
   if (unread.length > 1) {
     options.toast({
       title: APP,
-      message: `${unread.length} new notifications`,
+      message: burstMessage(first?.title, unread.length),
       variant: 'info',
     })
   } else if (first) {
@@ -210,6 +210,13 @@ function remember(seen: Set<string>, id: string): boolean {
     if (oldest !== undefined) seen.delete(oldest)
   }
   return true
+}
+
+function burstMessage(firstTitle: string | undefined, count: number): string {
+  const title = plain(firstTitle, '', TITLE_CHARS)
+  return title === ''
+    ? `${count} new notifications`
+    : `${title} (+${count - 1} more)`
 }
 
 function notificationToast(notification: Notification): Toast {
