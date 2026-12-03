@@ -22,7 +22,8 @@ describe('parseAmount / formatAmount', () => {
     ['1234.5', 1_234_500_000_000n, '1234.5'],
     ['0.000000001', 1n, '0.000000001'],
     ['-0', 0n, '0'],
-    ['999999999999999.999999999', 999_999_999_999_999_999_999_999n, '999999999999999.999999999'],
+    ['999999999.999999999', 999_999_999_999_999_999n, '999999999.999999999'],
+    ['-999999999.999999999', -999_999_999_999_999_999n, '-999999999.999999999'],
   ])('%p parses to %p nano and formats as %p', (amount, nano, canonical) => {
     expect(parseAmount(amount)).toBe(nano)
     expect(formatAmount(nano)).toBe(canonical)
@@ -44,7 +45,9 @@ describe('parseAmount / formatAmount', () => {
     'Infinity',
     '',
     '-',
-    '1234567890123456',
+    '1000000000',
+    '-1000000000',
+    '1000000000.5',
     '0x10',
   ])('rejects %p', (amount) => {
     expect(() => parseAmount(amount)).toThrow(TypeError)
@@ -55,8 +58,14 @@ describe('parseAmount / formatAmount', () => {
   })
 
   test('refuses to format a value outside the contract range', () => {
-    expect(() => formatAmount(10n ** 24n)).toThrow(RangeError)
-    expect(() => formatAmount(-(10n ** 24n))).toThrow(RangeError)
+    expect(() => formatAmount(10n ** 18n)).toThrow(RangeError)
+    expect(() => formatAmount(-(10n ** 18n))).toThrow(RangeError)
+  })
+
+  test('the contract range fits int64 nano-USD', () => {
+    const int64Max = 2n ** 63n - 1n
+    expect(parseAmount('999999999.999999999') <= int64Max).toBe(true)
+    expect(parseAmount('-999999999.999999999') >= -int64Max - 1n).toBe(true)
   })
 })
 
@@ -66,13 +75,13 @@ describe('arithmetic', () => {
   })
 
   test('keeps nano-USD precision at large magnitudes', () => {
-    expect(addMoney(usd('999999999999998.999999999'), usd('0.000000001'))).toEqual(
-      usd('999999999999999')
-    )
+    expect(addMoney(usd('999999998.999999999'), usd('0.000000001'))).toEqual(usd('999999999'))
+    expect(addMoney(usd('999999999'), usd('0.999999999'))).toEqual(usd('999999999.999999999'))
   })
 
   test('sum that leaves the contract range throws instead of wrapping', () => {
-    expect(() => addMoney(usd('999999999999999.999999999'), usd('0.000000001'))).toThrow(
+    expect(() => addMoney(usd('999999999.999999999'), usd('0.000000001'))).toThrow(RangeError)
+    expect(() => addMoney(usd('-999999999.999999999'), usd('-0.000000001'))).toThrow(
       RangeError
     )
   })
@@ -111,7 +120,7 @@ describe('formatUsd', () => {
     ['-0.005', '-$0.01'],
     ['0.004999999', '$0.00'],
     ['-0.004', '$0.00'],
-    ['999999999999999.999999999', '$1,000,000,000,000,000.00'],
+    ['999999999.999999999', '$1,000,000,000.00'],
   ])('%p displays as %p', (amount, display) => {
     expect(formatUsd(usd(amount))).toBe(display)
   })

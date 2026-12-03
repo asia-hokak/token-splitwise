@@ -4,6 +4,7 @@ export {
   createClient,
   unwrap,
   type ApiClient,
+  type ClientAuth,
   type ClientOptions,
 } from './client'
 export {

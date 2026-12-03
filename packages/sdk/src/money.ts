@@ -1,16 +1,16 @@
 // Money per the contract: `{ amount, currency: "USD" }`, where `amount` is an exact decimal
-// string with up to 9 fractional digits. Arithmetic is done on bigint nano-USD only;
-// a JS number never holds a money value.
+// string with at most 9 integer and 9 fractional digits, so every value fits int64 nano-USD
+// on the server. Arithmetic is done on bigint nano-USD only; a JS number never holds money.
 import type { components } from './generated/schema'
 
 export type Money = components['schemas']['Money']
 
 /** Mirrors `components.schemas.Money.properties.amount.pattern` in the contract. */
-const AMOUNT_PATTERN = /^-?(0|[1-9][0-9]{0,14})(\.[0-9]{1,9})?$/
+const AMOUNT_PATTERN = /^-?(0|[1-9][0-9]{0,8})(\.[0-9]{1,9})?$/
 const NANO_DIGITS = 9
 const NANO_PER_USD = 10n ** BigInt(NANO_DIGITS)
-/** 15 integer digits: the largest magnitude the contract pattern can express, exclusive. */
-const NANO_LIMIT = 10n ** 15n * NANO_PER_USD
+/** 9 integer digits: the largest magnitude the contract pattern can express, exclusive. */
+const NANO_LIMIT = 10n ** 9n * NANO_PER_USD
 
 function describe(value: unknown): string {
   return typeof value === 'string'
@@ -37,7 +37,7 @@ export function parseAmount(amount: string): bigint {
 export function formatAmount(nano: bigint): string {
   const magnitude = nano < 0n ? -nano : nano
   if (magnitude >= NANO_LIMIT) {
-    throw new RangeError('Money amount exceeds the contract range of 15 integer digits')
+    throw new RangeError('Money amount exceeds the contract range of 9 integer digits')
   }
   const whole = magnitude / NANO_PER_USD
   const fraction = (magnitude % NANO_PER_USD)

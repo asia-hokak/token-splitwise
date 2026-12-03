@@ -12,11 +12,24 @@ type TokenSource = () =>
   | undefined
   | Promise<string | null | undefined>
 
+/**
+ * How requests authenticate. Exactly one credential is ever sent, and only to `baseUrl`'s
+ * origin; requests to any other origin go out with `credentials: 'omit'` and no header.
+ * - `cookie`: browsers. `credentials: 'include'` so the httpOnly `ts_session` cookie rides
+ *   along; no Authorization header.
+ * - `bearer`: the plugin and other non-browser clients. `Authorization: Bearer <token>`
+ *   (a session token, or a `tsk_` key for `/v1/*`) and `credentials: 'omit'`.
+ *   An empty token sends no header.
+ */
+export type ClientAuth =
+  | { type: 'cookie' }
+  | { type: 'bearer'; getToken: TokenSource }
+
 export interface ClientOptions {
-  /** Server origin, e.g. `http://localhost:8080`. The token is only ever sent here. */
+  /** Server origin, e.g. `http://localhost:8080`. Credentials are only ever sent here. */
   baseUrl: string
-  /** Session token for the management API (or a `tsk_` key for `/v1/*`). Empty = no header. */
-  getToken?: TokenSource
+  /** Absent: requests carry no credential (e.g. a bare `/healthz` probe). */
+  auth?: ClientAuth
   /** Injectable for tests. Defaults to the global `fetch`. */
   fetch?: typeof fetch
 }
@@ -30,35 +43,49 @@ export class ApiError extends Error {
   readonly status: number
   readonly code: string
   readonly fields: Readonly<Record<string, string>>
+  /** From a valid `Retry-After: <seconds>` header (sent with 429); otherwise undefined. */
+  readonly retryAfterSeconds: number | undefined
 
   constructor(
     status: number,
     code: string,
     message: string,
-    fields: Record<string, string> = {}
+    fields: Record<string, string> = {},
+    retryAfterSeconds?: number
   ) {
     super(message)
     this.status = status
     this.code = code
     this.fields = Object.freeze({ ...fields })
+    this.retryAfterSeconds = retryAfterSeconds
   }
 
-  static fromResponse(status: number, body: unknown): ApiError {
+  /** `body` is the already-parsed response body, if any. */
+  static fromResponse(response: Response, body: unknown): ApiError {
+    const { status } = response
+    const retryAfter = parseRetryAfter(response.headers.get('Retry-After'))
     const envelope = readErrorEnvelope(body)
     if (envelope) {
-      return new ApiError(
-        status,
-        envelope.code,
-        envelope.message,
-        envelope.fields
-      )
+      return new ApiError(status, envelope.code, envelope.message, envelope.fields, retryAfter)
     }
     return new ApiError(
       status,
       `http_${status}`,
-      `Request failed with status ${status}`
+      `Request failed with status ${status}`,
+      {},
+      retryAfter
     )
   }
+}
+
+/**
+ * The contract declares `Retry-After` as integer seconds, minimum 1. Anything else
+ * (absent, an HTTP-date, "0", "1.5", "-3", leading zeros, beyond 2^53) is undefined.
+ */
+export function parseRetryAfter(header: string | null): number | undefined {
+  if (header === null || !/^[1-9][0-9]*$/.test(header)) return undefined
+  const seconds = Number(header)
+  return Number.isSafeInteger(seconds) ? seconds : undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -94,19 +121,31 @@ export function createClient(options: ClientOptions): ApiClient {
     baseUrl: options.baseUrl,
     ...(options.fetch ? { fetch: options.fetch } : {}),
   })
-  const getToken = options.getToken
-  if (getToken) {
+  const auth = options.auth
+  if (auth) {
     client.use({
-      async onRequest({ request }) {
-        // A per-request `baseUrl` override must never receive the credential.
-        if (new URL(request.url).origin !== allowedOrigin) return request
-        const token = await getToken()
-        if (token) request.headers.set('Authorization', `Bearer ${token}`)
-        return request
-      },
+      onRequest: ({ request }) => withCredentials(request, auth, allowedOrigin),
     })
   }
   return client
+}
+
+/**
+ * Applies `auth` to `request`. Not exported from the package; shared with the event stream
+ * so both follow one rule: a per-request URL on another origin never gets the credential.
+ */
+export async function withCredentials(
+  request: Request,
+  auth: ClientAuth,
+  allowedOrigin: string
+): Promise<Request> {
+  if (new URL(request.url).origin !== allowedOrigin) {
+    return new Request(request, { credentials: 'omit' })
+  }
+  if (auth.type === 'cookie') return new Request(request, { credentials: 'include' })
+  const token = await auth.getToken()
+  if (token) request.headers.set('Authorization', `Bearer ${token}`)
+  return new Request(request, { credentials: 'omit' })
 }
 
 /** Resolves to the 2xx body (`undefined` for 204); rejects with `ApiError` otherwise. */
@@ -116,7 +155,7 @@ export async function unwrap<Data>(
   const result = await pending
   // openapi-fetch reports an empty non-2xx body as `error: undefined`, so `ok` decides.
   if (!result.response.ok) {
-    throw ApiError.fromResponse(result.response.status, result.error)
+    throw ApiError.fromResponse(result.response, result.error)
   }
   // Invariant: response.ok means openapi-fetch took its success branch and set `data`.
   return result.data as Data

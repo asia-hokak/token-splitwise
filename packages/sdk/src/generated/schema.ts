@@ -502,7 +502,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Only the recipient may confirm or reject. */
+        /** @description Only the recipient may confirm or reject; the proposer gets 403. */
         post: operations["respondSettlement"];
         delete?: never;
         options?: never;
@@ -551,7 +551,8 @@ export interface paths {
         };
         /**
          * @description Server-Sent Events. Each `data:` line is one `Event` JSON object; the SSE `id` is the
-         *     notification id. Reconnect with `Last-Event-ID` to receive what was missed.
+         *     notification id. Reconnect with `Last-Event-ID` to receive what was missed. Browsers
+         *     authenticate with the session cookie (EventSource cannot send headers).
          */
         get: operations["streamEvents"];
         put?: never;
@@ -569,7 +570,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Models the key's owner may use now, as `<share_id>/<model>` ids. OpenAI-compatible shape. */
+        /**
+         * @description Models the key's owner may use now, OpenAI-compatible shape. Ids are
+         *     `<share_id>/<model>` for a borrowed share and `<provider_id>/<model>` for a provider
+         *     the caller owns (own-resource use: tracked, never creates debt).
+         */
         get: operations["proxyListModels"];
         put?: never;
         post?: never;
@@ -589,7 +594,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * @description OpenAI-compatible chat completions. `model` must be `<share_id>/<upstream model>`.
+         * @description OpenAI-compatible chat completions. `model` is an id from /v1/models:
+         *     `<share_id>/<model>` (borrowed) or `<provider_id>/<model>` (own provider).
+         *     Rejections: another user's share or provider, or an unknown id → 404; your share is
+         *     paused, revoked or expired, or the model is not allowed → 403 with code
+         *     `share_paused`, `share_revoked`, `share_expired` or `model_not_allowed`; the share's
+         *     limit cannot cover the reservation → 402 `limit_exhausted`.
          *     The body is forwarded to the upstream adapter; `stream: true` returns SSE. The server
          *     checks the share is active, the model is allowed and the remaining limit covers the
          *     reservation before forwarding, and cancels the upstream request on revoke, expiry or
@@ -613,13 +623,18 @@ export interface components {
         Timestamp: string;
         Money: {
             /**
-             * @description Exact decimal, up to 9 fractional digits. Never parse into a float.
+             * @description Exact decimal, at most 9 integer and 9 fractional digits, so every amount fits
+             *     int64 nano-USD. Never parse into a float.
              * @example 0.004125
              * @example -12.50
              */
             amount: string;
             /** @constant */
             currency: "USD";
+        };
+        /** @description Money that cannot be negative. Used for limits and payments. */
+        NonNegativeMoney: components["schemas"]["Money"] & {
+            amount?: unknown;
         };
         Error: {
             error: {
@@ -652,14 +667,24 @@ export interface components {
             handle: components["schemas"]["Handle"];
             display_name: string;
             password: string;
+            session_mode?: components["schemas"]["SessionMode"];
         };
         LoginRequest: {
             handle: components["schemas"]["Handle"];
             password: string;
+            session_mode?: components["schemas"]["SessionMode"];
         };
+        /**
+         * @description `cookie` (default, browsers): the session is set as an httpOnly; Secure;
+         *     SameSite=Strict `ts_session` cookie and `token` is omitted from the body.
+         *     `bearer` (plugin, CLI): `token` is returned in the body and no cookie is set.
+         * @default cookie
+         * @enum {string}
+         */
+        SessionMode: "cookie" | "bearer";
         Session: {
-            /** @description Opaque bearer token. Stored hashed server-side. */
-            token: string;
+            /** @description Opaque bearer token, only when session_mode is bearer. Stored hashed server-side. */
+            token?: string;
             expires_at: components["schemas"]["Timestamp"];
             user: components["schemas"]["User"];
         };
@@ -725,8 +750,13 @@ export interface components {
             display_name: string;
             /**
              * Format: uri
-             * @description Required for `openai_compatible`, ignored otherwise. https only; private,
-             *     loopback and link-local addresses are rejected (SSRF).
+             * @description Required for `openai_compatible`, ignored otherwise. The API root in OpenAI SDK
+             *     convention: the server calls `{base_url}/chat/completions`, e.g.
+             *     `https://example.com/v1`. https only; private, loopback and link-local addresses
+             *     are rejected (SSRF), re-checked against the resolved IP at connect time. The only
+             *     exception is an exact `host:port` listed in the server's test-only
+             *     `TS_UPSTREAM_ALLOW_INSECURE_HOSTS`, which is empty by default and never set in a
+             *     shared deployment.
              */
             base_url?: string;
             credential: string;
@@ -759,11 +789,12 @@ export interface components {
             id: components["schemas"]["Id"];
             readonly display_name?: string;
         };
-        ShareTerms: {
+        ShareTerms: components["schemas"]["ShareTermsFields"];
+        ShareTermsFields: {
             starts_at?: components["schemas"]["Timestamp"];
             ends_at: components["schemas"]["Timestamp"];
-            /** @description Absent means no USD cap. */
-            usd_limit?: components["schemas"]["Money"];
+            /** @description Greater than zero. Absent means no USD cap. */
+            usd_limit?: components["schemas"]["NonNegativeMoney"];
             request_limit?: number;
             /** @description Per-request output cap; reduces limit overshoot. */
             max_output_tokens?: number;
@@ -776,14 +807,14 @@ export interface components {
         ApprovalMode: "auto" | "ask";
         /** @enum {string} */
         ShareStatus: "scheduled" | "active" | "paused" | "expired" | "revoked" | "exhausted";
-        ShareCreate: components["schemas"]["ShareTerms"] & {
+        ShareCreate: components["schemas"]["ShareTermsFields"] & {
             provider_id: components["schemas"]["Id"];
             grantee: components["schemas"]["Grantee"];
             approval_mode: components["schemas"]["ApprovalMode"];
         };
         ShareUpdate: {
             ends_at?: components["schemas"]["Timestamp"];
-            usd_limit?: components["schemas"]["Money"] | null;
+            usd_limit?: components["schemas"]["NonNegativeMoney"] | null;
             request_limit?: number | null;
             max_output_tokens?: number | null;
             models?: string[];
@@ -868,7 +899,8 @@ export interface components {
         UsageEvent: {
             id: components["schemas"]["Id"];
             occurred_at: components["schemas"]["Timestamp"];
-            share_id: components["schemas"]["Id"];
+            /** @description Absent exactly when own_resource is true. */
+            share_id?: components["schemas"]["Id"];
             provider_id: components["schemas"]["Id"];
             model: string;
             borrower: components["schemas"]["UserRef"];
@@ -879,7 +911,7 @@ export interface components {
             /** @description Absent unless resolved. */
             cost?: components["schemas"]["Money"];
             pricing?: {
-                /** @description Where the rate came from, e.g. the provider's official pricing page. */
+                /** @description Where the rate came from, e.g. the provider's official pricing page. `openai_compatible` usage is priced only from an explicitly loaded rate card for that model; otherwise it stays unresolved_pricing. */
                 source: string;
                 /** @description Effective version of the rate card used. */
                 version: string;
@@ -920,7 +952,8 @@ export interface components {
         SettlementCreate: {
             to_user_id: components["schemas"]["Id"];
             group_id?: components["schemas"]["Id"];
-            amount: components["schemas"]["Money"];
+            /** @description Must be greater than zero. */
+            amount: components["schemas"]["NonNegativeMoney"];
             note?: string;
         };
         Settlement: {
@@ -1011,9 +1044,11 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Rate limited. See `Retry-After`. */
+        /** @description Rate limited. */
         TooManyRequests: {
             headers: {
+                /** @description Seconds to wait before retrying. */
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {
@@ -1135,7 +1170,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Session revoked. */
+            /** @description Current session revoked; the session cookie is cleared. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -1332,7 +1367,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Request sent. Also returned (with no new request) when the handle does not exist, so handles cannot be enumerated. */
+            /** @description Request sent. Handles are public identifiers; abuse is bounded by rate limiting. */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -1343,6 +1378,8 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
         };
     };
@@ -2152,6 +2189,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
         };
@@ -2295,6 +2333,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             402: components["responses"]["LimitExhausted"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["UpstreamError"];
         };

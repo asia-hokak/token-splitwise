@@ -1,11 +1,22 @@
 import { describe, expect, test } from 'bun:test'
 
-import { ApiError, createClient, unwrap } from './client'
+import {
+  ApiError,
+  createClient,
+  parseRetryAfter,
+  unwrap,
+  type ClientAuth,
+} from './client'
 import type { components } from './generated/schema'
+import { useSpecRequest } from './test-support'
+
+useSpecRequest()
 
 const BASE_URL = 'http://api.test'
 // Synthetic placeholder, not a credential.
 const SESSION = 'test-session-placeholder'
+const BEARER: ClientAuth = { type: 'bearer', getToken: () => SESSION }
+const COOKIE: ClientAuth = { type: 'cookie' }
 
 const user: components['schemas']['User'] = {
   id: 'u_1',
@@ -14,10 +25,10 @@ const user: components['schemas']['User'] = {
   created_at: '2026-01-01T00:00:00Z',
 }
 
-function json(status: number, body: unknown): Response {
+function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
   })
 }
 
@@ -31,10 +42,10 @@ function mockFetch(respond: (request: Request) => Response) {
   return { fetch, requests }
 }
 
-describe('auth header', () => {
-  test('sends Authorization: Bearer from getToken', async () => {
+describe('bearer auth', () => {
+  test('sends Authorization: Bearer from getToken and omits cookies', async () => {
     const mock = mockFetch(() => json(200, user))
-    const api = createClient({ baseUrl: BASE_URL, getToken: () => SESSION, fetch: mock.fetch })
+    const api = createClient({ baseUrl: BASE_URL, auth: BEARER, fetch: mock.fetch })
 
     const me: components['schemas']['User'] = await unwrap(api.GET('/me'))
 
@@ -42,13 +53,14 @@ describe('auth header', () => {
     expect(mock.requests).toHaveLength(1)
     expect(mock.requests[0]?.url).toBe(`${BASE_URL}/me`)
     expect(mock.requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
+    expect(mock.requests[0]?.credentials).toBe('omit')
   })
 
   test('awaits an async getToken', async () => {
     const mock = mockFetch(() => json(200, user))
     const api = createClient({
       baseUrl: BASE_URL,
-      getToken: async () => SESSION,
+      auth: { type: 'bearer', getToken: async () => SESSION },
       fetch: mock.fetch,
     })
     await unwrap(api.GET('/me'))
@@ -57,17 +69,57 @@ describe('auth header', () => {
 
   test('omits the header when there is no token', async () => {
     const mock = mockFetch(() => json(200, user))
-    const api = createClient({ baseUrl: BASE_URL, getToken: () => null, fetch: mock.fetch })
+    const api = createClient({
+      baseUrl: BASE_URL,
+      auth: { type: 'bearer', getToken: () => null },
+      fetch: mock.fetch,
+    })
     await unwrap(api.GET('/me'))
     expect(mock.requests[0]?.headers.has('Authorization')).toBe(false)
   })
 
   test('never sends the token to a per-request baseUrl on another origin', async () => {
     const mock = mockFetch(() => json(200, user))
-    const api = createClient({ baseUrl: BASE_URL, getToken: () => SESSION, fetch: mock.fetch })
+    const api = createClient({ baseUrl: BASE_URL, auth: BEARER, fetch: mock.fetch })
     await unwrap(api.GET('/me', { baseUrl: 'http://elsewhere.test' }))
     expect(mock.requests[0]?.url).toBe('http://elsewhere.test/me')
     expect(mock.requests[0]?.headers.has('Authorization')).toBe(false)
+    expect(mock.requests[0]?.credentials).toBe('omit')
+  })
+
+  test('keeps the request body and caller headers', async () => {
+    const mock = mockFetch(() => json(201, {}))
+    const api = createClient({ baseUrl: BASE_URL, auth: BEARER, fetch: mock.fetch })
+    const body = { to_user_id: 'u_2', amount: { amount: '2', currency: 'USD' as const } }
+    await api.POST('/settlements', {
+      params: { header: { 'Idempotency-Key': 'settle-0002' } },
+      body,
+    })
+    expect(mock.requests[0]?.headers.get('Idempotency-Key')).toBe('settle-0002')
+    expect(await mock.requests[0]?.json()).toEqual(body)
+  })
+})
+
+describe('cookie auth', () => {
+  test('includes credentials and sends no Authorization header', async () => {
+    const mock = mockFetch(() => json(200, user))
+    const api = createClient({ baseUrl: BASE_URL, auth: COOKIE, fetch: mock.fetch })
+    await unwrap(api.GET('/me'))
+    expect(mock.requests[0]?.credentials).toBe('include')
+    expect(mock.requests[0]?.headers.has('Authorization')).toBe(false)
+  })
+
+  test('omits credentials for a per-request baseUrl on another origin', async () => {
+    const mock = mockFetch(() => json(200, user))
+    const api = createClient({ baseUrl: BASE_URL, auth: COOKIE, fetch: mock.fetch })
+    await unwrap(api.GET('/me', { baseUrl: 'http://elsewhere.test' }))
+    expect(mock.requests[0]?.credentials).toBe('omit')
+  })
+
+  test('cannot be combined with a token source', () => {
+    // @ts-expect-error cookie auth takes no getToken; `bun run typecheck` fails if it compiles.
+    const mixed: ClientAuth = { type: 'cookie', getToken: () => SESSION }
+    expect(mixed.type).toBe('cookie')
   })
 })
 
@@ -98,6 +150,7 @@ describe('ApiError mapping', () => {
       code: 'validation_failed',
       message: 'Some fields are invalid.',
       fields: { amount: 'must be a decimal string' },
+      retryAfterSeconds: undefined,
     })
     expect(mock.requests[0]?.headers.get('Idempotency-Key')).toBe('settle-0001')
   })
@@ -121,6 +174,26 @@ describe('ApiError mapping', () => {
     expect(failure).toMatchObject({ status: 401, code: 'http_401' })
   })
 
+  test('passes a 429 Retry-After through unwrap', async () => {
+    const mock = mockFetch(() =>
+      json(429, { error: { code: 'rate_limited', message: 'Slow down.' } }, { 'Retry-After': '30' })
+    )
+    const api = createClient({ baseUrl: BASE_URL, fetch: mock.fetch })
+    const failure = await unwrap(api.GET('/me')).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(ApiError)
+    expect(failure).toMatchObject({ status: 429, code: 'rate_limited', retryAfterSeconds: 30 })
+  })
+
+  test('leaves retryAfterSeconds undefined for an invalid Retry-After', async () => {
+    const mock = mockFetch(
+      () => new Response(null, { status: 429, headers: { 'Retry-After': '0' } })
+    )
+    const api = createClient({ baseUrl: BASE_URL, fetch: mock.fetch })
+    const failure = await unwrap(api.GET('/me')).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ status: 429, code: 'http_429' })
+    expect((failure as ApiError).retryAfterSeconds).toBeUndefined()
+  })
+
   test('a failed POST is not retried', async () => {
     const mock = mockFetch(() =>
       json(503, { error: { code: 'unavailable', message: 'Try later.' } })
@@ -130,6 +203,33 @@ describe('ApiError mapping', () => {
       unwrap(api.POST('/auth/login', { body: { handle: 'alice', password: 'placeholder' } }))
     ).rejects.toBeInstanceOf(ApiError)
     expect(mock.requests).toHaveLength(1)
+  })
+})
+
+describe('parseRetryAfter', () => {
+  test.each([
+    ['1', 1],
+    ['120', 120],
+    ['9007199254740991', Number.MAX_SAFE_INTEGER],
+  ])('accepts %p', (header, seconds) => {
+    expect(parseRetryAfter(header)).toBe(seconds)
+  })
+
+  test.each([
+    null,
+    '',
+    '0',
+    '-1',
+    '01',
+    '1.5',
+    ' 5',
+    '5s',
+    'abc',
+    '1e3',
+    '9007199254740992',
+    'Wed, 21 Oct 2026 07:28:00 GMT',
+  ])('rejects %p', (header) => {
+    expect(parseRetryAfter(header)).toBeUndefined()
   })
 })
 
