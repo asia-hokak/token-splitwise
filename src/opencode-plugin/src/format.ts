@@ -1,11 +1,9 @@
 import {
   type Money,
   type components,
-  formatAmount,
   formatUsd,
   fromNano,
   parsePositiveAmount,
-  toNano,
 } from '@token-splitwise/sdk'
 import type { SelectOption, Ui } from './tui'
 
@@ -61,9 +59,7 @@ export async function selectWide<Value>(
 // Usage costs are often fractions of a cent: rounding to cents would show real debts as $0.00.
 export function usd(value: Money | bigint): string {
   try {
-    const nano = typeof value === 'bigint' ? value : toNano(value)
-    const fraction = formatAmount(nano).split('.')[1] ?? ''
-    return formatUsd(nano, { fractionDigits: Math.max(2, fraction.length) })
+    return formatUsd(value, { fractionDigits: 'exact' })
   } catch {
     return 'an unknown amount'
   }
