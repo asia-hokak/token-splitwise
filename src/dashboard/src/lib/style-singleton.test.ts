@@ -50,6 +50,44 @@ describe('stylesheetSingleton', () => {
   })
 })
 
+describe('without constructable stylesheets', () => {
+  let owner: object | null = null
+  let descriptor: PropertyDescriptor | undefined
+
+  afterEach(() => {
+    if (owner && descriptor) {
+      Object.defineProperty(owner, 'adoptedStyleSheets', descriptor)
+    }
+    owner = null
+  })
+
+  test('add() and remove() do nothing instead of throwing', () => {
+    for (let o = Document.prototype; o; o = Object.getPrototypeOf(o)) {
+      descriptor = Object.getOwnPropertyDescriptor(o, 'adoptedStyleSheets')
+      if (descriptor) {
+        owner = o
+        break
+      }
+    }
+    if (!owner) throw new Error('adoptedStyleSheets not found on Document')
+    Reflect.deleteProperty(owner, 'adoptedStyleSheets')
+    expect('adoptedStyleSheets' in document).toBe(false)
+
+    const styleTags = () => document.head.querySelectorAll('style').length
+    const before = styleTags()
+    const singleton = stylesheetSingleton()
+
+    expect(() => {
+      singleton.add(LOCK)
+      singleton.add(LOCK)
+      singleton.remove()
+      singleton.remove()
+      singleton.remove()
+    }).not.toThrow()
+    expect(styleTags()).toBe(before)
+  })
+})
+
 // A transitive dependency: Radix Dialog → react-remove-scroll → it.
 function resolveSingleton(build: 'es5' | 'es2015') {
   let dir = import.meta.dir
