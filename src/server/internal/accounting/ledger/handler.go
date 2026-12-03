@@ -21,7 +21,7 @@ func (h *Handler) Routes() []api.Route {
 		{Pattern: "GET /balances", Auth: api.Session, Handler: h.getBalances},
 		{Pattern: "GET /expenses", Auth: api.Session, Handler: h.listExpenses},
 		{Pattern: "GET /settlements", Auth: api.Session, Handler: h.listSettlements},
-		{Pattern: "POST /settlements", Auth: api.Session, Idempotent: true, Handler: h.createSettlement},
+		{Pattern: "POST /settlements", Auth: api.Session, Idempotent: true, RateLimit: api.SettlementLimit, Handler: h.createSettlement},
 		{Pattern: "POST /settlements/{settlementId}/{decision}", Auth: api.Session, Handler: h.respondSettlement},
 	}
 }

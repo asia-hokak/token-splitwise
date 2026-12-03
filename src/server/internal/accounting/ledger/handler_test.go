@@ -278,7 +278,11 @@ func TestHandlerRoutes(t *testing.T) {
 	f := newFixture(t)
 	idempotent := map[string]bool{}
 	for _, rt := range ledger.NewHandler(f.svc).Routes() {
-		if rt.Auth != api.Session || rt.RateLimit != api.NoLimit {
+		limit := api.NoLimit
+		if rt.Pattern == "POST /settlements" {
+			limit = api.SettlementLimit
+		}
+		if rt.Auth != api.Session || rt.RateLimit != limit {
 			t.Errorf("%s: auth %v, rate limit %v", rt.Pattern, rt.Auth, rt.RateLimit)
 		}
 		idempotent[rt.Pattern] = rt.Idempotent
