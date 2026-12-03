@@ -672,7 +672,9 @@ export interface paths {
          *     reservation before forwarding, and cancels the upstream request on revoke, expiry or
          *     exhaustion. Removing a member from a group, or the member leaving, cancels that
          *     member's in-flight requests on the group's shares within about a second; other members
-         *     are unaffected, and a started stream ends with `{"error": {"code": "share_revoked"}}`. Prompt and response bodies are not persisted.
+         *     are unaffected. A started stream the server stops ends with
+         *     `{"error": {"code": <code>}}`, using the admission code for the reason: `share_revoked`
+         *     (revoked, member removed, provider deleted), `share_expired` or `limit_exhausted`. Prompt and response bodies are not persisted.
          */
         post: operations["proxyChatCompletions"];
         delete?: never;
