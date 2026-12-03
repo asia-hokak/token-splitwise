@@ -478,6 +478,10 @@ func (s *Service) updateShare(ctx context.Context, lenderID, id string, in share
 
 		status := statusFor(cur.Status, *next.StartsAt, next.EndsAt,
 			limitsUsedUp(next.USDLimit, next.RequestLimit, cur.Spent.Nanos(), cur.RequestsUsed), now)
+		starting := cur.Status == statusScheduled && status == statusActive
+		if starting {
+			status = statusScheduled // startShares makes it active
+		}
 		if _, err := tx.Exec(ctx, `UPDATE shares SET ends_at = $2, usd_limit_nano = $3, request_limit = $4,
 			max_output_tokens = $5, approval_mode = $6, status = $7, updated_at = $8 WHERE id = $1`,
 			id, next.EndsAt, nanosOrNil(next.USDLimit), next.RequestLimit, next.MaxOutputTokens, mode, status, now); err != nil {
@@ -490,6 +494,11 @@ func (s *Service) updateShare(ctx context.Context, lenderID, id string, in share
 			if _, err := tx.Exec(ctx, `INSERT INTO share_models (share_id, model) SELECT $1, unnest($2::text[])`,
 				id, in.Models); err != nil {
 				return fmt.Errorf("resource: replace share models: %w", err)
+			}
+		}
+		if starting {
+			if err := startShares(ctx, tx, now, `s.id = $2`, id); err != nil {
+				return err
 			}
 		}
 		return notifyGrantees(ctx, tx, partiesOf(cur), "share_changed", "Share updated",
@@ -611,23 +620,50 @@ func notifyGrantees(ctx context.Context, q storage.Querier, p shareParties, kind
 	return notifyUsers(ctx, q, users, p.id, kind, title, body+inGroup(p.groupName))
 }
 
-// where is a fixed SQL fragment over shares s, never user input.
-func revokeRows(ctx context.Context, tx pgx.Tx, where string, args []any) ([]shareParties, error) {
-	rows, err := tx.Query(ctx, `UPDATE shares s SET status = 'revoked', updated_at = now()
-		WHERE s.status NOT IN ('revoked', 'expired') AND (`+where+`)
-		RETURNING s.id::text, s.lender_id::text, COALESCE(s.grantee_user_id::text, ''), COALESCE(s.grantee_group_id::text, ''),
-			`+shareNamesSQL, args...)
-	if err != nil {
-		return nil, fmt.Errorf("resource: revoke shares: %w", err)
-	}
-	revoked, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (shareParties, error) {
+const partiesSQL = `s.id::text, s.lender_id::text, COALESCE(s.grantee_user_id::text, ''),
+	COALESCE(s.grantee_group_id::text, ''), ` + shareNamesSQL
+
+func collectParties(rows pgx.Rows) ([]shareParties, error) {
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (shareParties, error) {
 		var p shareParties
 		return p, r.Scan(append([]any{&p.id, &p.lender, &p.user, &p.group}, p.names()...)...)
 	})
+}
+
+// where is a fixed SQL fragment over shares s, never user input.
+func revokeRows(ctx context.Context, tx pgx.Tx, where string, args []any) ([]shareParties, error) {
+	rows, err := tx.Query(ctx, `UPDATE shares s SET status = 'revoked', updated_at = now()
+		WHERE s.status NOT IN ('revoked', 'expired') AND (`+where+`) RETURNING `+partiesSQL, args...)
+	if err != nil {
+		return nil, fmt.Errorf("resource: revoke shares: %w", err)
+	}
+	revoked, err := collectParties(rows)
 	if err != nil {
 		return nil, fmt.Errorf("resource: revoke shares: %w", err)
 	}
 	return revoked, nil
+}
+
+// startShares makes every scheduled-to-active change, so "Share started" goes out once per share.
+// where is a fixed SQL fragment over shares s, never user input; now is $1 and args follow it.
+func startShares(ctx context.Context, tx pgx.Tx, now time.Time, where string, args ...any) error {
+	rows, err := tx.Query(ctx, `UPDATE shares s SET status = 'active', updated_at = $1
+		WHERE s.status = 'scheduled' AND s.starts_at <= $1 AND s.ends_at > $1 AND (`+where+`)
+		RETURNING `+partiesSQL, append([]any{now}, args...)...)
+	if err != nil {
+		return fmt.Errorf("resource: start shares: %w", err)
+	}
+	started, err := collectParties(rows)
+	if err != nil {
+		return fmt.Errorf("resource: start shares: %w", err)
+	}
+	for _, p := range started {
+		if err := notifyGrantees(ctx, tx, p, "share_changed", "Share started",
+			fmt.Sprintf("Your share of %s from %s has started.", p.providerName, p.lenderName)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // bodyFormat takes the display names of the share's lender and provider, in that order.

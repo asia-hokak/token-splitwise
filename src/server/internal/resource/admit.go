@@ -180,8 +180,13 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 		}
 	}
 
+	if status == statusScheduled {
+		if err := startShares(ctx, tx, now, `s.id = $2`, id); err != nil {
+			return Admission{}, err
+		}
+	}
 	requestsUsed++
-	newStatus := statusActive // a scheduled share whose period began is active, sweeper or not
+	newStatus := statusActive
 	if requestLimit != nil && requestsUsed >= *requestLimit {
 		newStatus = statusExhausted // this request still runs; the next one is refused
 	}
@@ -460,9 +465,8 @@ func (s *Service) sweep(ctx context.Context) error {
 	var expired []string
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		now := s.clock()
-		if _, err := tx.Exec(ctx, `UPDATE shares SET status = 'active', updated_at = $1
-			WHERE status = 'scheduled' AND starts_at <= $1 AND ends_at > $1`, now); err != nil {
-			return fmt.Errorf("resource: start shares: %w", err)
+		if err := startShares(ctx, tx, now, `true`); err != nil {
+			return err
 		}
 		rows, err := tx.Query(ctx, `UPDATE shares s SET status = 'expired', updated_at = $1
 			WHERE s.status NOT IN ('revoked', 'expired') AND s.ends_at <= $1

@@ -418,6 +418,74 @@ func TestLimitAndExpiryBodies(t *testing.T) {
 	}
 }
 
+func TestShareStartedOnceOnEveryPath(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
+	f.exec(`UPDATE users SET display_name = initcap(handle) WHERE id IN ($1, $2, $3)`, alice, bob, carol)
+	f.befriend(alice, bob)
+	g := f.group("Night Shift", alice, bob, carol)
+	p := f.provider(alice, visibilityFriends)
+	f.exec(`UPDATE providers SET display_name = 'Mock OpenAI' WHERE id = $1`, p.ID)
+	const started = "Share started: Your share of Mock OpenAI from Alice has started."
+	const inGroup = ` The share is with the group "Night Shift".`
+	want := func(user, shareID string, w ...string) {
+		t.Helper()
+		if got, w := f.notices(user, shareID, "share_changed"), strings.Join(w, " | "); got != w {
+			t.Fatalf("share_changed for %s = %q, want %q", user, got, w)
+		}
+	}
+	sweep := func() {
+		t.Helper()
+		if err := f.s.sweep(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	soon := f.terms()
+	start := f.now.Add(time.Second)
+	soon.StartsAt = &start
+	swept := f.share(alice, p.ID, toUser(bob), approvalAuto, soon)
+	group := f.share(alice, p.ID, toGroup(g), approvalAuto, soon)
+	admitted := f.share(alice, p.ID, toUser(bob), approvalAuto, soon)
+	updated := f.share(alice, p.ID, toUser(bob), approvalAuto, soon)
+	sweep()
+	want(bob, swept.ID)
+
+	f.now = start
+	for range 2 {
+		if _, err := f.s.Admit(f.ctx, bob, admitted.ID, "model-a", AdmitRequest{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.s.updateShare(f.ctx, alice, updated.ID, shareUpdate{SetRequestLimit: true, RequestLimit: intp(5)}); err != nil {
+		t.Fatal(err)
+	}
+	sweep()
+	sweep()
+
+	want(bob, swept.ID, started)
+	for _, u := range []string{bob, carol} {
+		want(u, group.ID, started+inGroup)
+	}
+	want(bob, admitted.ID, started)
+	want(bob, updated.ID, started, "Share updated: Alice changed the terms of your share of Mock OpenAI.")
+	for _, id := range []string{swept.ID, group.ID, admitted.ID, updated.ID} {
+		want(alice, id)
+		if st := f.shareStatus(id); st != statusActive {
+			t.Fatalf("share %s status = %s, want active", id, st)
+		}
+	}
+
+	for _, action := range []string{actionPause, actionResume} {
+		if _, err := f.s.changeShareState(f.ctx, alice, admitted.ID, action); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep()
+	want(bob, admitted.ID, started, "Share paused: Alice paused your share of Mock OpenAI.",
+		"Share resumed: Alice resumed your share of Mock OpenAI.")
+}
+
 // admitConcurrently runs n Admit calls at once and returns how many were admitted; any
 // error other than ErrLimitExhausted fails the test.
 func admitConcurrently(t *testing.T, s *Service, n int, user, id string, req AdmitRequest) int {
