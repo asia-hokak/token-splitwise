@@ -7,8 +7,8 @@ request in USD.
 
 OpenCode is the primary client. A responsive dashboard covers desktop and mobile.
 
-> **Status: foundation.** The repository layout, ignore rules, environment template and the
-> v0 API contract exist. No feature logic is implemented yet. See [Current state](#current-state).
+> **Status: early.** The v0 API contract, the SDK, the deployment files and CI exist; the
+> server is still a skeleton. See [Current state](#current-state).
 
 ## Architecture
 
@@ -39,6 +39,11 @@ go build -o /dev/null ./...   # from src/server/
 
 Generate the two secrets with `openssl rand -base64 32` each. `.env` is git-ignored; it must
 never be committed.
+
+- [docs/install.md](docs/install.md): local development, tests against a throwaway
+  PostgreSQL, environment variables
+- [docs/architecture.md](docs/architecture.md): how the parts fit together
+- [deploy/README.md](deploy/README.md): Docker Compose deployment, backup and restore
 
 ## Repository layout
 
@@ -82,9 +87,14 @@ tmp/                     scratch space — git-ignored, never committed
 | Area | State |
 |---|---|
 | Repository hygiene, env template, layout | done |
-| `contracts/openapi.yaml` v0 | drafted — reviewed before any client is generated from it |
-| Server, dashboard, plugin, SDK, accounting | not started |
-| Migrations, deployment, CI, tests | not started |
+| `contracts/openapi.yaml` v0 | in use; the SDK is generated from it |
+| SDK (`src/packages/sdk`) | typed client, event stream reader, money helpers, with tests |
+| Deployment (`Dockerfile`, `compose.yaml`, `deploy/`) | done; server-side TLS and a server health check pending |
+| CI (`.github/workflows/ci.yml`) | Go, Bun, image build and secret scan |
+| Server | skeleton: reads `TS_HTTP_ADDR`, serves `GET /healthz` |
+| Storage and accounting | initial schema, migration runner and USD arithmetic exist as packages, not yet wired into the server |
+| Proxy, resources, auth, management API | in progress, not on `main` |
+| Dashboard, OpenCode plugin, `tests/` | in progress, not on `main` |
 
 ## Security
 
