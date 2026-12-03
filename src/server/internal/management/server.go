@@ -115,6 +115,8 @@ func wire(ctx context.Context, cfg Config, pool *pgxpool.Pool, deps *handlerDeps
 		Usage:         ledgerSvc,
 		RateCard:      rateCard,
 		Dial:          guard.DialContext,
+		HeaderTimeout: cfg.UpstreamHeaderTimeout,
+		IdleTimeout:   cfg.UpstreamIdleTimeout,
 	})
 	resources.OnSharesStopped = cancelShares
 	routes = append(routes, proxyRoutes...)

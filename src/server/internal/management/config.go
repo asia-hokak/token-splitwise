@@ -10,6 +10,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/proxy"
 )
 
 const defaultHTTPAddr = "127.0.0.1:8080"
@@ -27,6 +30,8 @@ type Config struct {
 	DashboardDir   string
 	// Test-only: exact host:port pairs exempt from the upstream SSRF rules.
 	UpstreamAllowInsecureHosts []string
+	UpstreamHeaderTimeout      time.Duration
+	UpstreamIdleTimeout        time.Duration
 }
 
 func (c Config) TLS() bool { return c.TLSCertFile != "" }
@@ -114,6 +119,24 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 				break
 			}
 			c.UpstreamAllowInsecureHosts = append(c.UpstreamAllowInsecureHosts, entry)
+		}
+	}
+
+	for _, d := range []struct {
+		name string
+		dst  *time.Duration
+		def  time.Duration
+	}{
+		{"TS_UPSTREAM_HEADER_TIMEOUT", &c.UpstreamHeaderTimeout, proxy.DefaultHeaderTimeout},
+		{"TS_UPSTREAM_IDLE_TIMEOUT", &c.UpstreamIdleTimeout, proxy.DefaultIdleTimeout},
+	} {
+		*d.dst = d.def
+		if raw := getenv(d.name); raw != "" {
+			if v, err := time.ParseDuration(raw); err == nil && v > 0 {
+				*d.dst = v
+			} else {
+				bad(d.name, "must be a positive Go duration with a unit, such as 5m")
+			}
 		}
 	}
 
