@@ -16,7 +16,8 @@ const affectedQueries: Record<NotificationKind, string[]> = {
   share_request: ['share-requests'],
   share_request_decided: ['share-requests', ...shareQueries],
   share_created: shareQueries,
-  share_changed: shareQueries,
+  // A member removed from a group loses it from every group list too.
+  share_changed: [...shareQueries, 'groups'],
   share_limit_near: shareQueries,
   share_limit_reached: shareQueries,
   share_expired: shareQueries,
