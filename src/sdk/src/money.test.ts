@@ -8,6 +8,7 @@ import {
   fromNano,
   negateMoney,
   parseAmount,
+  parsePositiveAmount,
   toNano,
 } from './money'
 
@@ -23,6 +24,9 @@ describe('parseAmount / formatAmount', () => {
     ['-0', 0n, '0'],
     ['999999999.999999999', 999_999_999_999_999_999n, '999999999.999999999'],
     ['-999999999.999999999', -999_999_999_999_999_999n, '-999999999.999999999'],
+    ['1000000000', 1_000_000_000_000_000_000n, '1000000000'],
+    ['9223372036.854775807', 2n ** 63n - 1n, '9223372036.854775807'],
+    ['-9223372036.854775807', -(2n ** 63n - 1n), '-9223372036.854775807'],
   ])('%p parses to %p nano and formats as %p', (amount, nano, canonical) => {
     expect(parseAmount(amount)).toBe(nano)
     expect(formatAmount(nano)).toBe(canonical)
@@ -44,9 +48,11 @@ describe('parseAmount / formatAmount', () => {
     'Infinity',
     '',
     '-',
-    '1000000000',
-    '-1000000000',
-    '1000000000.5',
+    '10000000000',
+    '-10000000000',
+    '9223372036.854775808',
+    '-9223372036.854775808',
+    '9999999999.999999999',
     '0x10',
   ])('rejects %p', (amount) => {
     expect(() => parseAmount(amount)).toThrow(TypeError)
@@ -56,15 +62,47 @@ describe('parseAmount / formatAmount', () => {
     expect(() => parseAmount(0.1 as unknown as string)).toThrow(TypeError)
   })
 
-  test('refuses to format a value outside the contract range', () => {
-    expect(() => formatAmount(10n ** 18n)).toThrow(RangeError)
-    expect(() => formatAmount(-(10n ** 18n))).toThrow(RangeError)
+  test('refuses to format a value outside int64 nano-USD', () => {
+    expect(() => formatAmount(2n ** 63n)).toThrow(RangeError)
+    expect(() => formatAmount(-(2n ** 63n))).toThrow(RangeError)
+  })
+})
+
+describe('parsePositiveAmount', () => {
+  test.each([
+    ['999999999.999999999', 999_999_999_999_999_999n],
+    ['0.000000001', 1n],
+    ['12.50', 12_500_000_000n],
+  ])('%p parses to %p nano', (amount, nano) => {
+    expect(parsePositiveAmount(amount)).toBe(nano)
   })
 
-  test('the contract range fits int64 nano-USD', () => {
-    const int64Max = 2n ** 63n - 1n
-    expect(parseAmount('999999999.999999999') <= int64Max).toBe(true)
-    expect(parseAmount('-999999999.999999999') >= -int64Max - 1n).toBe(true)
+  test.each([
+    '1000000000',
+    '0',
+    '0.0',
+    '00',
+    '0.000000000',
+    '-1',
+    '+1',
+    '1e3',
+    '1.',
+    '.5',
+    '0.1234567890',
+    '',
+    ' 1',
+  ])('rejects %p', (amount) => {
+    expect(() => parsePositiveAmount(amount)).toThrow(TypeError)
+  })
+
+  test('rejects a JS number smuggled past the type', () => {
+    expect(() => parsePositiveAmount(5 as unknown as string)).toThrow(TypeError)
+  })
+
+  test('does not echo long input', () => {
+    expect(() => parsePositiveAmount('9'.repeat(1000))).toThrow(
+      /^Expected .*"9{40}"$/
+    )
   })
 })
 
@@ -82,12 +120,12 @@ describe('arithmetic', () => {
     )
   })
 
-  test('sum that leaves the contract range throws instead of wrapping', () => {
+  test('sum that leaves int64 nano-USD throws instead of wrapping', () => {
     expect(() =>
-      addMoney(usd('999999999.999999999'), usd('0.000000001'))
+      addMoney(usd('9223372036.854775807'), usd('0.000000001'))
     ).toThrow(RangeError)
     expect(() =>
-      addMoney(usd('-999999999.999999999'), usd('-0.000000001'))
+      addMoney(usd('-9223372036.854775807'), usd('-0.000000001'))
     ).toThrow(RangeError)
   })
 
@@ -126,6 +164,7 @@ describe('formatUsd', () => {
     ['0.004999999', '$0.00'],
     ['-0.004', '$0.00'],
     ['999999999.999999999', '$1,000,000,000.00'],
+    ['-9223372036.854775807', '-$9,223,372,036.85'],
   ])('%p displays as %p', (amount, display) => {
     expect(formatUsd(usd(amount))).toBe(display)
   })

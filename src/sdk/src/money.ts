@@ -4,11 +4,14 @@ import type { components } from './generated/schema'
 export type Money = components['schemas']['Money']
 
 /** Mirrors `components.schemas.Money.properties.amount.pattern` in the contract. */
-const AMOUNT_PATTERN = /^-?(0|[1-9][0-9]{0,8})(\.[0-9]{1,9})?$/
+const AMOUNT_PATTERN = /^-?(0|[1-9][0-9]{0,9})(\.[0-9]{1,9})?$/
+/** Mirrors `components.schemas.PositiveMoney`: request amounts, capped so their sums fit int64. */
+const POSITIVE_AMOUNT_PATTERN =
+  /^(?!0+(\.0+)?$)(0|[1-9][0-9]{0,8})(\.[0-9]{1,9})?$/
 const NANO_DIGITS = 9
 const NANO_PER_USD = 10n ** BigInt(NANO_DIGITS)
-/** Exclusive: the contract allows 9 integer digits. */
-const NANO_LIMIT = 10n ** 9n * NANO_PER_USD
+/** Exclusive bound on |nano|: the server stores int64, and the contract excludes -2^63 too. */
+const NANO_LIMIT = 2n ** 63n
 
 function describe(value: unknown): string {
   return typeof value === 'string'
@@ -26,16 +29,28 @@ export function parseAmount(amount: string): bigint {
   ).split('.')
   const nano =
     BigInt(whole) * NANO_PER_USD + BigInt(fraction.padEnd(NANO_DIGITS, '0'))
+  if (nano >= NANO_LIMIT) {
+    throw new TypeError(
+      `Money amount outside int64 nano-USD: ${describe(amount)}`
+    )
+  }
   return negative ? -nano : nano
+}
+
+export function parsePositiveAmount(amount: string): bigint {
+  if (typeof amount !== 'string' || !POSITIVE_AMOUNT_PATTERN.test(amount)) {
+    throw new TypeError(
+      `Expected a USD amount above 0 with at most 9 integer and 9 fraction digits, got ${describe(amount)}`
+    )
+  }
+  return parseAmount(amount)
 }
 
 /** Canonical form: no trailing fractional zeros, `"0"` for zero. */
 export function formatAmount(nano: bigint): string {
   const magnitude = nano < 0n ? -nano : nano
   if (magnitude >= NANO_LIMIT) {
-    throw new RangeError(
-      'Money amount exceeds the contract range of 9 integer digits'
-    )
+    throw new RangeError('Money amount is outside the int64 nano-USD range')
   }
   const whole = magnitude / NANO_PER_USD
   const fraction = (magnitude % NANO_PER_USD)
