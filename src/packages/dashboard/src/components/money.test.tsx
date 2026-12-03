@@ -62,27 +62,31 @@ describe('Money', () => {
     expect(fallback.textContent).toBe('—')
   })
 
-  test('signed: positive gets "+" and the success token', () => {
+  test('signed: positive keeps "+" in plain text with a success icon', () => {
     render(<Money value='5' signed />)
     const el = screen.getByText('+$5.00')
-    expect(el.className).toContain('text-success')
+    expect(el.className).not.toContain('text-success')
+    const icon = el.querySelector('svg')
+    expect(icon?.getAttribute('aria-hidden')).toBe('true')
+    expect(icon?.getAttribute('class')).toContain('text-success')
   })
 
-  test('signed: negative keeps "-" and gets the destructive token', () => {
+  test('signed: negative keeps "-" in plain text with a destructive icon', () => {
     render(<Money value='-0.004125' signed />)
     const el = screen.getByText('-$0.004125')
-    expect(el.className).toContain('text-destructive')
-  })
-
-  test('signed: zero has no sign and no tone', () => {
-    render(<Money value='-0.00' signed />)
-    const el = screen.getByText('$0.00')
-    expect(el.className).not.toContain('text-success')
     expect(el.className).not.toContain('text-destructive')
+    const icon = el.querySelector('svg')
+    expect(icon?.getAttribute('aria-hidden')).toBe('true')
+    expect(icon?.getAttribute('class')).toContain('text-destructive')
   })
 
-  test('unsigned: no "+" and no tone', () => {
+  test('signed: zero has no sign and no icon', () => {
+    render(<Money value='-0.00' signed />)
+    expect(screen.getByText('$0.00').querySelector('svg')).toBeNull()
+  })
+
+  test('unsigned: no "+" and no icon', () => {
     render(<Money value='5' />)
-    expect(screen.getByText('$5.00').className).not.toContain('text-success')
+    expect(screen.getByText('$5.00').querySelector('svg')).toBeNull()
   })
 })

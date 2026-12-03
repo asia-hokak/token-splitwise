@@ -1,18 +1,13 @@
+import { ArrowDown, ArrowUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-/** The contract's `Money`: an exact decimal string, never a float. */
 export type MoneyValue = { amount: string; currency: 'USD' }
 
 // contracts/openapi.yaml `Money.amount`: at most 9 integer and 9 fractional
 // digits, so every amount fits int64 nano-USD.
 const MONEY_AMOUNT = /^(-?)(0|[1-9][0-9]{0,8})(?:\.([0-9]{1,9}))?$/
 
-/**
- * Formats a contract amount as USD using string operations only, so no digit
- * is ever lost to float rounding. Shows at least two fraction digits and keeps
- * any significant sub-cent digits: "0.004125" -> "$0.004125",
- * "-12.5" -> "-$12.50". Returns null when the amount breaks the contract.
- */
+// String operations only: up to 9 fraction digits would round through a float.
 export function formatUsd(amount: string): string | null {
   const match = MONEY_AMOUNT.exec(amount)
   if (!match) return null
@@ -27,11 +22,6 @@ export function formatUsd(amount: string): string | null {
 
 type MoneyProps = {
   value: MoneyValue | string
-  /**
-   * Colour by sign and prefix positives with "+": success when positive,
-   * destructive when negative. The sign keeps the state readable without
-   * colour.
-   */
   signed?: boolean
   className?: string
 }
@@ -55,16 +45,25 @@ export function Money({ value, signed = false, className }: MoneyProps) {
   const negative = formatted.startsWith('-')
   const positive = !negative && formatted !== '$0.00'
 
+  if (!signed || (!positive && !negative)) {
+    return <span className={cn('tabular-nums', className)}>{formatted}</span>
+  }
+
+  // Latte's success and destructive tokens fall below 4.5:1 as text, so the
+  // tone sits on an icon and the sign in the text carries the meaning.
+  const Icon = positive ? ArrowUp : ArrowDown
   return (
     <span
-      className={cn(
-        'tabular-nums',
-        signed && positive && 'text-success',
-        signed && negative && 'text-destructive',
-        className
-      )}
+      className={cn('inline-flex items-center gap-1 tabular-nums', className)}
     >
-      {signed && positive ? `+${formatted}` : formatted}
+      <Icon
+        aria-hidden
+        className={cn(
+          'size-3.5 shrink-0',
+          positive ? 'text-success' : 'text-destructive'
+        )}
+      />
+      {positive ? `+${formatted}` : formatted}
     </span>
   )
 }
