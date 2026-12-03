@@ -172,7 +172,8 @@ export async function pickTerms(
   ui: Ui,
   available: readonly Model[],
   title: string,
-  limitHint: string
+  limitHint: string,
+  prefill?: ShareTerms
 ): Promise<ShareTerms | undefined> {
   // ShareTerms.models bounds: a server list outside them would only earn a 400.
   const usable = available.filter(
@@ -192,9 +193,24 @@ export async function pickTerms(
           },
         ]
       : []
+  const shared = ids.filter((id) => prefill?.models.includes(id))
+  const sharedRow: SelectOption<readonly string[]>[] =
+    shared.length > 1 && shared.length < ids.length
+      ? [
+          {
+            title: 'Shared models',
+            value: shared,
+            description: modelSummary(
+              usable.filter((model) => shared.includes(model.id))
+            ),
+          },
+        ]
+      : []
   const models = await ui.dialog.select<readonly string[]>({
     title,
+    ...(shared.length > 0 && { current: shared }),
     options: [
+      ...sharedRow,
       ...all,
       ...usable.map((model) => {
         const id = plain(model.id)
@@ -210,6 +226,7 @@ export async function pickTerms(
   if (models === undefined) return undefined
   const days = await ui.dialog.select({
     title: 'For how long?',
+    ...(prefill && { current: nearestDays(prefill.ends_at) }),
     options: TERMS_DAYS.map((days) => ({
       title: count(days, 'day'),
       value: days,
@@ -220,9 +237,17 @@ export async function pickTerms(
     title: 'USD limit',
     description: limitHint,
     placeholder: '5.00',
+    ...(prefill?.usd_limit && { value: usd(prefill.usd_limit) }),
   })
   if (usdLimit === undefined) return undefined
   return askTerms(models, days, usdLimit)
+}
+
+function nearestDays(endsAt: string): number {
+  const left = (Date.parse(endsAt) - Date.now()) / DAY_MS
+  return TERMS_DAYS.reduce((best, days) =>
+    Math.abs(days - left) < Math.abs(best - left) ? days : best
+  )
 }
 
 async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
@@ -236,7 +261,8 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
     ui,
     item.provider.models,
     `Ask ${owner} for access to ${providerName(item)}`,
-    'Most you may spend on this share. Leave blank to ask without a cap.'
+    'Most you may spend on this share. Leave blank to ask without a cap.',
+    item.share?.approval_mode === 'ask' ? item.share.terms : undefined
   )
   if (terms === undefined) return
   const confirmed = await ui.dialog.confirm({
@@ -330,6 +356,7 @@ function accessLabel(item: Borrowable): string {
   if (item.share?.status === 'scheduled') return 'scheduled'
   if (item.share && item.share.status !== 'active')
     return `${item.share.status}, Ask`
+  if (item.share?.approval_mode === 'ask') return 'on request'
   return 'Ask'
 }
 

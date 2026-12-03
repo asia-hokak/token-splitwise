@@ -16,6 +16,8 @@ interface Shown {
   readonly title: string
   readonly message?: string
   readonly options?: readonly SelectOption<unknown>[]
+  readonly current?: unknown
+  readonly value?: string
 }
 
 /**
@@ -39,18 +41,29 @@ export function fakeContext(answers: (string | boolean | undefined)[] = []) {
         shown.push({ kind: 'confirm', title, message })
         return next('confirm') as boolean | undefined
       },
-      prompt: async ({ title }) => {
-        shown.push({ kind: 'prompt', title })
+      prompt: async ({ title, value }) => {
+        shown.push({
+          kind: 'prompt',
+          title,
+          ...(value !== undefined && { value }),
+        })
         return next('prompt') as string | undefined
       },
       select: async <Value>({
         title,
         options,
+        current,
       }: {
         title: string
         options: readonly SelectOption<Value>[]
+        current?: Value
       }) => {
-        shown.push({ kind: 'select', title, options })
+        shown.push({
+          kind: 'select',
+          title,
+          options,
+          ...(current !== undefined && { current }),
+        })
         const answer = next('select')
         if (answer === undefined) return undefined
         const option = options.find((candidate) => candidate.title === answer)

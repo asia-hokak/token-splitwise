@@ -442,6 +442,113 @@ describe('/borrow', () => {
     ])
   })
 
+  test('Ask on an ask share starts from its models, period and USD limit', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'Claude Haiku 4.5',
+      '7 days',
+      '$10.00',
+      true,
+    ])
+    const terms = {
+      ...share().terms,
+      ends_at: new Date(Date.now() + 6.6 * 86_400_000).toISOString(),
+      models: ['claude-haiku-4-5'],
+    }
+    const { fetchImpl, requests } = server([
+      item({ share: share({ approval_mode: 'ask', terms }) }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(
+      shown
+        .slice(1, 4)
+        .map(({ kind, current, value }) => ({ kind, current, value }))
+    ).toEqual([
+      { kind: 'select', current: ['claude-haiku-4-5'], value: undefined },
+      { kind: 'select', current: 7, value: undefined },
+      { kind: 'prompt', current: undefined, value: '$10.00' },
+    ])
+    expect((await posts(requests)[0]!.json()).terms).toMatchObject({
+      models: ['claude-haiku-4-5'],
+      usd_limit: { amount: '10', currency: 'USD' },
+    })
+  })
+
+  test('Ask on an ask share for every model starts on All models', async () => {
+    const { ctx, shown } = fakeContext(['Bob Anthropic', undefined])
+    const terms = {
+      ends_at: new Date(Date.now() + 40 * 86_400_000).toISOString(),
+      models: ['claude-haiku-4-5', 'claude-sonnet-4-5'],
+    }
+    const { fetchImpl } = server([
+      item({ share: share({ approval_mode: 'ask', terms }) }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[1]?.options?.[0]?.title).toBe('All models')
+    expect(shown[1]?.current).toEqual(['claude-sonnet-4-5', 'claude-haiku-4-5'])
+  })
+
+  test('Ask on an ask share for some models offers them as one row', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'Shared models',
+      '30 days',
+      '',
+      true,
+    ])
+    const terms = {
+      ends_at: new Date(Date.now() - 86_400_000).toISOString(),
+      models: ['claude-haiku-4-5', 'claude-sonnet-4-5', 'gone'],
+    }
+    const { fetchImpl, requests } = server([
+      item({
+        provider: {
+          ...item().provider,
+          models: [...models, { id: 'claude-opus-4-1' }],
+        },
+        share: share({ approval_mode: 'ask', terms }),
+      }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[1]?.options?.[0]).toMatchObject({
+      title: 'Shared models',
+      description: 'Claude Sonnet 4.5, Claude Haiku 4.5',
+    })
+    expect(shown[1]?.current).toEqual(['claude-sonnet-4-5', 'claude-haiku-4-5'])
+    expect(shown[2]?.current).toBe(1)
+    expect((await posts(requests)[0]!.json()).terms.models).toEqual([
+      'claude-sonnet-4-5',
+      'claude-haiku-4-5',
+    ])
+  })
+
+  test('Ask without a share starts from no preselected terms', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '',
+      false,
+    ])
+    const { fetchImpl } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(
+      shown.slice(1, 4).map(({ current, value }) => ({ current, value }))
+    ).toEqual([
+      { current: undefined, value: undefined },
+      { current: undefined, value: undefined },
+      { current: undefined, value: undefined },
+    ])
+  })
+
   test('lists a model by its id once when it has no display name', async () => {
     const { ctx, shown } = fakeContext(['Bob Anthropic', undefined])
     const { fetchImpl } = server([
@@ -680,6 +787,15 @@ describe('toOption', () => {
     expect(toOption(item({ share: share({ status: 'paused' }) })).footer).toBe(
       'paused, Ask'
     )
+  })
+
+  test('marks an ask share as on request until it is requested', () => {
+    const onRequest = item({ share: share({ approval_mode: 'ask' }) })
+    expect(toOption(onRequest).footer).toBe('on request')
+    expect(toOption({ ...onRequest, pending_request_id: 'req_1' }).footer).toBe(
+      'requested'
+    )
+    expect(toOption(item()).footer).toBe('Ask')
   })
 })
 

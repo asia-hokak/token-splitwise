@@ -38,11 +38,13 @@ export interface Ui {
       readonly title: string
       readonly description?: string
       readonly placeholder?: string
+      readonly value?: string
     }): Promise<string | undefined>
     select<Value>(options: {
       readonly title: string
       readonly placeholder?: string
       readonly options: readonly SelectOption<Value>[]
+      readonly current?: Value
     }): Promise<Value | undefined>
   }
   readonly toast: {
