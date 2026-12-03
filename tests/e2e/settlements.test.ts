@@ -7,6 +7,7 @@ import {
   type User,
   balances,
   call,
+  expectRejected,
   friendsPair,
   moneyView,
   must,
@@ -100,7 +101,8 @@ describe.skipIf(!BASE)("settlement state machine", () => {
         expect(posted).toHaveLength(1);
         expect(posted[0].kind).toBe("settlement");
         expect(nano(posted[0].amount)).toBe(paid);
-        expect([posted[0].debtor.id, posted[0].creditor.id].sort()).toEqual([payer.id, recipient.id].sort());
+        expect(posted[0].debtor.id).toBe(recipient.id);
+        expect(posted[0].creditor.id).toBe(payer.id);
       }
       await awaitNotification(payer, "settlement_decided", proposed.id);
     },
@@ -179,20 +181,18 @@ describe.skipIf(!BASE)("settlement state machine", () => {
     TEST_TIMEOUT_MS,
   );
 
-  // A self-settlement could never be confirmed: only the recipient may confirm and the proposer gets 403.
   test(
-    "settling with yourself is refused with 400 or 404 and creates nothing",
+    "settling with yourself is 400 validation_failed and creates nothing",
     async () => {
       const user = await newUser();
-      const res = await propose(user, user, "1");
-      expect(res.status).toBeOneOf([400, 404]);
+      expectRejected(await propose(user, user, "1"), 400, "validation_failed");
       expect(await listed(user, "/settlements")).toEqual([]);
     },
     TEST_TIMEOUT_MS,
   );
 
   test(
-    "an Idempotency-Key replayed after confirmation returns the original settlement and posts nothing again",
+    "an Idempotency-Key replayed after confirmation returns the original 201 body and posts nothing again",
     async () => {
       const { payer, recipient } = await friends();
       const key = `e2e-settle-${randomHex(8)}`;
@@ -201,7 +201,7 @@ describe.skipIf(!BASE)("settlement state machine", () => {
       const settled = await ledger(payer, recipient);
 
       const replay = must(await propose(payer, recipient, "2.5", key), 201, "replay with the same Idempotency-Key");
-      expect(replay.id).toBe(proposed.id);
+      expect(replay).toEqual(proposed);
       expect((await listed(payer, "/settlements")).map((s) => s.id)).toEqual([proposed.id]);
       expect(await expensesFor(payer, proposed.id)).toHaveLength(1);
       expect(await ledger(payer, recipient)).toEqual(settled);
@@ -210,15 +210,13 @@ describe.skipIf(!BASE)("settlement state machine", () => {
   );
 
   test(
-    "an Idempotency-Key reused with a different amount never creates a second settlement",
+    "an Idempotency-Key reused with a different amount is 409 idempotency_conflict and creates no second settlement",
     async () => {
       const { payer, recipient } = await friends();
       const key = `e2e-settle-${randomHex(8)}`;
       const proposed = must(await propose(payer, recipient, "3", key), 201, "propose settlement");
 
-      const reused = await propose(payer, recipient, "4", key);
-      if (reused.status === 201) expect(reused.body.id).toBe(proposed.id);
-      else expect(reused.status).toBeOneOf([400, 409]);
+      expectRejected(await propose(payer, recipient, "4", key), 409, "idempotency_conflict");
       const mine = await listed(payer, "/settlements");
       expect(mine.map((s) => [s.id, nano(s.amount)])).toEqual([[proposed.id, 3_000_000_000n]]);
     },
@@ -226,14 +224,16 @@ describe.skipIf(!BASE)("settlement state machine", () => {
   );
 
   test(
-    "another user's Idempotency-Key never replays a settlement they are not party to",
+    "an Idempotency-Key is scoped to the caller: another user's same key creates their own settlement",
     async () => {
       const [first, second] = await Promise.all([friends(), friends()]);
       const key = `e2e-settle-${randomHex(8)}`;
       const original = must(await propose(first.payer, first.recipient, "6", key), 201, "propose settlement");
 
-      const res = await propose(second.payer, second.recipient, "6", key);
-      expect(res.text).not.toContain(original.id);
+      const theirs = must(await propose(second.payer, second.recipient, "6", key), 201, "another user proposes with the same key");
+      expect(theirs.id).not.toBe(original.id);
+      expect(theirs.from.id).toBe(second.payer.id);
+      expect(theirs.to.id).toBe(second.recipient.id);
       expect((await listed(first.payer, "/settlements")).map((s) => s.id)).toEqual([original.id]);
     },
     TEST_TIMEOUT_MS,

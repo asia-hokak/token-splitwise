@@ -100,11 +100,12 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     expect(wholeResponse(res)).not.toContain(credential);
   });
 
-  test("a proxied upstream failure is 502 and omits the provider credential", async () => {
+  test("a proxied upstream failure is 502 upstream_error and omits the provider credential", async () => {
     ready();
     const before = mockSaw(M_FAIL);
     const res = await chat(keyC, `${shareId}/${M_FAIL}`);
     expectStatus(res, 502);
+    expect(errorOf(res).code).toBe("upstream_error");
     expect(mockSaw(M_FAIL)).toBe(before + 1);
     expect(wholeResponse(res)).not.toContain(credential);
   });

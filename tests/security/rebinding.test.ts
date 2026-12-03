@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, call, createApiKey, expectStatus, MODEL, rand, registerUser, syntheticCredential } from "./helpers";
+import { BASE, call, createApiKey, errorOf, expectStatus, MODEL, rand, registerUser, type Res, syntheticCredential } from "./helpers";
 
 const STUB = process.env.TS_E2E_DNS_STUB_URL;
 if (BASE && !STUB) {
@@ -35,14 +35,14 @@ describe.skipIf(!BASE || !STUB)("DNS rebinding of an openai_compatible base_url"
       },
     });
     expectStatus(created, 201, 400);
+    let proxied: Res | undefined;
     if (created.status === 201) {
       const key = (await createApiKey(user)).secret;
-      const res = await call("POST", "/v1/chat/completions", {
+      proxied = await call("POST", "/v1/chat/completions", {
         token: key,
         body: { model: `${created.body.id}/${MODEL}`, messages: [{ role: "user", content: "synthetic" }], max_tokens: 16 },
         allow5xx: true,
       });
-      expect(res.status).toBeGreaterThanOrEqual(400);
     }
 
     const stats = await stubStats();
@@ -50,5 +50,9 @@ describe.skipIf(!BASE || !STUB)("DNS rebinding of an openai_compatible base_url"
     // so the server must have asked at least twice and seen the loopback answer.
     expect(stats.a_queries[host] ?? 0, `A queries for ${host}`).toBeGreaterThanOrEqual(2);
     expect(stats.trap_connections, "connections to the loopback trap").toBe(0);
+    if (proxied) {
+      expectStatus(proxied, 502);
+      expect(errorOf(proxied).code).toBe("upstream_blocked");
+    }
   });
 });
