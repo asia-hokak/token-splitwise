@@ -803,7 +803,14 @@ paths:
     get:
       tags: [accounting]
       operationId: getBalances
-      description: Your total balance and per-friend / per-group balances. Own-resource usage creates no debt.
+      description: |
+        Your total balance and per-friend / per-group balances. Own-resource usage creates no debt.
+        Usage of a group share, and a settlement with a `group_id`, moves only that group's entry,
+        never the user entry; a group debt is settled only by a settlement in that group. A
+        group entry is your own net over every entry of that group you are party to (pairs are
+        not split among members). `total`, `you_owe` and `you_are_owed` sum every entry, user
+        and group alike, each by its own sign. A counterparty whose net is zero, or who has no
+        entries, is absent.
       responses:
         "200":
           description: Balance summary.
@@ -818,9 +825,11 @@ paths:
       parameters:
         - name: counterparty_id
           in: query
+          description: Entries between you and this user, direct and group alike.
           schema: { $ref: "#/components/schemas/Id" }
         - name: group_id
           in: query
+          description: Entries in this group; with `counterparty_id`, both must match.
           schema: { $ref: "#/components/schemas/Id" }
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -1588,7 +1597,7 @@ components:
         model: { type: string }
         borrower: { $ref: "#/components/schemas/UserRef" }
         lender: { $ref: "#/components/schemas/UserRef" }
-        group_id: { $ref: "#/components/schemas/Id" }
+        group_id: { $ref: "#/components/schemas/Id", description: Set when the request was admitted through a group share; absent for a direct share or your own provider. }
         tokens: { $ref: "#/components/schemas/TokenUsage", description: Absent when unresolved_usage. }
         cost: { $ref: "#/components/schemas/Money", description: Absent unless resolved. }
         pricing:

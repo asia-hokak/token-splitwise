@@ -496,7 +496,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Your total balance and per-friend / per-group balances. Own-resource usage creates no debt. */
+        /**
+         * @description Your total balance and per-friend / per-group balances. Own-resource usage creates no debt.
+         *     Usage of a group share, and a settlement with a `group_id`, moves only that group's entry,
+         *     never the user entry; a group debt is settled only by a settlement in that group. A
+         *     group entry is your own net over every entry of that group you are party to (pairs are
+         *     not split among members). `total`, `you_owe` and `you_are_owed` sum every entry, user
+         *     and group alike, each by its own sign. A counterparty whose net is zero, or who has no
+         *     entries, is absent.
+         */
         get: operations["getBalances"];
         put?: never;
         post?: never;
@@ -1025,6 +1033,7 @@ export interface components {
             model: string;
             borrower: components["schemas"]["UserRef"];
             lender: components["schemas"]["UserRef"];
+            /** @description Set when the request was admitted through a group share; absent for a direct share or your own provider. */
             group_id?: components["schemas"]["Id"];
             /** @description Absent when unresolved_usage. */
             tokens?: components["schemas"]["TokenUsage"];
@@ -2324,7 +2333,9 @@ export interface operations {
     listExpenses: {
         parameters: {
             query?: {
+                /** @description Entries between you and this user, direct and group alike. */
                 counterparty_id?: components["schemas"]["Id"];
+                /** @description Entries in this group; with `counterparty_id`, both must match. */
                 group_id?: components["schemas"]["Id"];
                 limit?: components["parameters"]["Limit"];
                 cursor?: components["parameters"]["Cursor"];
