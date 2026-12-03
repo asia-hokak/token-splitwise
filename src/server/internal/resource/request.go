@@ -25,6 +25,7 @@ const (
 type shareRequest struct {
 	ID           string
 	ProviderID   string
+	ProviderName string
 	GroupID      string
 	GroupName    string
 	Requester    userRef
@@ -86,18 +87,18 @@ func decodeTerms(b []byte) (shareTerms, error) {
 	return t, nil
 }
 
-const requestColumns = `r.id::text, r.provider_id::text, COALESCE(r.group_id::text, ''), COALESCE(g.name, ''),
+const requestColumns = `r.id::text, r.provider_id::text, p.display_name, COALESCE(r.group_id::text, ''), COALESCE(g.name, ''),
 	ru.id::text, ru.handle, ru.display_name, ou.id::text, ou.handle, ou.display_name,
 	r.status, r.terms, r.counter_terms, r.message, COALESCE(r.share_id::text, ''), r.created_at, r.updated_at
 	FROM share_requests r JOIN users ru ON ru.id = r.requester_id JOIN users ou ON ou.id = r.owner_id
-	LEFT JOIN groups g ON g.id = r.group_id `
+	JOIN providers p ON p.id = r.provider_id LEFT JOIN groups g ON g.id = r.group_id `
 
 func scanRequest(row pgx.Row) (shareRequest, error) {
 	var (
 		r              shareRequest
 		terms, counter []byte
 	)
-	err := row.Scan(&r.ID, &r.ProviderID, &r.GroupID, &r.GroupName, &r.Requester.ID, &r.Requester.Handle, &r.Requester.DisplayName,
+	err := row.Scan(&r.ID, &r.ProviderID, &r.ProviderName, &r.GroupID, &r.GroupName, &r.Requester.ID, &r.Requester.Handle, &r.Requester.DisplayName,
 		&r.Owner.ID, &r.Owner.Handle, &r.Owner.DisplayName, &r.Status, &terms, &counter, &r.Message, &r.ShareID,
 		&r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
@@ -216,10 +217,11 @@ func (s *Service) createShareRequest(ctx context.Context, requesterID string, in
 	return created, nil
 }
 
-func notifyRequestParty(ctx context.Context, q storage.Querier, userID string, r shareRequest, title string) error {
-	body := ""
+// notifyRequestParty tells userID that actor did something to r; did reads "accepted your request".
+func notifyRequestParty(ctx context.Context, q storage.Querier, userID string, r shareRequest, actor userRef, did, title string) error {
+	body := fmt.Sprintf("%s %s for %s.", actor.DisplayName, did, r.ProviderName)
 	if r.GroupID != "" {
-		body = fmt.Sprintf("The request is for the group %q.", r.GroupName)
+		body += fmt.Sprintf(" The request is for the group %q.", r.GroupName)
 	}
 	return storage.InsertNotification(ctx, q, storage.Notification{
 		UserID: userID, Kind: "share_request_decided", Title: title, Body: body,
@@ -262,12 +264,13 @@ func (s *Service) acceptShareRequest(ctx context.Context, userID, id string) (sh
 			return err
 		}
 		var terms shareTerms
-		var other string
+		var other, did string
+		var actor userRef
 		switch {
 		case userID == r.Owner.ID && r.Status == requestPending:
-			terms, other = r.Terms, r.Requester.ID
+			terms, other, actor, did = r.Terms, r.Requester.ID, r.Owner, "accepted your request"
 		case userID == r.Requester.ID && r.Status == requestCountered:
-			terms, other = *r.CounterTerms, r.Owner.ID
+			terms, other, actor, did = *r.CounterTerms, r.Owner.ID, r.Requester, "accepted your counter-proposal"
 		default:
 			return notYourTurn(r.Status)
 		}
@@ -311,7 +314,7 @@ func (s *Service) acceptShareRequest(ctx context.Context, userID, id string) (sh
 			WHERE id = $1`, r.ID, shareID, now); err != nil {
 			return fmt.Errorf("resource: accept share request: %w", err)
 		}
-		return notifyRequestParty(ctx, tx, other, r, "Share request accepted")
+		return notifyRequestParty(ctx, tx, other, r, actor, did, "Share request accepted")
 	})
 	if err != nil {
 		return shareRequest{}, err
@@ -325,12 +328,13 @@ func (s *Service) declineShareRequest(ctx context.Context, userID, id string) (s
 		if err != nil {
 			return err
 		}
-		var other, title string
+		var other, did, title string
+		var actor userRef
 		switch {
 		case userID == r.Owner.ID && r.Status == requestPending:
-			other, title = r.Requester.ID, "Share request declined"
+			other, actor, did, title = r.Requester.ID, r.Owner, "declined your request", "Share request declined"
 		case userID == r.Requester.ID && r.Status == requestCountered:
-			other, title = r.Owner.ID, "Counter-proposal declined"
+			other, actor, did, title = r.Owner.ID, r.Requester, "declined your counter-proposal", "Counter-proposal declined"
 		default:
 			return notYourTurn(r.Status)
 		}
@@ -338,7 +342,7 @@ func (s *Service) declineShareRequest(ctx context.Context, userID, id string) (s
 			r.ID, s.clock()); err != nil {
 			return fmt.Errorf("resource: decline share request: %w", err)
 		}
-		return notifyRequestParty(ctx, tx, other, r, title)
+		return notifyRequestParty(ctx, tx, other, r, actor, did, title)
 	})
 	if err != nil {
 		return shareRequest{}, err
@@ -375,7 +379,8 @@ func (s *Service) counterShareRequest(ctx context.Context, ownerID, id string, t
 			WHERE id = $1`, r.ID, encoded, s.clock()); err != nil {
 			return fmt.Errorf("resource: counter share request: %w", err)
 		}
-		return notifyRequestParty(ctx, tx, r.Requester.ID, r, "Share request countered")
+		return notifyRequestParty(ctx, tx, r.Requester.ID, r, r.Owner, "proposed different terms for your request",
+			"Share request countered")
 	})
 	if err != nil {
 		return shareRequest{}, err
