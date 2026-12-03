@@ -16,9 +16,13 @@ All commands below run from the repository root, where `.env` lives. Each `docke
 command names both files: `-f deploy/compose.yaml --env-file .env`. Without `--env-file`,
 Compose looks for `.env` in `deploy/` and refuses to start on the missing values.
 
-Before tagging a release, run `deploy/release-check.sh` on a clean checkout. It runs the
-CI checks except the secret scan, builds the image and smoke-tests Compose in throwaway
-containers.
+Before tagging a release, run `deploy/release-check.sh` on a clean checkout. It needs
+Docker with Compose, `go`, `bun`, `jq`, `curl`, `openssl` and `git`, and runs these gates
+in order: `clean-checkout`, `bun-install`, `bun-lint`, `bun-typecheck`, `bun-test`,
+`bun-build`, `bun-format-check`, `sdk-check-generated`, `black-box`, `go-fmt`, `go-vet`,
+`go-build`, `go-test-race`, `db-private`, `image`, `compose`, `backup-restore`. Its
+containers, volume and image are throwaway: `backup-restore` wipes and restores its own
+stack's volume, never the operator's. The secret scan runs only in CI.
 
 ## First run
 
