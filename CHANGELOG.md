@@ -5,6 +5,13 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Deploy:** `deploy/backup.sh` writes a dated, owner-only database dump after checking it
+  with `pg_restore --list`, and restores one while the server is stopped. `deploy/README.md`
+  explains that restoring needs the same `TS_CREDENTIAL_ENCRYPTION_KEY`, so the key must be
+  backed up separately from the dumps.
+
 ## [0.1.0] - 2026-12-04
 
 First release. Users register LLM providers, share them with friends or groups under

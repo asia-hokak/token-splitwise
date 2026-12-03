@@ -34,7 +34,7 @@ containers.
    |---|---|
    | `POSTGRES_PASSWORD` | `openssl rand -hex 32`. Use hex: base64 can contain `/` and `+`, which break the URL below. |
    | `TS_DATABASE_URL` | `postgres://<POSTGRES_USER>:<POSTGRES_PASSWORD>@db:5432/<POSTGRES_DB>?sslmode=disable`. The host is `db`, not `localhost`. `sslmode=disable` is acceptable only because this traffic never leaves the internal Compose network. |
-   | `TS_CREDENTIAL_ENCRYPTION_KEY` | `openssl rand -base64 32`. **Back it up separately from the database** (see Key rotation). |
+   | `TS_CREDENTIAL_ENCRYPTION_KEY` | `openssl rand -base64 32`. **Back it up separately from the database** (see [The encryption key](#the-encryption-key)). |
    | `TS_PUBLIC_URL` | The URL users type, e.g. `https://splitwise.example.org`. |
    | `TS_PUBLISH_ADDR` | Optional. Defaults to `127.0.0.1:8080`. Do not set a non-loopback address without TLS (see below). |
 
@@ -128,7 +128,7 @@ docker compose -f deploy/compose.yaml --env-file .env config | grep -E '^name:|_
 
 ### Every upgrade
 
-1. Take a backup and verify it (next section).
+1. Take a backup (see [Backups](#backups)).
 2. Keep the running image for rollback, then rebuild and restart:
 
    ```sh
@@ -155,46 +155,63 @@ and security releases. A major PostgreSQL upgrade cannot reuse the data volume.
 Instead: dump, stop, point `deploy/compose.yaml` at the new major, start on a new empty volume,
 restore.
 
-## Backup
+## Backups
 
-`pg_dump` runs inside the `db` container using that container's own credentials, so no
-password appears on the host command line:
+`deploy/backup.sh` runs `pg_dump` and `pg_restore` inside the `db` container with that
+container's own credentials, so no password appears on the host command line. It uses
+`deploy/compose.yaml` and `.env` from the repository root. To point it at another stack, set
+Compose's own `COMPOSE_FILE`, `COMPOSE_ENV_FILES` or `COMPOSE_PROJECT_NAME`, as the rehearsal
+below does.
+
+### The encryption key
+
+A dump contains every stored provider credential, encrypted with
+`TS_CREDENTIAL_ENCRYPTION_KEY`. It does not contain the key.
+
+- Restoring a dump needs the same key it was taken under. Under any other key the server
+  starts, users can log in and providers still show `credential_set: true`, but every request
+  through those providers fails with `500 internal` and the server logs
+  `credential cannot be sealed or opened`.
+- Losing the key loses every stored provider credential. No dump brings them back; users have
+  to register their providers again.
+- So back up the key separately from the dumps, for example in a password manager, and never
+  store both in the same place. Rotation is covered in
+  [Key rotation caveats](#key-rotation-caveats).
+
+### Take a backup
 
 ```sh
-mkdir -p backups && chmod 700 backups
-umask 077
-docker compose -f deploy/compose.yaml --env-file .env exec -T db \
-  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom' \
-  > "backups/token-splitwise-$(date -u +%Y%m%dT%H%M%SZ).dump"
+deploy/backup.sh backup backups
 ```
 
-Verify the file is a readable archive:
-
-```sh
-docker compose -f deploy/compose.yaml --env-file .env exec -T db \
-  pg_restore --list < backups/<file>.dump > /dev/null
-```
-
-It exits 0 for a valid archive and fails with `input file is too short` or `does not appear
-to be a valid archive` otherwise. It reads only the table of contents; the rehearsal under
-Restore is what proves the data comes back.
+This writes `backups/token-splitwise-<UTC time>.dump` with mode 600, creating `backups/`
+with mode 700 if it is missing, and prints the file's path. The dump goes to a hidden
+temporary file that is renamed only after `pg_restore --list` reads it back, so a failed or
+invalid dump exits non-zero and leaves no `.dump` file. `pg_restore --list` reads only the
+table of contents; the rehearsal below is what proves the data comes back.
 
 - The dump is consistent while the server is running; there is no need to stop it.
-- It contains user data, balances and upstream credentials. The credentials are encrypted
-  with `TS_CREDENTIAL_ENCRYPTION_KEY`. Treat the file as sensitive and copy it off the host.
-  Keep the key in a separate place (for example a password manager), never next to the dumps.
+- It contains user data and balances as well as the encrypted credentials. Treat the file as
+  sensitive and copy it off the host.
 - Suggested retention: daily for 7 days, weekly for 4 weeks, monthly for 6 months. Run it
-  from the host's cron or a systemd timer. Prune on the same schedule.
-- An untested backup is a hope. Restore into a scratch stack at least monthly (below).
+  from the host's cron or a systemd timer and prune on the same schedule. The simplest form,
+  a daily dump kept for 14 days:
 
-## Restore
+  ```sh
+  15 3 * * * cd /srv/token-splitwise && deploy/backup.sh backup backups && find backups -name 'token-splitwise-*.dump' -mtime +14 -delete
+  ```
+
+- An untested backup is a hope. Rehearse a restore at least monthly (below).
+
+### Restore
+
+The script refuses to run while the server is running. It starts `db` if needed, then
+restores with `pg_restore --clean --if-exists --no-owner --exit-on-error`:
 
 ```sh
 docker compose -f deploy/compose.yaml --env-file .env stop server
-docker compose -f deploy/compose.yaml --env-file .env exec -T db sh -c \
-  'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --exit-on-error' \
-  < backups/<file>.dump
-docker compose -f deploy/compose.yaml --env-file .env start server
+deploy/backup.sh restore backups/<file>.dump
+docker compose -f deploy/compose.yaml --env-file .env up -d --wait
 ```
 
 `--clean` drops only objects that are in the dump. Tables created after the backup, for
@@ -202,22 +219,13 @@ example by a newer migration, survive the restore. To roll back a schema change,
 the backup, run `down -v` to delete the volume, then rebuild as below.
 
 To rebuild from nothing (a lost host or volume), restore `.env` with the **same**
-`TS_CREDENTIAL_ENCRYPTION_KEY`. Then start only the database, run the `pg_restore` above,
-and start the rest:
+`TS_CREDENTIAL_ENCRYPTION_KEY`, then run the last two commands above.
+
+To rehearse a restore without touching production, restore under a separate project name.
+Only `db` starts; it publishes no port and gets its own volume, which `down -v` deletes:
 
 ```sh
-docker compose -f deploy/compose.yaml --env-file .env up -d --wait db
-docker compose -f deploy/compose.yaml --env-file .env up -d --wait
-```
-
-To rehearse a restore without touching production, start only `db` under a separate
-project name. It publishes no port and gets its own volume, which `down -v` deletes:
-
-```sh
-docker compose -f deploy/compose.yaml --env-file .env -p ts-restore-test up -d --wait db
-docker compose -f deploy/compose.yaml --env-file .env -p ts-restore-test exec -T db sh -c \
-  'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --exit-on-error' \
-  < backups/<file>.dump
+COMPOSE_PROJECT_NAME=ts-restore-test deploy/backup.sh restore backups/<file>.dump
 docker compose -f deploy/compose.yaml --env-file .env -p ts-restore-test exec -T db \
   sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'
 docker compose -f deploy/compose.yaml --env-file .env -p ts-restore-test down -v
@@ -226,8 +234,7 @@ docker compose -f deploy/compose.yaml --env-file .env -p ts-restore-test down -v
 ## Key rotation caveats
 
 - `TS_CREDENTIAL_ENCRYPTION_KEY` encrypts every stored upstream provider credential.
-  - Losing it makes those credentials unrecoverable. Backups do not help, because the dumps
-    hold only ciphertext. Users would have to register their providers again.
+  - Losing it loses them all; see [The encryption key](#the-encryption-key).
   - Changing it in `.env` without re-encrypting existing rows makes every stored credential
     undecryptable. Rotation needs a server-side re-encrypt step that does not exist yet. Until
     then, rotate only by re-registering providers.
