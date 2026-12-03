@@ -36,6 +36,8 @@ import {
 // OpenAI semantics: prompt includes cached, completion includes reasoning.
 const MIXED_USAGE: MockUsage = { prompt_tokens: 1000, cached_tokens: 200, completion_tokens: 500, reasoning_tokens: 100 };
 const MIXED_TOKENS = { input: 800, cache_read: 200, cache_write: 0, output: 400, reasoning: 100 };
+// 300×1000 + 40×2000 nano-USD
+const SMALL_USAGE: MockUsage = { prompt_tokens: 300, completion_tokens: 40 };
 
 describe.skipIf(!BASE)("accounting", () => {
   const pair = once(friendsPair);
@@ -62,6 +64,13 @@ describe.skipIf(!BASE)("accounting", () => {
       must(await chat(p.borrower.key, id), 200, `chat via ${id}`);
     }
     return { ...p, lent, seen, forwarded: upstreamCalls(mock, lent.credential) };
+  }
+
+  async function borrowPriced(borrower: User, shareId: string, usage: MockUsage): Promise<bigint> {
+    (await mockUpstream()).setScenario(PRICED_MODEL, { usage });
+    const seen = await usageIds(borrower);
+    must(await chat(borrower.key, `${shareId}/${PRICED_MODEL}`), 200, `chat via ${shareId}`);
+    return nano((await resolvedUsageEvent(borrower, seen, PRICED_MODEL)).cost);
   }
 
   async function confirmedSettlementsNano(from: User, to: User): Promise<bigint> {
@@ -164,6 +173,46 @@ describe.skipIf(!BASE)("accounting", () => {
       expect(confirmed.status).toBe("confirmed");
       expect(netWith(await balances(borrower), lender.id)).toBe(0n);
       expect(netWith(await balances(lender), borrower.id)).toBe(0n);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "reciprocal usage nets into one balance per friend, and settling the difference clears both sides",
+    async () => {
+      const { lender: a, borrower: b } = await friendsPair();
+      const fromA = await lend({ lender: a, borrower: b }, [PRICED_MODEL], { models: [PRICED_MODEL] });
+      const fromB = await lend({ lender: b, borrower: a }, [PRICED_MODEL], { models: [PRICED_MODEL] });
+      const aOwes = await borrowPriced(a, fromB.share.id, SMALL_USAGE);
+      const bOwes = await borrowPriced(b, fromA.share.id, MIXED_USAGE);
+      expect([aOwes, bOwes]).toEqual([380_000n, 1_900_000n]);
+      const net = bOwes - aOwes;
+
+      expect(moneyView(await balances(a))).toEqual({ total: net, you_owe: 0n, you_are_owed: net, entries: [`user:${b.id}=${net}`] });
+      expect(moneyView(await balances(b))).toEqual({ total: -net, you_owe: net, you_are_owed: 0n, entries: [`user:${a.id}=${-net}`] });
+
+      const ledger = must(await call("GET", `/expenses?counterparty_id=${b.id}&limit=100`, { session: a.session }), 200, "list expenses").items;
+      const rows = ledger.map((e: Json) => [e.kind, e.debtor.id, e.creditor.id, nano(e.amount)]);
+      expect(rows).toHaveLength(2);
+      expect(rows).toEqual(
+        expect.arrayContaining([
+          ["usage", a.id, b.id, aOwes],
+          ["usage", b.id, a.id, bOwes],
+        ]),
+      );
+
+      const proposed = must(
+        await call("POST", "/settlements", {
+          session: b.session,
+          headers: { "idempotency-key": crypto.randomUUID() },
+          body: { to_user_id: a.id, amount: usd(net) },
+        }),
+        201,
+        "propose settlement",
+      );
+      must(await call("POST", `/settlements/${proposed.id}/confirm`, { session: a.session }), 200, "recipient confirms");
+      expect(netWith(await balances(a), b.id)).toBe(0n);
+      expect(netWith(await balances(b), a.id)).toBe(0n);
     },
     TEST_TIMEOUT_MS,
   );
