@@ -259,9 +259,20 @@ func insertShare(ctx context.Context, tx pgx.Tx, providerID, lenderID string, gr
 	if err := tx.QueryRow(ctx, `SELECT `+shareNamesSQL+` FROM shares s WHERE s.id = $1`, id).Scan(g.names()...); err != nil {
 		return "", fmt.Errorf("resource: read share names: %w", err)
 	}
-	return id, notifyGrantees(ctx, tx, g, "share_created", "New share",
-		fmt.Sprintf("%s shared %s with you.", g.lenderName, g.providerName))
+	body := fmt.Sprintf("%s shared %s with you.", g.lenderName, g.providerName)
+	switch {
+	case mode == approvalAsk:
+		body = fmt.Sprintf("%s shared %s with you; %s", g.lenderName, g.providerName, askForAccess)
+	case starts.After(now):
+		body = fmt.Sprintf("%s shared %s with you, starting %s.", g.lenderName, g.providerName, starts.UTC().Format(noticeTime))
+	}
+	return id, notifyGrantees(ctx, tx, g, "share_created", "New share", body)
 }
+
+const (
+	noticeTime   = "2006-01-02 15:04 UTC"
+	askForAccess = "ask for access with /borrow or on the Borrow page."
+)
 
 func (s *Service) createShare(ctx context.Context, lenderID string, in shareCreate) (share, error) {
 	if !isID(in.ProviderID) {

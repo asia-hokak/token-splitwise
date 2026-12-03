@@ -93,6 +93,26 @@ func TestShareCreatedBodies(t *testing.T) {
 	}
 	want(bob, r.ShareID, created)
 	want(alice, r.ShareID, "")
+
+	start := time.Date(2099, 12, 5, 17, 0, 30, 0, time.FixedZone("UTC+8", 8*3600))
+	later := shareTerms{StartsAt: &start, EndsAt: start.Add(24 * time.Hour), Models: []string{"model-a"}}
+	const starting = "New share: Alice shared Mock OpenAI with you, starting 2099-12-05 09:00 UTC."
+	const ask = "New share: Alice shared Mock OpenAI with you; ask for access with /borrow or on the Borrow page."
+	want(bob, f.share(alice, p.ID, toUser(bob), approvalAuto, later).ID, starting)
+	want(bob, f.share(alice, p.ID, toUser(bob), approvalAsk, f.terms()).ID, ask)
+	want(bob, f.share(alice, p.ID, toUser(bob), approvalAsk, later).ID, ask)
+	group = f.share(alice, p.ID, toGroup(g), approvalAsk, f.terms())
+	for _, u := range []string{bob, carol} {
+		want(u, group.ID, ask+` The share is with the group "Night Shift".`)
+	}
+
+	if r, err = f.s.createShareRequest(f.ctx, bob, shareRequestCreate{ProviderID: p.ID, Terms: later}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = f.s.acceptShareRequest(f.ctx, alice, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	want(bob, r.ShareID, starting)
 }
 
 func TestShareStateMachine(t *testing.T) {
