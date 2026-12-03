@@ -144,8 +144,7 @@ export function setupCommands(
       run: run(splitwise),
     },
   ]
-  // The default "base" mode is not active while the prompt has focus, so slash completion
-  // would not offer the commands.
+  // "base" mode is inactive while the prompt has focus, so slash completion would miss the commands.
   ctx.keymap.layer(() => ({ mode: 'global', commands }))
 }
 

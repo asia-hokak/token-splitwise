@@ -29,8 +29,7 @@ export function loadConfig(
   options: Readonly<Record<string, unknown>>,
   env: Env = process.env
 ): ConfigResult {
-  // Options live in opencode.json, which may be committed, so a secret there is refused
-  // rather than used.
+  // opencode.json may be committed, so a secret there is refused, not used.
   for (const key of Object.keys(options)) {
     if (!SUPPORTED_OPTIONS.includes(key)) {
       return notConfigured(

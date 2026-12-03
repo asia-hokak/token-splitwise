@@ -47,7 +47,6 @@ export function parsePositiveAmount(amount: string): bigint {
   return parseAmount(amount)
 }
 
-/** Canonical form: no trailing fractional zeros, `"0"` for zero. */
 export function formatAmount(nano: bigint): string {
   const magnitude = nano < 0n ? -nano : nano
   if (magnitude >= NANO_LIMIT) {

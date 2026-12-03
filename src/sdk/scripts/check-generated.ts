@@ -1,4 +1,3 @@
-// Fails when src/generated/schema.ts no longer matches contracts/openapi.yaml.
 // Regenerates into a throwaway temp dir with the same CLI `bun run generate` uses.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

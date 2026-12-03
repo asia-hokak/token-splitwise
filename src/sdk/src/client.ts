@@ -16,16 +16,13 @@ export type ClientAuth =
   { type: 'cookie' } | { type: 'bearer'; getToken: TokenSource }
 
 export interface ClientOptions {
-  /**
-   * Management API base, e.g. `http://localhost:8080/api`; credentials go only to its origin.
-   * `/healthz` and `/v1/*` sit at the origin root, out of this client's reach.
-   */
+  /** e.g. `http://localhost:8080/api`; `/healthz` and `/v1/*` are outside it. */
   baseUrl: string
   auth?: ClientAuth
   fetch?: typeof fetch
 }
 
-/** Non-2xx response. A body that is not the contract envelope is never echoed into `message`. */
+/** A body that is not the contract envelope is never echoed into `message`. */
 export class ApiError extends Error {
   override readonly name = 'ApiError'
   readonly status: number
@@ -47,7 +44,6 @@ export class ApiError extends Error {
     this.retryAfterSeconds = retryAfterSeconds
   }
 
-  /** `body` is the already-parsed response body, if any. */
   static fromResponse(response: Response, body: unknown): ApiError {
     const { status } = response
     const { code, message, fields } = readErrorEnvelope(body) ?? {
@@ -65,7 +61,6 @@ export class ApiError extends Error {
   }
 }
 
-/** The contract's `Retry-After` is integer seconds, minimum 1; anything else is undefined. */
 export function parseRetryAfter(header: string | null): number | undefined {
   if (header === null || !/^[1-9][0-9]*$/.test(header)) return undefined
   const seconds = Number(header)
@@ -125,7 +120,6 @@ export async function withCredentials(
   return new Request(request, { credentials: 'omit', redirect: 'error' })
 }
 
-/** Resolves to the 2xx body (`undefined` for 204); rejects with `ApiError` otherwise. */
 export async function unwrap<Data>(
   pending: Promise<{ data?: Data; error?: unknown; response: Response }>
 ): Promise<Data> {

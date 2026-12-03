@@ -149,8 +149,7 @@ describe('framing', () => {
   })
 
   test('a CRLF split between chunks is one line break, not a blank line', async () => {
-    // Read as CR then LF, the split would end the message after half the JSON. The data is
-    // split after a comma, where the joining "\n" is valid JSON whitespace.
+    // Split after a comma, where the joining "\n" is valid JSON whitespace.
     const json = payload('n_1')
     const cut = json.indexOf(',') + 1
     const chunks = [
@@ -609,7 +608,6 @@ describe('cancellation', () => {
       options(mock.fetch, { signal: controller.signal, sleep: sleep.sleep })
     )) {
       seen.push(item)
-      // Abort while the reader waits on an open connection, as a UI unmount would.
       setTimeout(() => controller.abort(), 0)
     }
 

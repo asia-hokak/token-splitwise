@@ -114,9 +114,7 @@ function backoffDelay(failures: number): number {
 }
 
 interface RawMessage {
-  /** '' = none. */
   id: string
-  /** Undefined: no `data` field, nothing to dispatch. */
   data: string | undefined
 }
 
@@ -213,7 +211,7 @@ async function readJsonBody(response: Response): Promise<unknown> {
   try {
     return await response.json()
   } catch {
-    return undefined // No JSON envelope; ApiError falls back to `http_<status>`.
+    return undefined
   }
 }
 
