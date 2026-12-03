@@ -121,7 +121,7 @@ func newClient(dial func(ctx context.Context, network, addr string) (net.Conn, e
 	}
 }
 
-// parseChatRequest checks only what every provider kind needs; do validates the rest.
+// parseChatRequest checks only what every provider kind needs; upstream.do validates the rest.
 func parseChatRequest(body []byte) (ChatRequest, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {

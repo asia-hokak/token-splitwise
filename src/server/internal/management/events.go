@@ -324,7 +324,7 @@ func (h *eventHub) checkSession(r *http.Request, userID string) error {
 	return err
 }
 
-// setDeadline bounds the next write. A writer without deadlines writes unbounded, as before.
+// setDeadline bounds the next write. A writer without deadlines writes unbounded.
 func (h *eventHub) setDeadline(rc *http.ResponseController) {
 	_ = rc.SetWriteDeadline(time.Now().Add(h.writeTimeout))
 }

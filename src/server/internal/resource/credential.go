@@ -16,7 +16,7 @@ import (
 )
 
 // credentialKeyVersion is the version stored with every sealed credential. A key
-// rotation adds a second key under a new version; open dispatches on it.
+// rotation adds a second key under a new version; Sealer.open dispatches on it.
 const credentialKeyVersion = 1
 
 var (
@@ -88,7 +88,7 @@ func (s *Sealer) open(providerID string, ciphertext, nonce []byte, keyVersion in
 	return plaintext, nil
 }
 
-// openCredential is open for admission. Failure means the stored credential is unusable with the
+// openCredential is Sealer.open for admission. Failure means the stored credential is unusable with the
 // current key, typically after a restore under another TS_CREDENTIAL_ENCRYPTION_KEY.
 func (s *Service) openCredential(ctx context.Context, providerID string, c credentialRow) ([]byte, error) {
 	plaintext, err := s.sealer.open(providerID, c.ciphertext, c.nonce, c.version)
