@@ -22,6 +22,11 @@ const affectedQueries: Record<NotificationKind, string[]> = {
   settlement_decided: ['settlements', 'balances', 'expenses'],
 }
 
+const everyAffectedQuery = [
+  'notifications',
+  ...new Set(Object.values(affectedQueries).flat()),
+]
+
 const MAX_RECONNECT_DELAY_MS = 30_000
 
 export function useEventStream() {
@@ -47,9 +52,9 @@ export function useEventStream() {
       source = current
 
       current.onopen = () => {
-        // A new EventSource sends no Last-Event-ID, so the list is the only
-        // way to catch up on what arrived while it was down.
-        if (failures > 0) invalidate('notifications')
+        // A new EventSource sends no Last-Event-ID, so events sent while it
+        // was down are caught only by refetching what they would have changed.
+        if (failures > 0) everyAffectedQuery.forEach(invalidate)
         failures = 0
       }
 
