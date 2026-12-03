@@ -88,6 +88,9 @@ export function CreateApiKeyDialog({
         onInteractOutside={(event) => {
           if (secret) event.preventDefault()
         }}
+        onEscapeKeyDown={(event) => {
+          if (secret) event.preventDefault()
+        }}
       >
         {secret ? (
           <>

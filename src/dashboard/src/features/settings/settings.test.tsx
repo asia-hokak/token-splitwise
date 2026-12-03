@@ -281,6 +281,34 @@ describe('API keys', () => {
     await screen.findByText(/copy it manually/)
   })
 
+  test('Escape does not dismiss the one-time key before Done', async () => {
+    serve({
+      'GET /api/me/api-keys': () => Response.json(page([])),
+      'POST /api/me/api-keys': () =>
+        Response.json({ ...KEY, secret: SECRET }, { status: 201 }),
+    })
+    renderWithProviders(<ApiKeysSection />)
+    await screen.findByText('No API keys yet')
+
+    await click(screen.getByRole('button', { name: 'Create key' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create API key' })
+    type(within(dialog).getByLabelText('Name'), 'Laptop')
+    await click(within(dialog).getByRole('button', { name: 'Create key' }))
+    const reveal = await screen.findByRole('dialog', {
+      name: 'Copy your API key',
+    })
+
+    fireEvent.keyDown(reveal, { key: 'Escape' })
+
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(
+      screen.queryByRole('dialog', { name: 'Copy your API key' }) !== null
+    ).toBe(true)
+    expect(
+      (screen.getByLabelText('API key') as HTMLInputElement).value === SECRET
+    ).toBe(true)
+  })
+
   test('explains the 25-key limit from the conflict code', async () => {
     serve({
       'GET /api/me/api-keys': () => Response.json(page([KEY])),
