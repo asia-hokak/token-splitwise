@@ -1,8 +1,10 @@
 import {
   type Money,
+  formatAmount,
   formatUsd,
   fromNano,
   parsePositiveAmount,
+  toNano,
 } from '@token-splitwise/sdk'
 
 // Names and messages are written by other users: control and format (bidi, zero-width)
@@ -19,9 +21,12 @@ export function plain(text: string | undefined, fallback = ''): string {
     : cleaned
 }
 
-export function usd(money: Money): string {
+// Usage costs are often fractions of a cent: rounding to cents would show real debts as $0.00.
+export function usd(value: Money | bigint): string {
   try {
-    return formatUsd(money)
+    const nano = typeof value === 'bigint' ? value : toNano(value)
+    const fraction = formatAmount(nano).split('.')[1] ?? ''
+    return formatUsd(nano, { fractionDigits: Math.max(2, fraction.length) })
   } catch {
     return 'an unknown amount'
   }

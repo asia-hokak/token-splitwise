@@ -3,12 +3,11 @@ import {
   type Money,
   type components,
   formatAmount,
-  formatUsd,
   toNano,
   unwrap,
 } from '@token-splitwise/sdk'
 import { CommandError } from './errors'
-import { day, parseUsd, plain } from './format'
+import { day, parseUsd, plain, usd } from './format'
 import type { SelectOption, Ui } from './tui'
 
 type BalanceSummary = components['schemas']['BalanceSummary']
@@ -106,13 +105,13 @@ async function settleUp(ui: Ui, client: ApiClient): Promise<void> {
     options: owing.map((item) => ({
       title: item.name,
       value: item,
-      description: `you owe ${exact(item.owed)}`,
+      description: `you owe ${usd(item.owed)}`,
     })),
   })
   if (debt === undefined) return
   const typed = await ui.dialog.prompt({
     title: `Pay ${debt.name}`,
-    description: `You owe ${exact(debt.owed)}. Enter the amount you paid.`,
+    description: `You owe ${usd(debt.owed)}. Enter the amount you paid.`,
     placeholder: formatAmount(debt.owed),
   })
   if (typed === undefined) return
@@ -124,7 +123,7 @@ async function settleUp(ui: Ui, client: ApiClient): Promise<void> {
   }
   const confirmed = await ui.dialog.confirm({
     title: 'Settle up',
-    message: `Record that you paid ${debt.name} ${exactUsd(amount)}? Balances change only after ${debt.name} confirms.`,
+    message: `Record that you paid ${debt.name} ${usd(amount)}? Balances change only after ${debt.name} confirms.`,
     label: { confirm: 'Record payment' },
   })
   if (confirmed !== true) return
@@ -136,7 +135,7 @@ async function settleUp(ui: Ui, client: ApiClient): Promise<void> {
   )
   ui.toast.show({
     title: 'Payment recorded',
-    message: `Recorded ${exactUsd(settlement.amount)} paid to ${debt.name}. Balances change once ${debt.name} confirms.`,
+    message: `Recorded ${usd(settlement.amount)} paid to ${debt.name}. Balances change once ${debt.name} confirms.`,
     variant: 'success',
   })
 }
@@ -164,7 +163,7 @@ async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
   const picked = await opened
   if (picked === undefined || !awaitsMe(picked, me.id)) return
   const from = person(picked.from)
-  const amount = exactUsd(picked.amount)
+  const amount = usd(picked.amount)
   const decision = await ui.dialog.select({
     title: `${from} says they paid you ${amount}`,
     options: [
@@ -207,22 +206,11 @@ function nanoOf(money: Money | undefined): bigint | undefined {
   }
 }
 
-// Usage costs are often fractions of a cent: rounding to cents would show real debts as $0.00.
-function exact(nano: bigint): string {
-  const fraction = formatAmount(nano).split('.')[1] ?? ''
-  return formatUsd(nano, { fractionDigits: Math.max(2, fraction.length) })
-}
-
-function exactUsd(money: Money | undefined): string {
-  const nano = nanoOf(money)
-  return nano === undefined ? UNKNOWN_AMOUNT : exact(nano)
-}
-
 function net(money: Money): string {
   const nano = nanoOf(money)
   if (nano === undefined) return UNKNOWN_AMOUNT
-  if (nano > 0n) return `you are owed ${exact(nano)}`
-  if (nano < 0n) return `you owe ${exact(-nano)}`
+  if (nano > 0n) return `you are owed ${usd(nano)}`
+  if (nano < 0n) return `you owe ${usd(-nano)}`
   return 'settled up'
 }
 
@@ -233,8 +221,8 @@ function person(user: UserRef): string {
 export function balanceMessage(summary: BalanceSummary): string {
   const lines = [
     `Total balance: ${net(summary.total)}`,
-    `You owe: ${exactUsd(summary.you_owe)}`,
-    `You are owed: ${exactUsd(summary.you_are_owed)}`,
+    `You owe: ${usd(summary.you_owe)}`,
+    `You are owed: ${usd(summary.you_are_owed)}`,
   ]
   if (summary.unresolved_count > 0) {
     lines.push(
@@ -304,7 +292,7 @@ export function usageChoice(
 function cost(event: UsageEvent): string {
   const nano = nanoOf(event.cost)
   return event.resolution === 'resolved' && nano !== undefined
-    ? exact(nano)
+    ? usd(nano)
     : 'unresolved'
 }
 
@@ -350,7 +338,7 @@ function settlementChoice(
   settlement: Settlement,
   myId: string
 ): SelectOption<Settlement> {
-  const amount = exactUsd(settlement.amount)
+  const amount = usd(settlement.amount)
   const incoming = settlement.to.id === myId
   const status =
     settlement.status !== 'pending'
