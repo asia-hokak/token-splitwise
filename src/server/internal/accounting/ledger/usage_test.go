@@ -122,6 +122,8 @@ func TestRecordUsageUnresolvedIsNeverZero(t *testing.T) {
 
 	noUsage := f.usage(anthropic, anthropicShare, borrower, lender, "", 0)
 	noUsage.Usage = nil
+	inconsistent := f.usage(anthropic, anthropicShare, borrower, lender, "", 1000)
+	inconsistent.Usage.Output = -5
 	alias := f.usage(anthropic, anthropicShare, borrower, lender, "", 1000)
 	alias.Model = "claude-opus-5-5-latest"
 	unmodelled := f.usage(anthropic, anthropicShare, borrower, lender, "", 1000)
@@ -139,6 +141,7 @@ func TestRecordUsageUnresolvedIsNeverZero(t *testing.T) {
 		want accounting.Resolution
 	}{
 		{"no usage", noUsage, accounting.UnresolvedUsage},
+		{"inconsistent counts", inconsistent, accounting.UnresolvedUsage},
 		{"model alias", alias, accounting.UnresolvedPricing},
 		{"unmodelled pricing", unmodelled, accounting.UnresolvedPricing},
 		{"openai_compatible serving an anthropic model", otherKind, accounting.UnresolvedPricing},

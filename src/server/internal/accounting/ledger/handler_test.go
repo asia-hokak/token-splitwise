@@ -18,13 +18,17 @@ type obj = map[string]any
 
 // serve is safe to call from several goroutines; the other helpers report through f.t.
 func (f *fixture) serve(user, method, target, body string) *httptest.ResponseRecorder {
-	mux := http.NewServeMux()
-	for _, rt := range ledger.NewHandler(f.svc).Routes() {
-		mux.HandleFunc(rt.Pattern, rt.Handler)
-	}
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	return f.serveRequest(user, req)
+}
+
+func (f *fixture) serveRequest(user string, req *http.Request) *httptest.ResponseRecorder {
+	mux := http.NewServeMux()
+	for _, rt := range ledger.NewHandler(f.svc).Routes() {
+		mux.HandleFunc(rt.Pattern, rt.Handler)
 	}
 	req = req.WithContext(api.WithPrincipal(req.Context(), user, "session"))
 	rec := httptest.NewRecorder()
@@ -187,7 +191,12 @@ func TestHandlerSettlementsAndExpenses(t *testing.T) {
 		{"negative", body(bob, "-1"), "amount"},
 		{"ten fraction digits", body(bob, "0.0000000001"), "amount"},
 		{"other currency", `{"to_user_id":"` + bob + `","amount":{"amount":"1","currency":"EUR"}}`, "amount"},
+		{"leading zero", body(bob, "01.00"), "amount"},
+		{"exponent", body(bob, "1e3"), "amount"},
 		{"number amount", `{"to_user_id":"` + bob + `","amount":{"amount":1.5,"currency":"USD"}}`, "amount.amount"},
+		{"no currency", `{"to_user_id":"` + bob + `","amount":{"amount":"1"}}`, "amount"},
+		{"extra money field", `{"to_user_id":"` + bob + `","amount":{"amount":"1","currency":"USD","x":1}}`, "x"},
+		{"bare string amount", `{"to_user_id":"` + bob + `","amount":"1"}`, "amount"},
 		{"missing amount", `{"to_user_id":"` + bob + `"}`, "amount"},
 		{"bad recipient", body("bob", "1"), "to_user_id"},
 		{"bad group", `{"to_user_id":"` + bob + `","group_id":"g","amount":{"amount":"1","currency":"USD"}}`, "group_id"},
@@ -200,6 +209,11 @@ func TestHandlerSettlementsAndExpenses(t *testing.T) {
 		})
 	}
 	f.rejected(404, "not_found", "", alice, "POST", "/settlements", body(carol, "1"))
+	textPlain := httptest.NewRequest("POST", "/settlements", strings.NewReader(body(bob, "1")))
+	textPlain.Header.Set("Content-Type", "text/plain")
+	if rec := f.serveRequest(alice, textPlain); rec.Code != 400 || !strings.Contains(rec.Body.String(), "validation_failed") {
+		t.Errorf("text/plain body = %d %s, want 400 validation_failed", rec.Code, rec.Body)
+	}
 	if n := f.count(`SELECT count(*) FROM settlements`); n != 0 {
 		t.Fatalf("rejected requests stored %d settlements", n)
 	}
@@ -239,6 +253,11 @@ func TestHandlerSettlementsAndExpenses(t *testing.T) {
 	}
 	f.rejected(400, "validation_failed", "counterparty_id", alice, "GET", "/expenses?counterparty_id=bob", "")
 	f.rejected(400, "validation_failed", "group_id", alice, "GET", "/expenses?group_id=trip", "")
+	for _, list := range []string{"/expenses", "/settlements"} {
+		for _, limit := range []string{"0", "101"} {
+			f.rejected(400, "validation_failed", "limit", alice, "GET", list+"?limit="+limit, "")
+		}
+	}
 
 	first := f.ok(200, alice, "GET", "/settlements?limit=1", "")
 	next, _ := first["next_cursor"].(string)
