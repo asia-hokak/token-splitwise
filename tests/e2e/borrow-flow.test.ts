@@ -100,15 +100,34 @@ describe.skipIf(!BASE)("borrow flow", () => {
   );
 
   test(
-    "/v1/models lists exactly the shared models as <share_id>/<model>",
+    "/v1/models lists exactly the shared models as <share_id>/<model>, named after the lender and their provider",
     async () => {
-      const s = await share();
+      const [s, { provider: p }, l] = [await share(), await provider(), await lender()];
       const models = must(await call("GET", "/v1/models", { key: (await borrower()).key }), 200, "GET /v1/models");
       const ids: string[] = models.data.map((m: { id: string }) => m.id);
       expect(models.object).toBe("list");
       expect(ids).toContain(`${s.id}/${CHAT_MODEL}`);
       expect(ids).toContain(`${s.id}/${STREAM_MODEL}`);
       expect(ids.filter((id) => id.endsWith(`/${UNSHARED_MODEL}`))).toEqual([]);
+      const shared = models.data.filter((m: { id: string }) => m.id.startsWith(`${s.id}/`));
+      expect(shared).toHaveLength(2);
+      for (const m of shared) {
+        expect(m).toMatchObject({ own: false, owned_by: l.handle, provider_display_name: p.display_name });
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/v1/models marks the caller's own provider as own, named after the caller and the provider",
+    async () => {
+      const [{ provider: p }, l] = [await provider(), await lender()];
+      const models = must(await call("GET", "/v1/models", { key: l.key }), 200, "lender GET /v1/models");
+      const own = models.data.filter((m: { id: string }) => m.id.startsWith(`${p.id}/`));
+      expect(own.map((m: { id: string }) => m.id).sort()).toEqual([CHAT_MODEL, STREAM_MODEL, UNSHARED_MODEL].map((m) => `${p.id}/${m}`).sort());
+      for (const m of own) {
+        expect(m).toMatchObject({ own: true, owned_by: l.handle, provider_display_name: p.display_name });
+      }
     },
     TEST_TIMEOUT_MS,
   );
