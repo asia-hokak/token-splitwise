@@ -4,6 +4,9 @@
   "workspaces": {
     "": {
       "name": "token-splitwise",
+      "devDependencies": {
+        "@token-splitwise/sdk": "workspace:*",
+      },
     },
     "src/dashboard": {
       "name": "@token-splitwise/dashboard",
