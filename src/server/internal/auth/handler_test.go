@@ -107,6 +107,7 @@ func TestRoutesMatchContract(t *testing.T) {
 		"POST /auth/logout":                            session,
 		"POST /auth/logout-all":                        session,
 		"GET /me":                                      session,
+		"POST /me/password":                            {api.Session, api.LoginIPLimit},
 		"GET /me/api-keys":                             session,
 		"POST /me/api-keys":                            session,
 		"DELETE /me/api-keys/{keyId}":                  session,
@@ -574,9 +575,47 @@ func TestLoginLimitedPerHandleAndIP(t *testing.T) {
 	wantError(t, login("NOT VALID", "192.0.2.9"), 400, "validation_failed")
 }
 
+func TestChangePasswordHTTP(t *testing.T) {
+	h := newHTTPFixture(t)
+	alice := h.signUp("alice")
+	body := func(current, next string) string {
+		return `{"current_password":"` + current + `","new_password":"` + next + `"}`
+	}
+
+	if f := wantError(t, h.do(alice, "POST", "/me/password", body("not-the-password", "another-password-456")), 400, "validation_failed"); f["current_password"] == "" {
+		t.Fatalf("fields = %v", f)
+	}
+	if f := wantError(t, h.do(alice, "POST", "/me/password", body(testPassword, "short")), 400, "validation_failed"); f["new_password"] == "" {
+		t.Fatalf("fields = %v", f)
+	}
+	wantError(t, h.do(alice, "POST", "/me/password", `{"new_password":"another-password-456","hint":"x"}`), 400, "validation_failed")
+	wantError(t, h.do(alice, "POST", "/me/password", ""), 400, "validation_failed")
+	want(t, h.do(alice, "POST", "/me/password", body(testPassword, "another-password-456")), http.StatusNoContent)
+	want(t, h.do(alice, "GET", "/me", ""), http.StatusOK)
+
+	bob := h.signUp("bob")
+	limited := &handler{svc: h.svc, loginLimit: api.NewLimiter(2, time.Hour)}
+	call := func(f http.HandlerFunc, p principal, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "192.0.2.1:1234"
+		req = req.WithContext(api.WithPrincipal(req.Context(), p.userID, p.sessionID))
+		rec := httptest.NewRecorder()
+		f(rec, req)
+		return rec
+	}
+	wantError(t, call(limited.login, principal{}, "/auth/login", `{"handle":"bob","password":"wrong-password-1"}`), 401, "unauthorized")
+	wantError(t, call(limited.changePassword, bob, "/me/password", body("wrong-password-1", "another-password-456")), 400, "validation_failed")
+	rec := call(limited.changePassword, bob, "/me/password", body(testPassword, "another-password-456"))
+	wantError(t, rec, 429, "rate_limited")
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("429 without Retry-After")
+	}
+}
+
 func TestPasswordRoutesRefuseWhenKDFBusy(t *testing.T) {
 	h := newHTTPFixture(t)
-	h.register("alice")
+	p := h.signUp("alice")
 	shortKDFWait(t)
 	for range maxConcurrentKDF {
 		h.svc.kdfSlots <- struct{}{}
@@ -584,4 +623,6 @@ func TestPasswordRoutesRefuseWhenKDFBusy(t *testing.T) {
 	wantError(t, h.do(principal{}, "POST", "/auth/login", `{"handle":"alice","password":"`+testPassword+`"}`), 429, "rate_limited")
 	wantError(t, h.do(principal{}, "POST", "/auth/register",
 		`{"handle":"bob","display_name":"Bob","password":"`+testPassword+`"}`), 429, "rate_limited")
+	wantError(t, h.do(p, "POST", "/me/password",
+		`{"current_password":"`+testPassword+`","new_password":"another-password-456"}`), 429, "rate_limited")
 }

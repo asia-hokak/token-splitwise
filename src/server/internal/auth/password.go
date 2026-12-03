@@ -10,8 +10,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/argon2"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
 // RFC 9106 section 4, second recommended option; also meets the OWASP minimums.
@@ -116,4 +120,54 @@ func (s *Service) verifyPassword(ctx context.Context, encoded, password string) 
 	}
 	defer s.releaseKDF()
 	return verifyPassword(encoded, password), nil
+}
+
+func checkNewPassword(field, password string) error {
+	if n := utf8.RuneCountInString(password); n < 12 || n > 256 {
+		return invalid(field, "must be 12-256 characters")
+	}
+	return nil
+}
+
+// ChangePassword keeps sessionID and revokes the user's other sessions. A wrong current
+// password is a validation error, never ErrUnauthenticated: the session itself is valid.
+func (s *Service) ChangePassword(ctx context.Context, userID, sessionID, current, next string) error {
+	if n := utf8.RuneCountInString(current); n < 1 || n > 256 {
+		return invalid("current_password", "must be 1-256 characters")
+	}
+	if err := checkNewPassword("new_password", next); err != nil {
+		return err
+	}
+	var hash string
+	err := s.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUnauthenticated
+	}
+	if err != nil {
+		return fmt.Errorf("auth: find user: %w", err)
+	}
+	wrong := invalid("current_password", "is incorrect")
+	ok, err := s.verifyPassword(ctx, hash, current)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return wrong
+	}
+	newHash, err := s.hashPassword(ctx, next)
+	if err != nil {
+		return err
+	}
+	return storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		// Matching the verified hash means a concurrent change cannot be silently overwritten.
+		tag, err := tx.Exec(ctx, `UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2`,
+			userID, hash, newHash)
+		if err != nil {
+			return fmt.Errorf("auth: update password: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return wrong
+		}
+		return revokeSessions(ctx, tx, userID, sessionID)
+	})
 }

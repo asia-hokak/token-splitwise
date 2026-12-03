@@ -32,6 +32,7 @@ func (h *handler) routes() []api.Route {
 		{Pattern: "POST /auth/logout", Auth: api.Session, Handler: h.logout},
 		{Pattern: "POST /auth/logout-all", Auth: api.Session, Handler: h.logoutAll},
 		{Pattern: "GET /me", Auth: api.Session, Handler: h.me},
+		{Pattern: "POST /me/password", Auth: api.Session, RateLimit: api.LoginIPLimit, Handler: h.changePassword},
 		{Pattern: "GET /me/api-keys", Auth: api.Session, Handler: h.listAPIKeys},
 		{Pattern: "POST /me/api-keys", Auth: api.Session, Handler: h.createAPIKey},
 		{Pattern: "DELETE /me/api-keys/{keyId}", Auth: api.Session, Handler: h.revokeAPIKey},
@@ -279,6 +280,32 @@ func (h *handler) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api.WriteJSON(w, http.StatusOK, userOf(u))
+}
+
+// Shares login's limits, so a stolen session cannot be used to guess the password.
+func (h *handler) changePassword(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if !api.Decode(w, r, &b) {
+		return
+	}
+	ctx := r.Context()
+	u, err := h.svc.User(ctx, api.UserID(ctx))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if ok, retryAfter := h.loginLimit.Allow(u.Handle + "|" + api.ClientIP(r)); !ok {
+		api.RateLimited(w, retryAfter)
+		return
+	}
+	if err := h.svc.ChangePassword(ctx, u.ID, api.SessionID(ctx), b.CurrentPassword, b.NewPassword); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handler) listAPIKeys(w http.ResponseWriter, r *http.Request) {

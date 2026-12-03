@@ -62,8 +62,8 @@ func (s *Service) Register(ctx context.Context, handle, displayName, password st
 	if err := checkText("display_name", displayName, 64); err != nil {
 		return User{}, Session{}, err
 	}
-	if n := utf8.RuneCountInString(password); n < 12 || n > 256 {
-		return User{}, Session{}, invalid("password", "must be 12-256 characters")
+	if err := checkNewPassword("password", password); err != nil {
+		return User{}, Session{}, err
 	}
 	hash, err := s.hashPassword(ctx, password)
 	if err != nil {
