@@ -1,18 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, TEST_TIMEOUT_MS, type User, befriend, call, must, newUser, poll, url } from "./helpers";
+import { BASE, TEST_TIMEOUT_MS, type User, befriend, call, must, newUser, once, poll, url } from "./helpers";
 
 type Frame = { id?: string; data: string };
+type Cursor = { header?: string; query?: string };
 
 // The contract's 10 s: delivery may run that far out of id order, and a resume replays that far back.
 const WINDOW_MS = 10_000;
 // created_at stands in for the time inside the id, which the contract does not expose.
 const MARGIN_MS = 1_000;
 
-async function connectEvents(user: User, lastEventId?: string) {
+async function connectEvents(user: User, cursor: Cursor = {}) {
   const controller = new AbortController();
   const headers: Record<string, string> = { authorization: `Bearer ${user.session.bearer}`, accept: "text/event-stream" };
-  if (lastEventId) headers["last-event-id"] = lastEventId;
-  const res = await fetch(url("/events"), { headers, signal: controller.signal });
+  if (cursor.header) headers["last-event-id"] = cursor.header;
+  const query = cursor.query ? `?last_event_id=${encodeURIComponent(cursor.query)}` : "";
+  const res = await fetch(url(`/events${query}`), { headers, signal: controller.signal });
   if (res.status !== 200 || !res.body) {
     controller.abort();
     throw new Error(`GET /events: expected HTTP 200, got ${res.status}`);
@@ -54,42 +56,90 @@ async function sendFriendRequest(from: User, to: User) {
   must(await call("POST", "/friend-requests", { session: from.session, body: { handle: to.handle } }), 201, "send friend request");
 }
 
+const lookBack = once(async () => {
+  const target = await newUser();
+  const senders = await Promise.all([newUser(), newUser(), newUser()]);
+  await sendFriendRequest(senders[0], target);
+  await sendFriendRequest(senders[1], target);
+  await Bun.sleep(WINDOW_MS + 2 * MARGIN_MS);
+  await sendFriendRequest(senders[2], target);
+  const newestFirst = await notifications(target);
+  expect(newestFirst).toHaveLength(3);
+  const [newest, middle, oldest] = newestFirst;
+  expect(Date.parse(newest.created_at) - Date.parse(middle.created_at)).toBeGreaterThan(WINDOW_MS + MARGIN_MS);
+  return { target, newest: newest.id as string, middle: middle.id as string, oldest: oldest.id as string };
+});
+
+function distinctIds(frames: Frame[]): (string | undefined)[] {
+  return [...new Set(frames.map((f) => f.id))];
+}
+
 describe.skipIf(!BASE)("event stream", () => {
-  test(
-    "Last-Event-ID replays from 10 s before the cursor, oldest first past the out-of-order window, and nothing older",
-    async () => {
-      const target = await newUser();
-      const senders = await Promise.all([newUser(), newUser(), newUser()]);
-      await sendFriendRequest(senders[0], target);
-      await sendFriendRequest(senders[1], target);
-      await Bun.sleep(WINDOW_MS + 2 * MARGIN_MS);
-      await sendFriendRequest(senders[2], target);
-      const newestFirst = await notifications(target);
-      expect(newestFirst).toHaveLength(3);
-      const [newest, middle, oldest] = newestFirst;
-      expect(Date.parse(newest.created_at) - Date.parse(middle.created_at)).toBeGreaterThan(WINDOW_MS + MARGIN_MS);
-
-      const events = await connectEvents(target, oldest.id);
-      try {
-        await poll("the newest id", async () => events.frames.some((f) => f.id === newest.id), Boolean, 10_000);
-        await Bun.sleep(500);
-        expect([...new Set(events.frames.map((f) => f.id))].filter((id) => id !== oldest.id)).toEqual([middle.id, newest.id]);
-        for (const frame of events.frames) {
-          const event = JSON.parse(frame.data);
-          expect(event.type).toBe("notification");
-          expect(event.notification.id).toBe(frame.id);
-          expect(event.notification.kind).toBe("friend_request");
+  for (const [via, name] of [
+    ["header", "Last-Event-ID"],
+    ["query", "?last_event_id="],
+  ] as const) {
+    test(
+      `${name} replays from 10 s before the cursor, oldest first past the out-of-order window, and nothing older`,
+      async () => {
+        const { target, newest, middle, oldest } = await lookBack();
+        const events = await connectEvents(target, { [via]: oldest });
+        try {
+          await poll("the newest id", async () => events.frames.some((f) => f.id === newest), Boolean, 10_000);
+          await Bun.sleep(500);
+          expect(distinctIds(events.frames).filter((id) => id !== oldest)).toEqual([middle, newest]);
+          for (const frame of events.frames) {
+            const event = JSON.parse(frame.data);
+            expect(event.type).toBe("notification");
+            expect(event.notification.id).toBe(frame.id);
+            expect(event.notification.kind).toBe("friend_request");
+          }
+        } finally {
+          events.close();
         }
-      } finally {
-        events.close();
-      }
 
-      const resumed = await connectEvents(target, newest.id);
+        const resumed = await connectEvents(target, { [via]: newest });
+        try {
+          await Bun.sleep(1_000);
+          expect(resumed.frames.filter((f) => f.id !== newest)).toEqual([]);
+        } finally {
+          resumed.close();
+        }
+      },
+      TEST_TIMEOUT_MS,
+    );
+  }
+
+  test(
+    "with both Last-Event-ID and ?last_event_id=, the header wins",
+    async () => {
+      const { target, newest, middle, oldest } = await lookBack();
+      const headerOldest = await connectEvents(target, { header: oldest, query: newest });
+      const headerNewest = await connectEvents(target, { header: newest, query: oldest });
       try {
+        await poll("the newest id", async () => headerOldest.frames.some((f) => f.id === newest), Boolean, 10_000);
         await Bun.sleep(1_000);
-        expect(resumed.frames.filter((f) => f.id !== newest.id)).toEqual([]);
+        expect(distinctIds(headerOldest.frames).filter((id) => id !== oldest)).toEqual([middle, newest]);
+        expect(distinctIds(headerNewest.frames).filter((id) => id !== newest)).toEqual([]);
       } finally {
-        resumed.close();
+        headerOldest.close();
+        headerNewest.close();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a malformed ?last_event_id= is 400",
+    async () => {
+      const user = await newUser();
+      for (const malformed of ["a".repeat(65), "bad.id", "bad id"]) {
+        const res = await fetch(url(`/events?last_event_id=${encodeURIComponent(malformed)}`), {
+          headers: { authorization: `Bearer ${user.session.bearer}`, accept: "text/event-stream" },
+          signal: AbortSignal.timeout(10_000),
+        });
+        await res.body?.cancel();
+        expect({ malformed, status: res.status }).toEqual({ malformed, status: 400 });
       }
     },
     TEST_TIMEOUT_MS,

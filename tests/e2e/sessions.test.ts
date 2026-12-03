@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, type HttpResult, type Session, TEST_TIMEOUT_MS, call, must, poll, randomHex } from "./helpers";
+import { BASE, type HttpResult, type Session, TEST_TIMEOUT_MS, call, must, poll, randomHex, readSSE, url, within } from "./helpers";
 
 const KEY_CAP = 25;
+// The contract says "at once"; 5 s absorbs a loaded machine yet still fails a periodic sweep.
+const REVOKED_STREAM_END_MS = 5_000;
 
 type Account = { handle: string; password: string; session: Session };
 
@@ -48,6 +50,77 @@ async function createKey(account: Account): Promise<HttpResult> {
 async function keyStatus(secret: string): Promise<number> {
   return (await call("GET", "/v1/models", { key: secret })).status;
 }
+
+async function openEvents(session: Session) {
+  const controller = new AbortController();
+  const auth: Record<string, string> = "bearer" in session ? { authorization: `Bearer ${session.bearer}` } : { cookie: `ts_session=${session.cookie}` };
+  const res = await fetch(url("/events"), { headers: { ...auth, accept: "text/event-stream" }, signal: controller.signal });
+  if (res.status !== 200) throw new Error(`GET /events: expected HTTP 200, got ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  let ended = false;
+  const reading = readSSE(res).finally(() => {
+    ended = true;
+  });
+  return { reading, ended: () => ended, close: () => controller.abort() };
+}
+
+type EventStream = Awaited<ReturnType<typeof openEvents>>;
+
+async function expectEnded(stream: EventStream, what: string): Promise<void> {
+  expect((await within(stream.reading, REVOKED_STREAM_END_MS, `${what} ending its open stream`)).error).toBeUndefined();
+}
+
+describe.skipIf(!BASE)("revoking a session ends its open event streams", () => {
+  test(
+    "logout",
+    async () => {
+      const account = await register();
+      const stream = await openEvents(account.session);
+      try {
+        expect((await call("POST", "/auth/logout", { session: account.session })).status).toBe(204);
+        await expectEnded(stream, "logout");
+      } finally {
+        stream.close();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "logout-all, for the caller's and another session",
+    async () => {
+      const account = await register();
+      const streams = await Promise.all([openEvents(account.session), openEvents(await newSession(account))]);
+      try {
+        expect((await call("POST", "/auth/logout-all", { session: account.session })).status).toBe(204);
+        await Promise.all(streams.map((s) => expectEnded(s, "logout-all")));
+      } finally {
+        for (const s of streams) s.close();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a password change, for another session but not the changing one",
+    async () => {
+      const account = await register();
+      const [own, other] = await Promise.all([openEvents(account.session), openEvents(await newSession(account))]);
+      try {
+        const res = await call("POST", "/me/password", {
+          session: account.session,
+          body: { current_password: account.password, new_password: `pw-${crypto.randomUUID()}` },
+        });
+        expect(res.status).toBe(204);
+        await Promise.all([expectEnded(other, "a password change"), Bun.sleep(REVOKED_STREAM_END_MS)]);
+        expect(own.ended()).toBe(false);
+      } finally {
+        own.close();
+        other.close();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
 
 describe.skipIf(!BASE)("logout-all", () => {
   test(
