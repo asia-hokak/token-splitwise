@@ -1,0 +1,92 @@
+import { expect } from "bun:test";
+import { type SelectOption, type SlashCommand, type TuiContext, type Ui, setupCommands } from "../../../src/opencode-plugin/src/tui";
+import { BASE, type User, within } from "../../e2e/helpers";
+
+export type Answer = string | boolean | undefined;
+export type Toast = Parameters<Ui["toast"]["show"]>[0];
+export type Shown = { kind: "alert" | "confirm" | "prompt" | "select"; title: string; message?: string; options?: SelectOption<unknown>[] };
+
+const COMMAND_TIMEOUT_MS = 30_000;
+
+export function envFor(user: User) {
+  return { TOKEN_SPLITWISE_URL: BASE, TOKEN_SPLITWISE_SESSION_TOKEN: user.session.bearer };
+}
+
+// A select answer is an option title; a prompt a string; a confirm a boolean.
+export function scriptedTui(answers: Answer[] = []) {
+  const shown: Shown[] = [];
+  const toasts: Toast[] = [];
+  const stored = new Map<string, object>();
+  let commands: readonly SlashCommand[] = [];
+  let scriptError: Error | undefined;
+
+  const next = (kind: Shown["kind"], title: string): Answer => {
+    if (answers.length === 0) throw (scriptError = new Error(`unexpected ${kind} "${title}": no answer left`));
+    return answers.shift();
+  };
+  const ui: Ui = {
+    dialog: {
+      set: () => {},
+      alert: async ({ title, message }) => void shown.push({ kind: "alert", title, message }),
+      confirm: async ({ title, message }) => {
+        shown.push({ kind: "confirm", title, message });
+        return next("confirm", title) as boolean | undefined;
+      },
+      prompt: async ({ title }) => {
+        shown.push({ kind: "prompt", title });
+        return next("prompt", title) as string | undefined;
+      },
+      select: async ({ title, options }) => {
+        shown.push({ kind: "select", title, options: [...options] });
+        const answer = next("select", title);
+        if (answer === undefined) return undefined;
+        const option = options.find((o) => o.title === answer);
+        if (!option)
+          throw (scriptError = new Error(`"${title}" has no option "${answer}"; options: ${options.map((o) => o.title).join(" | ")}`));
+        return option.value;
+      },
+    },
+    toast: { show: (toast) => void toasts.push(toast) },
+  };
+  const ctx: TuiContext = {
+    options: {},
+    ui,
+    keymap: { layer: (factory) => void (commands = factory().commands) },
+    storage: {
+      store: <Value extends object>(key: string, { initial }: { initial: Value }) => {
+        const value = (stored.get(key) ?? structuredClone(initial)) as Value;
+        stored.set(key, value);
+        return [value, async (mutate: (draft: Value) => void) => mutate(value)] as const;
+      },
+    },
+  };
+  return {
+    ctx,
+    shown,
+    toasts,
+    stored,
+    commands: () => commands,
+    scriptError: () => scriptError,
+    answersLeft: () => answers.length,
+  };
+}
+
+export function selectOptions(shown: Shown[], title: string): SelectOption<unknown>[] {
+  const dialog = shown.find((s) => s.kind === "select" && s.title === title);
+  if (!dialog?.options) throw new Error(`no select titled "${title}"; shown: ${shown.map((s) => s.title).join(" | ")}`);
+  return dialog.options;
+}
+
+// Runs a slash command the way OpenCode does, and fails on any error toast or unused answer.
+export async function slash(user: User, name: string, answers: Answer[]) {
+  const tui = scriptedTui(answers);
+  setupCommands(tui.ctx, envFor(user), fetch);
+  const command = tui.commands().find((c) => c.slash.name === name);
+  if (!command) throw new Error(`no /${name} command registered`);
+  await within(command.run(), COMMAND_TIMEOUT_MS, `/${name}`);
+  const error = tui.scriptError();
+  if (error) throw error;
+  expect(tui.toasts.filter((t) => t.variant === "error")).toEqual([]);
+  expect(tui.answersLeft()).toBe(0);
+  return tui;
+}
