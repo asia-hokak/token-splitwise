@@ -53,7 +53,12 @@ type AskDialogProps = {
 }
 
 export function AskDialog({ borrowable, open, onOpenChange }: AskDialogProps) {
-  const { provider, owner } = borrowable
+  const { provider, owner, via } = borrowable
+  // Each row has one via; asking through a group makes the share the group's.
+  const group =
+    via.type === 'group'
+      ? { id: via.id, name: via.display_name ?? 'you asked through' }
+      : null
   const ask = useAskForAccess()
   const keyFor = useIdempotencyKey()
   const form = useForm<AskForm>({
@@ -67,6 +72,7 @@ export function AskDialog({ borrowable, open, onOpenChange }: AskDialogProps) {
   const onSubmit = async ({ message, ...terms }: AskForm) => {
     const body = {
       provider_id: provider.id,
+      ...(group ? { group_id: group.id } : {}),
       terms: toShareTerms(terms),
       ...(message ? { message } : {}),
     }
@@ -89,6 +95,8 @@ export function AskDialog({ borrowable, open, onOpenChange }: AskDialogProps) {
           <DialogDescription>
             Propose the terms you need. Access starts only after{' '}
             {owner.display_name} accepts.
+            {group &&
+              ` If accepted, the share goes to the whole group ${group.name}, not only to you: every member can use ${provider.display_name}.`}
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>
