@@ -3,6 +3,8 @@ package resource
 import (
 	"bytes"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 )
 
@@ -127,5 +129,135 @@ func TestSealUsesFreshNonces(t *testing.T) {
 	}
 	if len(nonces) != n || len(ciphertexts) != n {
 		t.Fatalf("%d unique nonces and %d unique ciphertexts over %d seals", len(nonces), len(ciphertexts), n)
+	}
+}
+
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	old := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(old) })
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	return &logs
+}
+
+func otherKeySealer(t *testing.T) *Sealer {
+	t.Helper()
+	s, err := NewSealer(bytes.Repeat([]byte{0x24}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestOpenCredentialFailureIsUnavailable(t *testing.T) {
+	logs := captureLogs(t)
+	s := &Service{sealer: newTestSealer(t), unreadable: map[string]bool{}}
+	var c credentialRow
+	var err error
+	if c.ciphertext, c.nonce, c.version, err = otherKeySealer(t).Seal(testProviderID, testCredential); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		got, err := s.openCredential(t.Context(), testProviderID, c)
+		if !errors.Is(err, ErrCredentialUnavailable) || got != nil {
+			t.Fatalf("openCredential = %q, %v; want nil, ErrCredentialUnavailable", got, err)
+		}
+	}
+	if !s.isUnreadable(testProviderID) {
+		t.Fatal("provider not marked unreadable")
+	}
+	if n := strings.Count(logs.String(), `"level":"ERROR"`); n != 1 || !strings.Contains(logs.String(), testProviderID) ||
+		bytes.Contains(logs.Bytes(), testCredential) || bytes.Contains(logs.Bytes(), c.ciphertext) {
+		t.Fatalf("want one ERROR naming only the provider, got %d: %s", n, logs)
+	}
+
+	if c.ciphertext, c.nonce, c.version, err = s.sealer.Seal(testProviderID, testCredential); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.openCredential(t.Context(), testProviderID, c); err != nil || !bytes.Equal(got, testCredential) {
+		t.Fatalf("openCredential = %q, %v", got, err)
+	}
+	if s.isUnreadable(testProviderID) {
+		t.Fatal("an opened credential is still marked unreadable")
+	}
+}
+
+// restored is the same database served under another key, as after a restore with the wrong key.
+func TestCredentialsUnderAnotherKey(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	shared, own, gone := f.provider(alice, VisibilityFriends), f.provider(alice, VisibilityPrivate), f.provider(alice, VisibilityPrivate)
+	if err := f.s.DeleteProvider(f.ctx, alice, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	terms := f.terms()
+	terms.USDLimit, terms.RequestLimit = usd("1"), intp(1)
+	sh := f.share(alice, shared.ID, toUser(bob), ApprovalAuto, terms)
+	restored := New(f.pool, otherKeySealer(t), f.s.guard)
+	restored.now = f.s.now
+	logs := captureLogs(t)
+
+	credentialSet := func(s *Service) map[string]bool {
+		t.Helper()
+		list, err := s.ListProviders(f.ctx, alice, 0, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, p := range list {
+			out[p.ID] = p.CredentialSet
+		}
+		return out
+	}
+	if got := credentialSet(restored); !got[shared.ID] || !got[own.ID] {
+		t.Fatalf("listing decrypted: %v", got)
+	}
+
+	for _, tc := range []struct{ user, id string }{{bob, sh.ID}, {bob, sh.ID}, {alice, own.ID}} {
+		_, err := restored.Admit(f.ctx, tc.user, tc.id, "model-a", priced(100_000_000))
+		wantErr(t, err, ErrCredentialUnavailable)
+	}
+	if reserved, spent, used := f.reservation(sh.ID); reserved != 0 || spent != 0 || used != 0 {
+		t.Fatalf("after refused admissions reserved=%d spent=%d used=%d", reserved, spent, used)
+	}
+	var events int
+	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM usage_events`).Scan(&events); err != nil || events != 0 {
+		t.Fatalf("usage events %d, %v", events, err)
+	}
+	if n := strings.Count(logs.String(), `"level":"ERROR"`); n != 2 {
+		t.Fatalf("want one ERROR per provider, got %d: %s", n, logs)
+	}
+	if got := credentialSet(restored); got[shared.ID] || got[own.ID] {
+		t.Fatalf("after refused admissions: %v", got)
+	}
+
+	logs.Reset()
+	checked := New(f.pool, otherKeySealer(t), f.s.guard)
+	if err := checked.CheckCredentials(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(logs.String(), `"level":"ERROR"`); n != 1 ||
+		!strings.Contains(logs.String(), "2 provider credentials cannot be decrypted with TS_CREDENTIAL_ENCRYPTION_KEY") {
+		t.Fatalf("startup check log: %s", logs)
+	}
+	if got := credentialSet(checked); got[shared.ID] || got[own.ID] || checked.isUnreadable(gone.ID) {
+		t.Fatalf("after the startup check: %v", got)
+	}
+	if err := f.s.CheckCredentials(f.ctx); err != nil || len(f.s.unreadable) != 0 {
+		t.Fatalf("check under the right key: %v, %v", f.s.unreadable, err)
+	}
+
+	cred := "synthetic-credential-reentered"
+	p, err := checked.UpdateProvider(f.ctx, alice, shared.ID, ProviderUpdate{Credential: &cred})
+	if err != nil || !p.CredentialSet {
+		t.Fatalf("re-entered credential: %+v, %v", p, err)
+	}
+	if a, err := checked.Admit(f.ctx, bob, sh.ID, "model-a", priced(100_000_000)); err != nil || string(a.Credential) != cred {
+		t.Fatalf("admit after re-entry: %v", err)
+	}
+	if err := checked.DeleteProvider(f.ctx, alice, own.ID); err != nil || checked.isUnreadable(own.ID) {
+		t.Fatalf("deleted provider still marked: %v", err)
 	}
 }

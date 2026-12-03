@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -29,6 +30,7 @@ var (
 	ErrModelNotAllowed       = errors.New("resource: model is not allowed")
 	ErrLimitExhausted        = errors.New("resource: share limit exhausted")
 	ErrPricingUnavailable    = errors.New("resource: no price for this model on a USD-capped share")
+	ErrCredentialUnavailable = errors.New("resource: the provider's credential cannot be decrypted")
 )
 
 // ValidationError messages are keyed by contract field name and safe to show to clients.
@@ -64,6 +66,11 @@ type Service struct {
 	guard  *Guard
 	now    func() time.Time
 
+	// unreadable holds providers whose stored credential the current key cannot open, so listing
+	// them never decrypts. Filled by CheckCredentials and failed admissions.
+	unreadableMu sync.Mutex
+	unreadable   map[string]bool
+
 	// OnSharesStopped runs after the commit that revoked or expired shares; pausing does not call it.
 	// Revocations through the auth.ShareRevoker methods commit in the caller's transaction, so they
 	// reach the proxy through StoppedGrants instead. Set it before the service is used.
@@ -74,7 +81,7 @@ func New(pool *pgxpool.Pool, sealer *Sealer, guard *Guard) *Service {
 	if pool == nil || sealer == nil || guard == nil {
 		panic("resource.New: pool, sealer and guard are required")
 	}
-	return &Service{pool: pool, sealer: sealer, guard: guard, now: time.Now}
+	return &Service{pool: pool, sealer: sealer, guard: guard, now: time.Now, unreadable: map[string]bool{}}
 }
 
 // Truncated to PostgreSQL's precision so stored and in-memory times compare equal.

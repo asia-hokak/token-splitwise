@@ -4,10 +4,15 @@
 package resource
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
 	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // credentialKeyVersion is the version stored with every sealed credential. A key
@@ -81,4 +86,74 @@ func (s *Sealer) Open(providerID string, ciphertext, nonce []byte, keyVersion in
 		return nil, ErrCredentialSeal
 	}
 	return plaintext, nil
+}
+
+// openCredential is Open for admission. Failure means the stored credential is unusable with the
+// current key, typically after a restore under another TS_CREDENTIAL_ENCRYPTION_KEY.
+func (s *Service) openCredential(ctx context.Context, providerID string, c credentialRow) ([]byte, error) {
+	plaintext, err := s.sealer.Open(providerID, c.ciphertext, c.nonce, c.version)
+	if err != nil {
+		if s.markUnreadable(providerID) {
+			slog.ErrorContext(ctx, "resource: provider credential cannot be decrypted with the current key",
+				"provider_id", providerID, "key_version", c.version)
+		}
+		return nil, ErrCredentialUnavailable
+	}
+	s.forgetUnreadable(providerID) // a re-seal can race a failed admission that read the old row
+	return plaintext, nil
+}
+
+// CheckCredentials opens every stored credential once, so unusable ones show as unset before
+// anyone tries to use them.
+func (s *Service) CheckCredentials(ctx context.Context) error {
+	rows, err := s.pool.Query(ctx, `SELECT id::text, credential_ciphertext, credential_nonce, credential_key_version
+		FROM providers WHERE deleted_at IS NULL`)
+	if err != nil {
+		return fmt.Errorf("resource: check credentials: %w", err)
+	}
+	var (
+		id     string
+		c      credentialRow
+		failed []string
+	)
+	_, err = pgx.ForEachRow(rows, []any{&id, &c.ciphertext, &c.nonce, &c.version}, func() error {
+		plaintext, err := s.sealer.Open(id, c.ciphertext, c.nonce, c.version)
+		if err != nil {
+			s.markUnreadable(id)
+			failed = append(failed, id)
+		}
+		clear(plaintext)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("resource: check credentials: %w", err)
+	}
+	if len(failed) > 0 {
+		slog.ErrorContext(ctx, fmt.Sprintf("%d provider credentials cannot be decrypted with TS_CREDENTIAL_ENCRYPTION_KEY (wrong key after a restore?)",
+			len(failed)), "provider_ids", failed)
+	}
+	return nil
+}
+
+// markUnreadable reports whether id was newly added.
+func (s *Service) markUnreadable(id string) bool {
+	s.unreadableMu.Lock()
+	defer s.unreadableMu.Unlock()
+	if s.unreadable[id] {
+		return false
+	}
+	s.unreadable[id] = true
+	return true
+}
+
+func (s *Service) forgetUnreadable(id string) {
+	s.unreadableMu.Lock()
+	defer s.unreadableMu.Unlock()
+	delete(s.unreadable, id)
+}
+
+func (s *Service) isUnreadable(id string) bool {
+	s.unreadableMu.Lock()
+	defer s.unreadableMu.Unlock()
+	return s.unreadable[id]
 }

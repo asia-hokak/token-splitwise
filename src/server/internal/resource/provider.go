@@ -68,10 +68,11 @@ const providerColumns = `p.id, p.owner_id, p.kind, p.display_name, COALESCE(p.ba
 	ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id ORDER BY m.model),
 	ARRAY(SELECT v.group_id::text FROM provider_visible_groups v WHERE v.provider_id = p.id ORDER BY v.group_id)`
 
-func scanProvider(row pgx.Row) (Provider, error) {
+func (s *Service) scanProvider(row pgx.Row) (Provider, error) {
 	var p Provider
 	err := row.Scan(&p.ID, &p.OwnerID, &p.Kind, &p.DisplayName, &p.BaseURL, &p.Visibility,
 		&p.CredentialSet, &p.CreatedAt, &p.Models, &p.VisibleGroupIDs)
+	p.CredentialSet = p.CredentialSet && !s.isUnreadable(p.ID)
 	return p, err
 }
 
@@ -241,7 +242,7 @@ func (s *Service) GetProvider(ctx context.Context, ownerID, id string) (Provider
 	if !isID(id) {
 		return Provider{}, ErrNotFound
 	}
-	p, err := scanProvider(s.pool.QueryRow(ctx, `SELECT `+providerColumns+` FROM providers p
+	p, err := s.scanProvider(s.pool.QueryRow(ctx, `SELECT `+providerColumns+` FROM providers p
 		WHERE p.id = $1 AND p.owner_id = $2 AND p.deleted_at IS NULL`, id, ownerID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Provider{}, ErrNotFound
@@ -260,7 +261,7 @@ func (s *Service) ListProviders(ctx context.Context, ownerID string, limit int, 
 	if err != nil {
 		return nil, fmt.Errorf("resource: list providers: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Provider, error) { return scanProvider(r) })
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Provider, error) { return s.scanProvider(r) })
 	if err != nil {
 		return nil, fmt.Errorf("resource: list providers: %w", err)
 	}
@@ -287,7 +288,7 @@ func (s *Service) UpdateProvider(ctx context.Context, ownerID, id string, in Pro
 	}
 
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		cur, err := scanProvider(tx.QueryRow(ctx, `SELECT `+providerColumns+` FROM providers p
+		cur, err := s.scanProvider(tx.QueryRow(ctx, `SELECT `+providerColumns+` FROM providers p
 			WHERE p.id = $1 AND p.owner_id = $2 AND p.deleted_at IS NULL FOR NO KEY UPDATE`, id, ownerID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -338,6 +339,9 @@ func (s *Service) UpdateProvider(ctx context.Context, ownerID, id string, in Pro
 	})
 	if err != nil {
 		return Provider{}, err
+	}
+	if in.Credential != nil {
+		s.forgetUnreadable(id)
 	}
 	return s.GetProvider(ctx, ownerID, id)
 }
@@ -398,6 +402,7 @@ func (s *Service) DeleteProvider(ctx context.Context, ownerID, id string) error 
 	if err != nil {
 		return err
 	}
+	s.forgetUnreadable(id)
 	s.sharesStopped(stopped)
 	return nil
 }

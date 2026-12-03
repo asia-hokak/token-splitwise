@@ -196,7 +196,8 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 		}
 	}
 
-	if a.Credential, err = s.sealer.Open(providerID, cred.ciphertext, cred.nonce, cred.version); err != nil {
+	// Last, so a failure rolls back the reservation and the request count with the transaction.
+	if a.Credential, err = s.openCredential(ctx, providerID, cred); err != nil {
 		return Admission{}, err
 	}
 	return a, nil
@@ -221,7 +222,7 @@ func (s *Service) admitOwn(ctx context.Context, tx pgx.Tx, userID, id, model str
 	if !modelAllowed {
 		return Admission{}, ErrModelNotAllowed
 	}
-	if a.Credential, err = s.sealer.Open(id, cred.ciphertext, cred.nonce, cred.version); err != nil {
+	if a.Credential, err = s.openCredential(ctx, id, cred); err != nil {
 		return Admission{}, err
 	}
 	return a, nil
