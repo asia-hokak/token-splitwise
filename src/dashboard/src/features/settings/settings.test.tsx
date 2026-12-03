@@ -101,6 +101,14 @@ function renderWithProviders(ui: React.ReactNode) {
   return queryClient
 }
 
+const BORROW_KEY = ['borrow', { groupId: null }]
+
+// An unobserved cache entry is marked invalidated without being refetched.
+function seedBorrow(queryClient: QueryClient) {
+  queryClient.setQueryData(BORROW_KEY, { pages: [], pageParams: [] })
+  return () => queryClient.getQueryState(BORROW_KEY)?.isInvalidated === true
+}
+
 const click = (element: HTMLElement) =>
   act(async () => {
     fireEvent.click(element)
@@ -458,6 +466,20 @@ describe('Friends', () => {
     )
   })
 
+  test('accepting a friend request refreshes Borrow', async () => {
+    serveRequests({
+      'POST /api/friend-requests/r_1/accept': () =>
+        Response.json({ ...REQUEST_FROM_ANA, status: 'accepted' }),
+    })
+    const borrowStale = seedBorrow(renderWithProviders(<FriendRequests />))
+
+    await click(
+      await screen.findByRole('button', { name: "Accept Ana's request" })
+    )
+    await screen.findByText('You and Ana are now friends.')
+    await waitFor(() => expect(borrowStale()).toBe(true))
+  })
+
   test('removing a friend confirms, deletes, and refreshes every page', async () => {
     let friends: Schemas['Friend'][] = [
       {
@@ -598,6 +620,18 @@ describe('Groups', () => {
         screen.queryByRole('button', { name: 'Remove Bob' }) === null
       ).toBe(true)
     )
+  })
+
+  test('removing a member refreshes Borrow', async () => {
+    serveGroup(GROUP)
+    const borrowStale = seedBorrow(renderWithProviders(<GroupsSection />))
+    await openGroup('GPU pool')
+
+    await click(await screen.findByRole('button', { name: 'Remove Bob' }))
+    const confirm = screen.getByRole('alertdialog', { name: 'Remove Bob?' })
+    await click(within(confirm).getByRole('button', { name: 'Remove member' }))
+    expect(callsTo('DELETE', '/api/groups/g_1/members/u_bob')).toHaveLength(1)
+    await waitFor(() => expect(borrowStale()).toBe(true))
   })
 
   test('an owner edits the group with PATCH', async () => {

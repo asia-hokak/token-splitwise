@@ -31,6 +31,8 @@ const settingsKeys = {
   groupList: ['groups', 'list'] as const,
   group: (groupId: string) => ['groups', 'detail', groupId] as const,
   members: (groupId: string) => ['groups', 'members', groupId] as const,
+  // The Borrow page's prefix: friendships and group membership decide it.
+  borrow: ['borrow'] as const,
 }
 
 const nextCursor = (page: { next_cursor?: string | null }) =>
@@ -213,6 +215,7 @@ export function useRespondFriendRequest() {
           queryKey: settingsKeys.friendRequests,
         }),
         queryClient.invalidateQueries({ queryKey: settingsKeys.friends }),
+        queryClient.invalidateQueries({ queryKey: settingsKeys.borrow }),
       ]),
   })
 }
@@ -263,10 +266,14 @@ export function useRemoveGroupMember(groupId: string) {
           params: { path: { groupId, userId } },
         })
       ),
-    // Leaving revokes our group shares, which other pages show.
+    // Leaving revokes our group shares, which other pages show. Removing
+    // someone else revokes theirs to the group, which Borrow shows.
     onSettled: (_data, error, { leaving }) =>
-      queryClient.invalidateQueries(
-        leaving && !error ? undefined : { queryKey: settingsKeys.groups }
-      ),
+      leaving && !error
+        ? queryClient.invalidateQueries()
+        : Promise.all([
+            queryClient.invalidateQueries({ queryKey: settingsKeys.groups }),
+            queryClient.invalidateQueries({ queryKey: settingsKeys.borrow }),
+          ]),
   })
 }
