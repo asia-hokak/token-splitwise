@@ -1,0 +1,352 @@
+import type { components } from '@token-splitwise/sdk'
+import { describe, expect, test } from 'bun:test'
+import { PAGE_LIMIT, askTerms, borrow, toOption } from './borrow'
+import { ENV, fakeContext, stubFetch } from './test-support'
+import { runCommand } from './tui'
+
+type Borrowable = components['schemas']['Borrowable']
+type Share = components['schemas']['Share']
+
+const NOW = Date.parse('2026-12-04T10:00:00Z')
+
+const bob = { id: 'u_bob', handle: 'bob', display_name: 'Bob' }
+const models = [
+  { id: 'claude-sonnet-4-5', display_name: 'Claude Sonnet 4.5' },
+  { id: 'claude-haiku-4-5', display_name: 'Claude Haiku 4.5' },
+]
+
+function share(overrides: Partial<Share> = {}): Share {
+  return {
+    id: 'sh_1',
+    provider: {
+      id: 'prov_1',
+      kind: 'anthropic',
+      display_name: 'Bob Anthropic',
+    },
+    lender: bob,
+    grantee: { type: 'user', id: 'u_alice' },
+    status: 'active',
+    approval_mode: 'auto',
+    terms: {
+      ends_at: '2026-12-31T00:00:00Z',
+      models: ['claude-sonnet-4-5'],
+      usd_limit: { amount: '10', currency: 'USD' },
+    },
+    spent: { amount: '5.75', currency: 'USD' },
+    requests_used: 3,
+    created_at: '2026-12-01T00:00:00Z',
+    ...overrides,
+  }
+}
+
+function item(overrides: Partial<Borrowable> = {}): Borrowable {
+  return {
+    provider: {
+      id: 'prov_1',
+      kind: 'anthropic',
+      display_name: 'Bob Anthropic',
+      models,
+    },
+    owner: bob,
+    via: { type: 'user', id: 'u_bob' },
+    usable: false,
+    ...overrides,
+  }
+}
+
+const usable = item({
+  usable: true,
+  share: share(),
+  remaining: { amount: '4.25', currency: 'USD' },
+})
+const pending = item({
+  provider: {
+    id: 'prov_2',
+    kind: 'openai',
+    display_name: 'Team OpenAI',
+    models: [{ id: 'gpt-5' }],
+  },
+  via: { type: 'group', id: 'g_1', display_name: 'Alpha team' },
+  pending_request_id: 'req_1',
+})
+
+function server(
+  items: Borrowable[],
+  onPost: (request: Request) => Response = () =>
+    Response.json({}, { status: 201 })
+) {
+  return stubFetch((request) => {
+    const { pathname } = new URL(request.url)
+    if (request.method === 'GET' && pathname === '/api/borrow')
+      return Response.json({ items, next_cursor: null })
+    if (request.method === 'POST' && pathname === '/api/share-requests')
+      return onPost(request)
+    return Response.json(
+      { error: { code: 'not_found', message: 'not found' } },
+      { status: 404 }
+    )
+  })
+}
+
+describe('/borrow', () => {
+  test('lists shared providers grouped by friend or group, with limits and access state', async () => {
+    const { ctx, shown } = fakeContext([undefined])
+    const { fetchImpl, requests } = server([usable, pending])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(new URL(requests[0]!.url).searchParams.get('limit')).toBe(
+      String(PAGE_LIMIT)
+    )
+    expect(shown[0]?.title).toBe('Shared with you')
+    expect(
+      shown[0]?.options?.map(({ title, description, footer, category }) => ({
+        title,
+        description,
+        footer,
+        category,
+      }))
+    ).toEqual([
+      {
+        title: 'Bob Anthropic',
+        description:
+          'from Bob · Claude Sonnet 4.5, Claude Haiku 4.5 · $4.25 left · until 2026-12-31 00:00 UTC',
+        footer: 'ready',
+        category: 'Friends',
+      },
+      {
+        title: 'Team OpenAI',
+        description: 'from Bob · gpt-5',
+        footer: 'requested',
+        category: 'Group: Alpha team',
+      },
+    ])
+  })
+
+  test('says which token-splitwise model to pick for a usable share, without asking', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Bob Anthropic'])
+    const { fetchImpl, requests } = server([usable])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(requests.map((request) => request.method)).toEqual(['GET'])
+    expect(toasts).toEqual([])
+    expect(shown[1]).toEqual({
+      kind: 'alert',
+      title: 'Bob Anthropic is ready to use',
+      message: [
+        'Shared by Bob: $4.25 left, until 2026-12-31 00:00 UTC.',
+        'Pick one of these in /models:',
+        '  token-splitwise/sh_1/claude-sonnet-4-5',
+        'Not listed? Restart OpenCode to refresh the model list.',
+      ].join('\n'),
+    })
+  })
+
+  test('does not ask again while a request is pending', async () => {
+    const { ctx, toasts } = fakeContext(['Team OpenAI'])
+    const { fetchImpl, requests } = server([pending])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(requests).toHaveLength(1)
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'You already asked Bob. You will be notified of their decision.',
+    ])
+  })
+
+  test('Ask sends the chosen model, period and USD limit with an Idempotency-Key', async () => {
+    const { ctx, shown, toasts } = fakeContext([
+      'Bob Anthropic',
+      'Claude Haiku 4.5',
+      '7 days',
+      '$5',
+      true,
+    ])
+    const { fetchImpl, requests } = server([item()])
+    const before = Date.now()
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    const post = requests[1]!
+    expect(post.method).toBe('POST')
+    expect(post.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/)
+    const body = await post.json()
+    expect(body).toMatchObject({
+      provider_id: 'prov_1',
+      terms: {
+        models: ['claude-haiku-4-5'],
+        usd_limit: { amount: '5', currency: 'USD' },
+      },
+    })
+    const endsAt = Date.parse(body.terms.ends_at)
+    expect(endsAt - before).toBeGreaterThanOrEqual(7 * 86_400_000)
+    expect(endsAt - Date.now()).toBeLessThanOrEqual(7 * 86_400_000)
+    expect(shown.find((dialog) => dialog.kind === 'confirm')?.message).toMatch(
+      /^Ask Bob for claude-haiku-4-5 until .+ UTC, up to \$5\.00\?$/
+    )
+    expect(toasts).toEqual([
+      {
+        title: 'Request sent',
+        message:
+          'Asked Bob for access to Bob Anthropic. You will be notified of their decision.',
+        variant: 'success',
+      },
+    ])
+  })
+
+  test('Ask for all models with a blank limit sends no USD cap', async () => {
+    const { ctx } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '  ',
+      true,
+    ])
+    const { fetchImpl, requests } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    const { terms } = await requests[1]!.json()
+    expect(terms.models).toEqual(['claude-sonnet-4-5', 'claude-haiku-4-5'])
+    expect(terms).not.toHaveProperty('usd_limit')
+  })
+
+  test('cancelling the confirmation sends nothing', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '',
+      false,
+    ])
+    const { fetchImpl, requests } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(requests).toHaveLength(1)
+    expect(toasts).toEqual([])
+  })
+
+  test('an invalid USD limit is reported before anything is sent', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '-3',
+    ])
+    const { fetchImpl, requests } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(requests).toHaveLength(1)
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'Enter a USD limit above $0, such as 5 or 12.50, or leave it blank.',
+    ])
+  })
+
+  test('a rejected request shows the server message, cleaned of control characters', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '',
+      true,
+    ])
+    const rejection = {
+      error: {
+        code: 'validation_failed',
+        message: 'ends_at\u001b[31m is too far away',
+      },
+    }
+    const { fetchImpl } = server([item()], () =>
+      Response.json(rejection, { status: 400 })
+    )
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'The server rejected the request: ends_at [31m is too far away',
+    ])
+  })
+
+  test('an empty list says nothing is shared yet', async () => {
+    const { ctx, shown, toasts } = fakeContext()
+    const { fetchImpl } = server([])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown).toEqual([])
+    expect(toasts[0]?.message).toBe(
+      'Nothing is shared with you yet. Add friends or join a group on the dashboard.'
+    )
+  })
+
+  test('says when only the first page is shown', async () => {
+    const { ctx, shown } = fakeContext([undefined])
+    const { fetchImpl } = stubFetch(() =>
+      Response.json({ items: [item()], next_cursor: 'c2' })
+    )
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[0]?.title).toBe(`Shared with you (first ${PAGE_LIMIT})`)
+  })
+})
+
+describe('toOption', () => {
+  test('strips terminal escapes and bidi overrides from names other users chose', () => {
+    const option = toOption(
+      item({
+        owner: { ...bob, display_name: 'Eve\u001b]0;pwned\u0007' },
+        provider: { ...item().provider, display_name: '\u202eevil' },
+      })
+    )
+
+    expect(option.title).toBe('evil')
+    expect(option.description).toStartWith('from Eve ]0;pwned ·')
+  })
+
+  test('marks a paused share as needing a new Ask', () => {
+    expect(toOption(item({ share: share({ status: 'paused' }) })).footer).toBe(
+      'paused, Ask'
+    )
+  })
+})
+
+describe('askTerms', () => {
+  test('mirrors the contract bounds on models', () => {
+    const many = Array.from({ length: 101 }, (_, index) => `m${index}`)
+    expect(() => askTerms(many, 1, '', NOW)).toThrow('at most 100 models')
+    expect(askTerms(many.slice(0, 100), 1, '', NOW).models).toHaveLength(100)
+    expect(() => askTerms(['x'.repeat(129)], 1, '', NOW)).toThrow(
+      'longer than 128 characters'
+    )
+    expect(askTerms(['\u{1f600}'.repeat(128)], 1, '', NOW).models).toEqual([
+      '\u{1f600}'.repeat(128),
+    ])
+  })
+
+  test('ends the share the chosen number of days from now', () => {
+    expect(askTerms(['m'], 30, '', NOW)).toEqual({
+      ends_at: '2027-01-03T10:00:00.000Z',
+      models: ['m'],
+    })
+  })
+
+  test('rejects zero and malformed limits', () => {
+    expect(() => askTerms(['m'], 1, '0', NOW)).toThrow(
+      'Enter a USD limit above $0'
+    )
+    expect(() => askTerms(['m'], 1, '1e3', NOW)).toThrow(
+      'Enter a USD limit above $0'
+    )
+    expect(() => askTerms(['m'], 1, '1000000000', NOW)).toThrow(
+      'Enter a USD limit above $0'
+    )
+    expect(askTerms(['m'], 1, '999999999.5', NOW).usd_limit).toEqual({
+      amount: '999999999.5',
+      currency: 'USD',
+    })
+  })
+})

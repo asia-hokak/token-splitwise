@@ -1,11 +1,71 @@
-import { loadConfig } from './config'
-import { type Toast, startNotifier } from './notifier'
+import type { ApiClient } from '@token-splitwise/sdk'
+import { borrow } from './borrow'
+import { type Env, createApiClient, loadConfig } from './config'
+import { CommandError, failureMessage } from './errors'
+import { startNotifier } from './notifier'
 import { PROVIDER_ID } from './server'
 
-// Hand-typed slice of the @opencode/plugin 2.4.1 TUI Context (ui.toast, storage.store).
+// Hand-typed slice of @opencode/plugin/tui 2.4.1 (Context.ui, keymap, storage), for the
+// same reason as the slice in server.ts.
+export interface SelectOption<Value> {
+  readonly title: string
+  readonly value: Value
+  readonly description?: string
+  readonly footer?: string
+  readonly category?: string
+}
+
+export interface Ui {
+  readonly dialog: {
+    set(options: { readonly size?: 'medium' | 'large' | 'xlarge' }): void
+    alert(options: {
+      readonly title: string
+      readonly message: string
+    }): Promise<void>
+    confirm(options: {
+      readonly title: string
+      readonly message: string
+      readonly label?: { readonly confirm?: string; readonly cancel?: string }
+    }): Promise<boolean | undefined>
+    prompt(options: {
+      readonly title: string
+      readonly description?: string
+      readonly placeholder?: string
+    }): Promise<string | undefined>
+    select<Value>(options: {
+      readonly title: string
+      readonly placeholder?: string
+      readonly options: readonly SelectOption<Value>[]
+    }): Promise<Value | undefined>
+  }
+  readonly toast: {
+    show(options: {
+      readonly title?: string
+      readonly message: string
+      readonly variant?: 'info' | 'success' | 'warning' | 'error'
+      readonly duration?: number
+    }): void
+  }
+}
+
+export interface SlashCommand {
+  readonly id: string
+  readonly title: string
+  readonly slash: { readonly name: string }
+  readonly run: () => Promise<void>
+}
+
 export interface TuiContext {
   readonly options: Readonly<Record<string, unknown>>
-  readonly ui: { readonly toast: { show(options: Toast): void } }
+  readonly ui: Ui
+  readonly keymap: {
+    layer(
+      factory: () => {
+        readonly mode: 'global'
+        readonly commands: readonly SlashCommand[]
+      }
+    ): void
+  }
   readonly storage: {
     store<Value extends object>(
       key: string,
@@ -18,9 +78,16 @@ interface Saved {
   lastEventId?: string
 }
 
+export type Command = (ui: Ui, client: ApiClient) => Promise<void>
+
+export const MISSING_SESSION_MESSAGE =
+  'Set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from the dashboard login, then restart OpenCode.'
+const REQUEST_TIMEOUT_MS = 10_000
+
 export default {
   id: PROVIDER_ID,
   setup(ctx: TuiContext) {
+    setupCommands(ctx, process.env, fetch)
     const loaded = loadConfig(ctx.options)
     if (loaded.status === 'not_configured') return
     const [saved, save] = ctx.storage.store<Saved>('notifier', { initial: {} })
@@ -40,4 +107,81 @@ export default {
       return stopped
     }
   },
+}
+
+export function setupCommands(
+  ctx: TuiContext,
+  env: Env,
+  fetchImpl: typeof fetch
+): void {
+  const run = (command: Command) => () =>
+    runCommand(ctx, env, fetchImpl, command)
+  const commands: SlashCommand[] = [
+    {
+      id: 'token-splitwise.borrow',
+      title: 'Borrow: providers shared with you',
+      slash: { name: 'borrow' },
+      run: run(borrow),
+    },
+  ]
+  // The default "base" mode is not active while the prompt has focus, so slash completion
+  // would not offer the commands.
+  ctx.keymap.layer(() => ({ mode: 'global', commands }))
+}
+
+/** Never rejects: every failure becomes one error toast. */
+export async function runCommand(
+  ctx: TuiContext,
+  env: Env,
+  fetchImpl: typeof fetch,
+  command: Command
+): Promise<void> {
+  const loaded = loadConfig(ctx.options, env)
+  if (loaded.status === 'not_configured') {
+    showError(ctx.ui, `Token Splitwise is not configured: ${loaded.reason}.`)
+    return
+  }
+  const { config } = loaded
+  if (config.sessionToken === undefined) {
+    showError(ctx.ui, MISSING_SESSION_MESSAGE)
+    return
+  }
+  try {
+    await command(
+      ctx.ui,
+      createApiClient(config, serverFetch(config.apiBaseUrl, fetchImpl))
+    )
+  } catch (error) {
+    showError(ctx.ui, failureMessage(error))
+  }
+}
+
+export function serverFetch(
+  apiBaseUrl: string,
+  fetchImpl: typeof fetch
+): typeof fetch {
+  const origin = new URL(apiBaseUrl).origin
+  const guarded = async (input: RequestInfo | URL, init?: RequestInit) => {
+    try {
+      return await fetchImpl(input, {
+        ...init,
+        // A redirect could carry the session token to another origin.
+        redirect: 'error',
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
+    } catch (error) {
+      const timedOut = error instanceof Error && error.name === 'TimeoutError'
+      throw new CommandError(
+        timedOut
+          ? `The Token Splitwise server at ${origin} did not answer within ${REQUEST_TIMEOUT_MS / 1000} s.`
+          : `Could not reach the Token Splitwise server at ${origin}.`
+      )
+    }
+  }
+  // Bun's `typeof fetch` also requires `preconnect`, which openapi-fetch never calls.
+  return guarded as unknown as typeof fetch
+}
+
+function showError(ui: Ui, message: string): void {
+  ui.toast.show({ title: 'Token Splitwise', message, variant: 'error' })
 }

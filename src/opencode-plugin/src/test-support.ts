@@ -1,0 +1,81 @@
+import type { SelectOption, TuiContext, Ui } from './tui'
+
+// Synthetic placeholders, not credentials.
+export const SESSION = 'test-session-placeholder'
+export const ENV = {
+  TOKEN_SPLITWISE_URL: 'https://splitwise.test/',
+  TOKEN_SPLITWISE_SESSION_TOKEN: SESSION,
+}
+
+export type Toast = Parameters<Ui['toast']['show']>[0]
+
+export interface Shown {
+  readonly kind: 'alert' | 'confirm' | 'prompt' | 'select'
+  readonly title: string
+  readonly message?: string
+  readonly options?: readonly SelectOption<unknown>[]
+}
+
+/**
+ * Answers dialogs in order: a select picks the option with that title (undefined cancels),
+ * a prompt returns the string, a confirm returns the boolean.
+ */
+export function fakeContext(answers: (string | boolean | undefined)[] = []) {
+  const shown: Shown[] = []
+  const toasts: Toast[] = []
+  const next = (kind: Shown['kind']) => {
+    if (answers.length === 0) throw new Error(`unexpected ${kind} dialog`)
+    return answers.shift()
+  }
+  const ui: Ui = {
+    dialog: {
+      set: () => {},
+      alert: async ({ title, message }) => {
+        shown.push({ kind: 'alert', title, message })
+      },
+      confirm: async ({ title, message }) => {
+        shown.push({ kind: 'confirm', title, message })
+        return next('confirm') as boolean | undefined
+      },
+      prompt: async ({ title }) => {
+        shown.push({ kind: 'prompt', title })
+        return next('prompt') as string | undefined
+      },
+      select: async <Value>({
+        title,
+        options,
+      }: {
+        title: string
+        options: readonly SelectOption<Value>[]
+      }) => {
+        shown.push({ kind: 'select', title, options })
+        const answer = next('select')
+        if (answer === undefined) return undefined
+        const option = options.find((candidate) => candidate.title === answer)
+        if (!option) throw new Error(`no option titled ${String(answer)}`)
+        return option.value
+      },
+    },
+    toast: { show: (toast) => void toasts.push(toast) },
+  }
+  const ctx: TuiContext = {
+    options: {},
+    ui,
+    keymap: { layer: () => {} },
+    storage: { store: (_key, { initial }) => [initial, async () => {}] },
+  }
+  return { ctx, shown, toasts }
+}
+
+export function stubFetch(
+  respond: (request: Request) => Response | Promise<Response>
+) {
+  const requests: Request[] = []
+  // Bun's `typeof fetch` also requires `preconnect`, which the plugin never calls.
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init)
+    requests.push(request)
+    return respond(request)
+  }) as unknown as typeof fetch
+  return { fetchImpl, requests }
+}

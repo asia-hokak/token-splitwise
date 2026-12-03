@@ -1,0 +1,218 @@
+import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
+import { CommandError } from './errors'
+import { day, parseUsd, plain, usd } from './format'
+import { PROVIDER_ID } from './server'
+import type { SelectOption, Ui } from './tui'
+
+type Borrowable = components['schemas']['Borrowable']
+type Share = components['schemas']['Share']
+type ShareTerms = components['schemas']['ShareTerms']
+
+export const PAGE_LIMIT = 100
+const ASK_DAYS = [1, 7, 30] as const
+const DAY_MS = 86_400_000
+const MODELS_SHOWN = 3
+const MAX_ASK_MODELS = 100
+const MAX_MODEL_ID_LENGTH = 128
+
+export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
+  const page = await unwrap(
+    client.GET('/borrow', { params: { query: { limit: PAGE_LIMIT } } })
+  )
+  if (page.items.length === 0) {
+    ui.toast.show({
+      title: 'Shared with you',
+      message:
+        'Nothing is shared with you yet. Add friends or join a group on the dashboard.',
+      variant: 'info',
+    })
+    return
+  }
+  const picked = ui.dialog.select({
+    title:
+      typeof page.next_cursor === 'string'
+        ? `Shared with you (first ${PAGE_LIMIT})`
+        : 'Shared with you',
+    placeholder: 'Search providers',
+    options: page.items.map(toOption),
+  })
+  // select opens its dialog synchronously; the default size truncates the limits column.
+  ui.dialog.set({ size: 'large' })
+  const item = await picked
+  if (item === undefined) return
+  if (item.usable && item.share !== undefined) {
+    await ui.dialog.alert(readyNotice(item, item.share))
+    return
+  }
+  if (item.pending_request_id !== undefined) {
+    ui.toast.show({
+      title: providerName(item),
+      message: `You already asked ${ownerName(item)}. You will be notified of their decision.`,
+      variant: 'info',
+    })
+    return
+  }
+  await ask(ui, client, item)
+}
+
+export function toOption(item: Borrowable): SelectOption<Borrowable> {
+  const details = [
+    `from ${ownerName(item)}`,
+    modelSummary(item),
+    ...(item.share ? limits(item, item.share) : []),
+  ]
+  return {
+    title: providerName(item),
+    value: item,
+    description: details.join(' · '),
+    footer: accessLabel(item),
+    category:
+      item.via.type === 'group'
+        ? `Group: ${plain(item.via.display_name, item.via.id)}`
+        : 'Friends',
+  }
+}
+
+// The provider plugin lists borrowed models as `<share_id>/<model>` (GET /v1/models).
+function readyNotice(
+  item: Borrowable,
+  share: Share
+): { title: string; message: string } {
+  const choices = share.terms.models.map(
+    (model) => `  ${PROVIDER_ID}/${share.id}/${plain(model)}`
+  )
+  return {
+    title: `${providerName(item)} is ready to use`,
+    message: [
+      `Shared by ${ownerName(item)}: ${limits(item, share).join(', ')}.`,
+      'Pick one of these in /models:',
+      ...choices,
+      'Not listed? Restart OpenCode to refresh the model list.',
+    ].join('\n'),
+  }
+}
+
+export function askTerms(
+  models: readonly string[],
+  days: number,
+  usdLimit: string,
+  now = Date.now()
+): ShareTerms {
+  if (models.length > MAX_ASK_MODELS)
+    throw new CommandError(
+      `Ask for at most ${MAX_ASK_MODELS} models at once; pick one model instead.`
+    )
+  // JSON Schema maxLength counts code points, not UTF-16 units.
+  if (models.some((model) => [...model].length > MAX_MODEL_ID_LENGTH))
+    throw new CommandError(
+      `A model id is longer than ${MAX_MODEL_ID_LENGTH} characters, so the server would reject it.`
+    )
+  const terms: ShareTerms = {
+    ends_at: new Date(now + days * DAY_MS).toISOString(),
+    models: [...models],
+  }
+  if (usdLimit.trim() === '') return terms
+  const limit = parseUsd(usdLimit)
+  if (limit === undefined)
+    throw new CommandError(
+      'Enter a USD limit above $0, such as 5 or 12.50, or leave it blank.'
+    )
+  return { ...terms, usd_limit: limit }
+}
+
+async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
+  const available = item.provider.models.map((model) => model.id)
+  if (available.length === 0)
+    throw new CommandError(`${providerName(item)} lists no models to ask for.`)
+  const owner = ownerName(item)
+  const models = await ui.dialog.select<readonly string[]>({
+    title: `Ask ${owner} for access to ${providerName(item)}`,
+    options: [
+      {
+        title: 'All models',
+        value: available,
+        description: `${available.length} models`,
+      },
+      ...item.provider.models.map((model) => ({
+        title: plain(model.display_name, plain(model.id)),
+        value: [model.id],
+        description: plain(model.id),
+      })),
+    ],
+  })
+  if (models === undefined) return
+  const days = await ui.dialog.select({
+    title: 'For how long?',
+    options: ASK_DAYS.map((count) => ({
+      title: count === 1 ? '1 day' : `${count} days`,
+      value: count,
+    })),
+  })
+  if (days === undefined) return
+  const usdLimit = await ui.dialog.prompt({
+    title: 'USD limit',
+    description:
+      'Most you may spend on this share. Leave blank to ask without a cap.',
+    placeholder: '5.00',
+  })
+  if (usdLimit === undefined) return
+  const terms = askTerms(models, days, usdLimit)
+  const confirmed = await ui.dialog.confirm({
+    title: 'Send request?',
+    message: `Ask ${owner} for ${models.map((model) => plain(model)).join(', ')} until ${day(terms.ends_at)}, ${
+      terms.usd_limit ? `up to ${usd(terms.usd_limit)}` : 'with no USD cap'
+    }?`,
+    label: { confirm: 'Ask' },
+  })
+  if (confirmed !== true) return
+  await unwrap(
+    client.POST('/share-requests', {
+      params: { header: { 'Idempotency-Key': crypto.randomUUID() } },
+      body: { provider_id: item.provider.id, terms },
+    })
+  )
+  ui.toast.show({
+    title: 'Request sent',
+    message: `Asked ${owner} for access to ${providerName(item)}. You will be notified of their decision.`,
+    variant: 'success',
+  })
+}
+
+function limits(item: Borrowable, share: Share): string[] {
+  const { terms } = share
+  const parts = [item.remaining ? `${usd(item.remaining)} left` : 'no USD cap']
+  if (terms.request_limit !== undefined) {
+    parts.push(
+      `${Math.max(0, terms.request_limit - share.requests_used)} of ${terms.request_limit} requests left`
+    )
+  }
+  const until = day(terms.ends_at)
+  if (until !== undefined) parts.push(`until ${until}`)
+  return parts
+}
+
+function accessLabel(item: Borrowable): string {
+  if (item.usable) return 'ready'
+  if (item.pending_request_id !== undefined) return 'requested'
+  if (item.share && item.share.status !== 'active')
+    return `${item.share.status}, Ask`
+  return 'Ask'
+}
+
+function modelSummary(item: Borrowable): string {
+  const names = item.provider.models.map((model) =>
+    plain(model.display_name, plain(model.id))
+  )
+  if (names.length === 0) return 'no models listed'
+  const hidden = names.length - MODELS_SHOWN
+  const shown = names.slice(0, MODELS_SHOWN).join(', ')
+  return hidden > 0 ? `${shown} +${hidden} more` : shown
+}
+
+function providerName(item: Borrowable): string {
+  return plain(item.provider.display_name, item.provider.id)
+}
+
+function ownerName(item: Borrowable): string {
+  return plain(item.owner.display_name, item.owner.handle)
+}
