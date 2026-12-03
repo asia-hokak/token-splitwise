@@ -351,6 +351,38 @@ describe.skipIf(!BASE)("accounting", () => {
   );
 
   test(
+    "a former friend can still settle the direct balance left after an unfriend",
+    async () => {
+      const { lender, borrower } = await friendsPair();
+      const { share } = await lend({ lender, borrower }, [PRICED_MODEL], { models: [PRICED_MODEL] });
+      const cost = await borrowPriced(borrower, share.id, SMALL_USAGE);
+      must(await call("DELETE", `/friends/${lender.id}`, { session: borrower.session }), 204, "unfriend");
+
+      await settle(borrower, lender, { amount: usd(cost) });
+      expect(moneyView(await balances(borrower))).toEqual(NO_BALANCE);
+      expect(moneyView(await balances(lender))).toEqual(NO_BALANCE);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each([
+    ["removed by the owner", "owner"],
+    ["who left", "member"],
+  ] as const)(
+    "a member %s can still settle their remaining balance in that group",
+    async (_name, actor) => {
+      const debt = await directAndGroupDebt();
+      const { owner, member, g1, directCost, groupCost } = debt;
+      must(await call("DELETE", `/groups/${g1}/members/${member.id}`, { session: debt[actor].session }), 204, "remove the member");
+
+      await settle(member, owner, { group_id: g1, amount: usd(groupCost) });
+      expect(moneyView(await balances(member))).toEqual(debtorView(directCost, [`user:${owner.id}=${-directCost}`]));
+      expect(moneyView(await balances(owner))).toEqual(creditorView(directCost, [`user:${member.id}=${directCost}`]));
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "the proposer cannot confirm its own settlement",
     async () => {
       const { borrower, lender } = await pair();
