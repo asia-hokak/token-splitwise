@@ -613,6 +613,15 @@ func TestGatewayRequestValidation(t *testing.T) {
 		decodeErrorCode(t, rec) != "validation_failed" {
 		t.Errorf("max_tokens over 1e6: %d %s", rec.Code, rec.Body.String())
 	}
+	for name, messages := range map[string]string{
+		"10001 messages":     repeatJSON(`{"role":"user","content":"hi"}`, 10001),
+		"1001 content parts": `{"role":"user","content":[` + repeatJSON(`{"type":"text","text":"a"}`, 1001) + `]}`,
+	} {
+		if rec := g.chatAs(g.ctx, g.borrower, `{"model":"`+g.shareID+`/m","messages":[`+messages+`]}`); rec.Code != http.StatusBadRequest ||
+			decodeErrorCode(t, rec) != "validation_failed" || !strings.Contains(rec.Body.String(), `"messages"`) {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
 }
 
 func TestGatewayInconsistentUsageIsUnresolved(t *testing.T) {
@@ -844,7 +853,7 @@ func TestPromptTokenBound(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return promptTokenBound(req.Fields)
+		return promptTokenBound(req)
 	}
 	messages := `[{"role":"user","content":"perf ping"}]`
 	if got := bound(`{"model":"x/y","stream":false,"max_tokens":5,"messages":` + messages + `}`); got != int64(len(messages)) {

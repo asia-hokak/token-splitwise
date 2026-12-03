@@ -111,6 +111,9 @@ func TestParseChatRequest(t *testing.T) {
 		"audio output":        `{"model":"m",` + msgs + `,"audio":{"voice":"alloy","format":"wav"}}`,
 		"audio modality":      `{"model":"m",` + msgs + `,"modalities":["text","audio"]}`,
 		"audio input":         `{"model":"m","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}]}]}`,
+		"null message":        `{"model":"m","messages":[null]}`,
+		"10001 messages":      `{"model":"m","messages":[` + repeatJSON(`{}`, 10001) + `]}`,
+		"1001 content parts":  `{"model":"m","messages":[{"role":"user","content":[` + repeatJSON(`{"type":"text","text":"a"}`, 1001) + `]}]}`,
 	}
 	for name, body := range rejects {
 		t.Run(name, func(t *testing.T) {
@@ -132,6 +135,14 @@ func TestParseChatRequest(t *testing.T) {
 	if _, err := ParseChatRequest([]byte(`{"model":"` + strings.Repeat("é", 193) + `",` + msgs + `,"max_tokens":1000000}`)); err != nil {
 		t.Fatalf("request at the bounds rejected: %v", err)
 	}
+	atCaps := `{"model":"m","messages":[` + repeatJSON(`{}`, 9999) + `,{"role":"user","content":[` + repeatJSON(`{"type":"text","text":"a"}`, 1000) + `]}]}`
+	if _, err := ParseChatRequest([]byte(atCaps)); err != nil {
+		t.Fatalf("10000 messages with 1000 parts rejected: %v", err)
+	}
+}
+
+func repeatJSON(elem string, n int) string {
+	return strings.TrimSuffix(strings.Repeat(elem+",", n), ",")
 }
 
 func TestUpstreamErrorBodyNeverReachesClient(t *testing.T) {

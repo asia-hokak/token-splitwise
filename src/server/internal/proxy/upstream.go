@@ -42,6 +42,8 @@ const (
 
 	maxModelChars   = 64 + 1 + 128 // an id, a slash and a model name
 	maxOutputTokens = 1_000_000
+	maxMessages     = 10_000
+	maxContentParts = 1_000
 
 	maxResponseBytes = 10 << 20
 	maxEventBytes    = 1 << 20
@@ -78,6 +80,7 @@ type Upstream struct {
 
 type ChatRequest struct {
 	Fields    map[string]json.RawMessage
+	Messages  []chatMessage
 	Model     string // client-facing id, echoed in responses
 	Stream    bool
 	MaxTokens int // 0 when unspecified
@@ -101,6 +104,14 @@ type Result struct {
 	Contacted      bool
 	UpstreamStatus int // 0 when no response arrived
 	RetryAfter     int // seconds, from an upstream 429; 0 when absent
+}
+
+type chatMessage struct {
+	Parts []contentPart // nil unless the content is an array
+}
+
+type contentPart struct {
+	Type string `json:"type"`
 }
 
 // NewClient never follows redirects and ignores proxy env; dial must re-check SSRF
@@ -132,23 +143,13 @@ func ParseChatRequest(body []byte) (ChatRequest, error) {
 	if json.Unmarshal(fields["model"], &req.Model) != nil || req.Model == "" || utf8.RuneCountInString(req.Model) > maxModelChars {
 		return ChatRequest{}, invalid("model", "must be a string of 1 to 193 characters")
 	}
-	var messages []json.RawMessage
-	if json.Unmarshal(fields["messages"], &messages) != nil || len(messages) == 0 {
-		return ChatRequest{}, invalid("messages", "must be a non-empty array")
+	var err error
+	if req.Messages, err = parseMessages(fields["messages"]); err != nil {
+		return ChatRequest{}, err
 	}
-	for _, m := range messages {
-		var obj map[string]json.RawMessage
-		if json.Unmarshal(m, &obj) != nil || obj == nil {
-			return ChatRequest{}, invalid("messages", "each message must be an object")
-		}
-		var parts []struct {
-			Type string `json:"type"`
-		}
-		_ = json.Unmarshal(obj["content"], &parts)
-		for _, p := range parts {
-			if p.Type == "input_audio" {
-				return ChatRequest{}, invalid("messages", audioUnsupported)
-			}
+	for _, m := range req.Messages {
+		if slices.ContainsFunc(m.Parts, func(p contentPart) bool { return p.Type == "input_audio" }) {
+			return ChatRequest{}, invalid("messages", audioUnsupported)
 		}
 	}
 	// Audio is billed at rates the rate cards and reservations do not model.
@@ -197,6 +198,56 @@ func ParseChatRequest(body []byte) (ChatRequest, error) {
 		}
 	}
 	return req, nil
+}
+
+// parseMessages decodes one element at a time, so a body over the caps is rejected before
+// the rest of it is decoded.
+func parseMessages(raw json.RawMessage) ([]chatMessage, error) {
+	if !bytes.HasPrefix(raw, []byte("[")) {
+		return nil, invalid("messages", "must be a non-empty array")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	_, _ = dec.Token()
+	var messages []chatMessage
+	for dec.More() {
+		if len(messages) == maxMessages {
+			return nil, invalid("messages", "must have at most 10000 messages")
+		}
+		var m *struct {
+			Content json.RawMessage `json:"content"`
+		}
+		if dec.Decode(&m) != nil || m == nil {
+			return nil, invalid("messages", "each message must be an object")
+		}
+		parts, err := parseContentParts(m.Content)
+		if err != nil {
+			return nil, err
+		}
+		messages = append(messages, chatMessage{Parts: parts})
+	}
+	if len(messages) == 0 {
+		return nil, invalid("messages", "must be a non-empty array")
+	}
+	return messages, nil
+}
+
+func parseContentParts(content json.RawMessage) ([]contentPart, error) {
+	if !bytes.HasPrefix(content, []byte("[")) {
+		return nil, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(content))
+	_, _ = dec.Token()
+	var parts []contentPart
+	var p contentPart // reused: one per part would be one heap allocation per part
+	for dec.More() {
+		if len(parts) == maxContentParts {
+			return nil, invalid("messages", "each message must have at most 1000 content parts")
+		}
+		p = contentPart{}
+		_ = dec.Decode(&p) // a part that is not an object still counts, as an attachment
+		parts = append(parts, p)
+	}
+	return parts, nil
 }
 
 func present(fields map[string]json.RawMessage, name string) bool {

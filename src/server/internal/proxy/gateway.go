@@ -3,7 +3,6 @@ package proxy
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -162,7 +161,7 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 
 	adm, err := h.d.Resources.Admit(r.Context(), userID, id, model, resource.AdmitRequest{
 		MaxOutputTokens: req.MaxTokens,
-		Estimate:        h.estimator(model, promptTokenBound(req.Fields), start),
+		Estimate:        h.estimator(model, promptTokenBound(req), start),
 	})
 	if err != nil {
 		writeAdmitError(w, r, err)
@@ -269,26 +268,18 @@ const (
 
 // promptTokenBound must not undershoot: no byte-level token is shorter than one byte, and
 // the JSON framing of a message outweighs the chat template's tokens for it.
-func promptTokenBound(fields map[string]json.RawMessage) int64 {
+func promptTokenBound(req ChatRequest) int64 {
 	var n int64
-	for name, raw := range fields {
+	for name, raw := range req.Fields {
 		if !controlFields[name] {
 			n += int64(len(raw))
 		}
 	}
-	if present(fields, "tools") || present(fields, "functions") {
+	if present(req.Fields, "tools") || present(req.Fields, "functions") {
 		n += toolPromptTokens
 	}
-	var messages []struct {
-		Content json.RawMessage `json:"content"`
-	}
-	_ = json.Unmarshal(fields["messages"], &messages)
-	for _, m := range messages {
-		var parts []struct {
-			Type string `json:"type"`
-		}
-		_ = json.Unmarshal(m.Content, &parts)
-		for _, p := range parts {
+	for _, m := range req.Messages {
+		for _, p := range m.Parts {
 			if p.Type != "text" {
 				n += attachmentPromptTokens
 			}
