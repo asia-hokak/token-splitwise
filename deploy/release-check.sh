@@ -95,7 +95,16 @@ backup_restore() {
     "http://$(compose port server 8080)/api/auth/login"
 }
 
-export -f compose prints_nothing go_test_race compose_smoke backup_sh backup_restore
+# Postgres must stay unreachable from the host, with and without the TLS overlay.
+db_private() {
+  local check='. as $c | (.services.db.ports // []) == []
+    and all($c.services.db.networks | keys[]; $c.networks[.].internal == true)'
+  compose config --format json | jq -e "$check" &&
+    TS_TLS_CERT_FILE=/run/tls/cert.pem TS_TLS_KEY_FILE=/run/tls/key.pem TS_TLS_DIR=$secrets \
+      compose -f deploy/compose.tls.yaml config --format json | jq -e "$check"
+}
+
+export -f compose prints_nothing go_test_race compose_smoke backup_sh backup_restore db_private
 
 db_password=$(openssl rand -hex 16) && key=$(openssl rand -base64 32) || exit 1
 (
@@ -131,6 +140,8 @@ gate go-vet 600 go -C src/server vet ./...
 gate go-build 600 go -C src/server build -o /dev/null ./...
 gate go-test-race 900 go_test_race
 stop_containers
+
+gate db-private 60 db_private
 
 if gate image 1200 docker build -f deploy/Dockerfile -t "$image" .; then
   gate compose 300 compose_smoke
