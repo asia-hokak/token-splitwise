@@ -678,7 +678,9 @@ export interface paths {
          *     `<share_id>/<model>` (borrowed) or `<provider_id>/<model>` (own provider).
          *     Rejections: another user's share or provider, or an unknown id → 404; your share is
          *     paused, revoked or expired, or the model is not allowed → 403 with code
-         *     `share_paused`, `share_revoked`, `share_expired` or `model_not_allowed`; a share with a
+         *     `share_paused`, `share_revoked`, `share_expired` or `model_not_allowed`; your share's
+         *     `starts_at` is still ahead → 403 `share_scheduled`; your share has `approval_mode: ask`
+         *     → 403 `share_requires_approval` (ask for access with a share request); a share with a
          *     `usd_limit` and a model with no known price, so no USD can be reserved → 403
          *     `pricing_unavailable`; the share's limit cannot cover the reservation → 402
          *     `limit_exhausted`.
@@ -944,7 +946,7 @@ export interface components {
             /** @description Absent means no USD cap. */
             usd_limit?: components["schemas"]["PositiveMoney"];
             request_limit?: number;
-            /** @description Per-request output cap; reduces limit overshoot. */
+            /** @description Per-request output cap; reduces limit overshoot. Each /v1 request's output cap is the smaller of its `max_tokens` and `max_completion_tokens` (4096 when it sends neither), lowered to this value; the upstream receives it as `max_completion_tokens` for `openai` and `max_tokens` otherwise. */
             max_output_tokens?: number;
             /** @description Must be models the provider lists; any other model is 400 `validation_failed`. */
             models: string[];
@@ -1157,6 +1159,11 @@ export interface components {
          *       reached", `share_expired` "Share expired". The lender's body is `<borrower>'s share
          *       of your <provider> <event>.`, or `The share of your <provider> <event>.` for a group
          *       share; a grantee's body is `Your share of <provider> from <lender> <event>.`
+         *     - `share_created` "New share", to the grantee users: `A provider was shared with you.`
+         *     - `share_changed` to the grantee users when the lender changes a share: "Share updated",
+         *       `<lender> changed the terms of your share of <provider>.`; "Share paused", "Share
+         *       resumed" or "Share revoked", `<lender> paused your share of <provider>.` with
+         *       `resumed` or `revoked` in place of `paused`.
          *     - `share_changed` "Share revoked" after DELETE /friends: to the other party if they were
          *       the share's borrower, `You and <lender> are no longer friends, so your share of
          *       <provider> ended.`; to the lender when the borrower removed the friendship,
