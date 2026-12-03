@@ -3,6 +3,7 @@ import { setDefaultTimeout } from "bun:test";
 export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "") || undefined;
 const API_PREFIX = "/api";
 export const ALLOWED_ORIGIN = process.env.TS_E2E_ALLOWED_ORIGIN || "http://localhost:5173";
+export const SESSION_COOKIE = "__Host-ts_session";
 
 if (!BASE) console.warn("tests/security skipped: TS_E2E_BASE_URL is unset; run tests/scripts/e2e-env.sh");
 

@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { ALLOWED_ORIGIN, BASE, call, expectStatus, rand, type Res } from "./helpers";
+import { ALLOWED_ORIGIN, BASE, call, expectStatus, rand, type Res, SESSION_COOKIE } from "./helpers";
 
 function sessionCookie(res: Res): string | undefined {
-  return res.headers.getSetCookie().find((c) => c.trim().toLowerCase().startsWith("ts_session="));
+  return res.headers.getSetCookie().find((c) => c.trim().toLowerCase().startsWith(`${SESSION_COOKIE.toLowerCase()}=`));
 }
 
 function cookieAttributes(setCookie: string): string[] {
@@ -16,17 +16,19 @@ async function registerCookieSession(sessionMode?: "cookie"): Promise<{ res: Res
   const res = await call("POST", "/auth/register", { body });
   expectStatus(res, 201);
   const setCookie = sessionCookie(res);
-  if (!setCookie) throw new Error(`cookie-mode register set no ts_session cookie: ${[...res.headers]}`);
+  if (!setCookie) throw new Error(`cookie-mode register set no ${SESSION_COOKIE} cookie: ${[...res.headers]}`);
   return { res, cookie: setCookie.split(";")[0].trim() };
 }
 
 describe.skipIf(!BASE)("session cookie attributes", () => {
-  test("default session mode sets ts_session with HttpOnly, Secure and SameSite=Strict", async () => {
+  test(`default session mode sets ${SESSION_COOKIE} with HttpOnly, Secure, SameSite=Strict, Path=/ and no Domain`, async () => {
     const { res } = await registerCookieSession();
     const attributes = cookieAttributes(sessionCookie(res) as string);
     expect(attributes).toContain("httponly");
     expect(attributes).toContain("secure");
     expect(attributes).toContain("samesite=strict");
+    expect(attributes).toContain("path=/");
+    expect(attributes.filter((a) => a.startsWith("domain="))).toEqual([]);
   });
 
   test("cookie-mode register returns no token in the body", async () => {
@@ -43,6 +45,34 @@ describe.skipIf(!BASE)("session cookie attributes", () => {
     expectStatus(res, 201);
     expect(res.body?.token).toBeString();
     expect(sessionCookie(res)).toBeUndefined();
+  });
+});
+
+describe.skipIf(!BASE)("a cookie named ts_session is not a credential", () => {
+  let a: { id: string; token: string };
+  let b: { id: string; token: string };
+
+  const liveSession = async () => {
+    const { res, cookie } = await registerCookieSession("cookie");
+    return { id: res.body.user.id as string, token: cookie.slice(SESSION_COOKIE.length + 1) };
+  };
+
+  beforeAll(async () => {
+    a = await liveSession();
+    b = await liveSession();
+  });
+
+  test("GET /me with only ts_session holding a live token is 401", async () => {
+    expectStatus(await call("GET", "/me", { headers: { cookie: `ts_session=${a.token}` } }), 401);
+  });
+
+  test.each([
+    ["old name first", () => `ts_session=${b.token}; ${SESSION_COOKIE}=${a.token}`],
+    ["new name first", () => `${SESSION_COOKIE}=${a.token}; ts_session=${b.token}`],
+  ])("GET /me with a planted ts_session sibling (%s) is the __Host- cookie's user", async (_label, cookie) => {
+    const res = await call("GET", "/me", { headers: { cookie: cookie() } });
+    expectStatus(res, 200);
+    expect(res.body?.id).toBe(a.id);
   });
 });
 

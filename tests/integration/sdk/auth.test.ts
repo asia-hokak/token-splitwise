@@ -4,6 +4,7 @@ import {
   ApiError,
   BASE,
   ORIGIN,
+  SESSION_COOKIE,
   TEST_TIMEOUT_MS,
   bearer,
   createClient,
@@ -124,7 +125,7 @@ describe.skipIf(!BASE)("cookie client", () => {
         }),
       );
       expect(session).not.toHaveProperty("token");
-      expect(browser.jar.cookie).toStartWith("ts_session=");
+      expect(browser.jar.cookie).toStartWith(`${SESSION_COOKIE}=`);
 
       expect((await step("get me by cookie", client.GET("/me"))).handle).toBe(handle);
       const created = await step("create api key by cookie", client.POST("/me/api-keys", { body: { name: "with origin" } }));

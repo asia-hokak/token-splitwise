@@ -5,6 +5,7 @@ export * from "@token-splitwise/sdk";
 export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "") || undefined;
 export const API = `${BASE}/api`;
 export const ORIGIN = process.env.TS_E2E_ALLOWED_ORIGIN || "http://localhost:5173";
+export const SESSION_COOKIE = "__Host-ts_session";
 export const TEST_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const WAIT_MS = 10_000;
@@ -52,7 +53,7 @@ export function wire(opts: { origin?: string; jar?: { cookie?: string } } = {}):
     if (request.headers.get("accept") !== "text/event-stream") signals.push(AbortSignal.timeout(REQUEST_TIMEOUT_MS));
     const response = await fetch(request, { redirect: "manual", signal: AbortSignal.any(signals) });
     record.status = response.status;
-    const session = response.headers.getSetCookie().find((c) => c.startsWith("ts_session="));
+    const session = response.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`));
     if (session) jar.cookie = session.split(";")[0];
     return response;
   };

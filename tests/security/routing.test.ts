@@ -7,6 +7,7 @@ import {
   registerUser,
   RESPONSE_CLASSES,
   sampleResponses,
+  SESSION_COOKIE,
   type Res,
   type ResponseClass,
 } from "./helpers";
@@ -64,7 +65,9 @@ describe.skipIf(!BASE)("API and dashboard routing", () => {
     const res = await callRoot("POST", "/auth/login", { body: { handle, password, session_mode: "bearer" } });
     expect(res.body?.token).toBeUndefined();
     expect(res.body?.user).toBeUndefined();
-    expect(res.headers.getSetCookie().some((c) => c.trim().toLowerCase().startsWith("ts_session="))).toBe(false);
+    const sessionNames = ["ts_session=", `${SESSION_COOKIE.toLowerCase()}=`];
+    const sessionCookies = res.headers.getSetCookie().filter((c) => sessionNames.some((n) => c.trim().toLowerCase().startsWith(n)));
+    expect(sessionCookies).toEqual([]);
   });
 
   test.skipIf(!MARKER)("dashboard deep link GET /borrow serves index.html", async () => {

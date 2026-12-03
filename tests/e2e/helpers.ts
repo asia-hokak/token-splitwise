@@ -3,6 +3,7 @@ import type { MockUpstream } from "../mocks/upstream";
 
 export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "");
 export const ORIGIN = process.env.TS_E2E_ALLOWED_ORIGIN ?? "http://localhost:5173";
+export const SESSION_COOKIE = "__Host-ts_session";
 
 export function url(path: string): string {
   const atRoot = path.startsWith("/v1/") || path === "/healthz";
@@ -56,7 +57,7 @@ export async function call(
   if (opts.key) headers.authorization = `Bearer ${opts.key}`;
   else if (opts.session && "bearer" in opts.session) headers.authorization = `Bearer ${opts.session.bearer}`;
   else if (opts.session) {
-    headers.cookie = `ts_session=${opts.session.cookie}`;
+    headers.cookie = `${SESSION_COOKIE}=${opts.session.cookie}`;
     // Contract: cookie-authenticated state changes need an allow-listed Origin.
     if (method !== "GET") headers.origin ??= ORIGIN;
   }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, type HttpResult, type Session, TEST_TIMEOUT_MS, call, must, randomHex } from "./helpers";
+import { BASE, type HttpResult, SESSION_COOKIE, type Session, TEST_TIMEOUT_MS, call, must, randomHex } from "./helpers";
 
 function credentials() {
   const handle = `e2e_${randomHex()}`;
@@ -7,10 +7,10 @@ function credentials() {
 }
 
 function sessionCookie(res: HttpResult) {
-  const raw = res.headers.getSetCookie().find((c) => c.startsWith("ts_session="));
+  const raw = res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`));
   if (!raw) return undefined;
   const [pair, ...attrs] = raw.split(";").map((part) => part.trim());
-  return { value: pair.slice("ts_session=".length), attrs: attrs.map((a) => a.toLowerCase()) };
+  return { value: pair.slice(SESSION_COOKIE.length + 1), attrs: attrs.map((a) => a.toLowerCase()) };
 }
 
 async function meStatus(session: Session): Promise<number> {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, type HttpResult, type Session, TEST_TIMEOUT_MS, call, must, poll, randomHex, readSSE, url, within } from "./helpers";
+import { BASE, type HttpResult, SESSION_COOKIE, type Session, TEST_TIMEOUT_MS, call, must, poll, randomHex, readSSE, url, within } from "./helpers";
 
 const KEY_CAP = 25;
 // The contract says "at once"; 5 s absorbs a loaded machine yet still fails a periodic sweep.
@@ -8,10 +8,10 @@ const REVOKED_STREAM_END_MS = 5_000;
 type Account = { handle: string; password: string; session: Session };
 
 function sessionCookie(res: HttpResult) {
-  const raw = res.headers.getSetCookie().find((c) => c.startsWith("ts_session="));
+  const raw = res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`));
   if (!raw) return undefined;
   const [pair, ...attrs] = raw.split(";").map((part) => part.trim());
-  return { value: pair.slice("ts_session=".length), attrs: attrs.map((a) => a.toLowerCase()) };
+  return { value: pair.slice(SESSION_COOKIE.length + 1), attrs: attrs.map((a) => a.toLowerCase()) };
 }
 
 function clearsSessionCookie(res: HttpResult): boolean {
@@ -53,7 +53,7 @@ async function keyStatus(secret: string): Promise<number> {
 
 async function openEvents(session: Session) {
   const controller = new AbortController();
-  const auth: Record<string, string> = "bearer" in session ? { authorization: `Bearer ${session.bearer}` } : { cookie: `ts_session=${session.cookie}` };
+  const auth: Record<string, string> = "bearer" in session ? { authorization: `Bearer ${session.bearer}` } : { cookie: `${SESSION_COOKIE}=${session.cookie}` };
   const res = await fetch(url("/events"), { headers: { ...auth, accept: "text/event-stream" }, signal: controller.signal });
   if (res.status !== 200) throw new Error(`GET /events: expected HTTP 200, got ${res.status}: ${(await res.text()).slice(0, 300)}`);
   let ended = false;
