@@ -32,6 +32,7 @@ type Config struct {
 	UpstreamAllowInsecureHosts []string
 	UpstreamHeaderTimeout      time.Duration
 	UpstreamIdleTimeout        time.Duration
+	UpstreamMaxDuration        time.Duration
 }
 
 func (c Config) TLS() bool { return c.TLSCertFile != "" }
@@ -129,6 +130,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}{
 		{"TS_UPSTREAM_HEADER_TIMEOUT", &c.UpstreamHeaderTimeout, proxy.DefaultHeaderTimeout},
 		{"TS_UPSTREAM_IDLE_TIMEOUT", &c.UpstreamIdleTimeout, proxy.DefaultIdleTimeout},
+		{"TS_UPSTREAM_MAX_DURATION", &c.UpstreamMaxDuration, proxy.DefaultMaxDuration},
 	} {
 		*d.dst = d.def
 		if raw := getenv(d.name); raw != "" {

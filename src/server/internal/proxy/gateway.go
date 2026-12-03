@@ -47,11 +47,15 @@ type Deps struct {
 	// Until the upstream's response headers, and the longest silence within a response;
 	// 0 means DefaultHeaderTimeout and DefaultIdleTimeout.
 	HeaderTimeout, IdleTimeout time.Duration
+	// The longest one request may hold its upstream, whatever the upstream sends;
+	// 0 means DefaultMaxDuration.
+	MaxDuration time.Duration
 }
 
 const (
 	DefaultHeaderTimeout = 300 * time.Second
 	DefaultIdleTimeout   = 120 * time.Second
+	DefaultMaxDuration   = 60 * time.Minute
 )
 
 // Routes serves /v1 and, until ctx ends, polls StoppedShares to cancel in-flight requests.
@@ -78,6 +82,9 @@ func newHandler(d Deps) *handler {
 	}
 	if d.IdleTimeout <= 0 {
 		d.IdleTimeout = DefaultIdleTimeout
+	}
+	if d.MaxDuration <= 0 {
+		d.MaxDuration = DefaultMaxDuration
 	}
 	return &handler{d: d, client: NewClient(d.Dial, d.HeaderTimeout), registry: &Registry{},
 		slots: &slots{perUser: maxInFlightPerUser, total: maxInFlightTotal}}
@@ -172,7 +179,8 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	unregister := h.registry.Register(adm.ShareID, cancel)
-	up := Upstream{Kind: adm.ProviderKind, BaseURL: adm.BaseURL, Credential: adm.Credential, Client: h.client, IdleTimeout: h.d.IdleTimeout}
+	up := Upstream{Kind: adm.ProviderKind, BaseURL: adm.BaseURL, Credential: adm.Credential, Client: h.client,
+		IdleTimeout: h.d.IdleTimeout, MaxDuration: h.d.MaxDuration}
 	res, err := up.Do(ctx, w, req)
 	unregister()
 	clear(adm.Credential)

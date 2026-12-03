@@ -40,8 +40,8 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if c.UpstreamAllowInsecureHosts != nil {
 		t.Errorf("insecure hosts = %v, want none", c.UpstreamAllowInsecureHosts)
 	}
-	if c.UpstreamHeaderTimeout != 300*time.Second || c.UpstreamIdleTimeout != 120*time.Second {
-		t.Errorf("upstream timeouts = %v, %v; want 300s, 120s", c.UpstreamHeaderTimeout, c.UpstreamIdleTimeout)
+	if c.UpstreamHeaderTimeout != 300*time.Second || c.UpstreamIdleTimeout != 120*time.Second || c.UpstreamMaxDuration != time.Hour {
+		t.Errorf("upstream timeouts = %v, %v, %v; want 300s, 120s, 1h", c.UpstreamHeaderTimeout, c.UpstreamIdleTimeout, c.UpstreamMaxDuration)
 	}
 }
 
@@ -57,6 +57,7 @@ func TestLoadConfigValues(t *testing.T) {
 	env["TS_UPSTREAM_ALLOW_INSECURE_HOSTS"] = "127.0.0.1:18080, mock-upstream:8080,[::1]:9"
 	env["TS_UPSTREAM_HEADER_TIMEOUT"] = "3s"
 	env["TS_UPSTREAM_IDLE_TIMEOUT"] = "1m30s"
+	env["TS_UPSTREAM_MAX_DURATION"] = "2h"
 	c, err := LoadConfig(getenvFrom(env))
 	if err != nil {
 		t.Fatal(err)
@@ -71,8 +72,8 @@ func TestLoadConfigValues(t *testing.T) {
 	if !slices.Equal(c.UpstreamAllowInsecureHosts, []string{"127.0.0.1:18080", "mock-upstream:8080", "[::1]:9"}) {
 		t.Errorf("insecure hosts = %v", c.UpstreamAllowInsecureHosts)
 	}
-	if c.UpstreamHeaderTimeout != 3*time.Second || c.UpstreamIdleTimeout != 90*time.Second {
-		t.Errorf("upstream timeouts = %v, %v; want 3s, 1m30s", c.UpstreamHeaderTimeout, c.UpstreamIdleTimeout)
+	if c.UpstreamHeaderTimeout != 3*time.Second || c.UpstreamIdleTimeout != 90*time.Second || c.UpstreamMaxDuration != 2*time.Hour {
+		t.Errorf("upstream timeouts = %v, %v, %v; want 3s, 1m30s, 2h", c.UpstreamHeaderTimeout, c.UpstreamIdleTimeout, c.UpstreamMaxDuration)
 	}
 }
 
@@ -112,6 +113,10 @@ func TestLoadConfigRejects(t *testing.T) {
 		{"TS_UPSTREAM_HEADER_TIMEOUT", "0s"},
 		{"TS_UPSTREAM_IDLE_TIMEOUT", "-5s"},
 		{"TS_UPSTREAM_IDLE_TIMEOUT", "soon-sentinel"},
+		{"TS_UPSTREAM_MAX_DURATION", "3600"},
+		{"TS_UPSTREAM_MAX_DURATION", "0s"},
+		{"TS_UPSTREAM_MAX_DURATION", "-1h"},
+		{"TS_UPSTREAM_MAX_DURATION", "forever-sentinel"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.variable+"="+tt.value, func(t *testing.T) {
