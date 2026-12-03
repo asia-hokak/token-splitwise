@@ -21,8 +21,8 @@ const maxProxyBodyBytes = 10 << 20
 
 const (
 	apiCSP       = "default-src 'none'; frame-ancestors 'none'"
-	dashboardCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
-		"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	dashboardCSP = "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; " +
+		"connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 )
 
 type SessionAuthenticator func(ctx context.Context, token string) (userID, sessionID string, err error)

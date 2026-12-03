@@ -22,6 +22,7 @@ func newDashboard(t *testing.T) *handlerDeps {
 	}
 	write(filepath.Join(dist, "index.html"), "<!doctype html>INDEX")
 	write(filepath.Join(dist, "assets", "app.js"), "console.log(1)")
+	write(filepath.Join(dist, "theme-init.js"), "theme()")
 	write(filepath.Join(base, "secret.txt"), "OUTSIDE-SECRET")
 	if err := os.Symlink(filepath.Join(base, "secret.txt"), filepath.Join(dist, "leak.txt")); err != nil {
 		t.Fatal(err)
@@ -92,5 +93,31 @@ func TestNoDashboardIsAPIOnly(t *testing.T) {
 	rec := do(newTestHandler(t, testDeps(), testRoutes()), "GET", "/")
 	if rec.Code != 404 || errorCode(t, rec) != "not_found" {
 		t.Fatalf("GET / without a dashboard = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestDashboardCaching(t *testing.T) {
+	h := newTestHandler(t, newDashboard(t), testRoutes())
+	tests := []struct{ path, cache string }{
+		{"/assets/app.js", "public, max-age=31536000, immutable"},
+		{"/theme-init.js", "no-cache"},
+		{"/", "no-cache"},
+		{"/index.html", "no-cache"},
+		{"/borrow", "no-cache"},
+	}
+	for _, tt := range tests {
+		rec := do(h, "GET", tt.path)
+		if rec.Code != 200 || rec.Header().Get("Cache-Control") != tt.cache || rec.Header().Get("Content-Security-Policy") != dashboardCSP {
+			t.Errorf("GET %s = %d Cache-Control %q CSP %q", tt.path, rec.Code, rec.Header().Get("Cache-Control"), rec.Header().Get("Content-Security-Policy"))
+		}
+	}
+	missing := do(h, "GET", "/assets/app-oldhash.js")
+	if missing.Code != 404 || strings.Contains(missing.Body.String(), "INDEX") || missing.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("missing asset = %d %q Cache-Control %q", missing.Code, missing.Body, missing.Header().Get("Cache-Control"))
+	}
+	want := "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; " +
+		"connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+	if dashboardCSP != want {
+		t.Errorf("dashboard CSP = %q", dashboardCSP)
 	}
 }
