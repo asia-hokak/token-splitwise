@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,6 +27,34 @@ const (
 
 // idempotencyWait bounds how long a duplicate waits for the first request to finish.
 var idempotencyWait = 10 * time.Second
+
+// Each waiting duplicate polls the database, so one caller may not tie up the pool with them.
+const maxIdempotencyWaiters = 4
+
+var idempotencyWaiters = waiterCount{n: map[string]int{}}
+
+type waiterCount struct {
+	mu sync.Mutex
+	n  map[string]int // by user; a user with none has no entry
+}
+
+func (c *waiterCount) join(userID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n[userID] >= maxIdempotencyWaiters {
+		return false
+	}
+	c.n[userID]++
+	return true
+}
+
+func (c *waiterCount) leave(userID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n[userID]--; c.n[userID] <= 0 {
+		delete(c.n, userID)
+	}
+}
 
 type storedResponse struct {
 	hash   []byte
@@ -77,6 +106,12 @@ func withIdempotency(pool *pgxpool.Pool, next http.Handler) http.Handler {
 func awaitClaim(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, userID, key string, hash []byte) (claim time.Time, ok bool) {
 	ctx := r.Context()
 	deadline := time.Now().Add(idempotencyWait)
+	waiting := false
+	defer func() {
+		if waiting {
+			idempotencyWaiters.leave(userID)
+		}
+	}()
 	for backoff := 10 * time.Millisecond; ; backoff = min(backoff*2, 200*time.Millisecond) {
 		claimed, at, prev, err := claimIdempotencyKey(ctx, pool, userID, key, hash)
 		switch {
@@ -91,7 +126,10 @@ func awaitClaim(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, user
 			replay(w, prev)
 		case time.Now().After(deadline):
 			api.Error(w, http.StatusConflict, "conflict", "a request with this Idempotency-Key is still in progress")
+		case !waiting && !idempotencyWaiters.join(userID):
+			api.Error(w, http.StatusConflict, "conflict", "too many retries are waiting for requests still in progress; retry later")
 		default:
+			waiting = true
 			select {
 			case <-ctx.Done():
 			case <-time.After(backoff):

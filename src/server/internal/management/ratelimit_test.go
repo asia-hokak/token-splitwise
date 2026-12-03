@@ -102,7 +102,7 @@ func TestIdempotentReplaySpendsNoToken(t *testing.T) {
 		return do(h, "POST", "/api/share-requests", withHeader("Authorization", "Bearer "+sessionToken), withHeader("Idempotency-Key", key))
 	}
 
-	for _, rec := range concurrently(10, func() *httptest.ResponseRecorder { return post("key-first") }) {
+	for _, rec := range concurrently(1+maxIdempotencyWaiters, func() *httptest.ResponseRecorder { return post("key-first") }) {
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("duplicate = %d %s", rec.Code, rec.Body)
 		}

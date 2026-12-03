@@ -124,12 +124,18 @@ func TestIdempotency(t *testing.T) {
 
 func idempotentPost(t *testing.T, pool *pgxpool.Pool, userID string, handler http.HandlerFunc) func(key, body string) *httptest.ResponseRecorder {
 	t.Helper()
+	post := idempotentPostCtx(t, pool, userID, handler)
+	return func(key, body string) *httptest.ResponseRecorder { return post(context.Background(), key, body) }
+}
+
+func idempotentPostCtx(t *testing.T, pool *pgxpool.Pool, userID string, handler http.HandlerFunc) func(ctx context.Context, key, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	d := testDeps()
 	d.pool = pool
 	d.sessionAuth = func(context.Context, string) (string, string, error) { return userID, "s", nil }
 	h := newTestHandler(t, d, []api.Route{{Pattern: "POST /groups", Auth: api.Session, Idempotent: true, Handler: handler}})
-	return func(key, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest("POST", "/api/groups", strings.NewReader(body))
+	return func(ctx context.Context, key, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(ctx, "POST", "/api/groups", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+sessionToken)
 		req.Header.Set("Idempotency-Key", key)
 		rec := httptest.NewRecorder()
@@ -165,7 +171,7 @@ func TestIdempotencyConcurrentDuplicatesReplay(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		api.WriteJSON(w, http.StatusCreated, map[string]any{"call": n})
 	})
-	recs := concurrently(10, func() *httptest.ResponseRecorder { return post("key-concurrent", `{"name":"a"}`) })
+	recs := concurrently(1+maxIdempotencyWaiters, func() *httptest.ResponseRecorder { return post("key-concurrent", `{"name":"a"}`) })
 	for _, rec := range recs {
 		if rec.Code != 201 || callOf(t, rec) != 1 {
 			t.Errorf("duplicate = %d %s", rec.Code, rec.Body)
@@ -189,7 +195,7 @@ func TestIdempotencyFailedHolderReleasesClaim(t *testing.T) {
 		api.WriteJSON(w, http.StatusCreated, map[string]any{"call": n})
 	})
 	var failed, created int
-	for _, rec := range concurrently(10, func() *httptest.ResponseRecorder { return post("key-fail-first", `{}`) }) {
+	for _, rec := range concurrently(1+maxIdempotencyWaiters, func() *httptest.ResponseRecorder { return post("key-fail-first", `{}`) }) {
 		switch {
 		case rec.Code == 500:
 			failed++
@@ -199,7 +205,7 @@ func TestIdempotencyFailedHolderReleasesClaim(t *testing.T) {
 			t.Errorf("unexpected %d %s", rec.Code, rec.Body)
 		}
 	}
-	if failed != 1 || created != 9 || calls.Load() != 2 {
+	if failed != 1 || created != maxIdempotencyWaiters || calls.Load() != 2 {
 		t.Fatalf("failed=%d created=%d calls=%d", failed, created, calls.Load())
 	}
 }
@@ -231,7 +237,7 @@ func TestIdempotencyStaleClaim(t *testing.T) {
 
 	calls.Store(0)
 	seed("key-abandoned-race", 2*idempotencyStale)
-	for _, rec := range concurrently(10, func() *httptest.ResponseRecorder { return post("key-abandoned-race", `{}`) }) {
+	for _, rec := range concurrently(1+maxIdempotencyWaiters, func() *httptest.ResponseRecorder { return post("key-abandoned-race", `{}`) }) {
 		if rec.Code != 201 {
 			t.Errorf("concurrent takeover = %d %s", rec.Code, rec.Body)
 		}
@@ -267,5 +273,99 @@ func TestIdempotencyKeyIsScopedToCaller(t *testing.T) {
 	}
 	if rec := bob("key-shared-1", `{"name":"b"}`); rec.Code != 409 || errorCode(t, rec) != "idempotency_conflict" {
 		t.Fatalf("bob's own key reused with another body = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestIdempotencyCapsWaitingRetriesPerUser(t *testing.T) {
+	pool := storagetest.NewDB(t)
+	gates := map[string]chan struct{}{"key-cap-1": make(chan struct{}), "key-cap-bob": make(chan struct{}), "key-cap-2": make(chan struct{})}
+	entered, stop := make(chan struct{}, len(gates)), make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	var calls atomic.Int32
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		entered <- struct{}{}
+		select {
+		case <-gates[r.Header.Get("Idempotency-Key")]:
+		case <-stop:
+		}
+		api.WriteJSON(w, http.StatusCreated, map[string]any{"call": n})
+	}
+	aliceID, bobID := newUserID(t, pool, "idem_alice"), newUserID(t, pool, "idem_bob")
+	alice, bob := idempotentPostCtx(t, pool, aliceID, handler), idempotentPostCtx(t, pool, bobID, handler)
+	start := func(n int, post func(context.Context, string, string) *httptest.ResponseRecorder, ctx context.Context, key string) chan *httptest.ResponseRecorder {
+		out := make(chan *httptest.ResponseRecorder, n)
+		for range n {
+			go func() { out <- post(ctx, key, `{}`) }()
+		}
+		return out
+	}
+	inFlight := func(post func(context.Context, string, string) *httptest.ResponseRecorder, key string) chan *httptest.ResponseRecorder {
+		holder := start(1, post, context.Background(), key)
+		<-entered
+		return holder
+	}
+	stillWaiting := func(name string, out chan *httptest.ResponseRecorder) {
+		t.Helper()
+		select {
+		case rec := <-out:
+			t.Fatalf("%s: a waiting retry returned %d %s", name, rec.Code, rec.Body)
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	collect := func(name string, n int, out chan *httptest.ResponseRecorder) {
+		t.Helper()
+		for range n {
+			if rec := <-out; rec.Code != 201 {
+				t.Errorf("%s = %d %s, want 201", name, rec.Code, rec.Body)
+			}
+		}
+	}
+
+	aliceHolder := inFlight(alice, "key-cap-1")
+	aliceRetries := start(5, alice, context.Background(), "key-cap-1")
+	select {
+	case rec := <-aliceRetries:
+		if rec.Code != 409 || errorCode(t, rec) != "conflict" {
+			t.Fatalf("fifth waiting retry = %d %s, want 409 conflict", rec.Code, rec.Body)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("five retries are waiting; the fifth was not refused")
+	}
+	stillWaiting("alice", aliceRetries)
+
+	bobHolder := inFlight(bob, "key-cap-bob")
+	bobRetry := start(1, bob, context.Background(), "key-cap-bob")
+	stillWaiting("bob, while alice has 4 waiting", bobRetry)
+	close(gates["key-cap-bob"])
+	collect("bob", 1, bobHolder)
+	collect("bob's retry", 1, bobRetry)
+
+	close(gates["key-cap-1"])
+	collect("alice", 1, aliceHolder)
+	collect("alice's retries", 4, aliceRetries)
+
+	aliceHolder = inFlight(alice, "key-cap-2")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelled := start(4, alice, ctx, "key-cap-2")
+	stillWaiting("alice after the first retries were replayed", cancelled)
+	cancel()
+	for range 4 {
+		<-cancelled
+	}
+	aliceRetries = start(4, alice, context.Background(), "key-cap-2")
+	stillWaiting("alice after cancelled retries", aliceRetries)
+	close(gates["key-cap-2"])
+	collect("alice", 1, aliceHolder)
+	collect("alice's retries", 4, aliceRetries)
+	if calls.Load() != 3 {
+		t.Fatalf("handler ran %d times, want 3", calls.Load())
+	}
+	idempotencyWaiters.mu.Lock()
+	defer idempotencyWaiters.mu.Unlock()
+	for _, id := range []string{aliceID, bobID} {
+		if n, ok := idempotencyWaiters.n[id]; ok {
+			t.Errorf("waiter count for %s left at %d after every retry finished", id, n)
+		}
 	}
 }
