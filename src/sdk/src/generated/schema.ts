@@ -914,6 +914,10 @@ export interface components {
             status: components["schemas"]["ShareStatus"];
             approval_mode: components["schemas"]["ApprovalMode"];
             terms: components["schemas"]["ShareTerms"];
+            /**
+             * @description Charged to the share by finished requests: their priced cost, or the whole
+             *     reservation of one that ended unresolved. Requests still in flight are not included.
+             */
             spent: components["schemas"]["Money"];
             requests_used: number;
             created_at: components["schemas"]["Timestamp"];
@@ -931,7 +935,7 @@ export interface components {
             /** @description True only when an active share covers you now. */
             usable: boolean;
             share?: components["schemas"]["Share"];
-            /** @description USD left on the share; absent when uncapped or not shared. */
+            /** @description USD left on the share after `spent` and the reservations of requests in flight; never negative; absent when uncapped or not shared. */
             remaining?: components["schemas"]["Money"];
             pending_request_id?: components["schemas"]["Id"];
         };

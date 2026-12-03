@@ -1456,7 +1456,11 @@ components:
         status: { $ref: "#/components/schemas/ShareStatus" }
         approval_mode: { $ref: "#/components/schemas/ApprovalMode" }
         terms: { $ref: "#/components/schemas/ShareTerms" }
-        spent: { $ref: "#/components/schemas/Money" }
+        spent:
+          $ref: "#/components/schemas/Money"
+          description: |
+            Charged to the share by finished requests: their priced cost, or the whole
+            reservation of one that ended unresolved. Requests still in flight are not included.
         requests_used: { type: integer, minimum: 0 }
         created_at: { $ref: "#/components/schemas/Timestamp" }
     Borrowable:
@@ -1475,7 +1479,7 @@ components:
         via: { $ref: "#/components/schemas/Grantee", description: The friendship or group that makes it visible. }
         usable: { type: boolean, description: True only when an active share covers you now. }
         share: { $ref: "#/components/schemas/Share" }
-        remaining: { $ref: "#/components/schemas/Money", description: USD left on the share; absent when uncapped or not shared. }
+        remaining: { $ref: "#/components/schemas/Money", description: USD left on the share after `spent` and the reservations of requests in flight; never negative; absent when uncapped or not shared. }
         pending_request_id: { $ref: "#/components/schemas/Id" }
     ShareRequestStatus: { type: string, enum: [pending, countered, accepted, declined, withdrawn] }
     ShareRequestCreate:
