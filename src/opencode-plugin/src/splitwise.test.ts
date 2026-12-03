@@ -551,8 +551,13 @@ describe('/splitwise', () => {
     ],
     [
       409,
-      { error: { code: 'conflict', message: 'internal detail' } },
-      /^That changed in the meantime\. Run the command again\.$/,
+      {
+        error: {
+          code: 'conflict',
+          message: 'You already confirmed this payment.',
+        },
+      },
+      /^You already confirmed this payment\.$/,
     ],
   ])(
     'an HTTP %i envelope on confirm becomes one cleaned error toast',

@@ -385,7 +385,7 @@ describe('lend: your shares', () => {
     expect(confirmed.toasts[0]?.variant).toBe('success')
   })
 
-  test('turns a 409 into a retry hint', async () => {
+  test("a 409 shows the server's reason", async () => {
     const { ctx, toasts } = fakeContext([
       'Your shares',
       'Work Claude → Bob',
@@ -394,7 +394,12 @@ describe('lend: your shares', () => {
     const { fetchImpl } = server({
       reply: () =>
         Response.json(
-          { error: { code: 'conflict', message: 'cannot pause' } },
+          {
+            error: {
+              code: 'conflict',
+              message: 'This share is already paused.',
+            },
+          },
           { status: 409 }
         ),
     })
@@ -402,7 +407,7 @@ describe('lend: your shares', () => {
     await runCommand(ctx, ENV, fetchImpl, lend)
 
     expect(toasts.map((toast) => toast.variant)).toEqual(['error'])
-    expect(toasts[0]?.message).toStartWith('That changed in the meantime.')
+    expect(toasts[0]?.message).toBe('This share is already paused.')
   })
 })
 
@@ -439,7 +444,7 @@ describe('lend: requests for access', () => {
     expect(shown.map((dialog) => dialog.kind)).not.toContain('confirm')
   })
 
-  test('a request that can no longer be accepted points to counter or decline', async () => {
+  test('a request that can no longer be accepted says why', async () => {
     const { ctx, toasts } = fakeContext([
       'Requests for access',
       'Bob asks for Work Claude',
@@ -451,7 +456,7 @@ describe('lend: requests for access', () => {
           {
             error: {
               code: 'conflict',
-              message: 'this conflicts with the current state',
+              message: 'This request was withdrawn or already answered.',
             },
           },
           { status: 409 }
@@ -462,7 +467,7 @@ describe('lend: requests for access', () => {
 
     expect(toasts.map((toast) => toast.variant)).toEqual(['error'])
     expect(toasts[0]?.message).toBe(
-      'This request can no longer be accepted: it may have been withdrawn or answered, its end date may have passed, or you are no longer friends or in the same group. Run /lend again to see it; if it is still waiting, propose different terms or decline it.'
+      'This request was withdrawn or already answered.'
     )
   })
 

@@ -20,7 +20,10 @@ function apiErrorMessage(error: ApiError): string {
   if (status === 403 || status === 404)
     return 'That item does not exist or is not visible to you.'
   if (status === 409)
-    return 'That changed in the meantime. Run the command again.'
+    return plain(
+      error.message,
+      'That changed in the meantime. Run the command again.'
+    )
   if (status === 429) {
     return error.retryAfterSeconds === undefined
       ? 'Too many requests. Try again shortly.'
