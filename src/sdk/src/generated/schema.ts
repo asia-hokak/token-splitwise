@@ -1160,9 +1160,16 @@ export interface components {
          *       of your <provider> <event>.`, or `The share of your <provider> <event>.` for a group
          *       share; a grantee's body is `Your share of <provider> from <lender> <event>.`
          *     - `share_created` "New share", to the grantee users: `<lender> shared <provider> with
-         *       you.`
+         *       you.`, or `<lender> shared <provider> with you, starting <start>.` when `starts_at`
+         *       is ahead, or `<lender> shared <provider> with you; ask for access with /borrow or on
+         *       the Borrow page.` when `approval_mode` is `ask`. `<start>` is `starts_at` in UTC as
+         *       `YYYY-MM-DD HH:MM UTC`.
+         *     - `share_changed` "Share started", to the grantee users when a scheduled share becomes
+         *       active: `Your share of <provider> from <lender> has started.`
          *     - `share_changed` to the grantee users when the lender changes a share: "Share updated",
-         *       `<lender> changed the terms of your share of <provider>.`; "Share paused", "Share
+         *       `<lender> changed the terms of your share of <provider>.`, or `<lender> now approves
+         *       each request for <provider>; ask for access with /borrow or on the Borrow page.` when
+         *       the change sets `approval_mode` to `ask`; "Share paused", "Share
          *       resumed" or "Share revoked", `<lender> paused your share of <provider>.` with
          *       `resumed` or `revoked` in place of `paused`.
          *     - `share_changed` "Share revoked" after DELETE /friends: to the other party if they were
