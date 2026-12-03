@@ -1,5 +1,4 @@
-// openapi-fetch (~6 kB, one tiny dep) gives path/param/body/response typing straight
-// from the generated `paths`; a hand-rolled client would have to re-derive those types.
+// openapi-fetch (~6 kB): typed paths, params and bodies from the schema without re-deriving them.
 import createFetchClient, { type Client } from 'openapi-fetch'
 
 import type { paths } from './generated/schema'
@@ -13,13 +12,8 @@ type TokenSource = () =>
   | Promise<string | null | undefined>
 
 /**
- * How requests authenticate. Exactly one credential is ever sent, and only to `baseUrl`'s
- * origin; requests to any other origin go out with `credentials: 'omit'` and no header.
- * - `cookie`: browsers. `credentials: 'include'` so the httpOnly `ts_session` cookie rides
- *   along; no Authorization header.
- * - `bearer`: the plugin and other non-browser clients. `Authorization: Bearer <token>`
- *   and `credentials: 'omit'`. The management API takes a session token, never a `tsk_`
- *   proxy key. An empty token sends no header.
+ * One credential, sent only to `baseUrl`'s origin. `cookie` is for browsers (httpOnly session);
+ * `bearer` never sends cookies and takes a session token, never a `tsk_` proxy key.
  */
 export type ClientAuth =
   | { type: 'cookie' }
@@ -28,26 +22,19 @@ export type ClientAuth =
 export interface ClientOptions {
   /**
    * Management API base, e.g. `http://localhost:8080/api`; credentials go only to its origin.
-   * `/healthz` and `/v1/*` are served at the origin root, so a client with this base cannot
-   * reach them: it would request `/api/healthz` and `/api/v1/...`.
+   * `/healthz` and `/v1/*` sit at the origin root, out of this client's reach.
    */
   baseUrl: string
-  /** Absent: requests carry no credential. */
   auth?: ClientAuth
-  /** Injectable for tests. Defaults to the global `fetch`. */
   fetch?: typeof fetch
 }
 
-/**
- * Non-2xx response, carrying the contract's `Error` envelope when the server sent one.
- * Bodies that do not match the envelope are never echoed into `message`.
- */
+/** Non-2xx response. A body that is not the contract envelope is never echoed into `message`. */
 export class ApiError extends Error {
   override readonly name = 'ApiError'
   readonly status: number
   readonly code: string
   readonly fields: Readonly<Record<string, string>>
-  /** From a valid `Retry-After: <seconds>` header (sent with 429); otherwise undefined. */
   readonly retryAfterSeconds: number | undefined
 
   constructor(
@@ -82,10 +69,7 @@ export class ApiError extends Error {
   }
 }
 
-/**
- * The contract declares `Retry-After` as integer seconds, minimum 1. Anything else
- * (absent, an HTTP-date, "0", "1.5", "-3", leading zeros, beyond 2^53) is undefined.
- */
+/** The contract's `Retry-After` is integer seconds, minimum 1; anything else is undefined. */
 export function parseRetryAfter(header: string | null): number | undefined {
   if (header === null || !/^[1-9][0-9]*$/.test(header)) return undefined
   const seconds = Number(header)
@@ -113,12 +97,7 @@ function readErrorEnvelope(
   return { code, message, fields: stringFields }
 }
 
-/**
- * Typed client for `contracts/openapi.yaml`. Calls return openapi-fetch's
- * `{ data, error, response }`; wrap them in `unwrap()` to get the data or an `ApiError`.
- * There are no automatic retries; POSTs that must be retry-safe take the contract's
- * `Idempotency-Key` header, which the caller supplies.
- */
+/** No automatic retries: a retry-safe POST needs the caller's `Idempotency-Key` header. */
 export function createClient(options: ClientOptions): ApiClient {
   const allowedOrigin = new URL(options.baseUrl).origin
   const client = createFetchClient<paths>({
@@ -134,10 +113,7 @@ export function createClient(options: ClientOptions): ApiClient {
   return client
 }
 
-/**
- * Applies `auth` to `request`. Not exported from the package; shared with the event stream
- * so both follow one rule: a per-request URL on another origin never gets the credential.
- */
+/** Internal, shared with the event stream so another origin never gets the credential. */
 export async function withCredentials(
   request: Request,
   auth: ClientAuth,

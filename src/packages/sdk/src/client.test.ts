@@ -32,7 +32,6 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
   })
 }
 
-/** A fetch stand-in that records every Request and answers from `respond`. */
 function mockFetch(respond: (request: Request) => Response) {
   const requests: Request[] = []
   const fetch = (async (input: Request) => {

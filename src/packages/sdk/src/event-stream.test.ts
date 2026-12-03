@@ -26,7 +26,6 @@ const payload = (id: string, title?: string) =>
 
 const message = (id: string, title?: string) => `id: ${id}\ndata: ${payload(id, title)}\n\n`
 
-/** A body that delivers `chunks` in order, then ends (or stays open when `end` is false). */
 function body(chunks: Array<string | Uint8Array>, { end = true } = {}) {
   const encoder = new TextEncoder()
   let cancelled = false
@@ -49,7 +48,6 @@ function body(chunks: Array<string | Uint8Array>, { end = true } = {}) {
   return { stream, isCancelled: () => cancelled }
 }
 
-/** A 200; `contentType` null sends no Content-Type header at all. */
 const ok = (
   stream: ReadableStream<Uint8Array>,
   contentType: string | null = 'text/event-stream'
@@ -59,7 +57,6 @@ const ok = (
     headers: contentType === null ? {} : { 'Content-Type': contentType },
   })
 
-/** Answers each connection from `responses` in turn; records every Request. */
 function mockFetch(responses: Array<Response | Error>) {
   const requests: Request[] = []
   const fetch = (async (request: Request) => {
@@ -72,7 +69,6 @@ function mockFetch(responses: Array<Response | Error>) {
   return { fetch, requests }
 }
 
-/** Records reconnect delays instead of waiting; fails a test that loops without end. */
 function fakeSleep() {
   const delays: number[] = []
   const sleep = async (ms: number) => {

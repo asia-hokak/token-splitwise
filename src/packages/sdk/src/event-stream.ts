@@ -1,6 +1,4 @@
-// Resumable reader for `GET /events` built on fetch rather than EventSource, because
-// EventSource cannot send an Authorization header and the plugin authenticates with a bearer
-// token. Framing follows the subset of the WHATWG SSE parser that the contract needs.
+// fetch, not EventSource: EventSource cannot send the plugin's Authorization header.
 import {
   ApiError,
   parseRetryAfter,
@@ -10,7 +8,7 @@ import {
 import { ID_PATTERN, parseEvent, type Event } from './events'
 
 export interface StreamedEvent {
-  /** The SSE `id` in effect when the event was dispatched: the notification id, if sent. */
+  /** The SSE `id` in effect at dispatch; it may come from an earlier message. */
   id: string | undefined
   event: Event
 }
@@ -18,39 +16,22 @@ export interface StreamedEvent {
 export interface StreamEventsOptions extends ClientOptions {
   /** Aborting ends the iteration normally: no error, no reconnect. */
   signal?: AbortSignal
-  /** Resume after this notification id; sent as `Last-Event-ID` on the first connection. */
   lastEventId?: string
-  /**
-   * Called when a `data` payload is not a contract Event. The event is skipped and the stream
-   * keeps going; without this callback it is skipped silently. Throwing from the callback ends
-   * the stream with that error.
-   */
+  /** Sees each payload that is not a contract Event; it is skipped. Throwing ends the stream. */
   onInvalidEvent?: (error: TypeError) => void
-  /** Waits between reconnects. Injectable for tests; must resolve early when `signal` aborts. */
+  /** Must resolve early when `signal` aborts. */
   sleep?: (ms: number, signal: AbortSignal | undefined) => Promise<void>
 }
 
 const INITIAL_DELAY_MS = 1_000
 const MAX_DELAY_MS = 30_000
-// One Event is a notification of a few hundred characters. 1 Mi characters (at most ~2 MiB as
-// UTF-16) is ample headroom, and bounds what a body that never ends a message can make us hold,
-// such as a wrong baseUrl streaming a file with no newline.
+// An Event is a few hundred chars; this bounds memory if a wrong baseUrl streams a whole file.
 export const MAX_MESSAGE_CHARS = 1 << 20
 
 /**
- * Yields every Event from `GET /events` and reconnects until `signal` aborts or the consumer
- * stops iterating.
- * - A stream that ends, a network error, a 2xx whose Content-Type is not `text/event-stream`
- *   (a missing one included: our server always sends it), a message over `MAX_MESSAGE_CHARS`,
- *   or a non-2xx other than the ones below: reconnect with `Last-Event-ID` set to the last id
- *   seen, after 1 s doubling to at most 30 s. The delay resets once an event arrives.
- * - 429: wait `Retry-After` seconds when it is valid, else the backoff above.
- * - 400, 401 or 403: throws `ApiError`. A 400 means the server rejected the request or its
- *   `Last-Event-ID`, and resending the same header would loop; a credential will not start
- *   working on its own.
- *
- * With `Last-Event-ID` the server first replays the caller's notifications with a later id,
- * oldest first, then streams live ones.
+ * Reconnects with backoff (429: `Retry-After`), resuming from the last id seen. Throws
+ * `ApiError` on 400, 401 or 403, which would fail again unchanged (a rejected
+ * `Last-Event-ID` would be resent forever).
  */
 export async function* streamEvents(
   options: StreamEventsOptions
@@ -115,7 +96,6 @@ export async function* streamEvents(
   }
 }
 
-/** Media type match per RFC 9110: case-insensitive, parameters such as charset allowed. */
 function isEventStream(response: Response): boolean {
   const mediaType = response.headers.get('Content-Type')?.split(';')[0]
   return mediaType?.trim().toLowerCase() === 'text/event-stream'
@@ -126,17 +106,13 @@ function backoffDelay(failures: number): number {
 }
 
 interface RawMessage {
-  /** The last event id after this message ('' = none). */
+  /** '' = none. */
   id: string
-  /** Undefined when the message had no `data` field: nothing to dispatch. */
+  /** Undefined: no `data` field, nothing to dispatch. */
   data: string | undefined
 }
 
-/**
- * Splits one connection's body into SSE messages, one per blank line. Ends quietly when the
- * body ends, the read fails, `signal` aborts, or a message outgrows `MAX_MESSAGE_CHARS`; an
- * unterminated or oversized message is dropped.
- */
+/** Ends quietly on body end, read failure, abort or oversize, dropping a partial message. */
 async function* readMessages(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal | undefined,
@@ -150,7 +126,7 @@ async function* readMessages(
   let pending = ''
   let idBuffer = initialId
   let dataLines: string[] = []
-  // Characters of the current message's data, counting the joining newlines.
+  // Counts the joining newlines too.
   let dataChars = 0
   try {
     while (true) {
@@ -180,11 +156,9 @@ async function* readMessages(
           dataChars += value.length + 1
           if (dataChars > MAX_MESSAGE_CHARS) return
         }
-        // The spec ignores ids containing NUL; we also ignore any id the contract would reject
-        // as `Last-Event-ID`, so a bad id cannot break resuming. Empty resets it.
+        // Skip ids the contract would reject as `Last-Event-ID`, so one cannot break resuming.
         else if (field === 'id' && (value === '' || ID_PATTERN.test(value))) idBuffer = value
-        // `event`, `retry` and unknown fields are ignored: the contract has one event type and
-        // the reconnect delay is ours.
+        // `event` and `retry` are ignored: one event type, and the reconnect delay is ours.
       }
       // `pending` is the start of the current message's next line, so it counts toward it.
       if (chunk.done || dataChars + pending.length > MAX_MESSAGE_CHARS) return
@@ -196,10 +170,7 @@ async function* readMessages(
   }
 }
 
-/**
- * Splits off complete lines ending in CRLF, LF or CR. A trailing CR stays pending until the
- * next chunk shows whether LF follows, unless this is the end of the body.
- */
+/** A trailing CR waits for the next chunk, which may start with its LF. */
 function splitLines(text: string, final: boolean): { lines: string[]; rest: string } {
   const lines: string[] = []
   let start = 0

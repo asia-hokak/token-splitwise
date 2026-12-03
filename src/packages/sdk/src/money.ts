@@ -1,6 +1,4 @@
-// Money per the contract: `{ amount, currency: "USD" }`, where `amount` is an exact decimal
-// string with at most 9 integer and 9 fractional digits, so every value fits int64 nano-USD
-// on the server. Arithmetic is done on bigint nano-USD only; a JS number never holds money.
+// Arithmetic is bigint nano-USD only; a JS number never holds money.
 import type { components } from './generated/schema'
 
 export type Money = components['schemas']['Money']
@@ -9,7 +7,7 @@ export type Money = components['schemas']['Money']
 const AMOUNT_PATTERN = /^-?(0|[1-9][0-9]{0,8})(\.[0-9]{1,9})?$/
 const NANO_DIGITS = 9
 const NANO_PER_USD = 10n ** BigInt(NANO_DIGITS)
-/** 9 integer digits: the largest magnitude the contract pattern can express, exclusive. */
+/** Exclusive: the contract allows 9 integer digits. */
 const NANO_LIMIT = 10n ** 9n * NANO_PER_USD
 
 function describe(value: unknown): string {
@@ -18,7 +16,6 @@ function describe(value: unknown): string {
     : typeof value
 }
 
-/** Parses a contract `amount` string into integer nano-USD. Throws on anything else. */
 export function parseAmount(amount: string): bigint {
   if (typeof amount !== 'string' || !AMOUNT_PATTERN.test(amount)) {
     throw new TypeError(`Invalid Money amount: ${describe(amount)}`)
@@ -30,10 +27,7 @@ export function parseAmount(amount: string): bigint {
   return negative ? -nano : nano
 }
 
-/**
- * Formats nano-USD as the canonical contract `amount` string: no trailing fractional zeros,
- * no decimal point for whole dollars, `"0"` for zero. Throws if out of the contract range.
- */
+/** Canonical form: no trailing fractional zeros, `"0"` for zero. */
 export function formatAmount(nano: bigint): string {
   const magnitude = nano < 0n ? -nano : nano
   if (magnitude >= NANO_LIMIT) {
@@ -48,7 +42,7 @@ export function formatAmount(nano: bigint): string {
   return `${sign}${whole}${fraction ? `.${fraction}` : ''}`
 }
 
-/** Validates an untrusted Money object and returns its nano-USD value. */
+/** Validates untrusted input despite the `Money` type. */
 export function toNano(money: Money): bigint {
   if (money?.currency !== 'USD') {
     throw new TypeError(`Unsupported Money currency: ${describe(money?.currency)}`)
@@ -68,7 +62,6 @@ export function negateMoney(money: Money): Money {
   return fromNano(-toNano(money))
 }
 
-/** -1, 0 or 1, suitable for `Array.prototype.sort`. */
 export function compareMoney(a: Money, b: Money): -1 | 0 | 1 {
   const left = toNano(a)
   const right = toNano(b)
@@ -82,11 +75,7 @@ export interface FormatUsdOptions {
   fractionDigits?: number
 }
 
-/**
- * Display-only formatter: `$1,234.50`, `-$0.004125` (with `fractionDigits: 6`).
- * Rounding happens in bigint; Intl only inserts the thousands separators.
- * A value that rounds to zero is shown unsigned.
- */
+/** Display only. Rounds in bigint (Intl only groups digits); a value rounding to 0 is unsigned. */
 export function formatUsd(
   value: Money | bigint,
   options: FormatUsdOptions = {}

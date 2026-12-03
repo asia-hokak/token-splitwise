@@ -1,6 +1,5 @@
-// Test-only. Bun's Request ignores `credentials` (it always reports 'include'), so a test
-// cannot see which mode the SDK asked for. This subclass keeps the value the way browsers
-// do: from `init`, else inherited from an input Request, else 'same-origin'.
+// Bun's Request always reports credentials 'include', hiding the SDK's choice from tests.
+// This keeps it as browsers do: from `init`, else the input Request, else 'same-origin'.
 import { afterAll, beforeAll } from 'bun:test'
 
 const credentialsOf = new WeakMap<Request, RequestCredentials>()
@@ -19,7 +18,6 @@ Object.defineProperty(SpecRequest.prototype, 'credentials', {
   },
 })
 
-/** Swaps the global Request for the spec-following one for the current test file. */
 export function useSpecRequest(): void {
   const original = globalThis.Request
   beforeAll(() => {

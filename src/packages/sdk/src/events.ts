@@ -1,5 +1,4 @@
-// Boundary parser for one `/events` SSE `data:` payload. The result is rebuilt from known
-// fields only, so unknown fields (and keys like `__proto__`) never reach the caller.
+// Rebuilt from known fields only, so unknown keys (and `__proto__`) never reach the caller.
 import type { components } from './generated/schema'
 
 export type Event = components['schemas']['Event']
@@ -7,9 +6,8 @@ export type Notification = components['schemas']['Notification']
 type NotificationKind = components['schemas']['NotificationKind']
 type SubjectType = NonNullable<Notification['subject']>['type']
 
-/** The contract's `Id` pattern. Shared with the event stream; not exported from the package. */
+/** Internal: not exported from the package. */
 export const ID_PATTERN = /^[0-9A-Za-z_-]{1,64}$/
-// RFC 3339 date-time, as the contract's `format: date-time` requires.
 const TIMESTAMP_PATTERN =
   /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/
 
@@ -96,10 +94,7 @@ function readNotification(value: unknown): Notification {
   return notification
 }
 
-/**
- * Parses the `data:` text of one SSE message into a contract `Event`.
- * Throws `TypeError` on invalid JSON or any shape the contract does not allow.
- */
+/** Throws `TypeError` on invalid JSON or any shape the contract does not allow. */
 export function parseEvent(data: string): Event {
   let raw: unknown
   try {
