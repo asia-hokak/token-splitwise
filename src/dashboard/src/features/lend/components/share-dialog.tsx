@@ -5,6 +5,7 @@ import { useForm, useWatch } from 'react-hook-form'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key'
+import { useFriendOptions, useGroupOptions } from '@/hooks/use-options'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -32,13 +33,7 @@ import {
   shareTermsValues,
   toShareTerms,
 } from '@/components/share-terms-form'
-import {
-  useCreateShare,
-  useFriendOptions,
-  useGroupOptions,
-  useProviderIndex,
-  useUpdateShare,
-} from '../api'
+import { useCreateShare, useProviderIndex, useUpdateShare } from '../api'
 import { approvalModeLabels } from '../data/data'
 
 type Share = components['schemas']['Share']

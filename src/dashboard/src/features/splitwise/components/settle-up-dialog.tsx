@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key'
+import { useFriendOptions, useGroupOptions } from '@/hooks/use-options'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -26,12 +27,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { errorMessage } from '@/components/paged-section'
-import {
-  type SettlementCreate,
-  useCreateSettlement,
-  useFriendOptions,
-  useGroupOptions,
-} from '../queries'
+import { type SettlementCreate, useCreateSettlement } from '../queries'
 import type { SettleUpDefaults } from './splitwise-provider'
 
 function isRequestAmount(text: string) {

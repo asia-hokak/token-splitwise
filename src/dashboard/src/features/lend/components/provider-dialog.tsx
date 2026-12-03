@@ -4,6 +4,7 @@ import { LoaderCircle } from 'lucide-react'
 import { useForm, useWatch } from 'react-hook-form'
 import { toast } from 'sonner'
 import { z } from 'zod'
+import { useGroupOptions } from '@/hooks/use-options'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -26,7 +27,7 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { errorMessage } from '@/components/paged-section'
 import { providerKindLabels } from '@/components/provider-kind'
-import { useGroupOptions, useSaveProvider } from '../api'
+import { useSaveProvider } from '../api'
 import { visibilityLabels } from '../data/data'
 
 type Provider = components['schemas']['Provider']

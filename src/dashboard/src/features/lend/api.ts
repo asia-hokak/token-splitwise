@@ -3,12 +3,10 @@ import {
   type QueryKey,
   useInfiniteQuery,
   useMutation,
-  useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
-import { fetchAllPages } from '@/lib/fetch-all-pages'
 
 type ProviderCreate = components['schemas']['ProviderCreate']
 type ProviderUpdate = components['schemas']['ProviderUpdate']
@@ -20,15 +18,12 @@ type ShareTerms = components['schemas']['ShareTerms']
 export type ShareAction = 'pause' | 'resume' | 'revoke'
 
 const PAGE_SIZE = 50
-const OPTIONS_LIMIT = 100
 
 export const lendKeys = {
   providers: ['providers'] as const,
   shares: ['shares'] as const,
   sharesBy: (status: ShareStatus | null) => ['shares', { status }] as const,
   incoming: ['share-requests', 'incoming'] as const,
-  friends: ['friends', 'options'] as const,
-  groups: ['groups', 'options'] as const,
 }
 
 const pageOptions = {
@@ -101,36 +96,6 @@ export function useIncomingRequests() {
         })
       ),
     ...pageOptions,
-  })
-}
-
-export function useFriendOptions() {
-  return useQuery({
-    queryKey: lendKeys.friends,
-    queryFn: ({ signal }) =>
-      fetchAllPages((cursor) =>
-        unwrap(
-          api.GET('/friends', {
-            params: { query: { limit: OPTIONS_LIMIT, cursor } },
-            signal,
-          })
-        )
-      ),
-  })
-}
-
-export function useGroupOptions() {
-  return useQuery({
-    queryKey: lendKeys.groups,
-    queryFn: ({ signal }) =>
-      fetchAllPages((cursor) =>
-        unwrap(
-          api.GET('/groups', {
-            params: { query: { limit: OPTIONS_LIMIT, cursor } },
-            signal,
-          })
-        )
-      ),
   })
 }
 

@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { useMe } from '@/hooks/use-me'
+import { useFriendOptions } from '@/hooks/use-options'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -34,7 +35,6 @@ import {
   type Group,
   type GroupMember,
   useAddGroupMember,
-  useFriendOptions,
   useGroup,
   useGroupMembers,
   useRemoveGroupMember,

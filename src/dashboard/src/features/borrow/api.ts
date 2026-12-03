@@ -2,12 +2,10 @@ import {
   type QueryClient,
   useInfiniteQuery,
   useMutation,
-  useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
-import { fetchAllPages } from '@/lib/fetch-all-pages'
 
 type ShareRequestCreate = components['schemas']['ShareRequestCreate']
 
@@ -17,7 +15,6 @@ export const borrowKeys = {
   all: ['borrow'] as const,
   borrowable: (groupId: string | null) => ['borrow', { groupId }] as const,
   outgoing: ['share-requests', 'outgoing'] as const,
-  groups: ['groups', 'options'] as const,
 }
 
 function invalidateBorrow(queryClient: QueryClient) {
@@ -66,21 +63,6 @@ export function useOutgoingRequests() {
       ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next_cursor ?? undefined,
-  })
-}
-
-export function useGroupOptions() {
-  return useQuery({
-    queryKey: borrowKeys.groups,
-    queryFn: ({ signal }) =>
-      fetchAllPages((cursor) =>
-        unwrap(
-          api.GET('/groups', {
-            params: { query: { limit: 100, cursor } },
-            signal,
-          })
-        )
-      ),
   })
 }
 

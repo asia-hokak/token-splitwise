@@ -1,7 +1,7 @@
 import { useId } from 'react'
+import { useGroupOptions } from '@/hooks/use-options'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
-import { useGroupOptions } from '../api'
 
 type GroupFilterProps = {
   value: string | null

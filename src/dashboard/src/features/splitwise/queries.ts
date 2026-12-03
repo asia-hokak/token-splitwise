@@ -6,7 +6,6 @@ import {
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
-import { fetchAllPages } from '@/lib/fetch-all-pages'
 
 export type BalanceEntry = components['schemas']['BalanceEntry']
 export type Expense = components['schemas']['Expense']
@@ -19,8 +18,6 @@ export type SettlementDecision = 'confirm' | 'reject'
 
 export type ExpenseFilter =
   { type: 'all' } | { type: 'user'; id: string } | { type: 'group'; id: string }
-
-const LOOKUP_SIZE = 100
 
 const nextCursor = (page: { next_cursor?: string | null }) =>
   page.next_cursor ?? undefined
@@ -80,36 +77,6 @@ export function useSettlements() {
       ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: nextCursor,
-  })
-}
-
-export function useFriendOptions() {
-  return useQuery({
-    queryKey: ['friends', 'options'],
-    queryFn: ({ signal }) =>
-      fetchAllPages((cursor) =>
-        unwrap(
-          api.GET('/friends', {
-            params: { query: { limit: LOOKUP_SIZE, cursor } },
-            signal,
-          })
-        )
-      ),
-  })
-}
-
-export function useGroupOptions() {
-  return useQuery({
-    queryKey: ['groups', 'options'],
-    queryFn: ({ signal }) =>
-      fetchAllPages((cursor) =>
-        unwrap(
-          api.GET('/groups', {
-            params: { query: { limit: LOOKUP_SIZE, cursor } },
-            signal,
-          })
-        )
-      ),
   })
 }
 
