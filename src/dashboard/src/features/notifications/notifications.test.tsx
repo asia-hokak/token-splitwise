@@ -339,7 +339,7 @@ describe('useEventStream', () => {
     )
     expect(fetches.notifications).toBe(2)
     await waitFor(() => expect(fetches.balances).toBe(2))
-    expect(fetches.friends).toBe(1)
+    await waitFor(() => expect(fetches.friends).toBe(2))
   })
 
   test('a friend request refreshes the friend list it may change', async () => {

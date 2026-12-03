@@ -19,7 +19,7 @@ const affectedQueries: Record<NotificationKind, string[]> = {
   share_limit_reached: shareQueries,
   share_expired: shareQueries,
   settlement_proposed: ['settlements'],
-  settlement_decided: ['settlements', 'balances', 'expenses'],
+  settlement_decided: ['settlements', 'balances', 'expenses', 'friends'],
 }
 
 const everyAffectedQuery = [
