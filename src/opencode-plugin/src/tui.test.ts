@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test'
 import { ENV, SESSION, fakeContext, stubFetch } from './test-support'
 import plugin, {
   type Command,
-  MISSING_SESSION_MESSAGE,
   type SlashCommand,
   runCommand,
   setupCommands,
@@ -70,7 +69,7 @@ describe('runCommand', () => {
 
     expect(requests).toHaveLength(0)
     expect(toasts.map((toast) => toast.message)).toEqual([
-      MISSING_SESSION_MESSAGE,
+      'Set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md), then restart OpenCode.',
     ])
   })
 
@@ -124,7 +123,7 @@ describe('runCommand', () => {
     await runCommand(ctx, ENV, fetchImpl, listBorrow)
 
     expect(toasts.map((toast) => toast.message)).toEqual([
-      'Your Token Splitwise session is invalid or has expired. Log in on the dashboard and update TOKEN_SPLITWISE_SESSION_TOKEN.',
+      'Your Token Splitwise session is invalid or has expired. Get a new session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md) and update TOKEN_SPLITWISE_SESSION_TOKEN, then restart OpenCode.',
     ])
     expect(JSON.stringify(toasts)).not.toContain(SESSION)
   })

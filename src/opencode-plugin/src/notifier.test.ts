@@ -393,7 +393,9 @@ test('reports a missing session token without any request', async () => {
   )
   await run.done
   expect(run.toasts).toHaveLength(1)
-  expect(run.toasts[0]?.message).toContain('TOKEN_SPLITWISE_SESSION_TOKEN')
+  expect(run.toasts[0]?.message).toBe(
+    'Token Splitwise notifications are off: set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md).'
+  )
   expect(run.requests).toHaveLength(0)
 })
 

@@ -52,7 +52,7 @@ export async function startNotifier(options: NotifierOptions): Promise<void> {
   if (config.sessionToken === undefined) {
     reportProblem(
       options,
-      'Token Splitwise notifications are off: set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from the dashboard.'
+      'Token Splitwise notifications are off: set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md).'
     )
     return
   }

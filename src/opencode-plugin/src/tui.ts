@@ -83,8 +83,8 @@ interface Saved {
 
 export type Command = (ui: Ui, client: ApiClient) => Promise<void>
 
-export const MISSING_SESSION_MESSAGE =
-  'Set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from the dashboard login, then restart OpenCode.'
+const MISSING_SESSION_MESSAGE =
+  'Set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md), then restart OpenCode.'
 const REQUEST_TIMEOUT_MS = 10_000
 
 export default {

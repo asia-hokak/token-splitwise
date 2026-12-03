@@ -64,7 +64,7 @@ export function loadConfig(
     }
     if (sessionToken.startsWith('tsk_')) {
       return notConfigured(
-        'TOKEN_SPLITWISE_SESSION_TOKEN holds a proxy API key; put it in TOKEN_SPLITWISE_API_KEY and set a session token from the dashboard login instead'
+        'TOKEN_SPLITWISE_SESSION_TOKEN holds a proxy API key; put it in TOKEN_SPLITWISE_API_KEY and set a session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md) instead'
       )
     }
   }

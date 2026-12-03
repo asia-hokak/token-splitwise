@@ -178,7 +178,9 @@ describe('loadConfig', () => {
         }
       )
     )
-    expect(message).toContain('holds a proxy API key')
+    expect(message).toBe(
+      'TOKEN_SPLITWISE_SESSION_TOKEN holds a proxy API key; put it in TOKEN_SPLITWISE_API_KEY and set a session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md) instead'
+    )
     expect(message).not.toContain(KEY)
   })
 
