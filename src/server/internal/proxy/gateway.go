@@ -120,8 +120,8 @@ func (h *handler) models(w http.ResponseWriter, r *http.Request) {
 	}{"list", data})
 }
 
-// Bounds the upstream connections, buffered bodies and reservations one key, or everyone,
-// can hold at once; the per-key rate limit alone does not, since a stream lasts minutes.
+// Bounds the upstream connections, buffered bodies and reservations one user, or everyone,
+// can hold at once; the per-user rate limit alone does not, since a stream lasts minutes.
 const (
 	maxInFlightPerUser = 16
 	maxInFlightTotal   = 512

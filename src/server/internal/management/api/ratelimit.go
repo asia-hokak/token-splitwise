@@ -103,9 +103,9 @@ func RateLimited(w http.ResponseWriter, retryAfter time.Duration) {
 	rateLimited(w, retryAfter, "too many requests; retry later")
 }
 
-// ProxyRateLimited is RateLimited for the per-key limit on /v1 routes.
+// ProxyRateLimited is RateLimited for the per-user limit on /v1 routes, shared by all of a user's keys.
 func ProxyRateLimited(w http.ResponseWriter, retryAfter time.Duration) {
-	rateLimited(w, retryAfter, "Too many requests with this API key; wait a moment and try again.")
+	rateLimited(w, retryAfter, "Too many requests from your account; wait a moment and try again.")
 }
 
 func rateLimited(w http.ResponseWriter, retryAfter time.Duration, message string) {

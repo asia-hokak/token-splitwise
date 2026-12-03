@@ -461,7 +461,7 @@ func TestBodyDeadlineSparesStreams(t *testing.T) {
 
 const (
 	v1Unauthorized = "This API key is missing or invalid. Create a new key in the dashboard."
-	v1RateLimited  = "Too many requests with this API key; wait a moment and try again."
+	v1RateLimited  = "Too many requests from your account; wait a moment and try again."
 	v1Internal     = "The server hit an unexpected error; try again."
 )
 
