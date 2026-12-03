@@ -1,8 +1,4 @@
-import {
-  type Money as MoneyValue,
-  negateMoney,
-  toNano,
-} from '@token-splitwise/sdk'
+import { negateMoney } from '@token-splitwise/sdk'
 import {
   CircleAlert,
   HandCoins,
@@ -15,20 +11,11 @@ import {
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Money } from '@/components/money'
+import { Money, signOf } from '@/components/money'
 import { EmptyState } from '@/components/states/empty-state'
 import { ErrorState } from '@/components/states/error-state'
 import { type BalanceEntry, useBalances } from '../queries'
 import { useSplitwise } from './splitwise-provider'
-
-function signOf(money: MoneyValue): -1 | 0 | 1 | null {
-  try {
-    const nano = toNano(money)
-    return nano < 0n ? -1 : nano > 0n ? 1 : 0
-  } catch {
-    return null
-  }
-}
 
 function StatCard({
   title,

@@ -18,6 +18,16 @@ export function formatExactUsd(amount: string): string | null {
   }
 }
 
+// Null when the SDK rejects the amount.
+export function signOf(money: MoneyValue): -1 | 0 | 1 | null {
+  try {
+    const nano = toNano(money)
+    return nano < 0n ? -1 : nano > 0n ? 1 : 0
+  } catch {
+    return null
+  }
+}
+
 type MoneyProps = {
   value: MoneyValue | string
   signed?: boolean

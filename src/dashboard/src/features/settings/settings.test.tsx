@@ -565,6 +565,8 @@ describe('Friends', () => {
   })
 })
 
+const usd = (amount: string) => ({ amount, currency: 'USD' as const })
+
 describe('Groups', () => {
   function serveGroup(
     group: Schemas['Group'],
@@ -595,6 +597,15 @@ describe('Groups', () => {
         members = members.filter((member) => member.user.id !== 'u_bob')
         return noContent()
       },
+      'GET /api/balances': () =>
+        Response.json({
+          total: usd('0'),
+          you_owe: usd('0'),
+          you_are_owed: usd('0'),
+          entries: [],
+          unresolved_count: 0,
+        }),
+      'GET /api/borrow': () => Response.json(page([])),
       ...overrides,
     })
   }
@@ -634,6 +645,73 @@ describe('Groups', () => {
       name: 'Night owls',
     })
     await screen.findByRole('heading', { name: 'Night owls' })
+  })
+
+  test('a group shows its balance and the providers shared through it', async () => {
+    const balances: Schemas['BalanceSummary'] = {
+      total: usd('-4.5'),
+      you_owe: usd('4.5'),
+      you_are_owed: usd('0'),
+      entries: [
+        {
+          counterparty: { type: 'user', id: GROUP.id, display_name: 'Not it' },
+          net: usd('9'),
+        },
+        {
+          counterparty: {
+            type: 'group',
+            id: GROUP.id,
+            display_name: 'GPU pool',
+          },
+          net: usd('-4.5'),
+        },
+      ],
+      unresolved_count: 0,
+    }
+    const shared: Schemas['Borrowable'] = {
+      provider: {
+        id: 'p_1',
+        kind: 'anthropic',
+        display_name: 'Claude Team',
+        models: [{ id: 'claude-sonnet' }],
+      },
+      owner: ANA,
+      via: { type: 'group', id: GROUP.id, display_name: GROUP.name },
+      usable: false,
+    }
+    serveGroup(GROUP, {
+      'GET /api/balances': () => Response.json(balances),
+      'GET /api/borrow': () => Response.json(page([shared])),
+    })
+    renderWithProviders(<GroupsSection />)
+    await openGroup('GPU pool')
+
+    const balance = await screen.findByRole('region', { name: 'Group balance' })
+    await within(balance).findByText('-$4.50')
+    within(balance).getByText('You owe the group')
+
+    const providers = screen.getByRole('region', {
+      name: 'Providers shared in this group',
+    })
+    await within(providers).findByText('Claude Team')
+    within(providers).getByText('Ana (@ana)')
+    within(providers).getByText('Not shared')
+    expect(wrapsText(providers, 'Claude Team')).toBe(true)
+    expect(callsTo('GET', '/api/borrow')[0]?.search).toContain(
+      `group_id=${GROUP.id}`
+    )
+  })
+
+  test('a group with no balance or providers says so', async () => {
+    serveGroup(GROUP)
+    renderWithProviders(<GroupsSection />)
+    await openGroup('GPU pool')
+
+    const balance = await screen.findByRole('region', { name: 'Group balance' })
+    await within(balance).findByText('No expenses in this group yet.')
+    await within(
+      screen.getByRole('region', { name: 'Providers shared in this group' })
+    ).findByText('Nothing is shared in this group yet.')
   })
 
   test('an owner adds a friend and removes a member', async () => {

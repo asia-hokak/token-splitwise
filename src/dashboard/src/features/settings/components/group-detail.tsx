@@ -30,6 +30,7 @@ import {
   useUpdateGroup,
 } from '../queries'
 import { describeError } from '../utils'
+import { GroupSummary } from './group-summary'
 import { RoleBadge } from './role-badge'
 
 const AddMemberForm = lazy(() =>
@@ -225,6 +226,8 @@ export function GroupDetail({
           />
         </CardContent>
       </Card>
+
+      <GroupSummary groupId={groupId} />
 
       {dialog?.type === 'edit' && (
         <Suspense fallback={null}>
