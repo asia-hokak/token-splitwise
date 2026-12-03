@@ -1,12 +1,10 @@
 import { ApiError } from '@token-splitwise/sdk'
+import { errorMessage } from '@/components/paged-section'
 
 export function describeError(error: unknown) {
-  if (error instanceof ApiError && error.status === 403) {
-    return "You don't have permission to do that."
-  }
-  return error instanceof Error && error.message
-    ? error.message
-    : 'Something went wrong. Try again.'
+  return isStatus(error, 403)
+    ? "You don't have permission to do that."
+    : errorMessage(error)
 }
 
 export function isStatus(error: unknown, status: number) {

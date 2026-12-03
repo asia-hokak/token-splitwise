@@ -26,6 +26,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { ErrorState } from '@/components/states/error-state'
 import { LoadingState } from '@/components/states/loading-state'
@@ -41,7 +42,6 @@ import {
 } from '../queries'
 import { describeError, formatDate, isStatus } from '../utils'
 import { GroupFormDialog } from './group-form-dialog'
-import { PagedList } from './paged-list'
 import { RoleBadge } from './role-badge'
 
 type GroupDialog =
@@ -165,7 +165,7 @@ function MembersList({
           memberIds={new Set(loaded.map((member) => member.user.id))}
         />
       )}
-      <PagedList
+      <PagedSection
         query={members}
         loadingLabel='Loading members…'
         errorTitle="Couldn't load members."
@@ -223,7 +223,7 @@ function MembersList({
             </TableBody>
           </Table>
         )}
-      </PagedList>
+      </PagedSection>
     </div>
   )
 }

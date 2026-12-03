@@ -14,6 +14,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import {
   type FriendRequest,
@@ -22,7 +23,6 @@ import {
   useSendFriendRequest,
 } from '../queries'
 import { describeError, formatDate, isStatus } from '../utils'
-import { PagedList } from './paged-list'
 
 const formSchema = z.object({
   handle: z
@@ -145,7 +145,7 @@ function RequestList({ direction }: { direction: 'incoming' | 'outgoing' }) {
   const incoming = direction === 'incoming'
 
   return (
-    <PagedList
+    <PagedSection
       query={requests}
       loadingLabel={`Loading ${direction} requests…`}
       errorTitle={`Couldn't load ${direction} requests.`}
@@ -189,7 +189,7 @@ function RequestList({ direction }: { direction: 'incoming' | 'outgoing' }) {
           })}
         </ul>
       )}
-    </PagedList>
+    </PagedSection>
   )
 }
 

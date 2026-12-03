@@ -13,11 +13,11 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { type ApiKey, useApiKeys, useRevokeApiKey } from '../queries'
 import { formatDate } from '../utils'
 import { CreateApiKeyDialog } from './create-api-key-dialog'
-import { PagedList } from './paged-list'
 
 export function ApiKeysSection() {
   const keys = useApiKeys()
@@ -42,7 +42,7 @@ export function ApiKeysSection() {
         </Button>
       </CardHeader>
       <CardContent>
-        <PagedList
+        <PagedSection
           query={keys}
           loadingLabel='Loading API keys…'
           errorTitle="Couldn't load API keys."
@@ -94,7 +94,7 @@ export function ApiKeysSection() {
               </TableBody>
             </Table>
           )}
-        </PagedList>
+        </PagedSection>
       </CardContent>
 
       <CreateApiKeyDialog open={creating} onOpenChange={setCreating} />

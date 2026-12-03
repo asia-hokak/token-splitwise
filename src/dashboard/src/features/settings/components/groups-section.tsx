@@ -12,12 +12,12 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { useCreateGroup, useGroups } from '../queries'
 import { describeError } from '../utils'
 import { GroupDetail } from './group-detail'
 import { GroupFormDialog } from './group-form-dialog'
-import { PagedList } from './paged-list'
 import { RoleBadge } from './role-badge'
 
 export function GroupsSection() {
@@ -49,7 +49,7 @@ export function GroupsSection() {
         </Button>
       </CardHeader>
       <CardContent>
-        <PagedList
+        <PagedSection
           query={groups}
           loadingLabel='Loading groups…'
           errorTitle="Couldn't load groups."
@@ -106,7 +106,7 @@ export function GroupsSection() {
               </TableBody>
             </Table>
           )}
-        </PagedList>
+        </PagedSection>
       </CardContent>
 
       {creating && (

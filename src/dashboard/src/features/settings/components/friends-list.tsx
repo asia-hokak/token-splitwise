@@ -14,10 +14,10 @@ import {
 } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Money } from '@/components/money'
+import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { type Friend, useFriends, useRemoveFriend } from '../queries'
 import { formatDate } from '../utils'
-import { PagedList } from './paged-list'
 
 export function FriendsList() {
   const friends = useFriends()
@@ -35,7 +35,7 @@ export function FriendsList() {
         </p>
       </CardHeader>
       <CardContent>
-        <PagedList
+        <PagedSection
           query={friends}
           loadingLabel='Loading friends…'
           errorTitle="Couldn't load friends."
@@ -88,7 +88,7 @@ export function FriendsList() {
               </TableBody>
             </Table>
           )}
-        </PagedList>
+        </PagedSection>
       </CardContent>
 
       {removing && (
