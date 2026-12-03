@@ -49,7 +49,7 @@ cd - && git worktree remove ../ts-release
 
 `release-check.sh` runs every gate (Bun, Go, image build, Compose smoke test) under a timeout
 and prints one PASS/FAIL line per gate; it exits non-zero on any failure. It needs Go, Bun,
-Docker with Compose v2, `openssl` and `curl`.
+Docker with Compose v2, `openssl`, `curl` and `timeout`.
 
 ## Pushing
 
