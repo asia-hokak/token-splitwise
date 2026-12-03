@@ -207,7 +207,7 @@ func TestOpenAIStreamEndingEarlyIsUpstreamError(t *testing.T) {
 func TestOpenAIStreamCancelledMidStream(t *testing.T) {
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		writeSSE(w, "", `{"id":"c1","model":"gpt-test","choices":[{"index":0,"delta":{"content":"He"}}]}`)
-		<-r.Context().Done() // hold the stream open until the adapter aborts it
+		<-r.Context().Done()
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -223,8 +223,6 @@ func TestOpenAIStreamCancelledMidStream(t *testing.T) {
 	assertGenericErrorEnd(t, rec.Body.String(), "request_cancelled")
 }
 
-// assertGenericErrorEnd checks the stream ends with one generic error event and no
-// upstream detail.
 func assertGenericErrorEnd(t *testing.T, body, code string) {
 	t.Helper()
 	if strings.Contains(body, "internal detail") {

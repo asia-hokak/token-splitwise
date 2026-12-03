@@ -10,8 +10,6 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
 
-// doOpenAI forwards to an OpenAI or OpenAI-compatible chat completions endpoint.
-// Responses pass through with only "model" rewritten to the client-facing id.
 func (u Upstream) doOpenAI(ctx context.Context, w http.ResponseWriter, req ChatRequest) (Result, error) {
 	body, err := openAIRequestBody(u.Kind, req)
 	if err != nil {
@@ -71,8 +69,6 @@ func (u Upstream) doOpenAI(ctx context.Context, w http.ResponseWriter, req ChatR
 	return res, err
 }
 
-// openAIRequestBody is the client's object with the upstream model, the enforced
-// output cap and, for streams, usage reporting switched on.
 func openAIRequestBody(kind string, req ChatRequest) ([]byte, error) {
 	fields := maps.Clone(req.Fields)
 	fields["model"] = mustJSON(req.UpstreamModel)
@@ -82,8 +78,7 @@ func openAIRequestBody(kind string, req ChatRequest) ([]byte, error) {
 		delete(fields, "max_tokens")
 		fields["max_completion_tokens"] = limit
 	} else {
-		// Compatible servers commonly know only max_tokens; drop the other spelling so
-		// it cannot raise the cap.
+		// Dropped so it cannot raise the cap.
 		delete(fields, "max_completion_tokens")
 		fields["max_tokens"] = limit
 	}
@@ -100,9 +95,7 @@ func openAIRequestBody(kind string, req ChatRequest) ([]byte, error) {
 	return json.Marshal(fields)
 }
 
-// openAIUsage maps an OpenAI usage object to disjoint categories: cached prompt
-// tokens leave input, reasoning tokens leave output. It returns nil when usage or
-// either total is missing; inconsistent counts are clamped and reported.
+// Disjoint categories: cached tokens leave input, reasoning tokens leave output.
 func openAIUsage(raw json.RawMessage) (*accounting.TokenUsage, bool) {
 	var u struct {
 		PromptTokens        *int64 `json:"prompt_tokens"`
@@ -122,8 +115,6 @@ func openAIUsage(raw json.RawMessage) (*accounting.TokenUsage, bool) {
 	return &accounting.TokenUsage{Input: input, CacheRead: cached, Output: output, Reasoning: reasoning}, !(okIn && okOut)
 }
 
-// openAITierUnmodelled reports a service tier the standard rate cards do not price
-// (flex, priority, scale, ...).
 func openAITierUnmodelled(raw json.RawMessage) bool {
 	if len(raw) == 0 || string(raw) == "null" {
 		return false
@@ -135,8 +126,6 @@ func openAITierUnmodelled(raw json.RawMessage) bool {
 	return tier != "" && tier != "default" && tier != "auto"
 }
 
-// mustJSON marshals values that cannot fail to marshal (strings, ints, maps of raw
-// JSON that was already parsed).
 func mustJSON(v any) json.RawMessage {
 	b, err := json.Marshal(v)
 	if err != nil {

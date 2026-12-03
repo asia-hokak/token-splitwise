@@ -11,8 +11,6 @@ import (
 	"net/http"
 )
 
-// sseReader reads server-sent events one at a time, never buffering more than one
-// event of at most maxEventBytes.
 type sseReader struct{ sc *bufio.Scanner }
 
 func newSSEReader(r io.Reader) *sseReader {
@@ -21,8 +19,7 @@ func newSSEReader(r io.Reader) *sseReader {
 	return &sseReader{sc: sc}
 }
 
-// next returns the data of the next event. It returns io.EOF when the stream ends;
-// an incomplete trailing event is discarded, as the SSE format requires.
+// An incomplete trailing event is discarded, as the SSE format requires.
 func (s *sseReader) next() ([]byte, error) {
 	var data []byte
 	seen := false
@@ -36,7 +33,7 @@ func (s *sseReader) next() ([]byte, error) {
 		}
 		field, value, _ := bytes.Cut(line, []byte(":"))
 		if string(field) != "data" {
-			continue // comments, "event:", "id:" and "retry:" carry nothing we use
+			continue
 		}
 		value = bytes.TrimPrefix(value, []byte(" "))
 		if seen {
@@ -54,15 +51,14 @@ func (s *sseReader) next() ([]byte, error) {
 	return nil, io.EOF
 }
 
-// sseWriter writes OpenAI-style SSE to the client. The status is committed on the
-// first event, so a stream that fails before any event can still get an error status.
+// The status is committed on the first event, so a stream that fails before any
+// event can still get an error status.
 type sseWriter struct {
 	w       http.ResponseWriter
 	rc      *http.ResponseController
 	started bool
 }
 
-// errClientGone means a write to the client failed.
 var errClientGone = errors.New("client write failed")
 
 func newSSEWriter(w http.ResponseWriter) *sseWriter {
@@ -86,19 +82,15 @@ func (s *sseWriter) send(data []byte) error {
 	return nil
 }
 
-// sendError ends a stream with one OpenAI-style error event carrying a generic
-// message; upstream error details never reach the client.
+// Upstream error details never reach the client.
 func (s *sseWriter) sendError(code, message string) {
 	b, _ := json.Marshal(map[string]map[string]string{"error": {"message": message, "type": code, "code": code}})
 	_ = s.send(b)
 }
 
-// errStreamEvent means the upstream reported an error inside its stream.
 var errStreamEvent = fmt.Errorf("%w: error event in stream", ErrUpstream)
 
-// pump feeds upstream events to handle until handle reports done, then classifies
-// how the stream ended. On failure it tells the client with one error event. A
-// stream that ends before handle reports done is an upstream error.
+// A stream that ends before handle reports done is an upstream error.
 func pump(ctx context.Context, in *sseReader, out *sseWriter, handle func(data []byte) (done bool, err error)) (string, error) {
 	for {
 		data, err := in.next()
@@ -106,8 +98,7 @@ func pump(ctx context.Context, in *sseReader, out *sseWriter, handle func(data [
 			var done bool
 			done, err = handle(data)
 			if done {
-				// The upstream finished; a failed write of the terminator alone does
-				// not make the request cancelled.
+				// The upstream finished; a failed [DONE] write is not a cancellation.
 				return OutcomeCompleted, nil
 			}
 		}

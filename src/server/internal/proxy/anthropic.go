@@ -12,8 +12,6 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
 
-// doAnthropic translates an OpenAI-shaped request to the Anthropic Messages API and
-// the response back to the OpenAI shape.
 func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req ChatRequest) (Result, error) {
 	body, err := anthropicRequestBody(req)
 	if err != nil {
@@ -156,7 +154,7 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 					"index": n, "function": map[string]string{"arguments": ev.Delta.PartialJSON},
 				}))
 			default:
-				return false, nil // thinking and signature deltas are not forwarded
+				return false, nil
 			}
 		case "message_delta":
 			stop = ev.Delta.StopReason
@@ -181,7 +179,7 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 		case "error":
 			return false, errStreamEvent
 		default:
-			return false, nil // ping, content_block_stop, future event types
+			return false, nil
 		}
 	})
 	res.WroteResponse = out.started
@@ -190,8 +188,6 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 	return res, err
 }
 
-// anthropicMessage is the part of a Messages API response (or message_start
-// payload) the adapter reads.
 type anthropicMessage struct {
 	ID      string `json:"id"`
 	Content []struct {
@@ -206,17 +202,13 @@ type anthropicMessage struct {
 	pricingFlags
 }
 
-// pricingFlags are the response fields that select a non-standard price. They are
-// documented inside usage; they are also read at the message level in case a
-// response places them there.
+// Documented inside usage; also read at the message level defensively.
 type pricingFlags struct {
 	ServiceTier  *string `json:"service_tier"`
 	InferenceGeo *string `json:"inference_geo"`
 	Speed        *string `json:"speed"`
 }
 
-// unmodelled reports a price the standard rate cards do not cover: priority or
-// batch tier, US-only (or other regional) inference, or fast mode.
 func (p pricingFlags) unmodelled() bool {
 	is := func(v *string, ok ...string) bool {
 		if v == nil || *v == "" {
@@ -247,8 +239,7 @@ type anthropicUsage struct {
 	pricingFlags
 }
 
-// merge overlays the fields set in later onto u. message_delta usage is cumulative,
-// so a later value replaces an earlier one rather than adding to it.
+// message_delta usage is cumulative: later values replace earlier ones, never add.
 func (u *anthropicUsage) merge(later *anthropicUsage) *anthropicUsage {
 	if later == nil {
 		return u
@@ -284,8 +275,7 @@ func (u *anthropicUsage) merge(later *anthropicUsage) *anthropicUsage {
 	return &m
 }
 
-// cacheWrites splits cache-write tokens into 5-minute and 1-hour writes. Without the
-// per-TTL breakdown every write is a 5-minute write, the API default.
+// Without the per-TTL breakdown every write is a 5-minute write, the API default.
 func (u *anthropicUsage) cacheWrites() (fiveMin, oneHour int64) {
 	if c := u.CacheCreation; c != nil && (c.Ephemeral5m != nil || c.Ephemeral1h != nil) {
 		return deref(c.Ephemeral5m), deref(c.Ephemeral1h)
@@ -293,9 +283,8 @@ func (u *anthropicUsage) cacheWrites() (fiveMin, oneHour int64) {
 	return deref(u.CacheCreationInputTokens), 0
 }
 
-// tokenUsage maps Anthropic usage to disjoint categories. Anthropic's input_tokens
-// already excludes cache reads and writes, and thinking is billed as output, so
-// Reasoning stays 0. Missing input or output counts mean no usage (nil).
+// input_tokens already excludes cache reads and writes, and thinking is billed as
+// output, so Reasoning stays 0.
 func (u *anthropicUsage) tokenUsage() (*accounting.TokenUsage, bool) {
 	if u == nil || u.InputTokens == nil || u.OutputTokens == nil {
 		return nil, false
@@ -330,8 +319,7 @@ func (u *anthropicUsage) tokenUsage() (*accounting.TokenUsage, bool) {
 	return t, !consistent
 }
 
-// openAIShape reports usage to the client as OpenAI does: prompt_tokens includes
-// cached and cache-write tokens.
+// OpenAI's prompt_tokens includes cached and cache-write tokens.
 func (u *anthropicUsage) openAIShape() map[string]any {
 	fiveMin, oneHour := u.cacheWrites()
 	cached := deref(u.CacheReadInputTokens)
@@ -352,7 +340,6 @@ func deref(p *int64) int64 {
 	return *p
 }
 
-// finishReason maps an Anthropic stop_reason to an OpenAI finish_reason.
 func finishReason(stop string) string {
 	switch stop {
 	case "max_tokens", "model_context_window_exceeded":
@@ -361,7 +348,7 @@ func finishReason(stop string) string {
 		return "tool_calls"
 	case "refusal":
 		return "content_filter"
-	default: // end_turn, stop_sequence, pause_turn, unknown
+	default:
 		return "stop"
 	}
 }
@@ -434,8 +421,7 @@ func anthropicRequestBody(req ChatRequest) ([]byte, error) {
 		var err error
 		switch m.Role {
 		case "system", "developer":
-			// Anthropic takes one top-level system prompt; system messages are hoisted
-			// in order.
+			// Anthropic has a single top-level system prompt.
 			blocks, err = contentBlocks(m.Content, false)
 			system = append(system, blocks...)
 		case "user":

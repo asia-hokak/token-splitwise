@@ -15,7 +15,6 @@ import (
 	"time"
 )
 
-// fakeCredential is obviously not a real provider key.
 const fakeCredential = "test-credential"
 
 type captured struct {
@@ -24,8 +23,6 @@ type captured struct {
 	body   map[string]any
 }
 
-// mockUpstream starts an httptest upstream. Each request's path, headers and JSON
-// body are sent on the returned channel before handler runs.
 func mockUpstream(t *testing.T, handler http.HandlerFunc) (*httptest.Server, <-chan captured) {
 	t.Helper()
 	seen := make(chan captured, 1)
@@ -62,7 +59,6 @@ func chatRequest(t *testing.T, body, upstreamModel string, maxOutput int) ChatRe
 	return req
 }
 
-// writeSSE writes one SSE event, one data line per line of data, and flushes it.
 func writeSSE(w http.ResponseWriter, event, data string) {
 	if event != "" {
 		fmt.Fprintf(w, "event: %s\n", event)
@@ -74,7 +70,6 @@ func writeSSE(w http.ResponseWriter, event, data string) {
 	w.(http.Flusher).Flush()
 }
 
-// clientEvents splits the SSE the adapter wrote into its data payloads.
 func clientEvents(t *testing.T, body string) []string {
 	t.Helper()
 	var out []string
@@ -193,7 +188,6 @@ func TestDoRefusesNilClient(t *testing.T) {
 	}
 }
 
-// cancelOnWrite cancels the request context once the client has received bytes.
 type cancelOnWrite struct {
 	*httptest.ResponseRecorder
 	cancel context.CancelFunc
