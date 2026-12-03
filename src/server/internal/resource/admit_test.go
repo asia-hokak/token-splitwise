@@ -455,7 +455,7 @@ func TestConcurrentAdmitAndSettleDoNotDeadlock(t *testing.T) {
 	}
 }
 
-func TestStoppedShares(t *testing.T) {
+func TestStoppedGrantsStopsWholeShares(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
 	f.befriend(alice, bob)
@@ -478,14 +478,18 @@ func TestStoppedShares(t *testing.T) {
 	ofDeleted := newShare(q.ID)
 	f.exec(`UPDATE providers SET deleted_at = now() WHERE id = $1`, q.ID)
 
-	got, err := f.s.StoppedShares(f.ctx, []string{active, paused, revoked, expired, pastEnd, usdSpent, requestsUsed, ofDeleted, "nope"})
+	var grants []Grant
+	for _, id := range []string{active, paused, revoked, expired, pastEnd, usdSpent, requestsUsed, ofDeleted, "nope"} {
+		grants = append(grants, Grant{id, bob})
+	}
+	got, removed, err := f.s.StoppedGrants(f.ctx, grants)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{revoked, expired, pastEnd, usdSpent, ofDeleted}
 	slices.Sort(want)
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("StoppedShares = %v, want %v", got, want)
+	if fmt.Sprint(got) != fmt.Sprint(want) || len(removed) != 0 {
+		t.Fatalf("StoppedGrants = %v, %v; want %v and no removed grants", got, removed, want)
 	}
 }
 
@@ -508,7 +512,7 @@ func TestSettleStopsInFlightOnlyAtTheUSDCap(t *testing.T) {
 	}
 }
 
-func TestStoppedGrants(t *testing.T) {
+func TestStoppedGrantsRemovesFormerMembers(t *testing.T) {
 	f := newFixture(t)
 	alice, bob, carol, dave := f.user("alice"), f.user("bob"), f.user("carol"), f.user("dave")
 	f.befriend(alice, dave)

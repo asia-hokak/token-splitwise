@@ -66,7 +66,7 @@ type Service struct {
 
 	// OnSharesStopped runs after the commit that revoked or expired shares; pausing does not call it.
 	// Revocations through the auth.ShareRevoker methods commit in the caller's transaction, so they
-	// reach the proxy through StoppedShares instead. Set it before the service is used.
+	// reach the proxy through StoppedGrants instead. Set it before the service is used.
 	OnSharesStopped func(shareIDs []string)
 }
 

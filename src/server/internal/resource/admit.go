@@ -330,27 +330,6 @@ func ResetReservations(ctx context.Context, q storage.Querier) error {
 	return nil
 }
 
-// StoppedShares is the proxy watchdog's check: the subset of shareIDs whose in-flight
-// requests must be cancelled. Paused and request-limit-exhausted shares are not in it.
-func (s *Service) StoppedShares(ctx context.Context, shareIDs []string) ([]string, error) {
-	ids := slices.DeleteFunc(slices.Clone(shareIDs), func(id string) bool { return !isID(id) })
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	rows, err := s.pool.Query(ctx, `SELECT s.id::text FROM shares s JOIN providers p ON p.id = s.provider_id
-		WHERE s.id = ANY($1::uuid[]) AND (s.status IN ('revoked', 'expired') OR s.ends_at <= $2
-			OR p.deleted_at IS NOT NULL OR s.spent_nano >= s.usd_limit_nano)
-		ORDER BY s.id`, ids, s.clock())
-	if err != nil {
-		return nil, fmt.Errorf("resource: stopped shares: %w", err)
-	}
-	stop, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("resource: stopped shares: %w", err)
-	}
-	return stop, nil
-}
-
 // Grant is one borrower's use of one share.
 type Grant struct{ ShareID, BorrowerID string }
 
