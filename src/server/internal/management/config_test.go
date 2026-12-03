@@ -103,6 +103,19 @@ func TestLoadConfigValues(t *testing.T) {
 	}
 }
 
+// The startup warning prints these entries, so they must be the guard's canonical form.
+func TestLoadConfigStoresInsecureHostsAsTheGuardParsesThem(t *testing.T) {
+	env := validEnv()
+	env["TS_UPSTREAM_ALLOW_INSECURE_HOSTS"] = "Mock.:8080,[0:0::1]:9"
+	c, err := loadConfig(getenvFrom(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"mock.:8080", "[::1]:9"}; !slices.Equal(c.UpstreamAllowInsecureHosts, want) {
+		t.Errorf("insecure hosts = %v, want %v", c.UpstreamAllowInsecureHosts, want)
+	}
+}
+
 func TestLoadConfigRejects(t *testing.T) {
 	tests := []struct {
 		variable, value string
@@ -135,6 +148,9 @@ func TestLoadConfigRejects(t *testing.T) {
 		{"TS_UPSTREAM_ALLOW_INSECURE_HOSTS", "10.0.0.0/8:80"},
 		{"TS_UPSTREAM_ALLOW_INSECURE_HOSTS", "http://mock-sentinel:80"},
 		{"TS_UPSTREAM_ALLOW_INSECURE_HOSTS", "127.0.0.1:8080,,127.0.0.2:8080"},
+		{"TS_UPSTREAM_ALLOW_INSECURE_HOSTS", "ab-:8080"},
+		{"TS_UPSTREAM_ALLOW_INSECURE_HOSTS", "999:8080"},
+		{"TS_UPSTREAM_ALLOW_INSECURE_HOSTS", "127.1:8080"},
 		{"TS_UPSTREAM_HEADER_TIMEOUT", "300"},
 		{"TS_UPSTREAM_HEADER_TIMEOUT", "0s"},
 		{"TS_UPSTREAM_IDLE_TIMEOUT", "-5s"},

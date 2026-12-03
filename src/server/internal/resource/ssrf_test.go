@@ -293,7 +293,7 @@ func TestParseHostPort(t *testing.T) {
 		"api.example.com:65535": "api.example.com:65535",
 	}
 	for in, want := range ok {
-		if got, err := parseHostPort(in); err != nil || got != want {
+		if got, err := ParseHostPort(in); err != nil || got != want {
 			t.Errorf("ParseHostPort(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
@@ -302,8 +302,8 @@ func TestParseHostPort(t *testing.T) {
 		"localhost:08080", "*.example.com:443", "10.0.0.0/8:443", "127.0.0.1", "[fe80::1%eth0]:443",
 		"http://localhost:8080", "user@localhost:8080", "under_score:80", "127.1:80",
 	} {
-		if got, err := parseHostPort(in); !errors.Is(err, errInvalidHostPort) {
-			t.Errorf("ParseHostPort(%q) = %q, %v; want ErrInvalidHostPort", in, got, err)
+		if got, err := ParseHostPort(in); !errors.Is(err, errInvalidHostPort) {
+			t.Errorf("ParseHostPort(%q) = %q, %v; want errInvalidHostPort", in, got, err)
 		}
 	}
 }

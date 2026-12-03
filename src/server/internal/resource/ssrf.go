@@ -44,26 +44,27 @@ type resolver interface {
 // in TS_UPSTREAM_ALLOW_INSECURE_HOSTS (test-only; empty in any shared
 // deployment): those may use http and any address, and are dialled plainly.
 type Guard struct {
-	allow    map[string]struct{} // canonical host:port, see parseHostPort
+	allow    map[string]struct{} // canonical host:port, see ParseHostPort
 	resolver resolver
 }
 
 // NewGuard returns a Guard that exempts exactly the given host:port pairs.
-// Entries it cannot parse are ignored, so a bad entry cannot widen the exemption.
+// Config rejects at startup any entry ParseHostPort cannot parse; one that still
+// reaches here is ignored, so a bad entry cannot widen the exemption.
 func NewGuard(allowInsecureHosts []string) *Guard {
 	g := &Guard{allow: make(map[string]struct{}), resolver: net.DefaultResolver}
 	for _, e := range allowInsecureHosts {
-		if hp, err := parseHostPort(e); err == nil {
+		if hp, err := ParseHostPort(e); err == nil {
 			g.allow[hp] = struct{}{}
 		}
 	}
 	return g
 }
 
-// parseHostPort validates an exact "host:port" allow-list entry and returns its
+// ParseHostPort validates an exact "host:port" allow-list entry and returns its
 // canonical form: lowercase host, IPv6 in brackets, numeric port 1-65535. The
 // host is an IP address without zone or a DNS name; no wildcards, no CIDR.
-func parseHostPort(s string) (string, error) {
+func ParseHostPort(s string) (string, error) {
 	host, port, err := net.SplitHostPort(s)
 	if err != nil {
 		return "", errInvalidHostPort

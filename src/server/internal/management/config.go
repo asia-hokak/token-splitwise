@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/proxy"
+	"github.com/asia-hokak/token-splitwise/server/internal/resource"
 )
 
 const defaultHTTPAddr = "127.0.0.1:8080"
@@ -122,12 +123,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if raw := getenv("TS_UPSTREAM_ALLOW_INSECURE_HOSTS"); strings.TrimSpace(raw) != "" {
 		for _, entry := range strings.Split(raw, ",") {
 			entry = strings.TrimSpace(entry)
-			if !validHostPort(entry) {
+			hp, err := resource.ParseHostPort(entry)
+			if err != nil {
 				bad("TS_UPSTREAM_ALLOW_INSECURE_HOSTS", "each entry must be an exact host:port with a port from 1 to 65535; no empty entries, wildcards, CIDR, scheme or path")
 				c.UpstreamAllowInsecureHosts = nil
 				break
 			}
-			c.UpstreamAllowInsecureHosts = append(c.UpstreamAllowInsecureHosts, entry)
+			c.UpstreamAllowInsecureHosts = append(c.UpstreamAllowInsecureHosts, hp)
 		}
 	}
 
@@ -175,31 +177,6 @@ func loadConfig(getenv func(string) string) (config, error) {
 func validPort(s string) bool {
 	n, err := strconv.Atoi(s)
 	return err == nil && n >= 0 && n <= 65535
-}
-
-func validHostPort(s string) bool {
-	host, port, err := net.SplitHostPort(s)
-	if err != nil || host == "" {
-		return false
-	}
-	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || port[0] == '0' {
-		return false
-	}
-	if net.ParseIP(host) != nil {
-		return true
-	}
-	for _, label := range strings.Split(host, ".") {
-		if label == "" || len(label) > 63 {
-			return false
-		}
-		for i := 0; i < len(label); i++ {
-			c := label[i]
-			if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '-') {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // parseTrustedProxy keys IPv4-mapped entries as IPv4, as api.ClientIP does addresses.
