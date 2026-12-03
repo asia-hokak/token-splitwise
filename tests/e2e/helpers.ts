@@ -152,6 +152,10 @@ export async function newUser(): Promise<User> {
   return { id: session.user.id, handle, session: auth, key: created.secret };
 }
 
+export async function displayName(user: User): Promise<string> {
+  return must(await call("GET", "/me", { session: user.session }), 200, "get me").display_name;
+}
+
 export async function sendFriendRequest(from: User, to: User): Promise<Json> {
   return must(await call("POST", "/friend-requests", { session: from.session, body: { handle: to.handle } }), 201, "send friend request");
 }
