@@ -17,6 +17,15 @@ type Model = components['schemas']['Model']
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 const WHOLE_NUMBER = /^[1-9][0-9]{0,9}$/
 
+// Date parsing rolls 2026-02-30 over to 2 March, so a date must round-trip.
+function isRealDate(value: string) {
+  if (!DATE.test(value)) return false
+  const date = new Date(`${value}T00:00:00Z`)
+  return (
+    !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+  )
+}
+
 function isPositiveAmount(value: string) {
   try {
     parsePositiveAmount(value)
@@ -40,8 +49,19 @@ function optionalWholeNumber(max: number, message: string) {
 }
 
 export const shareTermsShape = {
-  startsOn: z.string(),
-  endsOn: z.string().regex(DATE, 'End date is required.'),
+  startsOn: z
+    .string()
+    .refine(
+      (value) => value === '' || isRealDate(value),
+      'Start date is not a valid date.'
+    ),
+  endsOn: z
+    .string()
+    .regex(DATE, 'End date is required.')
+    .refine(
+      (value) => !DATE.test(value) || isRealDate(value),
+      'End date is not a valid date.'
+    ),
   usdLimit: z
     .string()
     .trim()
@@ -78,14 +98,18 @@ export function checkSharePeriod(
   ctx: z.RefinementCtx
 ) {
   const today = localDate(new Date())
-  if (values.endsOn && values.endsOn < today) {
+  if (isRealDate(values.endsOn) && values.endsOn < today) {
     ctx.addIssue({
       code: 'custom',
       path: ['endsOn'],
       message: 'End date must be today or later.',
     })
   }
-  if (values.startsOn && values.endsOn && values.endsOn < values.startsOn) {
+  if (
+    isRealDate(values.startsOn) &&
+    isRealDate(values.endsOn) &&
+    values.endsOn < values.startsOn
+  ) {
     ctx.addIssue({
       code: 'custom',
       path: ['endsOn'],

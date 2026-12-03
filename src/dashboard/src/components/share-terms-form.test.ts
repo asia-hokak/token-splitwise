@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { shareTermsShape } from './share-terms-form'
+import { z } from '@/lib/zod'
+import {
+  checkSharePeriod,
+  defaultShareTermsValues,
+  shareTermsShape,
+} from './share-terms-form'
 
 type Field = Exclude<keyof typeof shareTermsShape, 'models'>
 
@@ -49,5 +54,41 @@ describe('share terms bounds', () => {
     [[''], false],
   ])('models %# valid: %p', (value, valid) => {
     expect(shareTermsShape.models.safeParse(value).success).toBe(valid)
+  })
+})
+
+describe('share period dates', () => {
+  const schema = z.object(shareTermsShape).superRefine(checkSharePeriod)
+  const values = {
+    ...defaultShareTermsValues(['m']),
+    startsOn: '2099-02-01',
+    endsOn: '2099-03-31',
+  }
+  const issuesFor = (patch: Partial<typeof values>) => {
+    const result = schema.safeParse({ ...values, ...patch })
+    return result.success
+      ? []
+      : result.error.issues.map(
+          (issue) => `${issue.path.join('.')}: ${issue.message}`
+        )
+  }
+
+  test('an impossible end date is a field error, not a rolled-over date', () => {
+    expect(issuesFor({ endsOn: '2099-02-30' })).toEqual([
+      'endsOn: End date is not a valid date.',
+    ])
+  })
+
+  test('an impossible start date is a field error', () => {
+    expect(issuesFor({ startsOn: '2099-13-01' })).toEqual([
+      'startsOn: Start date is not a valid date.',
+    ])
+  })
+
+  test('real dates, including a leap day, pass', () => {
+    expect(issuesFor({ startsOn: '2096-02-29', endsOn: '2099-12-31' })).toEqual(
+      []
+    )
+    expect(issuesFor({ startsOn: '' })).toEqual([])
   })
 })
