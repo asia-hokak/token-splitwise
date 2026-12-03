@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
+	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
 )
 
@@ -199,6 +200,37 @@ func TestEventsReplayNeedsAnIssuedLastEventID(t *testing.T) {
 		}
 		s.cancel()
 	}
+}
+
+func TestEventsSendALowerIDThatCommitsLate(t *testing.T) {
+	pool, _, srv := newEventServer(t)
+	alice := newUserID(t, pool, "alice")
+	ctx := context.Background()
+	slow, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slow.Rollback(ctx)
+	if err := storage.InsertNotification(ctx, slow, storage.Notification{UserID: alice, Kind: "friend_request", Title: "slow"}); err != nil {
+		t.Fatal(err)
+	}
+	var early string
+	if err := slow.QueryRow(ctx, `SELECT id::text FROM notifications WHERE user_id = $1`, alice).Scan(&early); err != nil {
+		t.Fatal(err)
+	}
+
+	s, _ := openStream(t, srv, alice, "")
+	s.none(t, 300*time.Millisecond)
+	if late := notify(t, pool, alice, "fast"); s.next(t).id != late {
+		t.Fatalf("want the committed notification %s first", late)
+	}
+	if err := slow.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f := s.next(t); f.id != early {
+		t.Fatalf("frame %+v, want the late-committed notification %s", f, early)
+	}
+	s.none(t, 300*time.Millisecond)
 }
 
 func TestEventsLiveOnlyWithoutLastEventID(t *testing.T) {

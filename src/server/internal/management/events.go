@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -27,6 +28,10 @@ const (
 	listenBackoffMax   = 10 * time.Second
 	zeroID             = "00000000-0000-0000-0000-000000000000"
 )
+
+// A row's uuidv7 is taken at INSERT but it is visible only at COMMIT, so a lower id can appear
+// after a higher one was sent. Each read looks back this far behind the cursor.
+const lateCommitWindow = 10 * time.Second
 
 // eventHub fans NOTIFY wake-ups out to the user's open streams. A wake-up means "re-read":
 // payloads carry only the user id, and streams query their own rows.
@@ -170,11 +175,27 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 	// Subscribe before taking the starting point, so nothing committed in between is lost.
 	// Replay starts after Last-Event-ID only if this server issued it, to anyone: an id it never
 	// issued replays nothing, so the stream starts after the caller's latest notification.
+	// One snapshot: a row committing after it is live even if its id is below the cursor.
 	var cursor string
-	err := h.pool.QueryRow(ctx, `SELECT COALESCE(
-			(SELECT id FROM notifications WHERE id = $3::uuid),
-			(SELECT id FROM notifications WHERE user_id = $1 ORDER BY id DESC LIMIT 1),
-			$2::uuid)::text`, userID, zeroID, lastEventID).Scan(&cursor)
+	sent := map[string]struct{}{}
+	err := pgx.BeginTxFunc(ctx, h.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(
+				(SELECT id FROM notifications WHERE id = $3::uuid),
+				(SELECT id FROM notifications WHERE user_id = $1 ORDER BY id DESC LIMIT 1),
+				$2::uuid)::text`, userID, zeroID, lastEventID).Scan(&cursor); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT id::text FROM notifications
+			WHERE user_id = $1 AND id > $2::uuid AND id <= $3::uuid`, userID, windowStart(cursor), cursor)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		for _, id := range ids {
+			sent[id] = struct{}{}
+		}
+		return err
+	})
 	if err != nil {
 		api.Internal(w, r, err)
 		return
@@ -199,7 +220,7 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			checkedAt = time.Now()
 		}
-		next, err := h.send(ctx, w, rc, userID, cursor)
+		next, err := h.send(ctx, w, rc, userID, cursor, sent)
 		if err != nil {
 			if ctx.Err() == nil && !errors.Is(err, errClientGone) {
 				slog.ErrorContext(ctx, "event stream", "request_id", api.RequestID(ctx), "error", err)
@@ -242,13 +263,21 @@ func (h *eventHub) sessionValid(r *http.Request, userID string) bool {
 
 var errClientGone = errors.New("client gone")
 
-func (h *eventHub) send(ctx context.Context, w http.ResponseWriter, rc *http.ResponseController, userID, cursor string) (string, error) {
+// send writes the rows after windowStart(cursor) that are not in sent, and returns the highest
+// id sent. sent keeps only ids inside the window.
+func (h *eventHub) send(ctx context.Context, w http.ResponseWriter, rc *http.ResponseController, userID, cursor string, sent map[string]struct{}) (string, error) {
+	after := windowStart(cursor)
 	for {
-		batch, err := notificationsAfter(ctx, h.pool, userID, cursor, replayBatch)
+		batch, err := notificationsAfter(ctx, h.pool, userID, after, replayBatch)
 		if err != nil {
 			return cursor, err
 		}
+		wrote := false
 		for _, n := range batch {
+			after = n.ID
+			if _, ok := sent[n.ID]; ok {
+				continue
+			}
 			data, err := json.Marshal(struct {
 				Type         string       `json:"type"`
 				Notification notification `json:"notification"`
@@ -259,13 +288,32 @@ func (h *eventHub) send(ctx context.Context, w http.ResponseWriter, rc *http.Res
 			if _, err := fmt.Fprintf(w, "id: %s\ndata: %s\n\n", n.ID, data); err != nil {
 				return cursor, errClientGone
 			}
-			cursor = n.ID
+			sent[n.ID], wrote = struct{}{}, true
+			cursor = max(cursor, n.ID)
 		}
-		if len(batch) > 0 && rc.Flush() != nil {
+		if wrote && rc.Flush() != nil {
 			return cursor, errClientGone
+		}
+		low := windowStart(cursor)
+		for id := range sent {
+			if id <= low {
+				delete(sent, id)
+			}
 		}
 		if len(batch) < replayBatch {
 			return cursor, nil
 		}
 	}
+}
+
+// windowStart is the lowest uuidv7 lateCommitWindow before id's timestamp. Canonical
+// lowercase uuid text sorts like the uuid, so ids compare as strings.
+func windowStart(id string) string {
+	ms, err := strconv.ParseUint(id[:8]+id[9:13], 16, 64)
+	back := uint64(lateCommitWindow.Milliseconds())
+	if err != nil || ms <= back {
+		return zeroID
+	}
+	ms -= back
+	return fmt.Sprintf("%08x-%04x-0000-0000-000000000000", ms>>16, ms&0xffff)
 }
