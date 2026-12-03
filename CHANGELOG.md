@@ -8,9 +8,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - **Deploy:** `deploy/backup.sh` writes a dated, owner-only database dump after checking it
-  with `pg_restore --list`, and restores one while the server is stopped. `deploy/README.md`
-  explains that restoring needs the same `TS_CREDENTIAL_ENCRYPTION_KEY`, so the key must be
-  backed up separately from the dumps.
+  with `pg_restore --list`, and restores one while the server is stopped. A restore runs in
+  one transaction, so one that fails part-way leaves the database as it was.
+  `deploy/README.md` explains that restoring needs the same `TS_CREDENTIAL_ENCRYPTION_KEY`,
+  so the key must be backed up separately from the dumps, and that a table created after
+  the backup with a foreign key into a table in the dump makes a restore fail and roll back.
 - **Dashboard, OpenCode plugin:** a borrower now sees which group their own share requests
   were made for: in Borrow's requests table, and in `/borrow` for pending and countered
   requests. Accepting a group counter-offer in the dashboard says the whole group gets access.
@@ -32,6 +34,16 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Tests and CI, Deploy:** CI's new `black-box` job and a `black-box` gate in
   `deploy/release-check.sh` run the e2e, integration, security and performance suites
   under `tests/` through `tests/scripts/gate.sh`.
+- **Server, notifications:** `/api/events` accepts `last_event_id` as a query parameter, for
+  a client that opens a new EventSource and so cannot send `Last-Event-ID`. It resumes the
+  same way. A non-empty `Last-Event-ID` header wins over it, an empty value means no resume,
+  and a malformed one is 400 `validation_failed` keyed by the parameter's name.
+- **Server, notifications:** accepting a friend request notifies the requester with
+  `friend_request_accepted`; declining still notifies no one. A successful password change
+  notifies the user with `password_changed`, which says the other sessions were signed out.
+  Migration `0007` allows both kinds. The dashboard lists and toasts both, and refreshes its
+  friends and Borrow lists on an accepted request. The OpenCode plugin toasts
+  `friend_request_accepted`.
 
 ### Changed
 
@@ -39,8 +51,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Lend, Splitwise and Settings each load about 40 kB (gzip) less on first visit.
 - **Server, proxy:** `/v1` error messages, including those in stream error events and the
   401 for a missing or invalid API key, 429 `rate_limited` and 500 `internal`, are plain
-  sentences that say what to do next. Error codes, statuses and headers are unchanged, and
-  the management API keeps its wording.
+  sentences that say what to do next. The 429 `rate_limited` says the limit is for the whole
+  account, since all of a user's API keys share it. Error codes, statuses and headers are
+  unchanged, and the management API keeps its wording.
 - **Server, notifications:** `/api/events` delivers each notification at least once: one can
   arrive up to 10 seconds out of id order, and after a reconnect one already received can
   arrive again. Clients deduplicate by notification id, as the dashboard and the OpenCode
@@ -60,7 +73,13 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   count; such providers report `credential_set` false until the credential is re-entered.
 - **Server, proxy:** a stream stopped because its share was revoked, its provider deleted,
   the share expired or its USD limit ran out now ends with `share_revoked`, `share_expired` or
-  `limit_exhausted`, as the contract says, instead of `request_cancelled`.
+  `limit_exhausted`, as the contract says, instead of `request_cancelled`. The event's error
+  type is `permission_denied` for the first two and `insufficient_quota` for
+  `limit_exhausted`, so OpenAI-compatible clients such as OpenCode do not retry it. A USD
+  limit stops a started stream once the share's recorded spend reaches it: priced usage,
+  plus the whole reservation of any request that ended without final usage. That happens at
+  once when another request on the share settles, otherwise within about a second. A
+  request limit never stops a started stream.
 - **Server, proxy:** a member removed from a group, or leaving it, now has in-flight requests
   on the group's shares cancelled. A stream ends with a `share_revoked` event; a
   non-streaming request gets 502 `upstream_error`. Other members' requests continue.
@@ -81,7 +100,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rejected instead of rolled over.
 - **Server, notifications:** a notification that commits late, after one with a higher id
   was already streamed, is still sent on `/api/events` if its id is within 10 seconds of
-  that one. Before, it was stored and listed but its live event never came.
+  that one. Before, it was stored and listed but its live event never came. A resume with
+  `Last-Event-ID` now replays from 10 seconds before that id, the id itself included, so
+  such a notification is not lost across a reconnect either. Before, only later ids were
+  replayed.
 - **Server, notifications:** each `/api/events` write has a 30-second deadline, and a write
   that misses it ends the stream. Before, a client that kept the stream open but stopped
   reading could hold it forever: it outlived logout or a password change and held shutdown
@@ -103,7 +125,55 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Dashboard:** Borrow refreshes after removing a member from a group or accepting a
   friend request, instead of showing the old rows until its next refetch.
 - **OpenCode plugin:** a notification the event stream delivers again, for example after a
-  reconnect, is toasted once.
+  reconnect, is toasted once. That now holds after OpenCode restarts, and for notifications
+  already counted in the start-up summary of unread ones: the plugin saves the latest 100
+  notification ids with its place in the stream.
+- **Server, notifications:** logging out, logging out everywhere, changing the password, and
+  a sign-in that evicts the oldest session now end the revoked sessions' open `/api/events`
+  streams at once. Before, such a stream kept receiving notifications for up to a minute.
+- **Server, notifications:** `/api/events` sends an SSE comment as soon as a stream opens.
+  Before, it sent nothing until the first notification or heartbeat, 25 seconds in, so a
+  client that waits for the first byte did not see the stream open until then.
+- **Server, Dashboard, OpenCode plugin:** a 409 `conflict` on providers, shares, share
+  requests, friends, groups, sign-up or settlements now says why, for example `The requested
+  end date has already passed.`, `You already answered this friend request.` or `You already
+  confirmed this payment.` Before, most said `this conflicts with the current state`, and a
+  settlement `the settlement is no longer pending`. Status and code are unchanged. The
+  dashboard shows the reason in its dialogs and error toasts; sign-up, sending a friend
+  request and adding a group member keep their own message on the field. The OpenCode plugin
+  shows the reason for every 409, where it used to say `That changed in the meantime. Run
+  the command again.`
+- **OpenCode plugin:** a request the server rejects with 400 `validation_failed` names each
+  rejected field and why, for example `group_id required unless you are friends with the
+  provider's owner`, instead of `request validation failed`.
+- **OpenCode plugin:** settling up in `/splitwise` with someone who is no longer your friend
+  says to add them as a friend again on the dashboard first. Before, it said the item does
+  not exist or is not visible to you, for a person the list had just shown.
+- **OpenCode plugin:** `/borrow` on a request the owner countered says they proposed
+  different terms, to accept or decline in the dashboard. Before, it said you had already
+  asked and would be notified of their decision.
+- **SDK:** the `/api/events` reader waits at most 5 minutes when the stream answers 429 with
+  a longer `Retry-After`. Before, a `Retry-After` of a day paused OpenCode's notifications
+  for a day.
+- **SDK:** the `/api/events` reader handles a long event line that arrives in many small
+  pieces in linear time. Before, each piece rescanned the whole line so far, so a broken or
+  hostile server could tie up OpenCode's CPU on every reconnect.
+- **Dashboard:** when the browser gives up on the event stream and the dashboard opens a new
+  one, it resumes from the last notification received, so notifications that arrived in the
+  gap are toasted; repeats from the replay are dropped by id. Before, the new stream started
+  live: those notifications were never toasted, though the refetch on reopen still listed
+  them, so none were lost or shown twice. A stream that had received none still starts live.
+
+### Security
+
+- **Server:** a user may have at most 4 requests waiting on an `Idempotency-Key` whose first
+  request is still running; one more gets 409 `conflict` at once, saying to retry later.
+  Before, any number could wait, each polling the database, so one user could tie up the
+  server's database connections.
+- **Deploy:** the Docker build context leaves out `.env` files, `*.key` and `*.pem` files,
+  `secrets/` and `node_modules` at any depth, not only at the repository root. Before, a
+  `src/dashboard/.env` or a `src/server/*.key` was copied into a build stage and its cache;
+  the final image never held them.
 
 ## [0.1.2] - 2026-12-04
 
