@@ -397,19 +397,6 @@ test('reports a missing session token without any request', async () => {
   expect(run.requests).toHaveLength(0)
 })
 
-test('starts over when the server rejects the saved id', async () => {
-  const run = start(
-    { events: [() => status(400), () => openStream()] },
-    { saved: { lastEventId: 'stale' } }
-  )
-  await until(() => run.eventRequests().length === 2)
-  expect(run.saved).toEqual([undefined])
-  expect(run.eventRequests()[1]?.headers.get('Last-Event-ID')).toBeNull()
-  expect(run.toasts).toEqual([])
-  run.controller.abort()
-  await run.done
-})
-
 test('abort during reconnect backoff stops without another request', async () => {
   let sleeping = false
   const untilAborted = (_: number, signal: AbortSignal | undefined) => {

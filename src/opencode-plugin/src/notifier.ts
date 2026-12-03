@@ -63,23 +63,7 @@ export async function startNotifier(options: NotifierOptions): Promise<void> {
     const { lastEventId, seen } = loadSaved(options.saved)
     const lastId =
       lastEventId ?? (await summariseUnread(options, streamSignal, seen))
-    try {
-      await deliver(options, streamSignal, lastId, seen)
-    } catch (error) {
-      const rejectedId =
-        lastId !== undefined &&
-        error instanceof ApiError &&
-        error.status === 400
-      if (!rejectedId) throw error
-      // The server rejected the saved id: start over rather than fail on every launch.
-      await save(options, undefined, seen)
-      await deliver(
-        options,
-        streamSignal,
-        await summariseUnread(options, streamSignal, seen),
-        seen
-      )
-    }
+    await deliver(options, streamSignal, lastId, seen)
   } catch (error) {
     if (!signal.aborted) reportProblem(options, problemFor(error, config))
   } finally {
