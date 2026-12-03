@@ -285,14 +285,6 @@ func shareRequestOf(r shareRequest) shareRequestJSON {
 	return out
 }
 
-func writePage[S, J any](w http.ResponseWriter, p api.PageParams, rows []S, of func(S) J, cursor func(J) string) {
-	out := make([]J, len(rows))
-	for i, row := range rows {
-		out[i] = of(row)
-	}
-	api.WriteJSON(w, http.StatusOK, api.NewPage(out, p.Limit, cursor))
-}
-
 func (h *handler) listProviders(w http.ResponseWriter, r *http.Request) {
 	p, ok := api.ParsePage(w, r)
 	if !ok {
@@ -303,7 +295,7 @@ func (h *handler) listProviders(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	writePage(w, p, list, providerOf, func(j providerJSON) string { return j.ID })
+	api.WritePage(w, p, list, providerOf, func(j providerJSON) string { return j.ID })
 }
 
 func (h *handler) createProvider(w http.ResponseWriter, r *http.Request) {
@@ -391,7 +383,7 @@ func (h *handler) listShares(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	writePage(w, p, list, shareOf, func(j shareJSON) string { return j.ID })
+	api.WritePage(w, p, list, shareOf, func(j shareJSON) string { return j.ID })
 }
 
 func (h *handler) createShare(w http.ResponseWriter, r *http.Request) {
@@ -502,7 +494,7 @@ func (h *handler) borrow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	writePage(w, p, list, borrowableOf, func(j borrowableJSON) string { return j.Provider.ID })
+	api.WritePage(w, p, list, borrowableOf, func(j borrowableJSON) string { return j.Provider.ID })
 }
 
 func (h *handler) listShareRequests(w http.ResponseWriter, r *http.Request) {
@@ -517,7 +509,7 @@ func (h *handler) listShareRequests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	writePage(w, p, list, shareRequestOf, func(j shareRequestJSON) string { return j.ID })
+	api.WritePage(w, p, list, shareRequestOf, func(j shareRequestJSON) string { return j.ID })
 }
 
 func (h *handler) createShareRequest(w http.ResponseWriter, r *http.Request) {

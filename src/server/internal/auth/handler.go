@@ -157,6 +157,10 @@ type groupMemberJSON struct {
 	JoinedAt time.Time   `json:"joined_at"`
 }
 
+func memberOf(m groupMember) groupMemberJSON {
+	return groupMemberJSON{refOf(m.User), m.Role, m.JoinedAt.UTC()}
+}
+
 type groupWrite struct {
 	Name        string  `json:"name"`
 	Description *string `json:"description"`
@@ -324,11 +328,7 @@ func (h *handler) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	out := make([]apiKeyJSON, len(keys))
-	for i, k := range keys {
-		out[i] = apiKeyOf(k)
-	}
-	api.WriteJSON(w, http.StatusOK, api.NewPage(out, p.Limit, func(k apiKeyJSON) string { return k.ID }))
+	api.WritePage(w, p, keys, apiKeyOf, func(k apiKeyJSON) string { return k.ID })
 }
 
 func (h *handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
@@ -369,11 +369,9 @@ func (h *handler) listFriends(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	out := make([]friendJSON, len(friends))
-	for i, f := range friends {
-		out[i] = friendJSON{refOf(f.User), f.Since.UTC(), api.MoneyOf(f.Net)}
-	}
-	api.WriteJSON(w, http.StatusOK, api.NewPage(out, p.Limit, func(f friendJSON) string { return f.User.ID }))
+	api.WritePage(w, p, friends, func(f friend) friendJSON {
+		return friendJSON{refOf(f.User), f.Since.UTC(), api.MoneyOf(f.Net)}
+	}, func(f friendJSON) string { return f.User.ID })
 }
 
 func (h *handler) removeFriend(w http.ResponseWriter, r *http.Request) {
@@ -403,11 +401,7 @@ func (h *handler) listFriendRequests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	out := make([]friendRequestJSON, len(reqs))
-	for i, fr := range reqs {
-		out[i] = friendRequestOf(fr)
-	}
-	api.WriteJSON(w, http.StatusOK, api.NewPage(out, p.Limit, func(fr friendRequestJSON) string { return fr.ID }))
+	api.WritePage(w, p, reqs, friendRequestOf, func(fr friendRequestJSON) string { return fr.ID })
 }
 
 func (h *handler) sendFriendRequest(w http.ResponseWriter, r *http.Request) {
@@ -450,11 +444,7 @@ func (h *handler) listGroups(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	out := make([]groupJSON, len(groups))
-	for i, g := range groups {
-		out[i] = groupOf(g)
-	}
-	api.WriteJSON(w, http.StatusOK, api.NewPage(out, p.Limit, func(g groupJSON) string { return g.ID }))
+	api.WritePage(w, p, groups, groupOf, func(g groupJSON) string { return g.ID })
 }
 
 func (h *handler) createGroup(w http.ResponseWriter, r *http.Request) {
@@ -517,11 +507,7 @@ func (h *handler) listMembers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	out := make([]groupMemberJSON, len(members))
-	for i, m := range members {
-		out[i] = groupMemberJSON{refOf(m.User), m.Role, m.JoinedAt.UTC()}
-	}
-	api.WriteJSON(w, http.StatusOK, api.NewPage(out, p.Limit, func(m groupMemberJSON) string { return m.User.ID }))
+	api.WritePage(w, p, members, memberOf, func(m groupMemberJSON) string { return m.User.ID })
 }
 
 func (h *handler) addMember(w http.ResponseWriter, r *http.Request) {
@@ -546,7 +532,7 @@ func (h *handler) addMember(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusCreated, groupMemberJSON{refOf(m.User), m.Role, m.JoinedAt.UTC()})
+	api.WriteJSON(w, http.StatusCreated, memberOf(m))
 }
 
 func (h *handler) removeMember(w http.ResponseWriter, r *http.Request) {

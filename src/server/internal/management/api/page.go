@@ -59,3 +59,11 @@ func NewPage[T any](rows []T, limit int, cursorOf func(T) string) Page[T] {
 	}
 	return Page[T]{Items: rows}
 }
+
+func WritePage[S, J any](w http.ResponseWriter, p PageParams, rows []S, of func(S) J, cursor func(J) string) {
+	out := make([]J, len(rows))
+	for i, row := range rows {
+		out[i] = of(row)
+	}
+	WriteJSON(w, http.StatusOK, NewPage(out, p.Limit, cursor))
+}
