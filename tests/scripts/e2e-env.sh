@@ -6,7 +6,7 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd -P)
 readonly SCRIPT_DIR ROOT
 readonly ALLOWED_ORIGIN=http://localhost:5173
-readonly PG_IMAGE=postgres:18-alpine
+readonly PG_IMAGE=postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
 readonly PG_READY_TIMEOUT=60
 readonly SERVER_READY_TIMEOUT=30
 readonly FIXTURE=tests/fixtures/rate-card.sql
