@@ -2,7 +2,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
-export project=ts-test-release-$$ pg=ts-test-release-pg-$$
+export project=ts-test-release-$$ pg=ts-test-release-pg-$$ tls_project=ts-test-release-tls-$$
 image=token-splitwise-test:release-$$
 logs=$(mktemp -d) && secrets=$(mktemp -d) || exit 1
 export logs secrets
@@ -22,6 +22,7 @@ stop_containers() {
 cleanup() {
   [ -n "$running" ] && kill "$running" 2>/dev/null && wait "$running"
   stop_containers
+  tls_down >/dev/null 2>&1
   docker image rm "$image" >/dev/null 2>&1
   rm -rf "$secrets"
   if [ "$failed" = 0 ]; then rm -rf "$logs"; else echo "logs kept in $logs"; fi
@@ -139,8 +140,37 @@ db_private() {
 
 compose_services() { both_configs '.services | keys == ["db", "server"]'; }
 
+# The same stack plus compose.tls.yaml, as its own project with its own volume.
+tls_compose() {
+  project=$tls_project TS_TLS_DIR=$secrets/tls TS_TLS_CERT_FILE=/run/tls/cert.pem \
+    TS_TLS_KEY_FILE=/run/tls/key.pem compose -f deploy/compose.tls.yaml "$@"
+}
+
+# down --volumes deletes a database: refuse any project this script did not name.
+tls_down() {
+  case $tls_project in
+    ts-test-release-tls-*) tls_compose down --volumes ;;
+    *) echo "refusing to remove $tls_project" >&2; return 1 ;;
+  esac
+}
+
+tls() {
+  local dir=$secrets/tls port out
+  mkdir -m 700 "$dir" &&
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+      -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
+      -keyout "$dir/key.pem" -out "$dir/cert.pem" || return
+  # The server runs as uid 65532 and must read the key; $secrets (mode 700) still hides it.
+  chmod 755 "$dir" && chmod 644 "$dir/key.pem" || return
+  tls_compose up -d --no-build --wait --wait-timeout 120 || return
+  port=$(tls_compose port server 8080) || return
+  out=$(curl -fsS -D - --cacert "$dir/cert.pem" "https://localhost:${port##*:}/healthz") || return
+  printf '%s\n' "$out"
+  grep -qi '^strict-transport-security:' <<<"$out" && [ "${out##*$'\n'}" = '{"status":"ok"}' ]
+}
+
 export -f compose prints_nothing go_test_race compose_smoke fetch dashboard backup_sh \
-  backup_restore both_configs db_private compose_services
+  backup_restore both_configs db_private compose_services tls_compose tls_down tls
 
 db_password=$(openssl rand -hex 16) && key=$(openssl rand -base64 32) || exit 1
 (
@@ -185,8 +215,11 @@ if gate image 1200 docker build -f deploy/Dockerfile -t "$image" .; then
   gate dashboard 60 dashboard
   gate backup-restore 600 backup_restore
   stop_containers
+  # After stop_containers, so this script never runs two Postgres containers at once.
+  gate tls 300 tls
+  tls_down >/dev/null 2>&1
 else
-  skip compose dashboard backup-restore
+  skip compose dashboard backup-restore tls
 fi
 
 exit "$failed"
