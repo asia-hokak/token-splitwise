@@ -662,9 +662,20 @@ func (s *Service) RevokeGroupShares(ctx context.Context, tx pgx.Tx, groupID, mem
 		WHERE v.provider_id = p.id AND v.group_id = $1 AND p.owner_id = $2`, groupID, memberID); err != nil {
 		return fmt.Errorf("resource: hide providers from group: %w", err)
 	}
-	if _, err := s.revokeShares(ctx, tx, `s.grantee_group_id = $1 AND s.lender_id = $2`,
-		[]any{groupID, memberID}, "%s is no longer in the group, so your share of %s ended."); err != nil {
+	revoked, err := revokeRows(ctx, tx, `s.grantee_group_id = $1 AND s.lender_id = $2`, []any{groupID, memberID})
+	if err != nil {
 		return err
+	}
+	for _, p := range revoked {
+		users, err := granteeUsers(ctx, tx, p)
+		if err != nil {
+			return err
+		}
+		users = slices.DeleteFunc(users, func(u string) bool { return u == actorID })
+		body := fmt.Sprintf("%s is no longer in the group, so your share of %s ended.", p.lenderName, p.providerName)
+		if err := notifyUsers(ctx, tx, users, p.id, "share_changed", "Share revoked", body+inGroup(p.groupName)); err != nil {
+			return err
+		}
 	}
 	if memberID == actorID {
 		return nil

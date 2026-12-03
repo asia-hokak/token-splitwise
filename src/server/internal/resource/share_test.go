@@ -346,6 +346,7 @@ func TestRemovedMemberIsToldOfLostShares(t *testing.T) {
 	p, q, r := f.provider(alice, visibilityFriends), f.provider(carol, visibilityFriends), f.provider(bob, visibilityFriends)
 	f.exec(`UPDATE providers SET display_name = 'Mock OpenAI' WHERE id = $1`, p.ID)
 	f.exec(`UPDATE providers SET display_name = 'Mock Claude' WHERE id = $1`, q.ID)
+	f.exec(`UPDATE providers SET display_name = 'Bob GPT' WHERE id = $1`, r.ID)
 	fromAlice, fromCarol := f.share(alice, p.ID, toGroup(g), approvalAuto, f.terms()), f.share(carol, q.ID, toGroup(g), approvalAuto, f.terms())
 	fromBob, revoked := f.share(bob, r.ID, toGroup(g), approvalAuto, f.terms()), f.share(alice, p.ID, toGroup(g), approvalAuto, f.terms())
 	f.exec(`UPDATE shares SET status = 'revoked' WHERE id = $1`, revoked.ID)
@@ -373,6 +374,10 @@ func TestRemovedMemberIsToldOfLostShares(t *testing.T) {
 	want(bob, fromCarol.ID, `Removed from group: You were removed from the group "Night Shift", so you can no longer use Carol's share of Mock Claude.`)
 	want(bob, fromBob.ID, "")
 	want(bob, revoked.ID, "")
+	want(alice, fromBob.ID, "")
+	for _, u := range []string{carol, dave} {
+		want(u, fromBob.ID, `Share revoked: Bob is no longer in the group, so your share of Bob GPT ended. The share is with the group "Night Shift".`)
+	}
 	for _, u := range []string{alice, carol, dave} {
 		want(u, fromAlice.ID, "")
 		want(u, fromCarol.ID, "")
