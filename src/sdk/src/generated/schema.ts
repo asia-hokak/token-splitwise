@@ -1169,7 +1169,8 @@ export interface components {
          *     `upstream_blocked`: the provider address resolved to a non-public address at connect
          *     time (DNS rebinding); nothing was sent.
          *     `credential_unavailable`: the provider's stored credential cannot be decrypted with the
-         *     server's current key; nothing was sent and the reservation is released. Its owner must
+         *     server's current key; nothing was sent, no usage event is recorded and the reservation
+         *     is released. Its owner must
          *     re-enter the credential.
          */
         UpstreamError: {
