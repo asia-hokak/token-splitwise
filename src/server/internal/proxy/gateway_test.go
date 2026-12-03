@@ -791,6 +791,21 @@ func TestGatewayUpstreamMaxDuration(t *testing.T) {
 	}
 }
 
+func TestGatewayOversizedUpstreamHeaderIsUpstreamError(t *testing.T) {
+	g := newGateway(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Padding", strings.Repeat("a", 80<<10))
+		fmt.Fprint(w, `{"id":"c1","object":"chat.completion","choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	}))
+	t.Cleanup(upstream.Close)
+	g.h.d.Resources.(*fakeResources).baseURL = upstream.URL
+
+	rec := g.chat(g.shareID, modelPriced, false)
+	if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "upstream_error" {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestGatewayRefusedDialIsBlockedAndReleases(t *testing.T) {
 	g := newGateway(t)
 	g.h.client = NewClient(resource.NewGuard(nil).DialContext, time.Minute) // the mock listens on loopback
