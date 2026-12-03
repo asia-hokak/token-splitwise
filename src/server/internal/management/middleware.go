@@ -19,6 +19,13 @@ import (
 
 const maxProxyBodyBytes = 10 << 20
 
+// The server has no ReadTimeout (it would cut off streaming), so a body still arriving after
+// this long is cut off instead of holding a connection open.
+var (
+	bodyReadTimeout      = 30 * time.Second
+	proxyBodyReadTimeout = 2 * time.Minute // up to 10 MiB
+)
+
 const (
 	apiCSP       = "default-src 'none'; frame-ancestors 'none'"
 	dashboardCSP = "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; " +
@@ -45,6 +52,7 @@ func (d *handlerDeps) base(next http.Handler) http.Handler {
 		reqID := newRequestID()
 		r = r.WithContext(api.WithRequestID(r.Context(), reqID))
 		sw := &statusWriter{ResponseWriter: w}
+		limitBodyTime(w, r)
 
 		h := sw.Header()
 		h.Set("X-Request-Id", reqID)
@@ -85,6 +93,20 @@ func (d *handlerDeps) base(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(sw, r)
 	})
+}
+
+// net/http clears the deadline itself once the body hits EOF, before its background read, so
+// a response streamed after the body is unaffected. A bodiless request is skipped: that
+// background read is already running, and a deadline on it would cancel the request.
+func limitBodyTime(w http.ResponseWriter, r *http.Request) {
+	if r.Body == nil || r.Body == http.NoBody {
+		return
+	}
+	timeout := bodyReadTimeout
+	if strings.HasPrefix(r.URL.Path, "/v1/") {
+		timeout = proxyBodyReadTimeout
+	}
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
 }
 
 // cors never reflects an unlisted Origin and never sends "*".

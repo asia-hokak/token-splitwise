@@ -141,7 +141,8 @@ func serve(ctx context.Context, cfg Config, handler http.Handler, onShutdown fun
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,
-		// No Read/WriteTimeout: they would cut off SSE and streaming proxy responses.
+		// No Read/WriteTimeout: they would cut off SSE and streaming proxy responses; request
+		// bodies get a read deadline per request instead (limitBodyTime).
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 		ErrorLog:  slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn),
 	}

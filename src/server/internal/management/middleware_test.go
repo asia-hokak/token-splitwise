@@ -1,14 +1,18 @@
 package management
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 )
@@ -366,6 +370,91 @@ func TestAuthBeforeBodyValidation(t *testing.T) {
 		rec := post(tt.contentType, tt.body, tt.opts...)
 		if rec.Code != tt.status || (tt.code != "" && errorCode(t, rec) != tt.code) {
 			t.Errorf("%s: %d %s", tt.name, rec.Code, rec.Body)
+		}
+	}
+}
+
+func shortBodyTimeout(t *testing.T, d time.Duration) {
+	old := bodyReadTimeout
+	bodyReadTimeout = d
+	t.Cleanup(func() { bodyReadTimeout = old })
+}
+
+func TestSlowBodyIsCutOff(t *testing.T) {
+	shortBodyTimeout(t, 200*time.Millisecond)
+	decode := func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Handle string }
+		if api.Decode(w, r, &body) {
+			w.WriteHeader(http.StatusOK)
+		}
+	}
+	srv := httptest.NewServer(newTestHandler(t, testDeps(), []api.Route{
+		{Pattern: "POST /auth/login", Auth: api.Public, Handler: decode},
+	}))
+	defer srv.Close()
+
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	start := time.Now()
+	fmt.Fprint(conn, "POST /api/auth/login HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 1048576\r\n\r\n{")
+	go func() {
+		// Each byte arrives well inside the timeout: only an absolute deadline stops this.
+		for range 100 {
+			time.Sleep(50 * time.Millisecond)
+			if _, err := conn.Write([]byte(" ")); err != nil {
+				return
+			}
+		}
+	}()
+	_ = conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no response before the client gave up: %v", err)
+	}
+	resp.Body.Close()
+	if elapsed := time.Since(start); elapsed > 2*time.Second || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status %d after %v, want 400 soon after the 200ms deadline", resp.StatusCode, elapsed)
+	}
+}
+
+func TestBodyDeadlineSparesStreams(t *testing.T) {
+	shortBodyTimeout(t, 100*time.Millisecond)
+	stream := func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.ReadAll(r.Body); err != nil {
+			api.Error(w, http.StatusBadRequest, "validation_failed", "body")
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case <-time.After(5 * bodyReadTimeout):
+			fmt.Fprint(w, "survived")
+		case <-r.Context().Done():
+		}
+	}
+	srv := httptest.NewServer(newTestHandler(t, testDeps(), []api.Route{
+		{Pattern: "GET /stream", Auth: api.Public, Handler: stream},
+		{Pattern: "POST /stream", Auth: api.Public, Handler: stream},
+	}))
+	defer srv.Close()
+
+	for _, body := range []string{"", `{"model":"m"}`} {
+		method := http.MethodGet
+		if body != "" {
+			method = http.MethodPost
+		}
+		req, _ := http.NewRequest(method, srv.URL+"/api/stream", strings.NewReader(body))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if string(got) != "survived" {
+			t.Errorf("%s stream was cut off by the body deadline: %d %q", method, resp.StatusCode, got)
 		}
 	}
 }
