@@ -1,5 +1,6 @@
 import { ApiError } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
+import { fetchAllPages } from './fetch-all-pages'
 import {
   createQueryClient,
   queryRetryDelay,
@@ -74,5 +75,22 @@ describe('createQueryClient', () => {
 
     await expect(pending).rejects.toBeInstanceOf(ApiError)
     expect(attempts).toBe(3)
+  })
+
+  test('a list over the page cap fails after one attempt', async () => {
+    let attempts = 0
+    const queryFn = () => {
+      attempts += 1
+      return fetchAllPages(async () => ({ items: [1], next_cursor: 'more' }))
+    }
+
+    const pending = createQueryClient().fetchQuery({
+      queryKey: ['x'],
+      queryFn,
+      retryDelay: 0,
+    })
+
+    await expect(pending).rejects.toThrow('This list is longer than 20 pages.')
+    expect(attempts).toBe(1)
   })
 })

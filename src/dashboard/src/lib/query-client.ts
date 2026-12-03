@@ -1,11 +1,13 @@
 import { QueryClient } from '@tanstack/react-query'
 import { ApiError } from '@token-splitwise/sdk'
+import { PageCapError } from './fetch-all-pages'
 
 const MAX_RETRIES = 2
 const MAX_RETRY_DELAY_MS = 30_000
 
 export function shouldRetryQuery(failureCount: number, error: unknown) {
   if (failureCount >= MAX_RETRIES) return false
+  if (error instanceof PageCapError) return false
   if (!(error instanceof ApiError)) return true
   // Retrying sooner than Retry-After would only earn another 429.
   if (
