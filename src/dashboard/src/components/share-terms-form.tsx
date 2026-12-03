@@ -1,4 +1,4 @@
-import { type components, fromNano, parseAmount } from '@token-splitwise/sdk'
+import type { components } from '@token-splitwise/sdk'
 import { type Control, type FieldValues, type Path } from 'react-hook-form'
 import { z } from 'zod'
 import {
@@ -14,16 +14,11 @@ import { Input } from '@/components/ui/input'
 type ShareTerms = components['schemas']['ShareTerms']
 type Model = components['schemas']['Model']
 
+// contracts/openapi.yaml PositiveMoney.amount: request amounts keep a
+// 9-integer-digit cap even though response Money allows 10.
+const POSITIVE_MONEY = /^(?!0+(\.0+)?$)(0|[1-9][0-9]{0,8})(\.[0-9]{1,9})?$/
 const POSITIVE_INTEGER = /^[1-9][0-9]{0,8}$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
-
-function isPositiveAmount(value: string) {
-  try {
-    return parseAmount(value) > 0n
-  } catch {
-    return false
-  }
-}
 
 export const shareTermsShape = {
   startsOn: z.string(),
@@ -32,8 +27,8 @@ export const shareTermsShape = {
     .string()
     .trim()
     .refine(
-      (value) => value === '' || isPositiveAmount(value),
-      'USD limit must be an amount greater than zero, like 5 or 12.50.'
+      (value) => value === '' || POSITIVE_MONEY.test(value),
+      'USD limit must be above zero, under one billion, with at most 9 decimals.'
     ),
   requestLimit: z
     .string()
@@ -52,16 +47,9 @@ export const shareTermsShape = {
   models: z.array(z.string()).min(1, 'Choose at least one model.'),
 }
 
-export type ShareTermsValues = {
-  startsOn: string
-  endsOn: string
-  usdLimit: string
-  requestLimit: string
-  maxOutputTokens: string
-  models: string[]
-}
+export type ShareTermsValues = z.infer<z.ZodObject<typeof shareTermsShape>>
 
-export function localDate(date: Date) {
+function localDate(date: Date) {
   const pad = (part: number) => String(part).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
@@ -69,9 +57,9 @@ export function localDate(date: Date) {
 // Dates are compared as yyyy-mm-dd strings, which sort chronologically.
 export function checkSharePeriod(
   values: Pick<ShareTermsValues, 'startsOn' | 'endsOn'>,
-  ctx: z.RefinementCtx,
-  today = localDate(new Date())
+  ctx: z.RefinementCtx
 ) {
+  const today = localDate(new Date())
   if (values.endsOn && values.endsOn < today) {
     ctx.addIssue({
       code: 'custom',
@@ -88,10 +76,6 @@ export function checkSharePeriod(
   }
 }
 
-export const shareTermsSchema = z
-  .object(shareTermsShape)
-  .superRefine(checkSharePeriod)
-
 function startOfDay(date: string) {
   return new Date(`${date}T00:00:00`).toISOString()
 }
@@ -105,7 +89,7 @@ export function toShareTerms(values: ShareTermsValues): ShareTerms {
     ...(values.startsOn ? { starts_at: startOfDay(values.startsOn) } : {}),
     ends_at: endOfDay(values.endsOn),
     ...(values.usdLimit
-      ? { usd_limit: fromNano(parseAmount(values.usdLimit.trim())) }
+      ? { usd_limit: { amount: values.usdLimit, currency: 'USD' } }
       : {}),
     ...(values.requestLimit
       ? { request_limit: Number.parseInt(values.requestLimit, 10) }
@@ -144,7 +128,6 @@ export function defaultShareTermsValues(models: string[]): ShareTermsValues {
 type ShareTermsFieldsProps<T extends FieldValues> = {
   control: Control<T>
   models: readonly Model[]
-  showStart?: boolean
 }
 
 // The form's values must extend ShareTermsValues; react-hook-form cannot
@@ -152,29 +135,26 @@ type ShareTermsFieldsProps<T extends FieldValues> = {
 export function ShareTermsFields<T extends FieldValues>({
   control,
   models,
-  showStart = true,
 }: ShareTermsFieldsProps<T>) {
   const name = (field: keyof ShareTermsValues) => field as Path<T>
 
   return (
     <>
       <div className='grid gap-4 sm:grid-cols-2'>
-        {showStart && (
-          <FormField
-            control={control}
-            name={name('startsOn')}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Starts on</FormLabel>
-                <FormControl>
-                  <Input type='date' {...field} />
-                </FormControl>
-                <FormDescription>Leave empty to start now.</FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        )}
+        <FormField
+          control={control}
+          name={name('startsOn')}
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Starts on</FormLabel>
+              <FormControl>
+                <Input type='date' {...field} />
+              </FormControl>
+              <FormDescription>Leave empty to start now.</FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
         <FormField
           control={control}
           name={name('endsOn')}
