@@ -32,7 +32,6 @@ export interface MockUpstream {
   url: string; // no trailing slash
   requests: RecordedRequest[];
   setScenario(model: string, s: Scenario): void;
-  setDefaultScenario(s: Scenario): void;
   // Each stall or abort is delivered to exactly one waiter, oldest first.
   waitForStall(model: string, timeoutMs?: number): Promise<RecordedRequest>;
   waitForAbort(model: string, timeoutMs?: number): Promise<RecordedRequest>;
@@ -48,7 +47,6 @@ type Api = "openai" | "anthropic";
 
 export async function startMockUpstream(opts: { port?: number } = {}): Promise<MockUpstream> {
   const scenarios = new Map<string, Scenario>();
-  let defaultScenario: Scenario = {};
   const requests: RecordedRequest[] = [];
   const stalls = eventQueue("stall");
   const aborts = eventQueue("abort");
@@ -56,7 +54,7 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
   let nextId = 1;
 
   function scenarioFor(model: string): Scenario {
-    return scenarios.get(model) ?? defaultScenario;
+    return scenarios.get(model) ?? {};
   }
 
   async function handle(req: Request, server: { timeout(req: Request, seconds: number): void }): Promise<Response> {
@@ -172,9 +170,6 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
     requests,
     setScenario(model, s) {
       scenarios.set(model, checkScenario(s));
-    },
-    setDefaultScenario(s) {
-      defaultScenario = checkScenario(s);
     },
     waitForStall: (model, timeoutMs = DEFAULT_WAIT_MS) => stalls.wait(model, timeoutMs),
     waitForAbort: (model, timeoutMs = DEFAULT_WAIT_MS) => aborts.wait(model, timeoutMs),
