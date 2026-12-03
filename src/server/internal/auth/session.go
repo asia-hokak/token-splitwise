@@ -1,0 +1,171 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/storage"
+)
+
+const (
+	sessionPrefix = "tss_"
+	apiKeyPrefix  = "tsk_"
+	// prefix + base64url(32 bytes) without padding
+	tokenLen = 4 + 43
+
+	// SessionTTL is fixed: sessions are not extended on use.
+	SessionTTL = 14 * 24 * time.Hour
+)
+
+// 256 bits of entropy make an unsalted SHA-256 sufficient for storage.
+func newToken(prefix string) (token string, digest []byte) {
+	token = prefix + base64.RawURLEncoding.EncodeToString(randomBytes(32))
+	sum := sha256.Sum256([]byte(token))
+	return token, sum[:]
+}
+
+func randomBytes(n int) []byte {
+	b := make([]byte, n)
+	_, _ = rand.Read(b) // never returns an error; it crashes the program instead
+	return b
+}
+
+// nil for anything that cannot be ours, so garbage never reaches the database.
+func digestOf(token, prefix string) []byte {
+	if len(token) != tokenLen || !strings.HasPrefix(token, prefix) {
+		return nil
+	}
+	sum := sha256.Sum256([]byte(token))
+	return sum[:]
+}
+
+type Session struct {
+	ID        string
+	Token     string // bearer secret: hand to the client once, never log or store
+	ExpiresAt time.Time
+}
+
+func (s *Service) Register(ctx context.Context, handle, displayName, password string) (User, Session, error) {
+	if !handlePattern.MatchString(handle) {
+		return User{}, Session{}, invalid("handle", "must be 3-32 characters of a-z, 0-9 or _")
+	}
+	if err := checkText("display_name", displayName, 64); err != nil {
+		return User{}, Session{}, err
+	}
+	if n := utf8.RuneCountInString(password); n < 12 || n > 256 {
+		return User{}, Session{}, invalid("password", "must be 12-256 characters")
+	}
+	hash, err := s.hashPassword(ctx, password)
+	if err != nil {
+		return User{}, Session{}, err
+	}
+
+	var u User
+	var sess Session
+	err = storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `INSERT INTO users (handle, display_name, password_hash) VALUES ($1, $2, $3)
+			RETURNING id, handle, display_name, created_at`, handle, displayName, hash,
+		).Scan(&u.ID, &u.Handle, &u.DisplayName, &u.CreatedAt)
+		if isUniqueViolation(err, "users_handle_key") {
+			return ErrConflict
+		}
+		if err != nil {
+			return fmt.Errorf("auth: insert user: %w", err)
+		}
+		sess, err = createSession(ctx, tx, u.ID)
+		return err
+	})
+	if err != nil {
+		return User{}, Session{}, err
+	}
+	return u, sess, nil
+}
+
+func (s *Service) Login(ctx context.Context, handle, password string) (User, Session, error) {
+	if !handlePattern.MatchString(handle) {
+		return User{}, Session{}, invalid("handle", "must be 3-32 characters of a-z, 0-9 or _")
+	}
+	if n := utf8.RuneCountInString(password); n < 1 || n > 256 {
+		return User{}, Session{}, invalid("password", "must be 1-256 characters")
+	}
+
+	var u User
+	var hash string
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, handle, display_name, created_at, password_hash FROM users WHERE handle = $1`, handle,
+	).Scan(&u.ID, &u.Handle, &u.DisplayName, &u.CreatedAt, &hash)
+	known := err == nil
+	if errors.Is(err, pgx.ErrNoRows) {
+		hash = dummyHash()
+	} else if err != nil {
+		return User{}, Session{}, fmt.Errorf("auth: find user: %w", err)
+	}
+	ok, err := s.verifyPassword(ctx, hash, password)
+	if err != nil {
+		return User{}, Session{}, err
+	}
+	if !ok || !known {
+		return User{}, Session{}, ErrUnauthenticated
+	}
+	sess, err := createSession(ctx, s.pool, u.ID)
+	if err != nil {
+		return User{}, Session{}, err
+	}
+	return u, sess, nil
+}
+
+func createSession(ctx context.Context, q storage.Querier, userID string) (Session, error) {
+	token, digest := newToken(sessionPrefix)
+	sess := Session{Token: token}
+	err := q.QueryRow(ctx, `INSERT INTO sessions (user_id, token_hash, expires_at)
+		VALUES ($1, $2, now() + make_interval(secs => $3)) RETURNING id, expires_at`,
+		userID, digest, SessionTTL.Seconds(),
+	).Scan(&sess.ID, &sess.ExpiresAt)
+	if err != nil {
+		return Session{}, fmt.Errorf("auth: insert session: %w", err)
+	}
+	return sess, nil
+}
+
+func (s *Service) AuthenticateSession(ctx context.Context, token string) (userID, sessionID string, err error) {
+	digest := digestOf(token, sessionPrefix)
+	if digest == nil {
+		return "", "", ErrUnauthenticated
+	}
+	var stored []byte
+	err = s.pool.QueryRow(ctx, `SELECT id, user_id, token_hash FROM sessions
+		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()`, digest,
+	).Scan(&sessionID, &userID, &stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", ErrUnauthenticated
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("auth: find session: %w", err)
+	}
+	if subtle.ConstantTimeCompare(stored, digest) != 1 {
+		return "", "", ErrUnauthenticated
+	}
+	return userID, sessionID, nil
+}
+
+func (s *Service) Logout(ctx context.Context, userID, sessionID string) error {
+	if !isUUID(sessionID) {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE sessions SET revoked_at = now()
+		WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`, sessionID, userID)
+	if err != nil {
+		return fmt.Errorf("auth: revoke session: %w", err)
+	}
+	return nil
+}

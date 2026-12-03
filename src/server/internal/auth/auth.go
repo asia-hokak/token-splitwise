@@ -1,0 +1,124 @@
+// Package auth owns users, sessions, proxy keys, friends and groups.
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var (
+	// ErrUnauthenticated never says which credential check failed.
+	ErrUnauthenticated = errors.New("auth: unauthenticated")
+	// ErrNotFound also covers objects the principal may not see.
+	ErrNotFound  = errors.New("auth: not found")
+	ErrConflict  = errors.New("auth: conflict")
+	ErrForbidden = errors.New("auth: forbidden")
+)
+
+// ValidationError maps contract field names to client-safe messages.
+type ValidationError struct {
+	Fields map[string]string
+}
+
+func (e *ValidationError) Error() string {
+	return "auth: invalid " + strings.Join(slices.Sorted(maps.Keys(e.Fields)), ", ")
+}
+
+func invalid(field, message string) error {
+	return &ValidationError{Fields: map[string]string{field: message}}
+}
+
+// ShareRevoker runs in the caller's tx, so a failed revocation rolls the relationship change back.
+type ShareRevoker interface {
+	RevokeDirectShares(ctx context.Context, tx pgx.Tx, a, b string) error
+	RevokeGroupShares(ctx context.Context, tx pgx.Tx, groupID, lenderID string) error
+}
+
+type Service struct {
+	pool    *pgxpool.Pool
+	revoker ShareRevoker
+	// Each argon2id run holds 64 MiB; unbounded concurrent logins could exhaust memory.
+	kdfSlots chan struct{}
+}
+
+func New(pool *pgxpool.Pool, revoker ShareRevoker) *Service {
+	if pool == nil || revoker == nil {
+		panic("auth.New: pool and revoker are required")
+	}
+	dummyHash() // so the first unknown-handle login is not measurably slower
+	return &Service{pool: pool, revoker: revoker, kdfSlots: make(chan struct{}, maxConcurrentKDF)}
+}
+
+type User struct {
+	ID          string
+	Handle      string
+	DisplayName string
+	CreatedAt   time.Time
+}
+
+type UserRef struct {
+	ID          string
+	Handle      string
+	DisplayName string
+}
+
+func (s *Service) User(ctx context.Context, userID string) (User, error) {
+	if !isUUID(userID) {
+		return User{}, ErrNotFound
+	}
+	var u User
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, handle, display_name, created_at FROM users WHERE id = $1`, userID,
+	).Scan(&u.ID, &u.Handle, &u.DisplayName, &u.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("auth: get user: %w", err)
+	}
+	return u, nil
+}
+
+var (
+	handlePattern = regexp.MustCompile(`^[a-z0-9_]{3,32}$`)
+	uuidPattern   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+)
+
+// A malformed id must not reach SQL, where it would be a 500 instead of a 404.
+func isUUID(s string) bool { return uuidPattern.MatchString(s) }
+
+func checkText(field, s string, max int) error {
+	if !utf8.ValidString(s) || strings.TrimSpace(s) == "" {
+		return invalid(field, "must not be empty")
+	}
+	if utf8.RuneCountInString(s) > max {
+		return invalid(field, fmt.Sprintf("must be at most %d characters", max))
+	}
+	return nil
+}
+
+func cursorArg(cursor string) (any, error) {
+	if cursor == "" {
+		return nil, nil
+	}
+	if !isUUID(cursor) {
+		return nil, invalid("cursor", "invalid cursor")
+	}
+	return cursor, nil
+}
+
+func isUniqueViolation(err error, constraint string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint
+}
