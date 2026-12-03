@@ -1,16 +1,18 @@
 # Deploying Token Splitwise
 
-The deployment is two containers from `compose.yaml` at the repository root:
+The deployment is two containers from `deploy/compose.yaml`:
 
 | Service | Image | Exposure |
 |---|---|---|
-| `server` | built from `Dockerfile`: static Go binary + compiled dashboard on distroless, uid 65532 | publishes `${TS_PUBLISH_ADDR:-127.0.0.1:8080}` -> 8080 |
+| `server` | built from `deploy/Dockerfile`: static Go binary + compiled dashboard on distroless, uid 65532 | publishes `${TS_PUBLISH_ADDR:-127.0.0.1:8080}` -> 8080 |
 | `db` | `postgres:18-alpine`, uid 70, data in the `pgdata` volume | none: only on the `internal: true` network |
 
 Both containers run with a read-only root filesystem, all capabilities dropped and
 `no-new-privileges`. No reverse proxy, cache or orchestrator is involved.
 
-All commands below run from the repository root.
+All commands below run from the repository root, where `.env` lives. Each `docker compose`
+command names both files: `-f deploy/compose.yaml --env-file .env`. Without `--env-file`,
+Compose looks for `.env` in `deploy/` and refuses to start on the missing values.
 
 ## First run
 
@@ -28,18 +30,18 @@ All commands below run from the repository root.
    | `POSTGRES_PASSWORD` | `openssl rand -hex 32`. Use hex: base64 can contain `/` and `+`, which break the URL below. |
    | `TS_DATABASE_URL` | `postgres://<POSTGRES_USER>:<POSTGRES_PASSWORD>@db:5432/<POSTGRES_DB>?sslmode=disable`. The host is `db`, not `localhost`. `sslmode=disable` is acceptable only because this traffic never leaves the internal Compose network. |
    | `TS_CREDENTIAL_ENCRYPTION_KEY` | `openssl rand -base64 32`. **Back it up separately from the database** (see Key rotation). |
-   | `TS_TOKEN_SIGNING_KEY` | `openssl rand -base64 32` |
    | `TS_PUBLIC_URL` | The URL users type, e.g. `https://splitwise.example.org`. |
    | `TS_PUBLISH_ADDR` | Optional. Defaults to `127.0.0.1:8080`. Do not set a non-loopback address until TLS is configured. |
 
    `TS_HTTP_ADDR` in `.env` is for running the server outside Docker. Compose ignores it and
-   sets `0.0.0.0:8080` inside the container. Only the variables listed in `compose.yaml` reach
-   a container, so the server never sees `POSTGRES_PASSWORD` directly.
+   sets `0.0.0.0:8080` inside the container. Only the variables listed in
+   `deploy/compose.yaml` reach a container, so the server never sees `POSTGRES_PASSWORD`
+   directly.
 
 3. Build and start, waiting for the database health check:
 
    ```sh
-   docker compose up -d --build --wait
+   docker compose -f deploy/compose.yaml --env-file .env up -d --build --wait
    curl -fsS http://127.0.0.1:8080/healthz   # {"status":"ok"}
    ```
 
@@ -66,11 +68,12 @@ Proposed contract for the server (the variables are already in `.env.example`):
 Expected server behaviour: TLS 1.2 minimum, certificate re-read when the files change (so
 renewal needs no restart), HSTS once TLS is on.
 
-Once it exists, deploy it with a local override file that is not committed. Certificates
-must be readable by uid 65532.
+Once it exists, deploy it with a local override file that is not committed. Compose loads it
+only when named, so add `-f deploy/compose.override.yaml` after `-f deploy/compose.yaml` in
+every command. Certificates must be readable by uid 65532.
 
 ```yaml
-# compose.override.yaml
+# deploy/compose.override.yaml
 services:
   server:
     environment:
@@ -86,25 +89,47 @@ certificates with any ACME client on the host that writes to the mounted directo
 
 ## Upgrade
 
+### From a checkout with `compose.yaml` at the repository root
+
+Compose names a stack after the directory holding its Compose file. With the file at the root
+that was the checkout directory, so the database volume is `<checkout-dir>_pgdata`. From
+`deploy/` the default name is `deploy`, and a plain `up` would start on a new, empty
+`deploy_pgdata` volume. Before the first `up` with the new layout, pin the old name in
+`.env`. It is the volume name without `_pgdata`:
+
+```sh
+docker volume ls --filter name=_pgdata                 # e.g. token-splitwise_pgdata
+echo 'COMPOSE_PROJECT_NAME=token-splitwise' >> .env    # the name found above
+docker compose -f deploy/compose.yaml --env-file .env config | grep -E '^name:|_pgdata'
+```
+
+### Every upgrade
+
 1. Take a backup and verify it (next section).
 2. Keep the running image for rollback, then rebuild and restart:
 
    ```sh
    docker tag token-splitwise:local token-splitwise:rollback
    git pull
-   docker compose build --pull
-   docker compose pull db
-   docker compose up -d --wait
+   docker compose -f deploy/compose.yaml --env-file .env build --pull
+   docker compose -f deploy/compose.yaml --env-file .env pull db
+   docker compose -f deploy/compose.yaml --env-file .env up -d --wait
    curl -fsS http://127.0.0.1:8080/healthz
    ```
 
-3. Rollback: `docker tag token-splitwise:rollback token-splitwise:local && docker compose up -d`.
+3. Rollback:
+
+   ```sh
+   docker tag token-splitwise:rollback token-splitwise:local
+   docker compose -f deploy/compose.yaml --env-file .env up -d
+   ```
+
    If the new version changed the schema, the old binary may not run against it. Restore the
    backup taken in step 1.
 
-`postgres:18-alpine` stays on major version 18, so `docker compose pull db` only brings
-minor and security releases. A major PostgreSQL upgrade cannot reuse the data volume.
-Instead: dump, stop, point `compose.yaml` at the new major, start on a new empty volume,
+`postgres:18-alpine` stays on major version 18, so pulling `db` only brings minor
+and security releases. A major PostgreSQL upgrade cannot reuse the data volume.
+Instead: dump, stop, point `deploy/compose.yaml` at the new major, start on a new empty volume,
 restore.
 
 ## Backup
@@ -115,14 +140,16 @@ password appears on the host command line:
 ```sh
 mkdir -p backups && chmod 700 backups
 umask 077
-docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom' \
+docker compose -f deploy/compose.yaml --env-file .env exec -T db \
+  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom' \
   > "backups/token-splitwise-$(date -u +%Y%m%dT%H%M%SZ).dump"
 ```
 
 Verify the file is a readable archive:
 
 ```sh
-docker compose exec -T db pg_restore --list < backups/<file>.dump > /dev/null
+docker compose -f deploy/compose.yaml --env-file .env exec -T db \
+  pg_restore --list < backups/<file>.dump > /dev/null
 ```
 
 It exits 0 for a valid archive and fails with `input file is too short` or `does not appear
@@ -140,31 +167,37 @@ Restore is what proves the data comes back.
 ## Restore
 
 ```sh
-docker compose stop server
-docker compose exec -T db sh -c \
+docker compose -f deploy/compose.yaml --env-file .env stop server
+docker compose -f deploy/compose.yaml --env-file .env exec -T db sh -c \
   'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --exit-on-error' \
   < backups/<file>.dump
-docker compose start server
+docker compose -f deploy/compose.yaml --env-file .env start server
 ```
 
 `--clean` drops only objects that are in the dump. Tables created after the backup, for
 example by a newer migration, survive the restore. To roll back a schema change, verify
-the backup, run `docker compose down -v` to delete the volume, then rebuild as below.
+the backup, run `down -v` to delete the volume, then rebuild as below.
 
 To rebuild from nothing (a lost host or volume), restore `.env` with the **same**
-`TS_CREDENTIAL_ENCRYPTION_KEY`. Then run `docker compose up -d --wait db`, run the
-`pg_restore` above, and finally `docker compose up -d --wait`.
+`TS_CREDENTIAL_ENCRYPTION_KEY`. Then start only the database, run the `pg_restore` above,
+and start the rest:
+
+```sh
+docker compose -f deploy/compose.yaml --env-file .env up -d --wait db
+docker compose -f deploy/compose.yaml --env-file .env up -d --wait
+```
 
 To rehearse a restore without touching production, start only `db` under a separate
 project name. It publishes no port and gets its own volume, which `down -v` deletes:
 
 ```sh
-docker compose -p ts-restore-test up -d --wait db
-docker compose -p ts-restore-test exec -T db sh -c \
+docker compose -f deploy/compose.yaml --env-file .env -p ts-restore-test up -d --wait db
+docker compose -f deploy/compose.yaml --env-file .env -p ts-restore-test exec -T db sh -c \
   'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --exit-on-error' \
   < backups/<file>.dump
-docker compose -p ts-restore-test exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'
-docker compose -p ts-restore-test down -v
+docker compose -f deploy/compose.yaml --env-file .env -p ts-restore-test exec -T db \
+  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'
+docker compose -f deploy/compose.yaml --env-file .env -p ts-restore-test down -v
 ```
 
 ## Key rotation caveats
@@ -176,8 +209,6 @@ docker compose -p ts-restore-test down -v
     undecryptable. Rotation needs a server-side re-encrypt step that does not exist yet. Until
     then, rotate only by re-registering providers.
   - Keep old keys as long as any backup encrypted under them is retained.
-- `TS_TOKEN_SIGNING_KEY`: rotating it invalidates every live session and token; users sign in
-  again. Rotate it immediately if it may have leaked.
 - `POSTGRES_PASSWORD`: the image applies it only when the volume is first initialised.
   Changing `.env` later does not change the database role. Run `ALTER ROLE ... PASSWORD`
   inside `db`, then update `POSTGRES_PASSWORD` and `TS_DATABASE_URL` together and restart.

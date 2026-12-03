@@ -8,7 +8,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "generate": "openapi-typescript ../../../contracts/openapi.yaml -o src/generated/schema.ts",
+    "generate": "openapi-typescript ../../contracts/openapi.yaml -o src/generated/schema.ts",
     "check:generated": "bun scripts/check-generated.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test"

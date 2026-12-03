@@ -5,7 +5,7 @@
     "": {
       "name": "token-splitwise",
     },
-    "src/packages/dashboard": {
+    "src/dashboard": {
       "name": "@token-splitwise/dashboard",
       "version": "0.0.0",
       "dependencies": {
@@ -49,7 +49,7 @@
         "vite": "8.4.1",
       },
     },
-    "src/packages/sdk": {
+    "src/sdk": {
       "name": "@token-splitwise/sdk",
       "version": "0.0.0",
       "dependencies": {
@@ -383,9 +383,9 @@
 
     "@testing-library/react": ["@testing-library/react@16.3.3", "", { "dependencies": { "@babel/runtime": "^7.12.5" }, "peerDependencies": { "@testing-library/dom": "^10.0.0", "@types/react": "^18.0.0 || ^19.0.0", "@types/react-dom": "^18.0.0 || ^19.0.0", "react": "^18.0.0 || ^19.0.0", "react-dom": "^18.0.0 || ^19.0.0" }, "optionalPeers": ["@types/react", "@types/react-dom"] }, "sha512-Uo193NgQbPMz6lrrhtRQQFcMC6Re/ELLFbbuVL30WDlZxlpZf9/lMHTAVxPRLw1q1iu9OJmR1c2BLiENRstdBg=="],
 
-    "@token-splitwise/dashboard": ["@token-splitwise/dashboard@workspace:src/packages/dashboard"],
+    "@token-splitwise/dashboard": ["@token-splitwise/dashboard@workspace:src/dashboard"],
 
-    "@token-splitwise/sdk": ["@token-splitwise/sdk@workspace:src/packages/sdk"],
+    "@token-splitwise/sdk": ["@token-splitwise/sdk@workspace:src/sdk"],
 
     "@trivago/prettier-plugin-sort-imports": ["@trivago/prettier-plugin-sort-imports@6.0.3", "", { "dependencies": { "@babel/generator": "^7.28.0", "@babel/parser": "^7.28.0", "@babel/traverse": "^7.28.0", "@babel/types": "^7.28.0", "javascript-natural-sort": "^0.7.1", "lodash-es": "^4.18.1", "minimatch": "^11.0.8", "parse-imports-exports": "^0.2.4" }, "peerDependencies": { "@vue/compiler-sfc": "3.x", "prettier": "2.x - 3.x", "prettier-plugin-ember-template-tag": ">= 2.0.0", "prettier-plugin-svelte": "3.x", "svelte": "4.x || 5.x" }, "optionalPeers": ["@vue/compiler-sfc", "prettier-plugin-ember-template-tag", "prettier-plugin-svelte", "svelte"] }, "sha512-7UDc5sF67ahdvoXGjOEZbJPRuhKvCWbLKcb33kT0q2tKA1V2kaZ4j5+sPkpP4y9PPbzmmU4osfkqAE8zrATX3g=="],
 

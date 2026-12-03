@@ -18,12 +18,16 @@ From the repository root:
 
 ```sh
 bun install
+bun run lint
 bun run typecheck
 bun run test
+bun run build
 ```
 
-`src/packages/sdk` is the only workspace today. `bun run lint` and `bun run build` exit with
-`Script "lint" not found` (or `build`) because no package defines them yet.
+The workspaces are `src/dashboard` and `src/sdk`. Each root script runs the script of the same
+name in every workspace that defines it: `lint` and `build` run only in the dashboard
+(`build` writes `src/dashboard/dist/`), `typecheck` and `test` run in both. Use `bun run test`,
+not a bare `bun test`: the dashboard's DOM preload applies only through its own script.
 
 ## Go server
 
@@ -81,7 +85,7 @@ unset pw TS_TEST_DATABASE_URL
 ## Environment variables
 
 Names and safe placeholders are in `.env.example`. Copy it to `.env` (git-ignored) only for
-Docker Compose. "Compose" in the Required column means `compose.yaml` refuses to start
+Docker Compose. "Compose" in the Required column means `deploy/compose.yaml` refuses to start
 without the value.
 
 | Variable | Required | Read today | Purpose |
@@ -96,7 +100,6 @@ without the value.
 | `TS_DASHBOARD_DIR` | no | planned | Directory of the compiled dashboard; the image sets `/app/dashboard` |
 | `TS_UPSTREAM_ALLOW_INSECURE_HOSTS` | no, tests only | planned | Lets tests reach a local mock upstream over plain HTTP. Never set in a shared deployment. |
 | `TS_CREDENTIAL_ENCRYPTION_KEY` | Compose | planned | Encrypts stored upstream credentials; losing it loses them |
-| `TS_TOKEN_SIGNING_KEY` | Compose | planned | Signs sessions and tokens; rotating it signs everyone out |
 | `TS_LOG_LEVEL` | no, default `info` | planned | `debug`, `info`, `warn` or `error` |
 | `TS_PERSIST_REQUEST_BODIES` | no, default `false` | planned | Stores prompt and response bodies; local debugging only |
 | `VITE_API_BASE_URL` | dashboard build | planned | Management API base URL, compiled into the dashboard |

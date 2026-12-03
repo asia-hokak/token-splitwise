@@ -17,9 +17,9 @@ Four subsystems in one Bun monorepo, deployed as a modular monolith:
 | Subsystem | Path | Role |
 |---|---|---|
 | Server | `src/server/` | Go. Proxy API, management API, events, and it serves the compiled dashboard |
-| Dashboard | `src/packages/dashboard/` | React + TypeScript + Vite + Tailwind v4 + shadcn/ui |
-| OpenCode plugin | `src/packages/opencode-plugin/` | `/borrow`, `/lend`, `/splitwise`, notifications, custom provider |
-| Shared SDK | `src/packages/sdk/` | Generated-from-contract API client, types and event interfaces |
+| Dashboard | `src/dashboard/` | React + TypeScript + Vite + Tailwind v4 + shadcn/ui |
+| OpenCode plugin | `src/opencode-plugin/` | `/borrow`, `/lend`, `/splitwise`, notifications, custom provider |
+| Shared SDK | `src/sdk/` | Generated-from-contract API client, types and event interfaces |
 
 PostgreSQL is the authoritative store. The Go server serves everything itself — no Nginx,
 Caddy, Redis or Kubernetes. `contracts/openapi.yaml` is the source of truth for the HTTP
@@ -37,8 +37,8 @@ bun install              # installs every workspace
 go build -o /dev/null ./...   # from src/server/
 ```
 
-Generate the two secrets with `openssl rand -base64 32` each. `.env` is git-ignored; it must
-never be committed.
+Generate `TS_CREDENTIAL_ENCRYPTION_KEY` with `openssl rand -base64 32`. `.env` is git-ignored;
+it must never be committed.
 
 - [docs/install.md](docs/install.md): local development, tests against a throwaway
   PostgreSQL, environment variables
@@ -58,13 +58,12 @@ src/                     all application source code
     internal/storage/    persistence
     internal/management/ management API, events
     migrations/          sequentially numbered, immutable once merged
-  packages/
-    dashboard/           web dashboard
-    opencode-plugin/     OpenCode integration
-    sdk/                 shared API client (follows the contract)
+  dashboard/             web dashboard
+  opencode-plugin/       OpenCode integration
+  sdk/                   shared API client (follows the contract)
 contracts/openapi.yaml   API contract (leads the SDK)
 tests/                   e2e, integration, security, mocks, fixtures, scripts
-deploy/                  Docker Compose and runtime config
+deploy/                  Dockerfile, compose.yaml and the deployment guide
 docs/                    product, architecture, API and deployment docs
 tmp/                     scratch space — git-ignored, never committed
 ```
@@ -88,13 +87,15 @@ tmp/                     scratch space — git-ignored, never committed
 |---|---|
 | Repository hygiene, env template, layout | done |
 | `contracts/openapi.yaml` v0 | in use; the SDK is generated from it |
-| SDK (`src/packages/sdk`) | typed client, event stream reader, money helpers, with tests |
-| Deployment (`Dockerfile`, `compose.yaml`, `deploy/`) | done; server-side TLS and a server health check pending |
+| SDK (`src/sdk`) | typed client, event stream reader, money helpers, with tests |
+| Deployment (`deploy/`) | done; server-side TLS and a server health check pending |
 | CI (`.github/workflows/ci.yml`) | Go, Bun, image build and secret scan |
 | Server | skeleton: reads `TS_HTTP_ADDR`, serves `GET /healthz` |
 | Storage and accounting | initial schema, migration runner and USD arithmetic exist as packages, not yet wired into the server |
 | Proxy, resources, auth, management API | in progress, not on `main` |
-| Dashboard, OpenCode plugin, `tests/` | in progress, not on `main` |
+| Dashboard (`src/dashboard`) | shell on `main`: layout, sidebar, theming, data table and state components, with tests; every page is a placeholder |
+| `tests/` | black-box e2e and security suites on `main`, run against a server via `tests/scripts/e2e-env.sh` |
+| OpenCode plugin | in progress, not on `main` |
 
 ## Security
 

@@ -8,16 +8,16 @@ the deployment is covered in [`deploy/README.md`](../deploy/README.md).
 
 ## Subsystems
 
-A deployment is one Go server process and one PostgreSQL database ([`compose.yaml`](../compose.yaml)).
+A deployment is one Go server process and one PostgreSQL database ([`deploy/compose.yaml`](../deploy/compose.yaml)).
 It has no reverse proxy, cache, queue or orchestrator. PostgreSQL is the only authoritative
 store.
 
 | Subsystem | Path | Status |
 |---|---|---|
 | Server | `src/server/` | main: `cmd/server` serves only `GET /healthz`. It does not open the database yet |
-| Dashboard | `src/packages/dashboard/` | in progress: shell scaffold. [`Dockerfile`](../Dockerfile) builds it into `/app/dashboard` |
+| Dashboard | `src/dashboard/` | main: shell scaffold (layout, sidebar, theming, data table, state components); every page is a placeholder. [`deploy/Dockerfile`](../deploy/Dockerfile) builds it into `/app/dashboard` |
 | OpenCode plugin | none yet | planned: custom provider pointed at `/v1`, plus `/borrow`, `/lend`, `/splitwise` and notifications |
-| Shared SDK | `src/packages/sdk/` | main: typed client generated from the contract, bigint money helpers, and an `/api/events` reader that resumes with `Last-Event-ID` |
+| Shared SDK | `src/sdk/` | main: typed client generated from the contract, bigint money helpers, and an `/api/events` reader that resumes with `Last-Event-ID` |
 | Schema | `src/server/migrations/` | main: `0001_init.sql`. In progress: `0002` to `0004` |
 
 The server is a modular monolith: one binary, with packages under `src/server/internal/`
@@ -142,7 +142,7 @@ settlements is planned.
   exemption is an exact `host:port` in the test-only `TS_UPSTREAM_ALLOW_INSECURE_HOSTS`.
 - Prompts and responses are not persisted by default: no table has a column for them, and the
   proxy adapters never log. Body persistence is not implemented, so `TS_PERSIST_REQUEST_BODIES`
-  (in `.env.example` and `compose.yaml`) must stay `false`; the server config rejects `true`
+  (in `.env.example` and `deploy/compose.yaml`) must stay `false`; the server config rejects `true`
   at startup (in progress).
 - The database publishes no port and sits on an `internal` Compose network. The server is
   published on loopback until server-side TLS exists (planned). See

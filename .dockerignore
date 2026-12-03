@@ -19,7 +19,7 @@ secrets/
 node_modules/
 dist/
 build/
-src/packages/dashboard/dist/
+src/dashboard/dist/
 vendor/
 src/server/cmd/server/server
 src/server/server

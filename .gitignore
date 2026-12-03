@@ -32,8 +32,8 @@ src/server/server
 *.exe
 *.so
 *.dylib
-src/packages/dashboard/dist/
-src/packages/*/tsconfig.tsbuildinfo
+src/dashboard/dist/
+src/*/tsconfig.tsbuildinfo
 
 # ---- Test and coverage output ----
 coverage/

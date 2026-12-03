@@ -2,7 +2,9 @@
 
 services:
   server:
-    build: .
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
     image: token-splitwise:local
     restart: unless-stopped
     depends_on:
@@ -14,7 +16,6 @@ services:
       TS_ALLOWED_ORIGINS: ${TS_ALLOWED_ORIGINS:-}
       TS_DATABASE_URL: ${TS_DATABASE_URL:?set TS_DATABASE_URL in .env}
       TS_CREDENTIAL_ENCRYPTION_KEY: ${TS_CREDENTIAL_ENCRYPTION_KEY:?set TS_CREDENTIAL_ENCRYPTION_KEY in .env}
-      TS_TOKEN_SIGNING_KEY: ${TS_TOKEN_SIGNING_KEY:?set TS_TOKEN_SIGNING_KEY in .env}
       TS_LOG_LEVEL: ${TS_LOG_LEVEL:-info}
       TS_PERSIST_REQUEST_BODIES: ${TS_PERSIST_REQUEST_BODIES:-false}
     ports:
