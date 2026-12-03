@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { Suspense, useId, useState } from 'react'
 import type { components } from '@token-splitwise/sdk'
 import { Inbox, Plus, Server, Share2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -172,7 +172,9 @@ export function Lend() {
         <IncomingRequestsSection />
       </Main>
 
-      <LendDialogs />
+      <Suspense fallback={null}>
+        <LendDialogs />
+      </Suspense>
     </LendProvider>
   )
 }

@@ -1,3 +1,4 @@
+import { lazy } from 'react'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ShareTermsSummary } from '@/components/share-terms'
@@ -8,10 +9,17 @@ import {
   useDeleteProvider,
   useProviderIndex,
 } from '../api'
-import { CounterDialog } from './counter-dialog'
 import { useLend } from './lend-provider'
-import { ProviderDialog } from './provider-dialog'
-import { ShareDialog } from './share-dialog'
+
+const CounterDialog = lazy(() =>
+  import('./counter-dialog').then((m) => ({ default: m.CounterDialog }))
+)
+const ProviderDialog = lazy(() =>
+  import('./provider-dialog').then((m) => ({ default: m.ProviderDialog }))
+)
+const ShareDialog = lazy(() =>
+  import('./share-dialog').then((m) => ({ default: m.ShareDialog }))
+)
 
 export function LendDialogs() {
   const { dialog, setDialog } = useLend()
