@@ -7,9 +7,9 @@ export const ENV = {
   TOKEN_SPLITWISE_SESSION_TOKEN: SESSION,
 }
 
-export type Toast = Parameters<Ui['toast']['show']>[0]
+type Toast = Parameters<Ui['toast']['show']>[0]
 
-export interface Shown {
+interface Shown {
   readonly kind: 'alert' | 'confirm' | 'prompt' | 'select'
   readonly title: string
   readonly message?: string

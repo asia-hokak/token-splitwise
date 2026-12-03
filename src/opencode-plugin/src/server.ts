@@ -44,7 +44,7 @@ export interface PluginContext {
   }
 }
 
-export type ModelList =
+type ModelList =
   | {
       readonly ok: true
       readonly ids: readonly string[]
@@ -131,7 +131,7 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, index) => id === b[index])
 }
 
-export async function fetchModelList(
+async function fetchModelList(
   proxyBaseUrl: string,
   apiKey: string,
   fetchImpl: typeof fetch

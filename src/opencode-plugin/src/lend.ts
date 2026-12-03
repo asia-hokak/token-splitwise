@@ -13,11 +13,11 @@ type ShareStatus = components['schemas']['ShareStatus']
 type ShareRequest = components['schemas']['ShareRequest']
 type ShareTerms = components['schemas']['ShareTerms']
 
-export type ShareAction = 'pause' | 'resume' | 'revoke'
+type ShareAction = 'pause' | 'resume' | 'revoke'
 type Decision = 'accept' | 'counter' | 'decline'
 
 // Mirrors the server's transitions, so the menu never offers a guaranteed 409.
-export const SHARE_ACTIONS: Record<ShareStatus, readonly ShareAction[]> = {
+const SHARE_ACTIONS: Record<ShareStatus, readonly ShareAction[]> = {
   scheduled: ['revoke'],
   active: ['pause', 'revoke'],
   paused: ['resume', 'revoke'],
@@ -420,7 +420,7 @@ async function answerRequest(
   }
 }
 
-export function termsSummary(terms: ShareTerms): string {
+function termsSummary(terms: ShareTerms): string {
   const until = day(terms.ends_at)
   return [
     modelSummary(terms.models.map((id) => ({ id }))),

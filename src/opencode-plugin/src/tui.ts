@@ -170,7 +170,7 @@ export async function runCommand(
   }
 }
 
-export function serverFetch(
+function serverFetch(
   apiBaseUrl: string,
   fetchImpl: typeof fetch
 ): typeof fetch {
