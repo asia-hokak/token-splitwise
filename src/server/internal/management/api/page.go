@@ -1,0 +1,61 @@
+package api
+
+import (
+	"net/http"
+	"strconv"
+)
+
+const (
+	defaultPageLimit = 50
+	maxPageLimit     = 100
+)
+
+// PageParams.Cursor is "" for the first page, else the id of the previous page's last item.
+type PageParams struct {
+	Limit  int
+	Cursor string
+}
+
+func ParsePage(w http.ResponseWriter, r *http.Request) (PageParams, bool) {
+	q := r.URL.Query()
+	p := PageParams{Limit: defaultPageLimit}
+	fields := map[string]string{}
+	if s := q.Get("limit"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > maxPageLimit {
+			fields["limit"] = "must be an integer from 1 to 100"
+		}
+		p.Limit = n
+	}
+	if s := q.Get("cursor"); s != "" {
+		id, ok := ParseID(s)
+		if !ok {
+			fields["cursor"] = "invalid cursor"
+		}
+		p.Cursor = id
+	}
+	if len(fields) > 0 {
+		Validation(w, fields)
+		return PageParams{}, false
+	}
+	return p, true
+}
+
+type Page[T any] struct {
+	Items      []T     `json:"items"`
+	NextCursor *string `json:"next_cursor"`
+}
+
+// NewPage expects rows fetched with LIMIT limit+1; the extra row signals a next page.
+// Items is never nil, so it encodes as [] rather than null.
+func NewPage[T any](rows []T, limit int, cursorOf func(T) string) Page[T] {
+	if len(rows) > limit {
+		rows = rows[:limit]
+		next := cursorOf(rows[len(rows)-1])
+		return Page[T]{Items: rows, NextCursor: &next}
+	}
+	if rows == nil {
+		rows = []T{}
+	}
+	return Page[T]{Items: rows}
+}

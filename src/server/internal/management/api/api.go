@@ -1,0 +1,100 @@
+// Package api is the HTTP kit shared by handlers. Package management applies all
+// cross-cutting policy from Route fields; handlers never do.
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+)
+
+type Auth int
+
+const (
+	Public   Auth = iota
+	Session       // bearer session token or ts_session cookie; never a tsk_ key
+	ProxyKey      // bearer tsk_ key only; cookies are ignored
+)
+
+type RateLimit int
+
+const (
+	NoLimit   RateLimit = iota
+	AuthLimit           // per client IP; the others are per user
+	FriendRequestLimit
+	ShareRequestLimit
+	ProxyLimit
+)
+
+// Route.Pattern is a ServeMux pattern on the contract path, e.g. "POST /shares/{shareId}".
+// Management serves it under /api, except /v1/... and /healthz, which stay at the root.
+type Route struct {
+	Pattern    string
+	Auth       Auth
+	RateLimit  RateLimit
+	Idempotent bool // requires Session or ProxyKey: keys are stored per user
+	Handler    http.HandlerFunc
+}
+
+const SessionCookie = "ts_session"
+
+const ProxyKeyPrefix = "tsk_"
+
+// ErrUnauthenticated is the authenticators' error for any bad credential (401); any other
+// error becomes a 500.
+var ErrUnauthenticated = errors.New("unauthenticated")
+
+type ctxKey int
+
+const (
+	userIDKey ctxKey = iota
+	sessionIDKey
+	requestIDKey
+)
+
+func WithPrincipal(ctx context.Context, userID, sessionID string) context.Context {
+	ctx = context.WithValue(ctx, userIDKey, userID)
+	return context.WithValue(ctx, sessionIDKey, sessionID)
+}
+
+func UserID(ctx context.Context) string {
+	s, _ := ctx.Value(userIDKey).(string)
+	return s
+}
+
+func SessionID(ctx context.Context) string {
+	s, _ := ctx.Value(sessionIDKey).(string)
+	return s
+}
+
+func WithRequestID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, requestIDKey, id)
+}
+
+func RequestID(ctx context.Context) string {
+	s, _ := ctx.Value(requestIDKey).(string)
+	return s
+}
+
+// ParseID accepts only the hyphenated UUID form and returns it lowercased, so a malformed
+// id never reaches SQL.
+func ParseID(s string) (string, bool) {
+	if len(s) != 36 {
+		return "", false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return "", false
+			}
+		default:
+			if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F') {
+				return "", false
+			}
+		}
+	}
+	return strings.ToLower(s), true
+}
