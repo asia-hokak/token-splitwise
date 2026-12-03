@@ -1,5 +1,6 @@
 import {
   ApiError,
+  ID_PATTERN,
   type Notification,
   type StreamEventsOptions,
   type StreamedEvent,
@@ -33,8 +34,6 @@ const SUMMARY_TIMEOUT_MS = 10_000
 const TITLE_CHARS = 80
 const MESSAGE_CHARS = 200
 const APP = 'Token Splitwise'
-// The contract's Id. The SDK validates with the same pattern but does not export it.
-const ID = /^[0-9A-Za-z_-]{1,64}$/
 const WINDOW_CLOSED = Symbol('window closed')
 
 /**
@@ -221,7 +220,7 @@ function reportProblem(options: NotifierOptions, message: string): void {
 }
 
 function validId(id: unknown): string | undefined {
-  return typeof id === 'string' && ID.test(id) ? id : undefined
+  return typeof id === 'string' && ID_PATTERN.test(id) ? id : undefined
 }
 
 function delay(ms: number): Promise<void> {

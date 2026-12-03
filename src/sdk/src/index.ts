@@ -20,7 +20,7 @@ export {
   type FormatUsdOptions,
   type Money,
 } from './money'
-export { parseEvent, type Event, type Notification } from './events'
+export { ID_PATTERN, parseEvent, type Event, type Notification } from './events'
 export {
   streamEvents,
   type StreamedEvent,
