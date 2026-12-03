@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
@@ -27,7 +28,7 @@ type group struct {
 }
 
 type groupMember struct {
-	User     userRef
+	User     api.UserRef
 	Role     string
 	JoinedAt time.Time
 }

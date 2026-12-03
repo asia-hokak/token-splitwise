@@ -55,7 +55,7 @@ func (s *Service) CreateSettlement(ctx context.Context, fromID, toID, groupID st
 		fields["note"] = "must be at most 200 characters"
 	}
 	if len(fields) > 0 {
-		return Settlement{}, &ValidationError{Fields: fields}
+		return Settlement{}, &api.ValidationError{Fields: fields}
 	}
 
 	var out Settlement

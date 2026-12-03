@@ -9,19 +9,20 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
 type friendRequest struct {
 	ID        string
-	From      userRef
-	To        userRef
+	From      api.UserRef
+	To        api.UserRef
 	Status    string
 	CreatedAt time.Time
 }
 
 type friend struct {
-	User  userRef
+	User  api.UserRef
 	Since time.Time
 	Net   accounting.Money // direct and group entries; positive means the friend owes the caller
 }

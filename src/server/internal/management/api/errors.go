@@ -40,7 +40,7 @@ func ServiceError(w http.ResponseWriter, r *http.Request, err, notFound, conflic
 	case errors.As(err, &ce) && ce.Kind == conflict:
 		Error(w, http.StatusConflict, "conflict", ce.Message)
 	case errors.Is(err, conflict):
-		Error(w, http.StatusConflict, "conflict", ConflictMessage)
+		Error(w, http.StatusConflict, "conflict", conflictMessage)
 	default:
 		Internal(w, r, err)
 	}

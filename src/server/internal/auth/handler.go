@@ -79,10 +79,6 @@ func userOf(u user) userJSON {
 	return userJSON{u.ID, u.Handle, u.DisplayName, u.CreatedAt.UTC()}
 }
 
-func refOf(u userRef) api.UserRef {
-	return api.UserRef{ID: u.ID, Handle: u.Handle, DisplayName: u.DisplayName}
-}
-
 type sessionJSON struct {
 	Token     string    `json:"token,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
@@ -126,7 +122,7 @@ type friendRequestJSON struct {
 }
 
 func friendRequestOf(fr friendRequest) friendRequestJSON {
-	return friendRequestJSON{fr.ID, refOf(fr.From), refOf(fr.To), fr.Status, fr.CreatedAt.UTC()}
+	return friendRequestJSON{fr.ID, fr.From, fr.To, fr.Status, fr.CreatedAt.UTC()}
 }
 
 type groupJSON struct {
@@ -149,7 +145,7 @@ type groupMemberJSON struct {
 }
 
 func memberOf(m groupMember) groupMemberJSON {
-	return groupMemberJSON{refOf(m.User), m.Role, m.JoinedAt.UTC()}
+	return groupMemberJSON{m.User, m.Role, m.JoinedAt.UTC()}
 }
 
 type groupWrite struct {
@@ -362,7 +358,7 @@ func (h *handler) listFriends(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api.WritePage(w, p, friends, func(f friend) friendJSON {
-		return friendJSON{refOf(f.User), f.Since.UTC(), api.MoneyOf(f.Net)}
+		return friendJSON{f.User, f.Since.UTC(), api.MoneyOf(f.Net)}
 	}, func(f friendJSON) string { return f.User.ID })
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
@@ -36,7 +37,7 @@ func (s *Service) createAPIKey(ctx context.Context, userID, name string) (apiKey
 	if err := checkText("name", name, 64); err != nil {
 		return apiKey{}, "", err
 	}
-	secret, digest := newToken(apiKeyPrefix)
+	secret, digest := newToken(api.ProxyKeyPrefix)
 	k := apiKey{Name: name, Prefix: secret[:apiKeyDisplayPrefix]}
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lockUser(ctx, tx, userID); err != nil {
@@ -102,7 +103,7 @@ func (s *Service) revokeAPIKey(ctx context.Context, userID, keyID string) error 
 }
 
 func (s *Service) AuthenticateProxyKey(ctx context.Context, key string) (userID string, err error) {
-	digest := digestOf(key, apiKeyPrefix)
+	digest := digestOf(key, api.ProxyKeyPrefix)
 	if digest == nil {
 		return "", errUnauthenticated
 	}

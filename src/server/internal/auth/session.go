@@ -19,7 +19,6 @@ import (
 
 const (
 	sessionPrefix = "tss_"
-	apiKeyPrefix  = "tsk_"
 	// prefix + base64url(32 bytes) without padding
 	tokenLen = 4 + 43
 

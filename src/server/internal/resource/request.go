@@ -29,8 +29,8 @@ type shareRequest struct {
 	ProviderName string
 	GroupID      string
 	GroupName    string
-	Requester    userRef
-	Owner        userRef
+	Requester    api.UserRef
+	Owner        api.UserRef
 	Status       string
 	Terms        shareTerms
 	CounterTerms *shareTerms
@@ -55,16 +55,6 @@ type termsJSON struct {
 	RequestLimit    *int       `json:"request_limit,omitempty"`
 	MaxOutputTokens *int       `json:"max_output_tokens,omitempty"`
 	Models          []string   `json:"models"`
-}
-
-func encodeTerms(t shareTerms) ([]byte, error) {
-	j := termsJSON{StartsAt: t.StartsAt, EndsAt: t.EndsAt, RequestLimit: t.RequestLimit,
-		MaxOutputTokens: t.MaxOutputTokens, Models: t.Models}
-	if t.USDLimit != nil {
-		m := api.MoneyOf(*t.USDLimit)
-		j.USDLimit = &m
-	}
-	return json.Marshal(j)
 }
 
 func decodeTerms(b []byte) (shareTerms, error) {
@@ -148,7 +138,7 @@ func (s *Service) createShareRequest(ctx context.Context, requesterID string, in
 	if err := f.err(); err != nil {
 		return shareRequest{}, err
 	}
-	terms, err := encodeTerms(in.Terms)
+	terms, err := json.Marshal(termsOf(in.Terms))
 	if err != nil {
 		return shareRequest{}, fmt.Errorf("resource: encode terms: %w", err)
 	}
@@ -218,7 +208,7 @@ func requestGroupSentence(groupName string) string {
 }
 
 // notifyRequestParty tells userID that actor did something to r; did reads "accepted your request".
-func notifyRequestParty(ctx context.Context, q storage.Querier, userID string, r shareRequest, actor userRef, did, title string) error {
+func notifyRequestParty(ctx context.Context, q storage.Querier, userID string, r shareRequest, actor api.UserRef, did, title string) error {
 	body := fmt.Sprintf("%s %s for %s.", actor.DisplayName, did, r.ProviderName)
 	if r.GroupID != "" {
 		body += requestGroupSentence(r.GroupName)
@@ -265,7 +255,7 @@ func (s *Service) acceptShareRequest(ctx context.Context, userID, id string) (sh
 		}
 		var terms shareTerms
 		var other, did string
-		var actor userRef
+		var actor api.UserRef
 		switch {
 		case userID == r.Owner.ID && r.Status == requestPending:
 			terms, other, actor, did = r.Terms, r.Requester.ID, r.Owner, "accepted your request"
@@ -329,7 +319,7 @@ func (s *Service) declineShareRequest(ctx context.Context, userID, id string) (s
 			return err
 		}
 		var other, did, title string
-		var actor userRef
+		var actor api.UserRef
 		switch {
 		case userID == r.Owner.ID && r.Status == requestPending:
 			other, actor, did, title = r.Requester.ID, r.Owner, "declined your request", "Share request declined"
@@ -356,7 +346,7 @@ func (s *Service) counterShareRequest(ctx context.Context, ownerID, id string, t
 	if err := f.err(); err != nil {
 		return shareRequest{}, err
 	}
-	encoded, err := encodeTerms(terms)
+	encoded, err := json.Marshal(termsOf(terms))
 	if err != nil {
 		return shareRequest{}, fmt.Errorf("resource: encode terms: %w", err)
 	}

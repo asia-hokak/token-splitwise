@@ -26,10 +26,8 @@ var (
 	errForbidden = errors.New("auth: forbidden")
 )
 
-type validationError = api.ValidationError
-
 func invalid(field, message string) error {
-	return &validationError{Fields: map[string]string{field: message}}
+	return &api.ValidationError{Fields: map[string]string{field: message}}
 }
 
 func conflict(message string) error { return &api.ConflictError{Kind: errConflict, Message: message} }
@@ -72,12 +70,6 @@ type user struct {
 	Handle      string
 	DisplayName string
 	CreatedAt   time.Time
-}
-
-type userRef struct {
-	ID          string
-	Handle      string
-	DisplayName string
 }
 
 func (s *Service) user(ctx context.Context, userID string) (user, error) {

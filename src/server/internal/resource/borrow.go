@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 )
 
 // $1 is the user, $2 an optional group filter.
@@ -28,7 +29,7 @@ const coveringShare = `cs.status NOT IN ('revoked', 'expired') AND (
 type borrowable struct {
 	Provider         providerRef
 	Models           []string
-	Owner            userRef
+	Owner            api.UserRef
 	Via              granteeRef
 	Usable           bool
 	Share            *share

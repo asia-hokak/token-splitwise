@@ -18,6 +18,7 @@ import (
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting/ledger"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
 )
@@ -136,7 +137,7 @@ func wantErr(t *testing.T, err, want error) {
 
 func wantFieldError(t *testing.T, err error, field string) {
 	t.Helper()
-	var ve *validationError
+	var ve *api.ValidationError
 	if !errors.As(err, &ve) || ve.Fields[field] == "" {
 		t.Fatalf("err = %v, want a validation error on %q", err, field)
 	}

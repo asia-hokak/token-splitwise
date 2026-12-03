@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
@@ -53,7 +54,7 @@ type providerRef struct {
 type share struct {
 	ID           string
 	Provider     providerRef
-	Lender       userRef
+	Lender       api.UserRef
 	Grantee      granteeRef
 	Status       string
 	ApprovalMode string

@@ -95,10 +95,6 @@ func (s *Service) sharesStopped(ids []string, reason error) {
 	s.OnSharesStopped(stopped)
 }
 
-type userRef struct {
-	ID, Handle, DisplayName string
-}
-
 // isID backs up handler validation: a malformed id must be a 404, not a SQL error.
 func isID(s string) bool {
 	_, ok := api.ParseID(s)

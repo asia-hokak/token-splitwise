@@ -16,10 +16,8 @@ var (
 	ErrConflict  = errors.New("ledger: conflict")
 )
 
-type ValidationError = api.ValidationError
-
 func invalid(field, message string) error {
-	return &ValidationError{Fields: map[string]string{field: message}}
+	return &api.ValidationError{Fields: map[string]string{field: message}}
 }
 
 func conflict(message string) error { return &api.ConflictError{Kind: ErrConflict, Message: message} }

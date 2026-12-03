@@ -58,7 +58,7 @@ func NotFound(w http.ResponseWriter) {
 const statusClientClosed = 499
 
 // Shown verbatim when no more specific reason is known.
-const ConflictMessage = "This changed in the meantime; check it and try again."
+const conflictMessage = "This changed in the meantime; check it and try again."
 
 // ProxyInternalMessage is the 500 message on /v1, whose clients show it to people.
 const ProxyInternalMessage = "The server hit an unexpected error; try again."

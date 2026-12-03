@@ -166,10 +166,6 @@ type granteeJSON struct {
 
 func granteeOf(g granteeRef) granteeJSON { return granteeJSON{g.Type, g.ID, g.DisplayName} }
 
-func userRefOf(u userRef) api.UserRef {
-	return api.UserRef{ID: u.ID, Handle: u.Handle, DisplayName: u.DisplayName}
-}
-
 // termsOf reuses the stored-terms shape, which is the contract's ShareTerms.
 func termsOf(t shareTerms) termsJSON {
 	j := termsJSON{EndsAt: t.EndsAt.UTC(), RequestLimit: t.RequestLimit, MaxOutputTokens: t.MaxOutputTokens,
@@ -203,7 +199,7 @@ type shareJSON struct {
 
 func shareOf(sh share) shareJSON {
 	p := sh.Provider
-	return shareJSON{sh.ID, providerRefJSON{p.ID, p.Kind, p.DisplayName}, userRefOf(sh.Lender), granteeOf(sh.Grantee),
+	return shareJSON{sh.ID, providerRefJSON{p.ID, p.Kind, p.DisplayName}, sh.Lender, granteeOf(sh.Grantee),
 		sh.Status, sh.ApprovalMode, termsOf(sh.Terms), api.MoneyOf(sh.Spent), sh.RequestsUsed, sh.CreatedAt.UTC()}
 }
 
@@ -228,7 +224,7 @@ func borrowableOf(b borrowable) borrowableJSON {
 	p := b.Provider
 	out := borrowableJSON{
 		Provider: borrowProviderJSON{p.ID, p.Kind, p.DisplayName, modelsOf(b.Models)},
-		Owner:    userRefOf(b.Owner), Via: granteeOf(b.Via), Usable: b.Usable, PendingRequestID: b.PendingRequestID,
+		Owner:    b.Owner, Via: granteeOf(b.Via), Usable: b.Usable, PendingRequestID: b.PendingRequestID,
 	}
 	if b.Share != nil {
 		sh := shareOf(*b.Share)
@@ -262,8 +258,8 @@ type groupJSON struct {
 }
 
 func shareRequestOf(r shareRequest) shareRequestJSON {
-	out := shareRequestJSON{ID: r.ID, ProviderID: r.ProviderID, Requester: userRefOf(r.Requester),
-		Owner: userRefOf(r.Owner), Status: r.Status, Terms: termsOf(r.Terms), Message: r.Message, ShareID: r.ShareID,
+	out := shareRequestJSON{ID: r.ID, ProviderID: r.ProviderID, Requester: r.Requester,
+		Owner: r.Owner, Status: r.Status, Terms: termsOf(r.Terms), Message: r.Message, ShareID: r.ShareID,
 		CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC()}
 	if r.CounterTerms != nil {
 		ct := termsOf(*r.CounterTerms)
