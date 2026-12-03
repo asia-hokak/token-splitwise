@@ -610,7 +610,8 @@ export interface paths {
          *     only live events are sent. Delivery is at least once: a notification may arrive up to
          *     10 seconds out of id order, and after a reconnect one already received may arrive
          *     again, so clients deduplicate by id. Browsers authenticate with the session cookie
-         *     (EventSource cannot send headers).
+         *     (EventSource cannot send headers). Revoking a session (logout, logout-all, password
+         *     change) ends that session's open streams at once.
          */
         get: operations["streamEvents"];
         put?: never;
@@ -2487,7 +2488,13 @@ export interface operations {
     };
     streamEvents: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Same as `Last-Event-ID`, for a client opening a new EventSource, which cannot set
+                 *     that header. When both are sent, the header wins.
+                 */
+                last_event_id?: components["schemas"]["Id"];
+            };
             header?: {
                 "Last-Event-ID"?: components["schemas"]["Id"];
             };

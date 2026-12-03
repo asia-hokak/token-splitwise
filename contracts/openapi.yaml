@@ -967,10 +967,17 @@ paths:
         only live events are sent. Delivery is at least once: a notification may arrive up to
         10 seconds out of id order, and after a reconnect one already received may arrive
         again, so clients deduplicate by id. Browsers authenticate with the session cookie
-        (EventSource cannot send headers).
+        (EventSource cannot send headers). Revoking a session (logout, logout-all, password
+        change) ends that session's open streams at once.
       parameters:
         - name: Last-Event-ID
           in: header
+          schema: { $ref: "#/components/schemas/Id" }
+        - name: last_event_id
+          in: query
+          description: |
+            Same as `Last-Event-ID`, for a client opening a new EventSource, which cannot set
+            that header. When both are sent, the header wins.
           schema: { $ref: "#/components/schemas/Id" }
       responses:
         "200":
