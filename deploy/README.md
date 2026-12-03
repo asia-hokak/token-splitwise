@@ -56,7 +56,7 @@ All commands below run from the repository root.
 The server does not speak TLS yet. Until it does, keep `TS_PUBLISH_ADDR` on loopback and
 reach it over an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 host`) or a private network.
 
-Proposed contract for the server and `.env.example`:
+Proposed contract for the server (the variables are already in `.env.example`):
 
 | Variable | Meaning |
 |---|---|
@@ -86,7 +86,7 @@ certificates with any ACME client on the host that writes to the mounted directo
 
 ## Upgrade
 
-1. Take a backup (next section) and check that the file is non-empty.
+1. Take a backup and verify it (next section).
 2. Keep the running image for rollback, then rebuild and restart:
 
    ```sh
@@ -119,6 +119,16 @@ docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -
   > "backups/token-splitwise-$(date -u +%Y%m%dT%H%M%SZ).dump"
 ```
 
+Verify the file is a readable archive:
+
+```sh
+docker compose exec -T db pg_restore --list < backups/<file>.dump > /dev/null
+```
+
+It exits 0 for a valid archive and fails with `input file is too short` or `does not appear
+to be a valid archive` otherwise. It reads only the table of contents; the rehearsal under
+Restore is what proves the data comes back.
+
 - The dump is consistent while the server is running; there is no need to stop it.
 - It contains user data, balances and upstream credentials. The credentials are encrypted
   with `TS_CREDENTIAL_ENCRYPTION_KEY`. Treat the file as sensitive and copy it off the host.
@@ -137,13 +147,25 @@ docker compose exec -T db sh -c \
 docker compose start server
 ```
 
+`--clean` drops only objects that are in the dump. Tables created after the backup, for
+example by a newer migration, survive the restore. To roll back a schema change, verify
+the backup, run `docker compose down -v` to delete the volume, then rebuild as below.
+
 To rebuild from nothing (a lost host or volume), restore `.env` with the **same**
 `TS_CREDENTIAL_ENCRYPTION_KEY`. Then run `docker compose up -d --wait db`, run the
 `pg_restore` above, and finally `docker compose up -d --wait`.
 
-To rehearse a restore without touching production, use a separate project name and a
-loopback port: `docker compose -p ts-restore-test ...`, then `docker compose -p
-ts-restore-test down -v`.
+To rehearse a restore without touching production, start only `db` under a separate
+project name. It publishes no port and gets its own volume, which `down -v` deletes:
+
+```sh
+docker compose -p ts-restore-test up -d --wait db
+docker compose -p ts-restore-test exec -T db sh -c \
+  'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --exit-on-error' \
+  < backups/<file>.dump
+docker compose -p ts-restore-test exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'
+docker compose -p ts-restore-test down -v
+```
 
 ## Key rotation caveats
 
