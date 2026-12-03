@@ -8,8 +8,9 @@ type SubjectType = NonNullable<Notification['subject']>['type']
 
 /** Internal: not exported from the package. */
 export const ID_PATTERN = /^[0-9A-Za-z_-]{1,64}$/
+// RFC 3339 minus leap second 60, which a JS Date cannot hold.
 const TIMESTAMP_PATTERN =
-  /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/
+  /^(\d{4})-(\d{2})-(\d{2})[Tt]([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)$/
 
 // A Record keyed by the generated union fails to compile if the contract adds or drops a value.
 const NOTIFICATION_KINDS: Record<NotificationKind, true> = {
@@ -45,15 +46,22 @@ function readId(value: unknown, field: string): string {
   return value
 }
 
+// Date.parse would roll 2023-02-29 over into March, so the day is checked against its month.
+function isCalendarDate(year: number, month: number, day: number): boolean {
+  const date = new Date(0)
+  date.setUTCFullYear(year, month - 1, day)
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+
 function readTimestamp(value: unknown, field: string): string {
+  const match = typeof value === 'string' && TIMESTAMP_PATTERN.exec(value)
   if (
-    typeof value !== 'string' ||
-    !TIMESTAMP_PATTERN.test(value) ||
-    Number.isNaN(Date.parse(value))
+    !match ||
+    !isCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]))
   ) {
     fail(`${field} is not a date-time`)
   }
-  return value
+  return match[0]
 }
 
 function readOneOf<T extends string>(

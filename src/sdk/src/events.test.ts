@@ -92,6 +92,12 @@ describe('parseEvent rejects', () => {
       'a nonsense created_at',
       withNotification({ created_at: '2026-13-45T99:99:99Z' }),
     ],
+    ['April 31', withNotification({ created_at: '2024-04-31T00:00:00Z' })],
+    [
+      'February 29 outside a leap year',
+      withNotification({ created_at: '2023-02-29T00:00:00Z' }),
+    ],
+    ['hour 24', withNotification({ created_at: '2024-01-01T24:00:00Z' })],
     ['a null read_at', withNotification({ read_at: null })],
     [
       'a subject with an unknown type',
