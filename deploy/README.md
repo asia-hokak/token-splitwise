@@ -14,6 +14,10 @@ All commands below run from the repository root, where `.env` lives. Each `docke
 command names both files: `-f deploy/compose.yaml --env-file .env`. Without `--env-file`,
 Compose looks for `.env` in `deploy/` and refuses to start on the missing values.
 
+Before tagging a release, run `deploy/release-check.sh` on a clean checkout. It runs the
+CI checks except the secret scan, builds the image and smoke-tests Compose in throwaway
+containers.
+
 ## First run
 
 1. Copy the template and lock it down:

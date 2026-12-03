@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+
+export project=ts-test-release-$$ pg=ts-test-release-pg-$$
+image=token-splitwise-test:release-$$
+logs=$(mktemp -d) && secrets=$(mktemp -d) || exit 1
+export logs secrets
+failed=0
+running=
+
+compose() {
+  docker compose -p "$project" --env-file "$secrets/env" \
+    -f deploy/compose.yaml -f "$secrets/override.yaml" "$@"
+}
+
+stop_containers() {
+  docker rm -f -v "$pg" >/dev/null 2>&1
+  compose down --volumes >/dev/null 2>&1
+}
+
+cleanup() {
+  [ -n "$running" ] && kill "$running" 2>/dev/null && wait "$running"
+  stop_containers
+  docker image rm "$image" >/dev/null 2>&1
+  rm -rf "$secrets"
+  if [ "$failed" = 0 ]; then rm -rf "$logs"; else echo "logs kept in $logs"; fi
+}
+trap cleanup EXIT
+trap 'failed=1; exit 130' INT TERM
+
+# Run in the background so a trapped Ctrl-C interrupts `wait` instead of waiting for the gate.
+gate() {
+  local name=$1 secs=$2 status
+  shift 2
+  timeout "$secs" bash -c '"$@"' "$name" "$@" >"$logs/$name.log" 2>&1 &
+  running=$!
+  wait "$running"
+  status=$?
+  running=
+  [ "$status" = 124 ] && echo "timed out after ${secs}s" >>"$logs/$name.log"
+  if [ "$status" = 0 ]; then echo "PASS $name"; return 0; fi
+  echo "FAIL $name: $logs/$name.log"
+  failed=1
+  return 1
+}
+
+skip() { for name; do echo "SKIP $name"; done; }
+
+prints_nothing() {
+  local out
+  out=$("$@") || return
+  printf '%s' "$out"
+  [ -z "$out" ]
+}
+
+go_test_race() {
+  local pw addr
+  pw=$(openssl rand -hex 16) &&
+    POSTGRES_PASSWORD=$pw docker run -d --name "$pg" --tmpfs /var/lib/postgresql \
+      -e POSTGRES_PASSWORD -p 127.0.0.1::5432 postgres:18-alpine || return
+  for _ in $(seq 30); do
+    docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres && break
+    sleep 1
+  done
+  addr=$(docker port "$pg" 5432/tcp) || return
+  TS_TEST_DATABASE_URL="postgres://postgres:$pw@$addr/postgres?sslmode=disable" \
+    go -C src/server test -p 4 -race -v ./... || return
+  ! grep -q -- '--- SKIP' "$logs/go-test-race.log"
+}
+
+compose_smoke() {
+  compose up -d --no-build --wait --wait-timeout 120 || return
+  curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "http://$(compose port server 8080)/healthz"
+}
+
+export -f compose prints_nothing go_test_race compose_smoke
+
+db_password=$(openssl rand -hex 16) && key=$(openssl rand -base64 32) || exit 1
+(
+  umask 077
+  cat >"$secrets/env" <<EOF
+POSTGRES_USER=release
+POSTGRES_DB=release
+POSTGRES_PASSWORD=$db_password
+TS_DATABASE_URL=postgres://release:$db_password@db:5432/release?sslmode=disable
+TS_CREDENTIAL_ENCRYPTION_KEY=$key
+TS_PUBLIC_URL=http://127.0.0.1
+TS_PUBLISH_ADDR=127.0.0.1:0
+EOF
+  printf 'services:\n  server:\n    image: %s\n' "$image" >"$secrets/override.yaml"
+)
+
+gate clean-checkout 60 prints_nothing git status --porcelain
+
+if gate bun-install 600 bun install --frozen-lockfile; then
+  gate bun-lint 600 bun run lint
+  gate bun-typecheck 600 bun run typecheck
+  gate bun-test 600 bun run test
+  gate bun-build 600 bun run build
+  gate bun-format-check 600 bun run format:check
+  gate sdk-check-generated 600 bun run --cwd src/sdk check:generated
+else
+  skip bun-lint bun-typecheck bun-test bun-build bun-format-check sdk-check-generated
+fi
+
+gate go-fmt 600 prints_nothing gofmt -l src/server
+gate go-vet 600 go -C src/server vet ./...
+gate go-build 600 go -C src/server build -o /dev/null ./...
+gate go-test-race 900 go_test_race
+stop_containers
+
+if gate image 1200 docker build -f deploy/Dockerfile -t "$image" .; then
+  gate compose 300 compose_smoke
+  stop_containers
+else
+  skip compose
+fi
+
+exit "$failed"
