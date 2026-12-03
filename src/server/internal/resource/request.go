@@ -189,7 +189,7 @@ func (s *Service) createShareRequest(ctx context.Context, requesterID string, in
 		err = tx.QueryRow(ctx, `INSERT INTO share_requests (provider_id, requester_id, owner_id, group_id, terms, message)
 			VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6) RETURNING id::text`,
 			in.ProviderID, requesterID, ownerID, in.GroupID, terms, in.Message).Scan(&id)
-		if isUniqueViolation(err, "share_requests_one_open") {
+		if storage.IsUniqueViolation(err, "share_requests_one_open") {
 			return conflict("You already have an open request for this provider.")
 		}
 		if err != nil {

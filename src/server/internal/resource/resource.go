@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
@@ -148,11 +147,6 @@ func isMember(ctx context.Context, q storage.Querier, groupID, userID string) (b
 		return false, fmt.Errorf("resource: check membership: %w", err)
 	}
 	return ok, nil
-}
-
-func isUniqueViolation(err error, constraint string) bool {
-	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == constraint
 }
 
 // List methods fetch limit+1 rows; the extra row only tells the caller a next page exists.

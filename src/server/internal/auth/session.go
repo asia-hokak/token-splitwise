@@ -78,7 +78,7 @@ func (s *Service) register(ctx context.Context, clientIP, handle, displayName, p
 		err := tx.QueryRow(ctx, `INSERT INTO users (handle, display_name, password_hash) VALUES ($1, $2, $3)
 			RETURNING id, handle, display_name, created_at`, handle, displayName, hash,
 		).Scan(&u.ID, &u.Handle, &u.DisplayName, &u.CreatedAt)
-		if isUniqueViolation(err, "users_handle_key") {
+		if storage.IsUniqueViolation(err, "users_handle_key") {
 			return conflict("That handle is taken; pick another.")
 		}
 		if err != nil {

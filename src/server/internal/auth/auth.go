@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
@@ -147,9 +146,4 @@ func cursorArg(cursor string) (any, error) {
 		return nil, invalid("cursor", "invalid cursor")
 	}
 	return cursor, nil
-}
-
-func isUniqueViolation(err error, constraint string) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint
 }

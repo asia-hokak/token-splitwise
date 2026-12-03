@@ -76,7 +76,7 @@ func (s *Service) sendFriendRequest(ctx context.Context, fromID, toHandle string
 				INSERT INTO friend_requests (from_user, to_user) VALUES ($1, $2) RETURNING *)
 			SELECT `+friendRequestColumns+` FROM r
 			JOIN users f ON f.id = r.from_user JOIN users t ON t.id = r.to_user`, fromID, toID))
-		if isUniqueViolation(err, "friend_requests_one_pending_per_pair") {
+		if storage.IsUniqueViolation(err, "friend_requests_one_pending_per_pair") {
 			return conflict("A friend request between you two is already waiting for an answer.")
 		}
 		if err != nil {
