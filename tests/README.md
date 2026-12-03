@@ -1,0 +1,38 @@
+# Tests
+
+## Running
+
+- Offline: `bun test ./tests/`. Files that need a server skip themselves when
+  `TS_E2E_BASE_URL` is unset.
+- One file against a fresh server and Postgres:
+  `tests/scripts/e2e-env.sh <server-worktree> -- bun test ./tests/<dir>/<file>.test.ts`.
+- Full release gate: `tests/scripts/gate.sh <server-worktree>`. It runs every file on its
+  own, with a fresh server for each live one, because every test registers fresh users
+  from 127.0.0.1: the server allows 100 registrations per hour per IP, and the login
+  limiter (keyed by handle and IP) allows a burst of 10 and then one per 90 s.
+  `tests/e2e/credential-key.test.ts` runs in its own new-key mode: the server is restarted
+  on the same database with a new credential key between a before and an after run.
+
+Both scripts describe their modes, knobs and exit codes under `--help`. `GOCACHE` and
+`GOMODCACHE` default to `tmp/cache/go-build` and `tmp/cache/go-mod` under the repo root when
+unset; logs go to `tmp/logs/`.
+
+## Rules the suites follow
+
+The suites are black-box: they talk to the server over HTTP and assert against
+`contracts/openapi.yaml`. Every request that reaches an upstream goes through an
+`openai_compatible` provider pointed at the mock upstream in `tests/mocks/upstream.ts`. The
+`openai` and `anthropic` kinds ignore `base_url` and would reach the real providers, so the
+security suites create `openai` providers only with synthetic credentials, for management-API
+checks, and never send them chat requests.
+
+## Not covered black-box
+
+- The 50-session cap per user. Reaching it takes 51 logins, which the login limiter spreads
+  over more than an hour. The backend's Go tests (`src/server/internal/auth`) cover it.
+- The 512 total in-flight cap, which is too heavy for one machine. The 16-per-user cap is
+  tested in `tests/performance/limits.test.ts`.
+- The `openai` and `anthropic` provider kinds, which have no overridable `base_url`. The
+  proxy's Go tests (`src/server/internal/proxy`) cover them against an `httptest` upstream.
+- The `current_password` minLength on changePassword, which no response can be attributed
+  to. It is on the skip list in `tests/e2e/contract-bounds.test.ts`.
