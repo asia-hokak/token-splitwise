@@ -23,6 +23,7 @@ const (
 	maxStreamsTotal    = 1000
 	heartbeatEvery     = 25 * time.Second
 	sessionRecheck     = time.Minute
+	eventWriteTimeout  = 30 * time.Second
 	replayBatch        = 100
 	listenBackoffStart = 100 * time.Millisecond
 	listenBackoffMax   = 10 * time.Second
@@ -43,6 +44,9 @@ type eventHub struct {
 	sessionAuth SessionAuthenticator
 	recheck     time.Duration
 	maxStreams  int
+	// writeTimeout bounds each write, so a client that stops reading cannot hold the stream,
+	// its session recheck or shutdown in Write.
+	writeTimeout time.Duration
 
 	mu        sync.Mutex
 	streams   map[string]map[chan struct{}]struct{}
@@ -52,7 +56,7 @@ type eventHub struct {
 
 func newEventHub(pool *pgxpool.Pool) *eventHub {
 	return &eventHub{pool: pool, done: make(chan struct{}), streams: map[string]map[chan struct{}]struct{}{},
-		recheck: sessionRecheck, maxStreams: maxStreamsTotal}
+		recheck: sessionRecheck, maxStreams: maxStreamsTotal, writeTimeout: eventWriteTimeout}
 }
 
 // subscribe returns a wake channel; it holds at most one pending wake-up, so bursts coalesce.
@@ -204,6 +208,7 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
+	h.setDeadline(rc)
 	if err := rc.Flush(); err != nil {
 		return
 	}
@@ -237,6 +242,7 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 		case <-recheck.C:
 			checkedAt = time.Time{}
 		case <-heartbeat.C:
+			h.setDeadline(rc)
 			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil || rc.Flush() != nil {
 				return
 			}
@@ -259,6 +265,11 @@ func (h *eventHub) sessionValid(r *http.Request, userID string) bool {
 		slog.WarnContext(r.Context(), "event stream session check", "request_id", api.RequestID(r.Context()), "error", err)
 	}
 	return err == nil && id == userID
+}
+
+// setDeadline bounds the next write. A writer without deadlines writes unbounded, as before.
+func (h *eventHub) setDeadline(rc *http.ResponseController) {
+	_ = rc.SetWriteDeadline(time.Now().Add(h.writeTimeout))
 }
 
 var errClientGone = errors.New("client gone")
@@ -285,14 +296,18 @@ func (h *eventHub) send(ctx context.Context, w http.ResponseWriter, rc *http.Res
 			if err != nil {
 				return cursor, err
 			}
+			h.setDeadline(rc)
 			if _, err := fmt.Fprintf(w, "id: %s\ndata: %s\n\n", n.ID, data); err != nil {
 				return cursor, errClientGone
 			}
 			sent[n.ID], wrote = struct{}{}, true
 			cursor = max(cursor, n.ID)
 		}
-		if wrote && rc.Flush() != nil {
-			return cursor, errClientGone
+		if wrote {
+			h.setDeadline(rc)
+			if rc.Flush() != nil {
+				return cursor, errClientGone
+			}
 		}
 		low := windowStart(cursor)
 		for id := range sent {

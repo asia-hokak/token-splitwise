@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -404,5 +405,62 @@ func TestEventsClientAbortDuringAuthIsNotAnError(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != 499 || strings.Contains(logs.String(), `"level":"ERROR"`) {
 		t.Fatalf("status %d, log %s", rec.Code, logs.String())
+	}
+}
+
+func TestEventsStalledClientEndsAtWriteDeadline(t *testing.T) {
+	var logs bytes.Buffer
+	defer func(old *slog.Logger) { slog.SetDefault(old) }(slog.Default())
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+
+	pool := storagetest.NewDB(t)
+	hub := newEventHub(pool)
+	hub.sessionAuth = userIDAuth
+	hub.writeTimeout = 200 * time.Millisecond
+	returned := make(chan struct{})
+	srv := httptest.NewUnstartedServer(dbHandler(t, pool, []api.Route{{Pattern: "GET /events", Auth: api.Session,
+		Handler: func(w http.ResponseWriter, r *http.Request) { hub.serveEvents(w, r); close(returned) }}}))
+	// Small socket buffers make a short replay enough to block the server in Write.
+	srv.Config.ConnState = func(c net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			_ = c.(*net.TCPConn).SetWriteBuffer(4 << 10)
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	alice := newUserID(t, pool, "alice")
+	first := notify(t, pool, alice, "first")
+	if _, err := pool.Exec(context.Background(), `INSERT INTO notifications (user_id, kind, title, body)
+		SELECT $1, 'friend_request', 'bulk', repeat('x', 2000) FROM generate_series(1, 300)`, alice); err != nil {
+		t.Fatal(err)
+	}
+
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if err := conn.(*net.TCPConn).SetReadBuffer(4 << 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(conn, "GET /api/events HTTP/1.1\r\nHost: test\r\nAuthorization: Bearer %s\r\nLast-Event-ID: %s\r\n\r\n", alice, first); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream still blocked in Write 5s after its client stopped reading")
+	}
+	hub.mu.Lock()
+	total := hub.total
+	hub.mu.Unlock()
+	if total != 0 {
+		t.Fatalf("%d stream slots still held", total)
+	}
+	srv.Close()
+	if strings.Contains(logs.String(), `"level":"ERROR"`) {
+		t.Fatalf("stalled client logged an error: %s", logs.String())
 	}
 }
