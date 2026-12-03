@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
 func TestCreateShareRules(t *testing.T) {
@@ -253,7 +254,7 @@ func TestRevokerAndProviderDelete(t *testing.T) {
 	}
 
 	tx, _ = f.pool.Begin(f.ctx)
-	if err := f.s.RevokeGroupShares(f.ctx, tx, g, alice); err != nil {
+	if err := f.s.RevokeGroupShares(f.ctx, tx, g, alice, alice); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(f.ctx); err != nil {
@@ -322,7 +323,7 @@ func TestLeavingAGroupHidesTheLendersProviders(t *testing.T) {
 	if _, err := tx.Exec(f.ctx, `DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`, g, alice); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.RevokeGroupShares(f.ctx, tx, g, alice); err != nil {
+	if err := f.s.RevokeGroupShares(f.ctx, tx, g, alice, alice); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(f.ctx); err != nil {
@@ -333,6 +334,57 @@ func TestLeavingAGroupHidesTheLendersProviders(t *testing.T) {
 	}
 	if got, err := f.s.getProvider(f.ctx, alice, p.ID); err != nil || len(got.VisibleGroupIDs) != 0 {
 		t.Fatalf("provider after leaving = %+v, %v", got, err)
+	}
+}
+
+func TestRemovedMemberIsToldOfLostShares(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol, dave, erin := f.user("alice"), f.user("bob"), f.user("carol"), f.user("dave"), f.user("erin")
+	f.exec(`UPDATE users SET display_name = initcap(handle)`)
+	g := f.group("Night Shift", alice, bob, carol, dave)
+	empty := f.group("Day Shift", alice, erin)
+	p, q, r := f.provider(alice, visibilityFriends), f.provider(carol, visibilityFriends), f.provider(bob, visibilityFriends)
+	f.exec(`UPDATE providers SET display_name = 'Mock OpenAI' WHERE id = $1`, p.ID)
+	f.exec(`UPDATE providers SET display_name = 'Mock Claude' WHERE id = $1`, q.ID)
+	fromAlice, fromCarol := f.share(alice, p.ID, toGroup(g), approvalAuto, f.terms()), f.share(carol, q.ID, toGroup(g), approvalAuto, f.terms())
+	fromBob, revoked := f.share(bob, r.ID, toGroup(g), approvalAuto, f.terms()), f.share(alice, p.ID, toGroup(g), approvalAuto, f.terms())
+	f.exec(`UPDATE shares SET status = 'revoked' WHERE id = $1`, revoked.ID)
+	leave := func(groupID, member, actor string) {
+		t.Helper()
+		err := storage.WithTx(f.ctx, f.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(f.ctx, `DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`, groupID, member); err != nil {
+				return err
+			}
+			return f.s.RevokeGroupShares(f.ctx, tx, groupID, member, actor)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(user, shareID, w string) {
+		t.Helper()
+		if got := f.notices(user, shareID, "share_changed"); got != w {
+			t.Fatalf("notices = %q, want %q", got, w)
+		}
+	}
+
+	leave(g, bob, alice)
+	want(bob, fromAlice.ID, `Removed from group: You were removed from the group "Night Shift", so you can no longer use Alice's share of Mock OpenAI.`)
+	want(bob, fromCarol.ID, `Removed from group: You were removed from the group "Night Shift", so you can no longer use Carol's share of Mock Claude.`)
+	want(bob, fromBob.ID, "")
+	want(bob, revoked.ID, "")
+	for _, u := range []string{alice, carol, dave} {
+		want(u, fromAlice.ID, "")
+		want(u, fromCarol.ID, "")
+	}
+
+	leave(g, dave, dave)
+	want(dave, fromAlice.ID, "")
+	want(dave, fromCarol.ID, "")
+
+	leave(empty, erin, alice)
+	if n := f.notifications(erin, "share_changed"); n != 0 {
+		t.Fatalf("removal from a group without shares sent %d notices", n)
 	}
 }
 
@@ -463,12 +515,7 @@ func TestShareChangedBodies(t *testing.T) {
 	}
 	notices := func(user, shareID string, want ...string) {
 		t.Helper()
-		var got string
-		if err := f.pool.QueryRow(f.ctx, `SELECT COALESCE(string_agg(title || ': ' || body, ' | ' ORDER BY created_at, id), '')
-			FROM notifications WHERE user_id = $1 AND subject_id = $2 AND kind = 'share_changed'`, user, shareID).Scan(&got); err != nil {
-			t.Fatal(err)
-		}
-		if w := strings.Join(want, " | "); got != w {
+		if got, w := f.notices(user, shareID, "share_changed"), strings.Join(want, " | "); got != w {
 			t.Fatalf("notices = %q, want %q", got, w)
 		}
 	}
@@ -499,12 +546,28 @@ func TestShareChangedBodies(t *testing.T) {
 	}
 	notices(alice, group.ID)
 
-	direct = f.share(alice, q.ID, toUser(bob), approvalAuto, f.terms())
-	inTx(func(tx pgx.Tx) error { return f.s.RevokeDirectShares(f.ctx, tx, bob, alice) })
-	notices(bob, direct.ID, "Share revoked: You and Alice are no longer friends, so your share of Mock Claude ended.")
+	r := f.provider(bob, visibilityFriends)
+	f.exec(`UPDATE providers SET display_name = 'Bob GPT' WHERE id = $1`, r.ID)
+	unfriend := func(actor, other string) (lent, borrowed share) {
+		t.Helper()
+		lent, borrowed = f.share(alice, q.ID, toUser(bob), approvalAuto, f.terms()), f.share(bob, r.ID, toUser(alice), approvalAuto, f.terms())
+		inTx(func(tx pgx.Tx) error { return f.s.RevokeDirectShares(f.ctx, tx, actor, other) })
+		for _, id := range []string{lent.ID, borrowed.ID} {
+			if got := f.notices(actor, id, "share_changed"); got != "" {
+				t.Fatalf("actor notified of their own unfriend: %q", got)
+			}
+		}
+		return lent, borrowed
+	}
+	lent, borrowed := unfriend(bob, alice)
+	notices(alice, lent.ID, "Share revoked: Bob ended your friendship, so your share of Mock Claude with them ended.")
+	notices(alice, borrowed.ID, "Share revoked: You and Bob are no longer friends, so your share of Bob GPT ended.")
+	lent, borrowed = unfriend(alice, bob)
+	notices(bob, lent.ID, "Share revoked: You and Alice are no longer friends, so your share of Mock Claude ended.")
+	notices(bob, borrowed.ID, "Share revoked: Alice ended your friendship, so your share of Bob GPT with them ended.")
 
 	group = f.share(alice, q.ID, toGroup(g), approvalAuto, f.terms())
-	inTx(func(tx pgx.Tx) error { return f.s.RevokeGroupShares(f.ctx, tx, g, alice) })
+	inTx(func(tx pgx.Tx) error { return f.s.RevokeGroupShares(f.ctx, tx, g, alice, alice) })
 	for _, u := range []string{bob, carol} {
 		notices(u, group.ID, "Share revoked: Alice is no longer in the group, so your share of Mock Claude ended."+inGroup)
 	}

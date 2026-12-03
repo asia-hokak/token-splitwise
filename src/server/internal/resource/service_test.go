@@ -157,6 +157,17 @@ func (f *fixture) notifications(user, kind string) int {
 	return n
 }
 
+// notices is the user's notifications about subjectID, as "title: body", oldest first; kind "" is any kind.
+func (f *fixture) notices(user, subjectID, kind string) string {
+	f.t.Helper()
+	var got string
+	if err := f.pool.QueryRow(f.ctx, `SELECT COALESCE(string_agg(title || ': ' || body, ' | ' ORDER BY created_at, id), '')
+		FROM notifications WHERE user_id = $1 AND subject_id = $2 AND ($3 = '' OR kind = $3)`, user, subjectID, kind).Scan(&got); err != nil {
+		f.t.Fatal(err)
+	}
+	return got
+}
+
 func (f *fixture) shareStatus(id string) string {
 	f.t.Helper()
 	var st string

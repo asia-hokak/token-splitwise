@@ -54,9 +54,9 @@ func (f *fakeRevoker) RevokeDirectShares(ctx context.Context, tx pgx.Tx, a, b st
 	return f.record(ctx, tx, "direct:"+a+":"+b, q, q, a, b)
 }
 
-func (f *fakeRevoker) RevokeGroupShares(ctx context.Context, tx pgx.Tx, groupID, lenderID string) error {
+func (f *fakeRevoker) RevokeGroupShares(ctx context.Context, tx pgx.Tx, groupID, memberID, actorID string) error {
 	q := `SELECT EXISTS (SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2)`
-	return f.record(ctx, tx, "group:"+groupID+":"+lenderID, q, q, groupID, lenderID)
+	return f.record(ctx, tx, "group:"+groupID+":"+memberID+":"+actorID, q, q, groupID, memberID)
 }
 
 func (f *fakeRevoker) takeCalls() []string {
@@ -1060,7 +1060,7 @@ func TestGroupRoleRules(t *testing.T) {
 				if len(calls) != 0 {
 					t.Fatalf("revoker calls = %v, want none", calls)
 				}
-			} else if len(calls) != 1 || calls[0] != "group:"+groupID+":"+tc.wantRevokeFor.ID {
+			} else if len(calls) != 1 || calls[0] != "group:"+groupID+":"+tc.wantRevokeFor.ID+":"+tc.actor.ID {
 				t.Fatalf("revoker calls = %v", calls)
 			}
 			if tc.act == remove && tc.target.ID != "" {

@@ -283,7 +283,7 @@ func (s *Service) removeMember(ctx context.Context, actorID, groupID, userID str
 			groupID, userID); err != nil {
 			return fmt.Errorf("auth: delete member: %w", err)
 		}
-		if err := s.revoker.RevokeGroupShares(ctx, tx, groupID, userID); err != nil {
+		if err := s.revoker.RevokeGroupShares(ctx, tx, groupID, userID, actorID); err != nil {
 			return fmt.Errorf("auth: revoke group shares: %w", err)
 		}
 		return nil

@@ -599,7 +599,7 @@ func TestGroupsHTTP(t *testing.T) {
 	}
 
 	want(t, h.do(member, "DELETE", "/groups/"+gid+"/members/"+member.userID, ""), http.StatusNoContent)
-	if calls := h.revoker.takeCalls(); !slices.Equal(calls, []string{"group:" + gid + ":" + member.userID}) {
+	if calls := h.revoker.takeCalls(); !slices.Equal(calls, []string{"group:" + gid + ":" + member.userID + ":" + member.userID}) {
 		t.Fatalf("revoker calls = %v", calls)
 	}
 	wantError(t, h.do(member, "GET", "/groups/"+gid, ""), 404, "not_found")

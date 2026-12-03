@@ -191,7 +191,7 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 	}
 	if requestLimit != nil {
 		if note := limitCrossing(int64(requestsUsed-1), int64(requestsUsed), int64(*requestLimit)); note != "" {
-			if err := notifyLimit(ctx, tx, p, note); err != nil {
+			if err := notifyLimit(ctx, tx, p, note, "request"); err != nil {
 				return Admission{}, err
 			}
 		}
@@ -241,16 +241,33 @@ func limitCrossing(before, after, limit int64) string {
 	return ""
 }
 
-func notifyLimit(ctx context.Context, q storage.Querier, p shareParties, kind string) error {
+func notifyLimit(ctx context.Context, q storage.Querier, p shareParties, kind, limit string) error {
+	title, event := "Share limit almost used", "is close to its "+limit+" limit"
+	if kind == "share_limit_reached" {
+		title, event = "Share limit reached", "reached its "+limit+" limit"
+	}
+	return notifyLenderAndGrantees(ctx, q, p, kind, title, event)
+}
+
+// event completes a sentence whose subject is the share, such as "expired". The names are read
+// here, not in the per-request admit and settle queries, because few requests send a notice.
+func notifyLenderAndGrantees(ctx context.Context, q storage.Querier, p shareParties, kind, title, event string) error {
+	if err := q.QueryRow(ctx, `SELECT `+shareNamesSQL+` FROM shares s WHERE s.id = $1`, p.id).Scan(p.names()...); err != nil {
+		return fmt.Errorf("resource: read share names: %w", err)
+	}
 	users, err := granteeUsers(ctx, q, p)
 	if err != nil {
 		return err
 	}
-	title := "Share limit almost used"
-	if kind == "share_limit_reached" {
-		title = "Share limit reached"
+	lenderBody := fmt.Sprintf("%s's share of your %s %s.", p.userName, p.providerName, event)
+	if p.user == "" {
+		lenderBody = fmt.Sprintf("The share of your %s %s.", p.providerName, event)
 	}
-	return notifyUsers(ctx, q, append([]string{p.lender}, users...), p.id, kind, title, "")
+	if err := notifyUsers(ctx, q, []string{p.lender}, p.id, kind, title, lenderBody+inGroup(p.groupName)); err != nil {
+		return err
+	}
+	return notifyUsers(ctx, q, users, p.id, kind, title,
+		fmt.Sprintf("Your share of %s from %s %s.", p.providerName, p.lenderName, event)+inGroup(p.groupName))
 }
 
 // Settle runs in the caller's accounting transaction. A nil cost is unresolved and adds nothing.
@@ -304,7 +321,7 @@ func Settle(ctx context.Context, tx pgx.Tx, shareID string, reservedNano int64, 
 		return false, nil
 	}
 	if note := limitCrossing(spent, newSpent, *usdLimit); note != "" {
-		if err := notifyLimit(ctx, tx, p, note); err != nil {
+		if err := notifyLimit(ctx, tx, p, note, "USD"); err != nil {
 			return false, err
 		}
 	}
@@ -461,12 +478,7 @@ func (s *Service) sweep(ctx context.Context) error {
 			return fmt.Errorf("resource: expire shares: %w", err)
 		}
 		for _, p := range ended {
-			users, err := granteeUsers(ctx, tx, p)
-			if err != nil {
-				return err
-			}
-			if err := notifyUsers(ctx, tx, append([]string{p.lender}, users...), p.id, "share_expired",
-				"Share expired", ""); err != nil {
+			if err := notifyLenderAndGrantees(ctx, tx, p, "share_expired", "Share expired", "expired"); err != nil {
 				return err
 			}
 			expired = append(expired, p.id)

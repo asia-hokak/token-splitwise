@@ -540,6 +540,25 @@ type shareParties struct {
 	user       string
 	group      string
 	groupName  string // when set, notifyGrantees names the group in the body
+
+	lenderName, userName, providerName string
+}
+
+// shareNamesSQL selects, over shares s, what shareParties.names scans.
+const shareNamesSQL = `(SELECT u.display_name FROM users u WHERE u.id = s.lender_id),
+	COALESCE((SELECT u.display_name FROM users u WHERE u.id = s.grantee_user_id), ''),
+	COALESCE((SELECT g.name FROM groups g WHERE g.id = s.grantee_group_id), ''),
+	(SELECT p.display_name FROM providers p WHERE p.id = s.provider_id)`
+
+func (p *shareParties) names() []any {
+	return []any{&p.lenderName, &p.userName, &p.groupName, &p.providerName}
+}
+
+func inGroup(groupName string) string {
+	if groupName == "" {
+		return ""
+	}
+	return fmt.Sprintf(" The share is with the group \"%s\".", groupName)
 }
 
 func granteeUsers(ctx context.Context, q storage.Querier, p shareParties) ([]string, error) {
@@ -574,61 +593,102 @@ func notifyGrantees(ctx context.Context, q storage.Querier, p shareParties, kind
 	if err != nil {
 		return err
 	}
-	if p.groupName != "" {
-		body += fmt.Sprintf(" The share is with the group \"%s\".", p.groupName)
-	}
-	return notifyUsers(ctx, q, users, p.id, kind, title, body)
+	return notifyUsers(ctx, q, users, p.id, kind, title, body+inGroup(p.groupName))
 }
 
-// where is a fixed SQL fragment over shares s, never user input. bodyFormat takes the display names
-// of the share's lender and provider, in that order.
-func (s *Service) revokeShares(ctx context.Context, tx pgx.Tx, where string, args []any, bodyFormat string) ([]string, error) {
+// where is a fixed SQL fragment over shares s, never user input.
+func revokeRows(ctx context.Context, tx pgx.Tx, where string, args []any) ([]shareParties, error) {
 	rows, err := tx.Query(ctx, `UPDATE shares s SET status = 'revoked', updated_at = now()
 		WHERE s.status NOT IN ('revoked', 'expired') AND (`+where+`)
 		RETURNING s.id::text, s.lender_id::text, COALESCE(s.grantee_user_id::text, ''), COALESCE(s.grantee_group_id::text, ''),
-			COALESCE((SELECT g.name FROM groups g WHERE g.id = s.grantee_group_id), ''),
-			(SELECT u.display_name FROM users u WHERE u.id = s.lender_id),
-			(SELECT p.display_name FROM providers p WHERE p.id = s.provider_id)`,
-		args...)
+			`+shareNamesSQL, args...)
 	if err != nil {
 		return nil, fmt.Errorf("resource: revoke shares: %w", err)
 	}
-	type revokedShare struct {
-		shareParties
-		lenderName, providerName string
-	}
-	revoked, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (revokedShare, error) {
-		var v revokedShare
-		return v, r.Scan(&v.id, &v.lender, &v.user, &v.group, &v.groupName, &v.lenderName, &v.providerName)
+	revoked, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (shareParties, error) {
+		var p shareParties
+		return p, r.Scan(append([]any{&p.id, &p.lender, &p.user, &p.group}, p.names()...)...)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("resource: revoke shares: %w", err)
 	}
+	return revoked, nil
+}
+
+// bodyFormat takes the display names of the share's lender and provider, in that order.
+func (s *Service) revokeShares(ctx context.Context, tx pgx.Tx, where string, args []any, bodyFormat string) ([]string, error) {
+	revoked, err := revokeRows(ctx, tx, where, args)
+	if err != nil {
+		return nil, err
+	}
 	ids := make([]string, 0, len(revoked))
-	for _, v := range revoked {
-		body := fmt.Sprintf(bodyFormat, v.lenderName, v.providerName)
-		if err := notifyGrantees(ctx, tx, v.shareParties, "share_changed", "Share revoked", body); err != nil {
+	for _, p := range revoked {
+		body := fmt.Sprintf(bodyFormat, p.lenderName, p.providerName)
+		if err := notifyGrantees(ctx, tx, p, "share_changed", "Share revoked", body); err != nil {
 			return nil, err
 		}
-		ids = append(ids, v.id)
+		ids = append(ids, p.id)
 	}
 	return ids, nil
 }
 
-func (s *Service) RevokeDirectShares(ctx context.Context, tx pgx.Tx, a, b string) error {
-	_, err := s.revokeShares(ctx, tx,
+// RevokeDirectShares tells the other side of each share that ended, never the actor.
+func (s *Service) RevokeDirectShares(ctx context.Context, tx pgx.Tx, actorID, otherID string) error {
+	revoked, err := revokeRows(ctx, tx,
 		`(s.lender_id = $1 AND s.grantee_user_id = $2) OR (s.lender_id = $2 AND s.grantee_user_id = $1)`,
-		[]any{a, b}, "You and %s are no longer friends, so your share of %s ended.")
-	return err
+		[]any{actorID, otherID})
+	if err != nil {
+		return err
+	}
+	for _, p := range revoked {
+		if p.lender == actorID {
+			err = notifyGrantees(ctx, tx, p, "share_changed", "Share revoked",
+				fmt.Sprintf("You and %s are no longer friends, so your share of %s ended.", p.lenderName, p.providerName))
+		} else {
+			err = notifyUsers(ctx, tx, []string{p.lender}, p.id, "share_changed", "Share revoked",
+				fmt.Sprintf("%s ended your friendship, so your share of %s with them ended.", p.userName, p.providerName))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// RevokeGroupShares also hides the lender's providers from the group they left.
-func (s *Service) RevokeGroupShares(ctx context.Context, tx pgx.Tx, groupID, lenderID string) error {
+// RevokeGroupShares runs when memberID left the group or actorID removed them. It also hides
+// the member's providers from the group, and tells a removed member which shares they lost.
+func (s *Service) RevokeGroupShares(ctx context.Context, tx pgx.Tx, groupID, memberID, actorID string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM provider_visible_groups v USING providers p
-		WHERE v.provider_id = p.id AND v.group_id = $1 AND p.owner_id = $2`, groupID, lenderID); err != nil {
+		WHERE v.provider_id = p.id AND v.group_id = $1 AND p.owner_id = $2`, groupID, memberID); err != nil {
 		return fmt.Errorf("resource: hide providers from group: %w", err)
 	}
-	_, err := s.revokeShares(ctx, tx, `s.grantee_group_id = $1 AND s.lender_id = $2`,
-		[]any{groupID, lenderID}, "%s is no longer in the group, so your share of %s ended.")
-	return err
+	if _, err := s.revokeShares(ctx, tx, `s.grantee_group_id = $1 AND s.lender_id = $2`,
+		[]any{groupID, memberID}, "%s is no longer in the group, so your share of %s ended."); err != nil {
+		return err
+	}
+	if memberID == actorID {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT s.id::text, `+shareNamesSQL+` FROM shares s
+		WHERE s.grantee_group_id = $1 AND s.lender_id <> $2 AND s.status NOT IN ('revoked', 'expired')
+			AND EXISTS (SELECT 1 FROM providers p WHERE p.id = s.provider_id AND p.deleted_at IS NULL)
+		ORDER BY s.created_at, s.id`, groupID, memberID)
+	if err != nil {
+		return fmt.Errorf("resource: list lost group shares: %w", err)
+	}
+	lost, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (shareParties, error) {
+		var p shareParties
+		return p, r.Scan(append([]any{&p.id}, p.names()...)...)
+	})
+	if err != nil {
+		return fmt.Errorf("resource: list lost group shares: %w", err)
+	}
+	for _, p := range lost {
+		body := fmt.Sprintf("You were removed from the group \"%s\", so you can no longer use %s's share of %s.",
+			p.groupName, p.lenderName, p.providerName)
+		if err := notifyUsers(ctx, tx, []string{memberID}, p.id, "share_changed", "Removed from group", body); err != nil {
+			return err
+		}
+	}
+	return nil
 }

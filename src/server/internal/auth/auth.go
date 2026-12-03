@@ -37,8 +37,8 @@ func conflict(message string) error { return &api.ConflictError{Kind: errConflic
 
 // ShareRevoker runs in the caller's tx, so a failed revocation rolls the relationship change back.
 type ShareRevoker interface {
-	RevokeDirectShares(ctx context.Context, tx pgx.Tx, a, b string) error
-	RevokeGroupShares(ctx context.Context, tx pgx.Tx, groupID, lenderID string) error
+	RevokeDirectShares(ctx context.Context, tx pgx.Tx, actorID, otherID string) error
+	RevokeGroupShares(ctx context.Context, tx pgx.Tx, groupID, memberID, actorID string) error
 }
 
 type Service struct {
