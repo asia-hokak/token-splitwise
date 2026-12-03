@@ -54,6 +54,7 @@ func Run(ctx context.Context) error {
 		tls:            cfg.tls(),
 		pool:           pool,
 		limiters:       defaultLimiters(),
+		trustedProxies: cfg.TrustedProxies,
 	}
 	for _, o := range cfg.AllowedOrigins {
 		deps.allowedOrigins[o] = true

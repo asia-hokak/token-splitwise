@@ -2,10 +2,13 @@ package api
 
 import (
 	"container/list"
+	"context"
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -80,22 +83,79 @@ func (l *bucketLimiter) forget(e *list.Element) {
 	delete(l.buckets, l.lru.Remove(e).(*bucket).key)
 }
 
-// ClientIP trusts RemoteAddr only: with no reverse proxy, X-Forwarded-For is attacker-set.
+type clientIPKey struct{}
+
+// ClientIP is the address WithClientIP resolved, else RemoteAddr's.
 // IPv6 is keyed by /56, a common end-site allocation, so rotating through the /64s one
 // customer holds does not reset a limit or fill the limiter with fresh keys.
 func ClientIP(r *http.Request) string {
+	ip, _ := r.Context().Value(clientIPKey{}).(netip.Addr)
+	host := r.RemoteAddr
+	if !ip.IsValid() {
+		ip, host = remoteAddr(r)
+	}
+	switch {
+	case !ip.IsValid():
+		return host
+	case ip.Is4():
+		return ip.String()
+	}
+	p, _ := ip.Prefix(56)
+	return p.Addr().String()
+}
+
+// WithClientIP resolves the client address once per request, for ClientIP to read.
+func WithClientIP(r *http.Request, trusted []netip.Prefix) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), clientIPKey{}, clientAddr(r, trusted)))
+}
+
+// clientAddr reads X-Forwarded-For only from a trusted proxy, and only as far as the first
+// untrusted hop: every hop left of it is whatever the client chose to send. An unparseable
+// hop on that walk means a proxy did not append the address it saw, so RemoteAddr is used.
+func clientAddr(r *http.Request, trusted []netip.Prefix) netip.Addr {
+	remote, _ := remoteAddr(r)
+	if !isTrusted(remote, trusted) {
+		return remote
+	}
+	var hops []string
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		hops = append(hops, strings.Split(v, ",")...)
+	}
+	ip := remote
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			return remote
+		}
+		ip = normalize(hop)
+		if !isTrusted(ip, trusted) {
+			break
+		}
+	}
+	return ip
+}
+
+func remoteAddr(r *http.Request) (netip.Addr, string) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return host
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, host
 	}
-	if ip4 := ip.To4(); ip4 != nil {
-		return ip4.String()
+	return normalize(ip), host
+}
+
+func normalize(ip netip.Addr) netip.Addr { return ip.Unmap().WithZone("") }
+
+func isTrusted(ip netip.Addr, trusted []netip.Prefix) bool {
+	for _, p := range trusted {
+		if p.Contains(ip) {
+			return true
+		}
 	}
-	return ip.Mask(net.CIDRMask(56, 128)).String()
+	return false
 }
 
 // RateLimited writes 429 with Retry-After in whole seconds, at least 1.

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -44,6 +45,7 @@ type handlerDeps struct {
 	proxyKeyAuth   proxyKeyAuthenticator
 	pool           *pgxpool.Pool
 	limiters       map[api.RateLimit]api.Limiter
+	trustedProxies []netip.Prefix
 }
 
 func (d *handlerDeps) base(next http.Handler) http.Handler {
@@ -51,6 +53,7 @@ func (d *handlerDeps) base(next http.Handler) http.Handler {
 		start := time.Now()
 		reqID := newRequestID()
 		r = r.WithContext(api.WithRequestID(r.Context(), reqID))
+		r = api.WithClientIP(r, d.trustedProxies)
 		sw := &statusWriter{ResponseWriter: w}
 		limitBodyTime(w, r)
 

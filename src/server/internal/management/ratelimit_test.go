@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,6 +38,31 @@ func TestRateLimitMiddleware(t *testing.T) {
 	}
 	if rec := login("192.0.2.2:1000", ""); rec.Code != 200 {
 		t.Fatalf("other IP limited: %d", rec.Code)
+	}
+}
+
+func TestRateLimitKeysClientsBehindTrustedProxy(t *testing.T) {
+	d := testDeps()
+	d.trustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	d.limiters[api.LoginIPLimit] = api.NewLimiter(2, time.Minute)
+	h := newTestHandler(t, d, []api.Route{
+		{Pattern: "POST /auth/login", Auth: api.Public, RateLimit: api.LoginIPLimit, Handler: whoami},
+	})
+	login := func(client string) int {
+		req := httptest.NewRequest("POST", "/api/auth/login", nil)
+		req.RemoteAddr = "10.0.0.2:5000"
+		req.Header.Set("X-Forwarded-For", client)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	login("203.0.113.1")
+	login("203.0.113.1")
+	if code := login("203.0.113.1"); code != http.StatusTooManyRequests {
+		t.Fatalf("3rd login from one client = %d, want 429", code)
+	}
+	if code := login("203.0.113.2"); code != http.StatusOK {
+		t.Fatalf("another client behind the same proxy = %d, want 200", code)
 	}
 }
 

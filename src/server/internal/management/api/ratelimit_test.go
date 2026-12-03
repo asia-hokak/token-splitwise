@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 	"time"
 )
@@ -86,6 +87,73 @@ func TestClientIP(t *testing.T) {
 		r.Header.Set("X-Forwarded-For", "198.51.100.9")
 		if got := ClientIP(r); got != want {
 			t.Errorf("ClientIP(%s) = %s, want %s", remote, got, want)
+		}
+	}
+}
+
+func TestClientAddrHopSelection(t *testing.T) {
+	trusted := []netip.Prefix{
+		netip.MustParsePrefix("10.0.0.0/8"),
+		netip.MustParsePrefix("192.0.2.10/32"),
+		netip.MustParsePrefix("2001:db8:ffff::/48"),
+	}
+	tests := []struct {
+		name, remote string
+		xff          []string
+		want         string
+	}{
+		{"untrusted remote ignores spoofed XFF", "198.51.100.1:1", []string{"203.0.113.5"}, "198.51.100.1"},
+		{"trusted remote, single hop", "10.0.0.1:1", []string{"203.0.113.5"}, "203.0.113.5"},
+		{"several trusted hops", "10.0.0.1:1", []string{"1.2.3.4, 203.0.113.5, 10.0.0.3,192.0.2.10"}, "203.0.113.5"},
+		{"all hops trusted takes leftmost", "10.0.0.1:1", []string{"10.0.0.5, 192.0.2.10, 10.0.0.4"}, "10.0.0.5"},
+		{"missing header", "10.0.0.1:1", nil, "10.0.0.1"},
+		{"empty header", "10.0.0.1:1", []string{""}, "10.0.0.1"},
+		{"garbage hop on the walk", "10.0.0.1:1", []string{"203.0.113.5, not-an-ip"}, "10.0.0.1"},
+		{"garbage between trusted hops", "10.0.0.1:1", []string{"203.0.113.5, garbage, 10.0.0.3"}, "10.0.0.1"},
+		{"empty hop on the walk", "10.0.0.1:1", []string{"203.0.113.5, , 10.0.0.3"}, "10.0.0.1"},
+		{"hop with a port", "10.0.0.1:1", []string{"203.0.113.5:4711"}, "10.0.0.1"},
+		{"garbage left of the client is never read", "10.0.0.1:1", []string{"garbage, 203.0.113.5"}, "203.0.113.5"},
+		{"multiple header lines", "10.0.0.1:1", []string{"1.2.3.4, 203.0.113.5", "10.0.0.2"}, "203.0.113.5"},
+		{"multiple header lines, client on the last", "10.0.0.1:1", []string{"203.0.113.9", "203.0.113.5, 10.0.0.2"}, "203.0.113.5"},
+		{"IPv6 proxy and client", "[2001:db8:ffff::1]:443", []string{"2001:db8:1::7, 2001:db8:ffff::2"}, "2001:db8:1::7"},
+		{"IPv4-mapped remote and hop", "[::ffff:10.0.0.1]:1", []string{"::ffff:203.0.113.5, ::ffff:10.0.0.9"}, "203.0.113.5"},
+		{"zone stripped", "10.0.0.1:1", []string{"fe80::1%eth0"}, "fe80::1"},
+		{"untrusted mapped remote", "[::ffff:198.51.100.1]:1", []string{"203.0.113.5"}, "198.51.100.1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest("GET", "/", nil)
+			r.RemoteAddr = tt.remote
+			for _, v := range tt.xff {
+				r.Header.Add("X-Forwarded-For", v)
+			}
+			if got := clientAddr(r, trusted); got.String() != tt.want {
+				t.Errorf("clientAddr = %s, want %s", got, tt.want)
+			}
+		})
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "10.0.0.1:1"
+	r.Header.Set("X-Forwarded-For", "203.0.113.5")
+	if got := clientAddr(r, nil); got.String() != "10.0.0.1" {
+		t.Errorf("no trusted proxies: clientAddr = %s, want RemoteAddr", got)
+	}
+}
+
+func TestClientIPBehindTrustedProxy(t *testing.T) {
+	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	for xff, want := range map[string]string{
+		"203.0.113.5":            "203.0.113.5",
+		"2001:db8:0:ff::1":       "2001:db8::",
+		"::ffff:203.0.113.5":     "203.0.113.5",
+		"not-an-ip":              "10.0.0.1",
+		"203.0.113.5, 10.0.0.77": "203.0.113.5",
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = "10.0.0.1:1"
+		r.Header.Set("X-Forwarded-For", xff)
+		if got := ClientIP(WithClientIP(r, trusted)); got != want {
+			t.Errorf("ClientIP with XFF %q = %s, want %s", xff, got, want)
 		}
 	}
 }

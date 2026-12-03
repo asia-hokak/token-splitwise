@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -32,6 +33,7 @@ type config struct {
 	UpstreamAllowInsecureHosts []string
 	UpstreamHeaderTimeout      time.Duration
 	UpstreamIdleTimeout        time.Duration
+	TrustedProxies             []netip.Prefix
 }
 
 func (c config) tls() bool { return c.TLSCertFile != "" }
@@ -122,6 +124,18 @@ func loadConfig(getenv func(string) string) (config, error) {
 		}
 	}
 
+	if raw := getenv("TS_TRUSTED_PROXIES"); strings.TrimSpace(raw) != "" {
+		for _, entry := range strings.Split(raw, ",") {
+			p, ok := parseTrustedProxy(strings.TrimSpace(entry))
+			if !ok {
+				bad("TS_TRUSTED_PROXIES", "each entry must be an IPv4 or IPv6 address or CIDR prefix; no empty entries, hostnames or ports")
+				c.TrustedProxies = nil
+				break
+			}
+			c.TrustedProxies = append(c.TrustedProxies, p)
+		}
+	}
+
 	for _, d := range []struct {
 		name string
 		dst  *time.Duration
@@ -178,6 +192,23 @@ func validHostPort(s string) bool {
 		}
 	}
 	return true
+}
+
+// parseTrustedProxy keys IPv4-mapped entries as IPv4, as api.ClientIP does addresses.
+func parseTrustedProxy(s string) (netip.Prefix, bool) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		ip, err := netip.ParseAddr(s)
+		if err != nil {
+			return netip.Prefix{}, false
+		}
+		ip = ip.WithZone("")
+		p = netip.PrefixFrom(ip, ip.BitLen())
+	}
+	if p.Addr().Is4In6() && p.Bits() >= 96 {
+		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+	}
+	return p.Masked(), true
 }
 
 // parseOrigin never surfaces url.Parse errors: their text contains the value.
