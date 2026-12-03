@@ -38,6 +38,7 @@ const REQUEST = {
   message: 'for the hackathon',
   created_at: '2026-12-02T00:00:00Z',
 }
+const GROUP_REQUEST = { ...REQUEST, group: { id: 'g-1', name: 'Hackers' } }
 
 interface Fixture {
   providers?: unknown[]
@@ -386,6 +387,73 @@ describe('lend: requests for access', () => {
       message: 'Bob can now use Work Claude.',
       variant: 'success',
     })
+    expect(shown.map((dialog) => dialog.kind)).not.toContain('confirm')
+  })
+
+  test('accepts a group request only after confirming the whole group gets it', async () => {
+    const { ctx, shown, toasts } = fakeContext([
+      'Requests for access',
+      'Bob asks for Work Claude for group Hackers',
+      'Accept',
+      true,
+    ])
+    const { fetchImpl, requests } = server({
+      requests: [GROUP_REQUEST],
+      reply: () => Response.json({ ...GROUP_REQUEST, status: 'accepted' }),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    const confirm = shown.at(-1)
+    expect(confirm?.kind).toBe('confirm')
+    expect(confirm?.message).toContain(
+      'shares Work Claude with the whole group “Hackers”'
+    )
+    expect(posts(requests).map((request) => request.url)).toEqual([
+      'https://splitwise.test/api/share-requests/r-1/accept',
+    ])
+    expect(toasts[0]).toEqual({
+      title: 'Request accepted',
+      message: 'Group Hackers can now use Work Claude.',
+      variant: 'success',
+    })
+  })
+
+  test('sends nothing when the group confirmation is cancelled', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Requests for access',
+      'Bob asks for Work Claude for group Hackers',
+      'Accept',
+      false,
+    ])
+    const { fetchImpl, requests } = server({ requests: [GROUP_REQUEST] })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(posts(requests)).toHaveLength(0)
+    expect(toasts).toEqual([])
+  })
+
+  test('shows a group name from another user as plain text', async () => {
+    const hostile = { id: 'g-1', name: `${ESC}[31mHack${RLO}ers` }
+    const { ctx, shown } = fakeContext([
+      'Requests for access',
+      'Bob asks for Work Claude for group [31mHack ers',
+      'Accept',
+      false,
+    ])
+    const { fetchImpl } = server({
+      requests: [{ ...GROUP_REQUEST, group: hostile }],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    const texts = [shown[1]?.options?.[0]?.title, shown.at(-1)?.message]
+    for (const text of texts) {
+      expect(text).toContain('Hack ers')
+      expect(text).not.toContain(ESC)
+      expect(text).not.toContain(RLO)
+    }
   })
 
   test('declines a request', async () => {

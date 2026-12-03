@@ -327,10 +327,17 @@ async function answerRequest(
     const provider = providerById.get(request.provider_id)
     return provider ? providerName(provider) : plain(request.provider_id)
   }
+  const groupOf = (request: ShareRequest) =>
+    request.group && label(request.group.name, request.group.id)
+  const asks = (request: ShareRequest) => {
+    const line = `${label(request.requester.display_name, request.requester.handle)} asks for ${nameOf(request)}`
+    const group = groupOf(request)
+    return group === undefined ? line : `${line} for group ${group}`
+  }
   const request = await selectWide(ui, {
     title: firstPage('Requests for access', requests),
     options: requests.items.map((item) => ({
-      title: `${label(item.requester.display_name, item.requester.handle)} asks for ${nameOf(item)}`,
+      title: asks(item),
       value: item,
       description:
         item.message === undefined
@@ -344,8 +351,9 @@ async function answerRequest(
     request.requester.handle
   )
   const provider = nameOf(request)
+  const group = groupOf(request)
   const decision = await selectWide<Decision>(ui, {
-    title: `${requester} asks for ${provider}`,
+    title: asks(request),
     options: [
       {
         title: 'Accept',
@@ -362,8 +370,20 @@ async function answerRequest(
   })
   const path = { params: { path: { requestId: request.id } } }
   if (decision === 'accept') {
+    if (group !== undefined) {
+      const confirmed = await ui.dialog.confirm({
+        title: 'Share with the whole group?',
+        message: `Accepting shares ${provider} with the whole group “${group}”, not just ${requester}: ${termsSummary(request.terms)}.`,
+        label: { confirm: 'Share with group' },
+      })
+      if (confirmed !== true) return
+    }
     await unwrap(client.POST('/share-requests/{requestId}/accept', path))
-    success(ui, 'Request accepted', `${requester} can now use ${provider}.`)
+    success(
+      ui,
+      'Request accepted',
+      `${group === undefined ? requester : `Group ${group}`} can now use ${provider}.`
+    )
   }
   if (decision === 'decline') {
     await unwrap(client.POST('/share-requests/{requestId}/decline', path))
