@@ -21,6 +21,8 @@ Release gate: runs every tests/**/*.test.ts, one run per file and mode, from $RO
   rate-limit    tests/security/rate-limit.test.ts only this way: TS_E2E_RATE_LIMIT=1, the
                 separate-session form of e2e-env.sh --with-rate-limit
   dns-stub      tests/security/rebinding.test.ts only this way: e2e-env.sh --dns-stub
+  new-key       tests/e2e/credential-key.test.ts only this way: e2e-env.sh --restart-with-new-key;
+                its counts add up the before and after runs
 
 Runs are sequential: at most one harness server and its containers exist at a time, and the
 gate stops if a finished run left a container behind. Each run is limited to
@@ -57,10 +59,8 @@ mkdir -p -- "$LOG_DIR"
 
 runs=0 failed=0 total_pass=0 total_skip=0 total_fail=0
 
-count() { # <pass|skip|fail> <log>: bun's last summary line of that kind
-  local n
-  n=$(sed -nE "s/^ *([0-9]+) $1\$/\\1/p" "$2" | tail -n 1)
-  echo "${n:-0}"
+count() { # <pass|skip|fail> <log>: the sum of bun's summary lines of that kind
+  sed -nE "s/^ *([0-9]+) $1\$/\\1/p" "$2" | awk '{ n += $1 } END { print n + 0 }'
 }
 
 run() { # <file> <mode> <command...>
@@ -98,6 +98,9 @@ for file in tests/**/*.test.ts; do
       ;;
     tests/security/rebinding.test.ts)
       run "$file" dns-stub "$E2E" --dns-stub "$worktree" -- bun test "./$file"
+      ;;
+    tests/e2e/credential-key.test.ts)
+      run "$file" new-key "$E2E" --restart-with-new-key "$worktree" -- bun test "./$file"
       ;;
     *)
       if ! grep -qE "$LIVE_PATTERN" "$file"; then

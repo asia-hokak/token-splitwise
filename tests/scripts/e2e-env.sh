@@ -16,7 +16,8 @@ readonly DEFAULT_IDLE_TIMEOUT=30s
 
 usage() {
   cat <<EOF
-Usage: tests/scripts/e2e-env.sh [--with-rate-limit] [--no-dashboard | --dns-stub] <server-worktree> -- <command...>
+Usage: tests/scripts/e2e-env.sh [--with-rate-limit] [--no-dashboard | --dns-stub] [--restart-with-new-key]
+                               <server-worktree> -- <command...>
 
 Builds <server-worktree>/src/server (go build ./cmd/server), starts a throwaway $PG_IMAGE
 container and the server on 127.0.0.1, applies $FIXTURE, runs the command, and
@@ -46,6 +47,12 @@ Command and working directory:
                       namespace and resolves only through it; Postgres joins the network.
                       TS_UPSTREAM_ALLOW_INSECURE_HOSTS is empty, so the mock upstream is not
                       usable: run only tests/security/rebinding.test.ts in this mode.
+  --restart-with-new-key
+                      run the command twice with TS_E2E_KEY_PHASE=before, then =after. In
+                      between, the server is stopped and started again from the same binary on
+                      the same database and port with a fresh random credential key; the
+                      fixture is not reapplied. The second run is skipped if the first fails.
+                      Not with --dns-stub. Run only tests/e2e/credential-key.test.ts this way.
 
 Exported to the command:
   TS_E2E_BASE_URL         http://127.0.0.1:<port> of the server (http://<ip>:8080 with --dns-stub)
@@ -62,6 +69,9 @@ Exported to the command:
   TS_E2E_UPSTREAM_HEADER_TIMEOUT_S, TS_E2E_UPSTREAM_IDLE_TIMEOUT_S
                           the server's TS_UPSTREAM_HEADER_TIMEOUT and TS_UPSTREAM_IDLE_TIMEOUT
                           in whole seconds
+  TS_E2E_KEY_PHASE        with --restart-with-new-key, before or after; else unset
+  TS_E2E_STATE_FILE       with --restart-with-new-key, a path in the runtime dir (not created) for
+                          the before run to hand state to the after run; else unset
 
 Server environment: only PATH, HOME, the TS_* settings generated here (a fresh random
 credential key, loopback ports, debug logging, request bodies not persisted, no TLS, the
@@ -108,6 +118,7 @@ rand_b64() { head -c "$1" /dev/urandom | base64 | tr -d '\n'; }
 with_rate_limit=0
 no_dashboard=0
 dns_stub=0
+new_key=0
 worktree=""
 cmd=()
 while (($#)); do
@@ -129,6 +140,10 @@ while (($#)); do
       no_dashboard=1
       shift
       ;;
+    --restart-with-new-key)
+      new_key=1
+      shift
+      ;;
     --)
       shift
       cmd=("$@")
@@ -143,6 +158,7 @@ while (($#)); do
   esac
 done
 [[ -n $worktree ]] || usage_error "missing <server-worktree>"
+((!(new_key && dns_stub))) || usage_error "--restart-with-new-key cannot be combined with --dns-stub"
 
 duration_s() { # <Go duration>: a positive integer and one unit, s, m or h
   [[ $1 =~ ^([0-9]{1,6})(s|m|h)$ ]] || return 1
@@ -332,54 +348,57 @@ if ((!no_dashboard)); then
 EOF
 fi
 
-log "starting server on $base_url${mock_port:+ (mock upstream port $mock_port)}, upstream header timeout $upstream_header_timeout, idle timeout $upstream_idle_timeout"
-(
-  while IFS= read -r name; do
-    case $name in
-      PATH | HOME) ;;
-      DOCKER_*) ((dns_stub)) || unset "$name" 2>/dev/null || true ;;
-      TS_E2E_*) unset "$name" 2>/dev/null || true ;;
-      TS_*) ;;
-      *) unset "$name" 2>/dev/null || true ;;
-    esac
-  done < <(compgen -e)
-  export TS_HTTP_ADDR=$http_addr \
-    TS_PUBLIC_URL=$base_url \
-    TS_ALLOWED_ORIGINS=$ALLOWED_ORIGIN \
-    TS_DATABASE_URL="postgres://ts:$pg_password@$pg_addr/ts?sslmode=disable" \
-    TS_CREDENTIAL_ENCRYPTION_KEY=$credential_key \
-    TS_LOG_LEVEL=debug \
-    TS_PERSIST_REQUEST_BODIES=false \
-    TS_TLS_CERT_FILE= \
-    TS_TLS_KEY_FILE= \
-    TS_DASHBOARD_DIR=$dashboard_dir \
-    TS_UPSTREAM_ALLOW_INSECURE_HOSTS=${mock_port:+127.0.0.1:$mock_port} \
-    TS_UPSTREAM_HEADER_TIMEOUT=$upstream_header_timeout \
-    TS_UPSTREAM_IDLE_TIMEOUT=$upstream_idle_timeout
-  if ((dns_stub)); then
-    env_args=()
-    while IFS= read -r name; do env_args+=(-e "$name"); done < <(compgen -e -X '!TS_*')
-    # Bare -e names keep the key and password off argv.
-    exec docker run --rm --name "$SERVER_CONTAINER" --network "container:$STUB_CONTAINER" \
-      -v "$RUNTIME_DIR/server:/server:ro" -v "$RUNTIME_DIR/resolv.conf:/etc/resolv.conf:ro" \
-      "${env_args[@]}" --entrypoint /server "$PG_IMAGE"
-  fi
-  exec "$RUNTIME_DIR/server"
-) >>"$LOG_FILE" 2>&1 &
-SERVER_PID=$!
-
 server_failed() {
   log "error: $1; last 50 lines of $LOG_FILE:"
   tail -n 50 "$LOG_FILE" >&2
   exit 1
 }
-deadline=$((SECONDS + SERVER_READY_TIMEOUT))
-until [[ $(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "$base_url/healthz") == 200 ]]; do
-  kill -0 "$SERVER_PID" 2>/dev/null || server_failed "server exited before /healthz returned 200"
-  ((SECONDS < deadline)) || server_failed "/healthz did not return 200 within ${SERVER_READY_TIMEOUT}s"
-  sleep 0.2
-done
-log "server healthy"
+start_server() {
+  (
+    while IFS= read -r name; do
+      case $name in
+        PATH | HOME) ;;
+        DOCKER_*) ((dns_stub)) || unset "$name" 2>/dev/null || true ;;
+        TS_E2E_*) unset "$name" 2>/dev/null || true ;;
+        TS_*) ;;
+        *) unset "$name" 2>/dev/null || true ;;
+      esac
+    done < <(compgen -e)
+    export TS_HTTP_ADDR=$http_addr \
+      TS_PUBLIC_URL=$base_url \
+      TS_ALLOWED_ORIGINS=$ALLOWED_ORIGIN \
+      TS_DATABASE_URL="postgres://ts:$pg_password@$pg_addr/ts?sslmode=disable" \
+      TS_CREDENTIAL_ENCRYPTION_KEY=$credential_key \
+      TS_LOG_LEVEL=debug \
+      TS_PERSIST_REQUEST_BODIES=false \
+      TS_TLS_CERT_FILE= \
+      TS_TLS_KEY_FILE= \
+      TS_DASHBOARD_DIR=$dashboard_dir \
+      TS_UPSTREAM_ALLOW_INSECURE_HOSTS=${mock_port:+127.0.0.1:$mock_port} \
+      TS_UPSTREAM_HEADER_TIMEOUT=$upstream_header_timeout \
+      TS_UPSTREAM_IDLE_TIMEOUT=$upstream_idle_timeout
+    if ((dns_stub)); then
+      env_args=()
+      while IFS= read -r name; do env_args+=(-e "$name"); done < <(compgen -e -X '!TS_*')
+      # Bare -e names keep the key and password off argv.
+      exec docker run --rm --name "$SERVER_CONTAINER" --network "container:$STUB_CONTAINER" \
+        -v "$RUNTIME_DIR/server:/server:ro" -v "$RUNTIME_DIR/resolv.conf:/etc/resolv.conf:ro" \
+        "${env_args[@]}" --entrypoint /server "$PG_IMAGE"
+    fi
+    exec "$RUNTIME_DIR/server"
+  ) >>"$LOG_FILE" 2>&1 &
+  SERVER_PID=$!
+
+  local deadline=$((SECONDS + SERVER_READY_TIMEOUT))
+  until [[ $(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "$base_url/healthz") == 200 ]]; do
+    kill -0 "$SERVER_PID" 2>/dev/null || server_failed "server exited before /healthz returned 200"
+    ((SECONDS < deadline)) || server_failed "/healthz did not return 200 within ${SERVER_READY_TIMEOUT}s"
+    sleep 0.2
+  done
+  log "server healthy"
+}
+log "starting server on $base_url${mock_port:+ (mock upstream port $mock_port)}, upstream header timeout $upstream_header_timeout, idle timeout $upstream_idle_timeout"
+start_server
 
 if ((skip_fixtures)); then
   log "skipping $FIXTURE (TS_E2E_SKIP_FIXTURES=1)"
@@ -391,7 +410,7 @@ else
   log "applied $FIXTURE: $psql_out"
 fi
 
-unset TS_E2E_MOCK_PORT TS_E2E_DASHBOARD_MARKER TS_E2E_NO_DASHBOARD TS_E2E_DNS_STUB_URL
+unset TS_E2E_MOCK_PORT TS_E2E_DASHBOARD_MARKER TS_E2E_NO_DASHBOARD TS_E2E_DNS_STUB_URL TS_E2E_KEY_PHASE TS_E2E_STATE_FILE
 export TS_E2E_BASE_URL=$base_url TS_E2E_ALLOWED_ORIGIN=$ALLOWED_ORIGIN \
   TS_E2E_UPSTREAM_HEADER_TIMEOUT_S=$header_timeout_s TS_E2E_UPSTREAM_IDLE_TIMEOUT_S=$idle_timeout_s
 if ((dns_stub)); then
@@ -416,7 +435,21 @@ run_command() {
   return "$rc"
 }
 status=0
-run_command "${cmd[@]}" || status=$?
+if ((new_key)); then
+  export TS_E2E_STATE_FILE=$RUNTIME_DIR/key-phase-state.json
+  run_command env TS_E2E_KEY_PHASE=before "${cmd[@]}" || status=$?
+  log "before run exited $status"
+  if ((status == 0)); then
+    stop_pid "$SERVER_PID" || true
+    credential_key=$(rand_b64 32)
+    log "restarting the server on the same database and port with a new credential key"
+    start_server
+    log "running in $ROOT: TS_E2E_KEY_PHASE=after ${cmd[*]}"
+    run_command env TS_E2E_KEY_PHASE=after "${cmd[@]}" || status=$?
+  fi
+else
+  run_command "${cmd[@]}" || status=$?
+fi
 log "command exited $status"
 if ((with_rate_limit)); then
   log "running in $ROOT: TS_E2E_RATE_LIMIT=1 ${RATE_LIMIT_CMD[*]}"
