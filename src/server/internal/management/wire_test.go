@@ -25,8 +25,12 @@ func wiredHandler(t *testing.T) (http.Handler, *pgxpool.Pool) {
 
 func wiredHub(t *testing.T) (http.Handler, *pgxpool.Pool, *eventHub) {
 	t.Helper()
+	return wiredWith(t, testDeps())
+}
+
+func wiredWith(t *testing.T, deps *handlerDeps) (http.Handler, *pgxpool.Pool, *eventHub) {
+	t.Helper()
 	pool := storagetest.NewDB(t)
-	deps := testDeps()
 	deps.pool = pool
 	cfg := Config{CredentialKey: make([]byte, 32)}
 	rand.Read(cfg.CredentialKey)
@@ -92,6 +96,31 @@ func TestWiredRoutesAreServed(t *testing.T) {
 				t.Errorf("GET %s with %s credential = %d %s, want 401", path, name, rec.Code, rec.Body)
 			}
 		}
+	}
+}
+
+func TestWiredModelsListIsRateLimitedPerUser(t *testing.T) {
+	deps := testDeps()
+	deps.limiters[api.ProxyLimit] = api.NewLimiter(1, time.Minute)
+	h, _, _ := wiredWith(t, deps)
+	_, token := register(t, h, "alice")
+	var keys []string
+	for range 2 {
+		rec := serveJSON(h, http.MethodPost, "/api/me/api-keys", token, map[string]string{"name": "k"})
+		var k struct{ Secret string }
+		if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &k) != nil {
+			t.Fatalf("create key = %d %s", rec.Code, rec.Body)
+		}
+		keys = append(keys, k.Secret)
+	}
+
+	if rec := serveJSON(h, http.MethodGet, "/v1/models", keys[0], nil); rec.Code != http.StatusOK {
+		t.Fatalf("first GET /v1/models = %d %s", rec.Code, rec.Body)
+	}
+	rec := serveJSON(h, http.MethodGet, "/v1/models", keys[1], nil)
+	assertError(t, "GET /v1/models with the user's other key", rec, 429, "rate_limited", v1RateLimited)
+	if rec.Header().Get("Retry-After") != "60" {
+		t.Errorf("Retry-After %q, want 60", rec.Header().Get("Retry-After"))
 	}
 }
 
