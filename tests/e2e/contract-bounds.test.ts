@@ -13,6 +13,7 @@ type Case = {
   echo?: (body: Json) => Json;
   // Maps the contract-checked value to the one sent, for values that depend on the running server.
   prepare?: (value: Json) => Promise<Json>;
+  field?: string;
 };
 
 const UPPER = ["maxLength", "maxItems", "maximum", "pattern"];
@@ -95,10 +96,10 @@ const PASSWORD = text(PASSWORD_KEYS[0]);
 const LAST_EVENT_ID: Values = { at: [hex(64)] };
 
 const SKIPPED: [RegExp, string][] = [
-  [/^(createSettlement|respondSettlement) /, "settlement bounds belong to the settlement suite"],
   [/ path:\w+ pattern$/, "out-of-range path ids are in tests/security/input-validation.test.ts; an in-range unknown id only reaches 404"],
   [/ (body|query):[\w.]*(_id|_ids\[\]|\.id) pattern$/, "must name an existing object, and the server picks its id length"],
   [/^(updateShare|createShareRequest|counterShareRequest) body:(terms\.)?usd_limit\.amount pattern$/, "the same PositiveMoney schema as createShare"],
+  [/^createSettlement body:amount\.amount pattern$/, "the same PositiveMoney schema as createShare; tests/e2e/settlements.test.ts sends the largest amount"],
   [
     /^changePassword body:current_password minLength$/,
     "no account has a password shorter than register's minLength, and a wrong current_password is the same 400 as an empty one",
@@ -146,6 +147,9 @@ const shareBody = async (fields: Json) => ({
   models: [MODEL],
   ...fields,
 });
+
+const settle = (fields: Json, headers = idempotent()) =>
+  post("/settlements", { to_user_id: B.id, amount: { amount: "0.01", currency: "USD" }, ...fields }, A, headers);
 
 async function askFor(fields: Json, headers: Record<string, string>): Promise<HttpResult> {
   const provider = await providerOffering([MODEL]);
@@ -424,6 +428,15 @@ const UPPER_CASES: Case[] = [
     echo: (b) => b.message,
   },
   {
+    key: "createSettlement header:Idempotency-Key maxLength",
+    make: randomText,
+    ok: 201,
+    prepare: freshKey,
+    field: "Idempotency-Key",
+    send: (v) => settle({}, { "idempotency-key": v }),
+  },
+  { key: "createSettlement body:note maxLength", make: text, ok: 201, field: "note", send: (v) => settle({ note: v }), echo: (b) => b.note },
+  {
     key: "markNotificationsRead body:ids maxItems",
     make: (k) => items(k, () => hex(64)),
     ok: 204,
@@ -571,7 +584,8 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
       test(`${c.key}: ${label(c.values.beyond)}, one ${isLower(c.key) ? "below" : "past"} the limit, is 400 while the limit itself is ${c.ok}`, async () => {
         const prepare = c.prepare ?? (async (v: Json) => v);
         must(await c.send(await prepare(c.values.at[0])), c.ok, `${c.key} at the limit (control)`);
-        must(await c.send(await prepare(c.values.beyond)), 400, c.key);
+        const rejected = must(await c.send(await prepare(c.values.beyond)), 400, c.key);
+        if (c.field) expect(rejected.error).toMatchObject({ code: "validation_failed", fields: { [c.field]: expect.any(String) } });
       }, TEST_TIMEOUT_MS);
     }
   }
