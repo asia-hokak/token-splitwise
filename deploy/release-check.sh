@@ -74,6 +74,35 @@ compose_smoke() {
   curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "http://$(compose port server 8080)/healthz"
 }
 
+# Prints the body of $1 once its status is $2 and its Content-Type matches the regex $3.
+fetch() {
+  local out meta
+  out=$(curl -sS -w '\n%{http_code} %{content_type}' "$1") || return
+  meta=${out##*$'\n'}
+  [[ $meta =~ ^$2\ ($3)(;|$) ]] || { echo "$1: got $meta, want $2 $3" >&2; return 1; }
+  printf '%s\n' "${out%$'\n'*}"
+}
+
+dashboard() {
+  local base index asset type n=0
+  base=http://$(compose port server 8080) || return
+  index=$(fetch "$base/" 200 text/html) && grep -q '<div id="root">' <<<"$index" || return
+  [ "$(fetch "$base/borrow" 200 text/html)" = "$index" ] ||
+    { echo "/borrow is not index.html" >&2; return 1; }
+  while read -r asset; do
+    case $asset in
+      *.js) type='(application|text)/javascript' ;;
+      *.css) type=text/css ;;
+      *) type='[^;]+' ;;
+    esac
+    fetch "$base$asset" 200 "$type" >/dev/null || return
+    n=$((n + 1))
+  done < <(grep -o '/assets/[^"]*' <<<"$index" | sort -u)
+  [ "$n" -gt 0 ] || { echo "index.html references no /assets/ files" >&2; return 1; }
+  fetch "$base/api/does-not-exist" 404 application/json |
+    jq -e '.error | (.code | type == "string") and (.message | type == "string")'
+}
+
 backup_sh() {
   COMPOSE_PROJECT_NAME=$project COMPOSE_FILE=deploy/compose.yaml:$secrets/override.yaml \
     COMPOSE_ENV_FILES=$secrets/env deploy/backup.sh "$@"
@@ -104,7 +133,7 @@ db_private() {
       compose -f deploy/compose.tls.yaml config --format json | jq -e "$check"
 }
 
-export -f compose prints_nothing go_test_race compose_smoke backup_sh backup_restore db_private
+export -f compose prints_nothing go_test_race compose_smoke fetch dashboard backup_sh backup_restore db_private
 
 db_password=$(openssl rand -hex 16) && key=$(openssl rand -base64 32) || exit 1
 (
@@ -145,10 +174,11 @@ gate db-private 60 db_private
 
 if gate image 1200 docker build -f deploy/Dockerfile -t "$image" .; then
   gate compose 300 compose_smoke
+  gate dashboard 60 dashboard
   gate backup-restore 600 backup_restore
   stop_containers
 else
-  skip compose backup-restore
+  skip compose dashboard backup-restore
 fi
 
 exit "$failed"
