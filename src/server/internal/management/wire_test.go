@@ -137,6 +137,45 @@ func TestWiredEventStreamFollowsItsSession(t *testing.T) {
 	}
 }
 
+func TestWiredFriendAcceptReachesRequesterStream(t *testing.T) {
+	h, pool, hub := wiredHub(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { hub.listen(ctx); close(stopped) }()
+	srv := httptest.NewServer(h)
+	t.Cleanup(func() { hub.close(); srv.Close(); cancel(); <-stopped })
+	waitListening(t, pool)
+	_, aliceToken := register(t, h, "alice")
+	_, bobToken := register(t, h, "bob")
+
+	rec := serveJSON(h, http.MethodPost, "/api/friend-requests", aliceToken, map[string]string{"handle": "bob"})
+	var fr struct{ ID string }
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &fr) != nil {
+		t.Fatalf("send friend request = %d %s", rec.Code, rec.Body)
+	}
+	s, resp := openStream(t, srv, aliceToken, "")
+	if s == nil {
+		t.Fatalf("open stream = %d", resp.StatusCode)
+	}
+	if rec := serveJSON(h, http.MethodPost, "/api/friend-requests/"+fr.ID+"/accept", bobToken, nil); rec.Code != http.StatusOK {
+		t.Fatalf("accept = %d %s", rec.Code, rec.Body)
+	}
+	var ev struct {
+		Type         string `json:"type"`
+		Notification struct {
+			Kind    string `json:"kind"`
+			Subject struct{ Type, ID string }
+		} `json:"notification"`
+	}
+	if err := json.Unmarshal([]byte(s.next(t).data), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if ev.Type != "notification" || ev.Notification.Kind != "friend_request_accepted" ||
+		ev.Notification.Subject.Type != "friend_request" || ev.Notification.Subject.ID != fr.ID {
+		t.Fatalf("event = %+v", ev)
+	}
+}
+
 // A proxy stream outlives any shutdown grace: its context must be cancelled while the server
 // still waits, so the handler books the usage the upstream already billed before exit.
 func TestServeCancelsInFlightRequestsAtShutdown(t *testing.T) {
