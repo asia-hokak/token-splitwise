@@ -1,0 +1,260 @@
+package storage
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	foreignKeyViolation = "23503"
+	uniqueViolation     = "23505"
+	checkViolation      = "23514"
+	restrictViolation   = "23001"
+)
+
+// requireViolation asserts err is a PostgreSQL error with the given SQLSTATE and, when
+// constraint is non-empty, raised by that named constraint, so each test fails for the
+// reason it claims to test.
+func requireViolation(t *testing.T, err error, code, constraint string) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		t.Fatalf("err = %v, want PostgreSQL error %s (%s)", err, code, constraint)
+	}
+	if pgErr.Code != code || (constraint != "" && pgErr.ConstraintName != constraint) {
+		t.Fatalf("got %s on %q (%s), want %s on %q", pgErr.Code, pgErr.ConstraintName, pgErr.Message, code, constraint)
+	}
+}
+
+// schemaFixture is a lender (bob) sharing his provider directly with a borrower (alice).
+type schemaFixture struct {
+	pool                                *pgxpool.Pool
+	alice, bob, provider, share, rateID string
+}
+
+func newSchemaFixture(t *testing.T) schemaFixture {
+	t.Helper()
+	f := schemaFixture{pool: migratedTestDB(t)}
+	f.alice = f.id(t, insertUser+" RETURNING id", "alice")
+	f.bob = f.id(t, insertUser+" RETURNING id", "bob")
+	f.provider = f.id(t, `INSERT INTO providers
+		(owner_id, kind, display_name, credential_ciphertext, credential_nonce, credential_key_version)
+		VALUES ($1, 'anthropic', 'Bob Anthropic', '\x01', '\x02', 1) RETURNING id`, f.bob)
+	f.share = f.id(t, `INSERT INTO shares
+		(provider_id, lender_id, grantee_user_id, approval_mode, status, ends_at)
+		VALUES ($1, $2, $3, 'auto', 'active', now() + interval '1 day') RETURNING id`,
+		f.provider, f.bob, f.alice)
+	f.rateID = f.id(t, `INSERT INTO rate_cards
+		(provider_kind, model, version, source, effective_from, input_nano_per_mtok, output_nano_per_mtok)
+		VALUES ('anthropic', 'm', 'v1', 'test fixture', now(), 3000000000, 15000000000) RETURNING id`)
+	return f
+}
+
+func (f schemaFixture) id(t *testing.T, sql string, args ...any) string {
+	t.Helper()
+	var id string
+	if err := f.pool.QueryRow(context.Background(), sql, args...).Scan(&id); err != nil {
+		t.Fatalf("fixture insert: %v", err)
+	}
+	return id
+}
+
+func (f schemaFixture) exec(sql string, args ...any) error {
+	_, err := f.pool.Exec(context.Background(), sql, args...)
+	return err
+}
+
+const insertShare = `INSERT INTO shares
+	(provider_id, lender_id, grantee_user_id, grantee_group_id, approval_mode, status, ends_at)
+	VALUES ($1, $2, $3, $4, 'auto', 'active', now() + interval '1 day')`
+
+const insertUsage = `INSERT INTO usage_events
+	(request_id, share_id, provider_id, model, borrower_id, lender_id,
+	 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
+	 cost_nano, rate_card_id, resolution, own_resource, outcome)
+	VALUES ($1, $2, $3, 'm', $4, $5, 10, 20, 0, 0, 0, $6, $7, $8, false, 'completed')`
+
+// resolvedUsage records alice using bob's share at the given cost and returns the event id.
+func (f schemaFixture) resolvedUsage(t *testing.T, requestID string, costNano int64) string {
+	t.Helper()
+	return f.id(t, insertUsage+" RETURNING id",
+		requestID, f.share, f.provider, f.alice, f.bob, costNano, f.rateID, "resolved")
+}
+
+const insertUsageLedger = `INSERT INTO ledger_entries
+	(kind, debtor_id, creditor_id, amount_nano, usage_event_id) VALUES ('usage', $1, $2, $3, $4)`
+
+func TestSchemaConstraints(t *testing.T) {
+	f := newSchemaFixture(t)
+
+	// ---- identity
+
+	t.Run("duplicate handle is rejected", func(t *testing.T) {
+		requireViolation(t, f.exec(insertUser, "alice"), uniqueViolation, "users_handle_key")
+	})
+
+	t.Run("upper-case handle is rejected", func(t *testing.T) {
+		requireViolation(t, f.exec(insertUser, "Carol"), checkViolation, "users_handle_format")
+	})
+
+	// ---- social
+
+	t.Run("self friend request is rejected", func(t *testing.T) {
+		err := f.exec("INSERT INTO friend_requests (from_user, to_user) VALUES ($1, $1)", f.alice)
+		requireViolation(t, err, checkViolation, "friend_requests_not_self")
+	})
+
+	t.Run("second pending friend request for the same pair is rejected in either direction", func(t *testing.T) {
+		carol := f.id(t, insertUser+" RETURNING id", "carol")
+		if err := f.exec("INSERT INTO friend_requests (from_user, to_user) VALUES ($1, $2)", f.alice, carol); err != nil {
+			t.Fatal(err)
+		}
+		err := f.exec("INSERT INTO friend_requests (from_user, to_user) VALUES ($1, $2)", carol, f.alice)
+		requireViolation(t, err, uniqueViolation, "friend_requests_one_pending_per_pair")
+	})
+
+	t.Run("friendship must be stored as an ordered pair", func(t *testing.T) {
+		lo, hi := f.alice, f.bob
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		err := f.exec("INSERT INTO friendships (user_a, user_b) VALUES ($1, $2)", hi, lo)
+		requireViolation(t, err, checkViolation, "friendships_ordered_pair")
+	})
+
+	// ---- sharing
+
+	t.Run("share with both a user and a group grantee is rejected", func(t *testing.T) {
+		group := f.id(t, "INSERT INTO groups (name) VALUES ('g') RETURNING id")
+		err := f.exec(insertShare, f.provider, f.bob, f.alice, group)
+		requireViolation(t, err, checkViolation, "shares_grantee_exactly_one")
+	})
+
+	t.Run("share with no grantee is rejected", func(t *testing.T) {
+		err := f.exec(insertShare, f.provider, f.bob, nil, nil)
+		requireViolation(t, err, checkViolation, "shares_grantee_exactly_one")
+	})
+
+	t.Run("share by someone other than the provider owner is rejected", func(t *testing.T) {
+		carol := f.id(t, insertUser+" RETURNING id", "carol_lender")
+		err := f.exec(insertShare, f.provider, f.alice, carol, nil)
+		requireViolation(t, err, foreignKeyViolation, "shares_provider_owner_fk")
+	})
+
+	t.Run("share ending before it starts is rejected", func(t *testing.T) {
+		err := f.exec(`INSERT INTO shares
+			(provider_id, lender_id, grantee_user_id, approval_mode, status, starts_at, ends_at)
+			VALUES ($1, $2, $3, 'auto', 'active', now(), now() - interval '1 second')`, f.provider, f.bob, f.alice)
+		requireViolation(t, err, checkViolation, "shares_period_valid")
+	})
+
+	// ---- usage
+
+	t.Run("resolved usage without a cost is rejected", func(t *testing.T) {
+		err := f.exec(insertUsage, "req-no-cost", f.share, f.provider, f.alice, f.bob, nil, nil, "resolved")
+		requireViolation(t, err, checkViolation, "usage_events_resolved_iff_costed")
+	})
+
+	t.Run("unresolved pricing with a cost is rejected", func(t *testing.T) {
+		err := f.exec(insertUsage, "req-unpriced", f.share, f.provider, f.alice, f.bob, int64(5), f.rateID, "unresolved_pricing")
+		requireViolation(t, err, checkViolation, "usage_events_resolved_iff_costed")
+	})
+
+	t.Run("unresolved usage with token counts is rejected", func(t *testing.T) {
+		err := f.exec(insertUsage, "req-unknown", f.share, f.provider, f.alice, f.bob, nil, nil, "unresolved_usage")
+		requireViolation(t, err, checkViolation, "usage_events_tokens_iff_usage_known")
+	})
+
+	t.Run("recording the same request twice is rejected", func(t *testing.T) {
+		f.resolvedUsage(t, "req-dup", 100)
+		err := f.exec(insertUsage, "req-dup", f.share, f.provider, f.alice, f.bob, int64(100), f.rateID, "resolved")
+		requireViolation(t, err, uniqueViolation, "usage_events_request_id_key")
+	})
+
+	// ---- ledger
+
+	t.Run("ledger entry with debtor equal to creditor is rejected", func(t *testing.T) {
+		event := f.resolvedUsage(t, "req-self-ledger", 100)
+		err := f.exec(insertUsageLedger, f.alice, f.alice, int64(100), event)
+		requireViolation(t, err, checkViolation, "ledger_entries_not_self")
+	})
+
+	t.Run("posting the same usage event twice is rejected", func(t *testing.T) {
+		event := f.resolvedUsage(t, "req-double-post", 250)
+		if err := f.exec(insertUsageLedger, f.alice, f.bob, int64(250), event); err != nil {
+			t.Fatalf("first posting: %v", err)
+		}
+		err := f.exec(insertUsageLedger, f.alice, f.bob, int64(250), event)
+		requireViolation(t, err, uniqueViolation, "ledger_entries_usage_event_id_key")
+	})
+
+	t.Run("posting an amount or parties that differ from the usage event is rejected", func(t *testing.T) {
+		event := f.resolvedUsage(t, "req-mismatch", 300)
+		requireViolation(t, f.exec(insertUsageLedger, f.alice, f.bob, int64(301), event),
+			foreignKeyViolation, "ledger_entries_usage_fk")
+		requireViolation(t, f.exec(insertUsageLedger, f.bob, f.alice, int64(300), event),
+			foreignKeyViolation, "ledger_entries_usage_fk")
+	})
+
+	t.Run("ledger entry without a source of its kind is rejected", func(t *testing.T) {
+		err := f.exec(`INSERT INTO ledger_entries (kind, debtor_id, creditor_id, amount_nano)
+			VALUES ('usage', $1, $2, 1)`, f.alice, f.bob)
+		requireViolation(t, err, checkViolation, "ledger_entries_source_matches_kind")
+	})
+
+	t.Run("ledger entries cannot be updated or deleted", func(t *testing.T) {
+		event := f.resolvedUsage(t, "req-append-only", 400)
+		if err := f.exec(insertUsageLedger, f.alice, f.bob, int64(400), event); err != nil {
+			t.Fatal(err)
+		}
+		requireViolation(t, f.exec("UPDATE ledger_entries SET occurred_at = now() WHERE usage_event_id = $1", event),
+			restrictViolation, "")
+		requireViolation(t, f.exec("DELETE FROM ledger_entries WHERE usage_event_id = $1", event),
+			restrictViolation, "")
+	})
+
+	t.Run("cost of a posted usage event cannot change", func(t *testing.T) {
+		event := f.resolvedUsage(t, "req-frozen", 500)
+		if err := f.exec(insertUsageLedger, f.alice, f.bob, int64(500), event); err != nil {
+			t.Fatal(err)
+		}
+		err := f.exec("UPDATE usage_events SET cost_nano = 1 WHERE id = $1", event)
+		requireViolation(t, err, foreignKeyViolation, "ledger_entries_usage_fk")
+	})
+
+	t.Run("settlement posting must mirror the settlement", func(t *testing.T) {
+		// alice paid bob 700, so bob (to) is the debtor and alice (from) the creditor.
+		settlement := f.id(t, `INSERT INTO settlements (from_id, to_id, amount_nano, status, resolved_at)
+			VALUES ($1, $2, 700, 'confirmed', now()) RETURNING id`, f.alice, f.bob)
+		const post = `INSERT INTO ledger_entries (kind, debtor_id, creditor_id, amount_nano, settlement_id)
+			VALUES ('settlement', $1, $2, 700, $3)`
+		requireViolation(t, f.exec(post, f.alice, f.bob, settlement), foreignKeyViolation, "ledger_entries_settlement_fk")
+		if err := f.exec(post, f.bob, f.alice, settlement); err != nil {
+			t.Fatalf("correct settlement posting: %v", err)
+		}
+	})
+
+	// ---- negative money
+
+	t.Run("negative money is rejected", func(t *testing.T) {
+		requireViolation(t, f.exec("UPDATE shares SET spent_nano = -1 WHERE id = $1", f.share),
+			checkViolation, "shares_spent_nonnegative")
+		requireViolation(t, f.exec("UPDATE shares SET reserved_nano = -1 WHERE id = $1", f.share),
+			checkViolation, "shares_reserved_nonnegative")
+		requireViolation(t, f.exec("UPDATE shares SET usd_limit_nano = -1 WHERE id = $1", f.share),
+			checkViolation, "shares_usd_limit_positive")
+		requireViolation(t, f.exec(insertUsage, "req-negative", f.share, f.provider, f.alice, f.bob, int64(-1), f.rateID, "resolved"),
+			checkViolation, "usage_events_cost_nonnegative")
+		requireViolation(t, f.exec(`INSERT INTO settlements (from_id, to_id, amount_nano) VALUES ($1, $2, -1)`, f.alice, f.bob),
+			checkViolation, "settlements_amount_positive")
+		event := f.resolvedUsage(t, "req-negative-ledger", 0)
+		requireViolation(t, f.exec(insertUsageLedger, f.alice, f.bob, int64(-5), event),
+			checkViolation, "ledger_entries_amount_positive")
+		requireViolation(t, f.exec(insertUsageLedger, f.alice, f.bob, int64(0), event),
+			checkViolation, "ledger_entries_amount_positive")
+	})
+}
