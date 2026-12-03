@@ -14,7 +14,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import { formatDate } from '@/components/date-time'
+import { DateOnly } from '@/components/date-time'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import {
@@ -175,7 +175,7 @@ function RequestList({ direction }: { direction: 'incoming' | 'outgoing' }) {
                 <div>
                   <p className='font-medium'>{other.display_name}</p>
                   <p className='text-sm text-muted-foreground'>
-                    @{other.handle} · {formatDate(request.created_at)}
+                    @{other.handle} · <DateOnly value={request.created_at} />
                   </p>
                 </div>
                 {incoming ? (

@@ -1,6 +1,6 @@
 import { useMe } from '@/hooks/use-me'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { formatDate } from '@/components/date-time'
+import { DateOnly } from '@/components/date-time'
 import { ErrorState } from '@/components/states/error-state'
 import { LoadingState } from '@/components/states/loading-state'
 import { describeError } from '../utils'
@@ -36,7 +36,9 @@ export function ProfileCard() {
             </div>
             <div>
               <dt className='text-sm text-muted-foreground'>Member since</dt>
-              <dd className='font-medium'>{formatDate(me.data.created_at)}</dd>
+              <dd className='font-medium'>
+                <DateOnly value={me.data.created_at} />
+              </dd>
             </div>
           </dl>
         )}

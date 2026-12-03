@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { CircleAlert } from 'lucide-react'
 import { useMe } from '@/hooks/use-me'
 import { Badge } from '@/components/ui/badge'
+import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
 import {
   Table,
@@ -90,9 +91,7 @@ export function UsageTable() {
   return (
     <div className='flex flex-col gap-4'>
       <div className='flex flex-wrap items-center gap-2'>
-        <label htmlFor={roleId} className='text-sm font-medium'>
-          Show
-        </label>
+        <Label htmlFor={roleId}>Show</Label>
         <NativeSelect
           id={roleId}
           className='w-full sm:w-64'

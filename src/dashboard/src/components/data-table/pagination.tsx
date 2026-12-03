@@ -7,6 +7,7 @@ import {
   ChevronsRight,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
 import type { DataTableFeatures } from './features'
 
 type DataTablePaginationProps<TData extends RowData> = {
@@ -30,9 +31,7 @@ export function DataTablePagination<TData extends RowData>({
       </p>
       <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
         <div className='flex items-center gap-2'>
-          <label htmlFor={pageSizeId} className='text-sm font-medium'>
-            Rows per page
-          </label>
+          <Label htmlFor={pageSizeId}>Rows per page</Label>
           <select
             id={pageSizeId}
             value={pageSize}

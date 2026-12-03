@@ -7,7 +7,7 @@ import {
   type DataTableFeatures,
   dataTableFeatures,
 } from '@/components/data-table/features'
-import { formatDate } from '@/components/date-time'
+import { DateOnly } from '@/components/date-time'
 import { StatusBadge, shareRequestStatuses } from '@/components/share-status'
 import { ShareLimits, formatPeriod } from '@/components/share-terms'
 import { useBorrow } from './borrow-provider'
@@ -76,7 +76,7 @@ const columns = helper.columns([
   helper.display({
     id: 'sent',
     header: 'Sent',
-    cell: ({ row }) => formatDate(row.original.created_at),
+    cell: ({ row }) => <DateOnly value={row.original.created_at} />,
   }),
   helper.display({
     id: 'actions',

@@ -3,6 +3,7 @@ import { negateMoney } from '@token-splitwise/sdk'
 import { useMe } from '@/hooks/use-me'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
 import {
   Table,
@@ -69,9 +70,7 @@ export function ExpensesTable() {
   return (
     <div className='flex flex-col gap-4'>
       <div className='flex flex-wrap items-center gap-2'>
-        <label htmlFor={filterId} className='text-sm font-medium'>
-          Show
-        </label>
+        <Label htmlFor={filterId}>Show</Label>
         <NativeSelect
           id={filterId}
           className='w-full sm:w-64'

@@ -11,19 +11,31 @@ export function formatDate(timestamp: string) {
   return Number.isNaN(date.getTime()) ? '—' : dateFormat.format(date)
 }
 
-type DateTimeProps = {
+type TimestampProps = {
   value: string
   className?: string
 }
 
-export function DateTime({ value, className }: DateTimeProps) {
+function Timestamp({
+  value,
+  format,
+  className,
+}: TimestampProps & { format: Intl.DateTimeFormat }) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) {
     return <span className={cn('text-muted-foreground', className)}>—</span>
   }
   return (
     <time dateTime={value} className={cn('whitespace-nowrap', className)}>
-      {dateTimeFormat.format(date)}
+      {format.format(date)}
     </time>
   )
+}
+
+export function DateTime(props: TimestampProps) {
+  return <Timestamp {...props} format={dateTimeFormat} />
+}
+
+export function DateOnly(props: TimestampProps) {
+  return <Timestamp {...props} format={dateFormat} />
 }

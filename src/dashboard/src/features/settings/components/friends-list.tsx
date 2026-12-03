@@ -13,7 +13,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { formatDate } from '@/components/date-time'
+import { DateOnly } from '@/components/date-time'
 import { Money } from '@/components/money'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
@@ -69,7 +69,9 @@ export function FriendsList() {
                         @{friend.user.handle}
                       </p>
                     </TableCell>
-                    <TableCell>{formatDate(friend.since)}</TableCell>
+                    <TableCell>
+                      <DateOnly value={friend.since} />
+                    </TableCell>
                     <TableCell className='text-end'>
                       <Money value={friend.net} signed />
                     </TableCell>

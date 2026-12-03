@@ -7,7 +7,7 @@ import {
   type DataTableFeatures,
   dataTableFeatures,
 } from '@/components/data-table/features'
-import { formatDate } from '@/components/date-time'
+import { DateOnly } from '@/components/date-time'
 import { providerKindLabels } from '@/components/provider-kind'
 import { visibilityLabels } from '../data/data'
 import { useLend } from './lend-provider'
@@ -88,7 +88,7 @@ const columns = helper.columns([
   helper.display({
     id: 'created',
     header: 'Added',
-    cell: ({ row }) => formatDate(row.original.created_at),
+    cell: ({ row }) => <DateOnly value={row.original.created_at} />,
   }),
   helper.display({
     id: 'actions',

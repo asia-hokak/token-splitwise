@@ -13,7 +13,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { formatDate } from '@/components/date-time'
+import { DateOnly } from '@/components/date-time'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { type ApiKey, useApiKeys, useRevokeApiKey } from '../queries'
@@ -73,11 +73,15 @@ export function ApiKeysSection() {
                   <TableRow key={key.id}>
                     <TableCell className='font-medium'>{key.name}</TableCell>
                     <TableCell className='font-mono'>{key.prefix}…</TableCell>
-                    <TableCell>{formatDate(key.created_at)}</TableCell>
                     <TableCell>
-                      {key.last_used_at
-                        ? formatDate(key.last_used_at)
-                        : 'Never'}
+                      <DateOnly value={key.created_at} />
+                    </TableCell>
+                    <TableCell>
+                      {key.last_used_at ? (
+                        <DateOnly value={key.last_used_at} />
+                      ) : (
+                        'Never'
+                      )}
                     </TableCell>
                     <TableCell className='text-end'>
                       <Button

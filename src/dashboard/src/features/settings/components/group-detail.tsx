@@ -27,7 +27,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { formatDate } from '@/components/date-time'
+import { DateOnly } from '@/components/date-time'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { ErrorState } from '@/components/states/error-state'
@@ -201,7 +201,9 @@ function MembersList({
                     <TableCell>
                       <RoleBadge role={member.role} />
                     </TableCell>
-                    <TableCell>{formatDate(member.joined_at)}</TableCell>
+                    <TableCell>
+                      <DateOnly value={member.joined_at} />
+                    </TableCell>
                     <TableCell className='text-end'>
                       {action && (
                         <Button
