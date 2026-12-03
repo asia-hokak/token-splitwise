@@ -148,6 +148,18 @@ func TestServiceErrorConflictSendsMessage(t *testing.T) {
 	}
 }
 
+func TestBareConflictIsStill409(t *testing.T) {
+	kind := errors.New("ledger: conflict")
+	for _, err := range []error{kind, fmt.Errorf("ledger: wrapped: %w", kind)} {
+		rec := httptest.NewRecorder()
+		ServiceError(rec, httptest.NewRequest(http.MethodPost, "/settlements", nil), err, errors.New("nf"), kind)
+		if got := decodeEnvelope(t, rec); rec.Code != http.StatusConflict || got.Code != "conflict" ||
+			got.Message != "This changed in the meantime; check it and try again." {
+			t.Errorf("%v: %d %s", err, rec.Code, rec.Body)
+		}
+	}
+}
+
 func TestInternalClientCancellation(t *testing.T) {
 	var logs bytes.Buffer
 	defer func(old *slog.Logger) { slog.SetDefault(old) }(slog.Default())

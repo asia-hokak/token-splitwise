@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
@@ -257,10 +258,13 @@ func (s *Service) getProvider(ctx context.Context, ownerID, id string) (provider
 }
 
 func (s *Service) listProviders(ctx context.Context, ownerID string, limit int, cursor string) ([]provider, error) {
-	after, n := pageArgs(limit, cursor)
+	after, err := api.CursorArg(cursor)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.pool.Query(ctx, `SELECT `+providerColumns+` FROM providers p
 		WHERE p.owner_id = $1 AND p.deleted_at IS NULL AND ($2::uuid IS NULL OR p.id < $2::uuid)
-		ORDER BY p.id DESC LIMIT $3`, ownerID, after, n)
+		ORDER BY p.id DESC LIMIT $3`, ownerID, after, limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("resource: list providers: %w", err)
 	}

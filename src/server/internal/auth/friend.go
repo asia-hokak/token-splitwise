@@ -107,7 +107,7 @@ func (s *Service) listFriendRequests(ctx context.Context, userID, direction stri
 	default:
 		return nil, invalid("direction", "must be incoming or outgoing")
 	}
-	after, err := cursorArg(cursor)
+	after, err := api.CursorArg(cursor)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +181,7 @@ func (s *Service) respondFriendRequest(ctx context.Context, userID, requestID st
 }
 
 func (s *Service) listFriends(ctx context.Context, userID string, limit int, cursor string) ([]friend, error) {
-	after, err := cursorArg(cursor)
+	after, err := api.CursorArg(cursor)
 	if err != nil {
 		return nil, err
 	}

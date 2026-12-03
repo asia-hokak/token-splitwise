@@ -358,10 +358,13 @@ func (s *Service) listShares(ctx context.Context, lenderID, status string, limit
 	if status != "" && !validShareStatus(status) {
 		return nil, &validationError{Fields: map[string]string{"status": "unknown share status"}}
 	}
-	after, n := pageArgs(limit, cursor)
+	after, err := api.CursorArg(cursor)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.pool.Query(ctx, `SELECT `+shareColumns+shareFrom+`
 		WHERE s.lender_id = $1 AND ($2 = '' OR s.status = $2) AND ($3::uuid IS NULL OR s.id < $3::uuid)
-		ORDER BY s.id DESC LIMIT $4`, lenderID, status, after, n)
+		ORDER BY s.id DESC LIMIT $4`, lenderID, status, after, limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("resource: list shares: %w", err)
 	}

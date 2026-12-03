@@ -396,9 +396,12 @@ func (s *Service) listShareRequests(ctx context.Context, userID, direction, stat
 	if err := f.err(); err != nil {
 		return nil, err
 	}
-	after, n := pageArgs(limit, cursor)
+	after, err := api.CursorArg(cursor)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.pool.Query(ctx, `SELECT `+requestColumns+`WHERE `+column+` = $1 AND ($2 = '' OR r.status = $2)
-		AND ($3::uuid IS NULL OR r.id < $3::uuid) ORDER BY r.id DESC LIMIT $4`, userID, status, after, n)
+		AND ($3::uuid IS NULL OR r.id < $3::uuid) ORDER BY r.id DESC LIMIT $4`, userID, status, after, limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("resource: list share requests: %w", err)
 	}

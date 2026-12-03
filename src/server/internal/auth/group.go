@@ -122,7 +122,7 @@ func (s *Service) createGroup(ctx context.Context, userID, name string, descript
 }
 
 func (s *Service) listGroups(ctx context.Context, userID string, limit int, cursor string) ([]group, error) {
-	after, err := cursorArg(cursor)
+	after, err := api.CursorArg(cursor)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +179,7 @@ func (s *Service) listMembers(ctx context.Context, userID, groupID string, limit
 	if !isUUID(groupID) {
 		return nil, errNotFound
 	}
-	after, err := cursorArg(cursor)
+	after, err := api.CursorArg(cursor)
 	if err != nil {
 		return nil, err
 	}

@@ -201,7 +201,7 @@ func TestCredentialsUnderAnotherKey(t *testing.T) {
 
 	credentialSet := func(s *Service) map[string]bool {
 		t.Helper()
-		list, err := s.listProviders(f.ctx, alice, 0, "")
+		list, err := s.listProviders(f.ctx, alice, 50, "")
 		if err != nil {
 			t.Fatal(err)
 		}

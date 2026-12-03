@@ -120,13 +120,3 @@ func isMember(ctx context.Context, q storage.Querier, groupID, userID string) (b
 	}
 	return ok, nil
 }
-
-func pageArgs(limit int, cursor string) (any, int) {
-	if limit < 1 || limit > 100 {
-		limit = 50
-	}
-	if cursor == "" || !isID(cursor) {
-		return nil, limit + 1
-	}
-	return cursor, limit + 1
-}

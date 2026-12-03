@@ -62,7 +62,10 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 			return nil, fmt.Errorf("resource: borrow group: %w", err)
 		}
 	}
-	after, n := pageArgs(limit, cursor)
+	after, err := api.CursorArg(cursor)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.pool.Query(ctx, `SELECT p.id::text, p.kind, p.display_name, o.id::text, o.handle, o.display_name,
 			ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id ORDER BY m.model),
 			EXISTS (SELECT 1 FROM friendships f
@@ -75,7 +78,7 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 			WHERE v.provider_id = p.id AND p.visibility = 'groups'
 			ORDER BY g.id LIMIT 1) vg ON true
 		WHERE `+visibleProvider+` AND ($3::uuid IS NULL OR p.id < $3::uuid)
-		ORDER BY p.id DESC LIMIT $4`, userID, group, after, n)
+		ORDER BY p.id DESC LIMIT $4`, userID, group, after, limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("resource: borrow: %w", err)
 	}

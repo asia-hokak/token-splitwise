@@ -41,6 +41,17 @@ func ParsePage(w http.ResponseWriter, r *http.Request) (PageParams, bool) {
 	return p, true
 }
 
+// CursorArg returns cursor as a SQL argument, nil for the first page.
+func CursorArg(cursor string) (any, error) {
+	if cursor == "" {
+		return nil, nil
+	}
+	if _, ok := ParseID(cursor); !ok {
+		return nil, &ValidationError{Fields: map[string]string{"cursor": "invalid cursor"}}
+	}
+	return cursor, nil
+}
+
 type Page[T any] struct {
 	Items      []T     `json:"items"`
 	NextCursor *string `json:"next_cursor"`

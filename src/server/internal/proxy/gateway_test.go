@@ -223,6 +223,9 @@ func newGateway(t *testing.T) *gateway {
 		},
 		Dial:          (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 		WatchdogEvery: 20 * time.Millisecond,
+		HeaderTimeout: DefaultHeaderTimeout,
+		IdleTimeout:   DefaultIdleTimeout,
+		MaxDuration:   DefaultMaxDuration,
 	})
 	return g
 }

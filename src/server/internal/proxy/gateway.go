@@ -46,12 +46,9 @@ type Deps struct {
 	RateCard      func(ctx context.Context, q storage.Querier, kind, model string, at time.Time) (*accounting.RateCard, error)
 	Dial          func(ctx context.Context, network, addr string) (net.Conn, error)
 	WatchdogEvery time.Duration // 0 means one second
-	// Until the upstream's response headers, and the longest silence within a response;
-	// 0 means DefaultHeaderTimeout and DefaultIdleTimeout.
-	HeaderTimeout, IdleTimeout time.Duration
-	// The longest one request may hold its upstream, whatever the upstream sends;
-	// 0 means DefaultMaxDuration.
-	MaxDuration time.Duration
+	HeaderTimeout time.Duration
+	IdleTimeout   time.Duration
+	MaxDuration   time.Duration
 }
 
 const (
@@ -78,15 +75,6 @@ type handler struct {
 func newHandler(d Deps) *handler {
 	if d.WatchdogEvery <= 0 {
 		d.WatchdogEvery = time.Second
-	}
-	if d.HeaderTimeout <= 0 {
-		d.HeaderTimeout = DefaultHeaderTimeout
-	}
-	if d.IdleTimeout <= 0 {
-		d.IdleTimeout = DefaultIdleTimeout
-	}
-	if d.MaxDuration <= 0 {
-		d.MaxDuration = DefaultMaxDuration
 	}
 	return &handler{d: d, client: newClient(d.Dial, d.HeaderTimeout), registry: &registry{},
 		slots: &slots{perUser: maxInFlightPerUser, total: maxInFlightTotal}}

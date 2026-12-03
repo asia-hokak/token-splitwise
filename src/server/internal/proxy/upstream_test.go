@@ -215,14 +215,6 @@ func TestUnreachableUpstreamIsNotContacted(t *testing.T) {
 	}
 }
 
-func TestDoRefusesNilClient(t *testing.T) {
-	u := upstream{Kind: kindOpenAI, BaseURL: "http://127.0.0.1:1", Credential: []byte(fakeCredential)}
-	if _, err := u.do(context.Background(), httptest.NewRecorder(),
-		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16)); err == nil {
-		t.Fatal("Do with a nil client succeeded")
-	}
-}
-
 type cancelOnWrite struct {
 	*httptest.ResponseRecorder
 	cancel context.CancelFunc

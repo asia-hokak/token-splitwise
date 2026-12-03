@@ -66,7 +66,7 @@ func (s *Service) createAPIKey(ctx context.Context, userID, name string) (apiKey
 }
 
 func (s *Service) listAPIKeys(ctx context.Context, userID string, limit int, cursor string) ([]apiKey, error) {
-	after, err := cursorArg(cursor)
+	after, err := api.CursorArg(cursor)
 	if err != nil {
 		return nil, err
 	}

@@ -72,10 +72,7 @@ func notificationRoutes(pool *pgxpool.Pool) []api.Route {
 			if !ok {
 				return
 			}
-			var cursor any
-			if page.Cursor != "" {
-				cursor = page.Cursor
-			}
+			cursor, _ := api.CursorArg(page.Cursor) // ParsePage validated it
 			rows, err := pool.Query(r.Context(), `SELECT `+notificationColumns+` FROM notifications
 				WHERE user_id = $1 AND ($2::uuid IS NULL OR id < $2::uuid) AND (NOT $3 OR read_at IS NULL)
 				ORDER BY id DESC LIMIT $4`, api.UserID(r.Context()), cursor, unread, page.Limit+1)

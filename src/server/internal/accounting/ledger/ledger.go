@@ -27,10 +27,8 @@ func checkPage(p api.PageParams) error {
 	if p.Limit < 1 || p.Limit > 100 {
 		return invalid("limit", "must be an integer from 1 to 100")
 	}
-	if p.Cursor != "" && !isID(p.Cursor) {
-		return invalid("cursor", "invalid cursor")
-	}
-	return nil
+	_, err := api.CursorArg(p.Cursor)
+	return err
 }
 
 type Service struct {

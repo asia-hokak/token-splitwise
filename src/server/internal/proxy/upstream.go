@@ -269,9 +269,6 @@ func present(fields map[string]json.RawMessage, name string) bool {
 // do never retries. Apart from *validationError, err is non-nil exactly when
 // Outcome is not completed; if !WroteResponse the gateway writes the error itself.
 func (u upstream) do(ctx context.Context, w http.ResponseWriter, req parsedRequest) (result, error) {
-	if u.Client == nil {
-		return result{}, errors.New("proxy: upstream has no HTTP client")
-	}
 	if req.UpstreamModel == "" || req.MaxOutputTokens < 1 {
 		return result{}, errors.New("proxy: upstream model and max output tokens must be set")
 	}

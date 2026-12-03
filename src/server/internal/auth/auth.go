@@ -113,13 +113,3 @@ func checkText(field, s string, max int) error {
 	}
 	return nil
 }
-
-func cursorArg(cursor string) (any, error) {
-	if cursor == "" {
-		return nil, nil
-	}
-	if !isUUID(cursor) {
-		return nil, invalid("cursor", "invalid cursor")
-	}
-	return cursor, nil
-}
