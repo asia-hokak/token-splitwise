@@ -26,14 +26,15 @@ const MAX_MODEL_ID_LENGTH = 128
 const OPEN_REQUEST_STATUSES = ['pending', 'countered'] as const
 
 export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
-  const [page, requestGroups] = await Promise.all([
+  const [page, requests] = await Promise.all([
     unwrap(client.GET('/borrow', { params: { query: { limit: PAGE_LIMIT } } })),
-    openRequestGroups(client),
+    openRequests(client),
   ])
-  const groupOf = (item: Borrowable) =>
+  const requestOf = (item: Borrowable) =>
     item.pending_request_id === undefined
       ? undefined
-      : requestGroups.get(item.pending_request_id)
+      : requests.get(item.pending_request_id)
+  const groupOf = (item: Borrowable) => requestOf(item)?.group
   if (page.items.length === 0) {
     ui.toast.show({
       title: 'Shared with you',
@@ -57,9 +58,13 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
     return
   }
   if (item.pending_request_id !== undefined) {
+    const group = forGroup(groupOf(item))
     ui.toast.show({
       title: providerName(item),
-      message: `You already asked ${ownerName(item)}${forGroup(groupOf(item))}. You will be notified of their decision.`,
+      message:
+        requestOf(item)?.status === 'countered'
+          ? `${ownerName(item)} proposed different terms${group}. Accept or decline them in the dashboard.`
+          : `You already asked ${ownerName(item)}${group}. You will be notified of their decision.`,
       variant: 'info',
     })
     return
@@ -222,9 +227,9 @@ function limits(item: Borrowable, share: Share): string[] {
   return parts
 }
 
-async function openRequestGroups(
+async function openRequests(
   client: ApiClient
-): Promise<Map<string, string>> {
+): Promise<Map<string, { status: ShareRequest['status']; group?: string }>> {
   const pages = await Promise.all(
     OPEN_REQUEST_STATUSES.map((status) =>
       unwrap(
@@ -240,13 +245,15 @@ async function openRequestGroups(
     )
   )
   return new Map(
-    pages
-      .flat()
-      .flatMap((request) =>
-        request.group
-          ? [[request.id, plain(request.group.name, plain(request.group.id))]]
-          : []
-      )
+    pages.flat().map((request) => [
+      request.id,
+      {
+        status: request.status,
+        ...(request.group && {
+          group: plain(request.group.name, plain(request.group.id)),
+        }),
+      },
+    ])
   )
 }
 

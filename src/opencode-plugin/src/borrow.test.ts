@@ -206,7 +206,7 @@ describe('/borrow', () => {
     ])
   })
 
-  test('says which group your own countered request is for', async () => {
+  test('sends a countered group request to the dashboard to answer', async () => {
     const { ctx, shown, toasts } = fakeContext(['Team OpenAI'])
     const { fetchImpl } = server([pending], undefined, (request) =>
       Response.json({
@@ -224,7 +224,26 @@ describe('/borrow', () => {
       'from Bob · gpt-5 · requested for group Beta team'
     )
     expect(toasts.map((toast) => toast.message)).toEqual([
-      'You already asked Bob for group Beta team. You will be notified of their decision.',
+      'Bob proposed different terms for group Beta team. Accept or decline them in the dashboard.',
+    ])
+  })
+
+  test('sends a countered request without a group to the dashboard to answer', async () => {
+    const { ctx, toasts } = fakeContext(['Team OpenAI'])
+    const { fetchImpl } = server([pending], undefined, (request) =>
+      Response.json({
+        items:
+          new URL(request.url).searchParams.get('status') === 'countered'
+            ? [outgoing(undefined, 'countered')]
+            : [],
+        next_cursor: null,
+      })
+    )
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'Bob proposed different terms. Accept or decline them in the dashboard.',
     ])
   })
 
