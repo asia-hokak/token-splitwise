@@ -1,4 +1,4 @@
-import { loadConfig, type Env } from './config'
+import { type Env, loadConfig } from './config'
 
 export const PROVIDER_ID = 'token-splitwise'
 export const MAX_MODELS = 200
@@ -42,7 +42,11 @@ export interface PluginContext {
 }
 
 export type ModelList =
-  | { readonly ok: true; readonly ids: readonly string[]; readonly skipped: number }
+  | {
+      readonly ok: true
+      readonly ids: readonly string[]
+      readonly skipped: number
+    }
   | { readonly ok: false; readonly reason: string }
 
 export default {
@@ -63,7 +67,9 @@ export async function setupProvider(
   }
   const { proxyBaseUrl, apiKey } = loaded.config
   if (apiKey === undefined) {
-    warn('TOKEN_SPLITWISE_API_KEY is not set; the Token Splitwise provider was not added')
+    warn(
+      'TOKEN_SPLITWISE_API_KEY is not set; the Token Splitwise provider was not added'
+    )
     return
   }
 
@@ -71,7 +77,9 @@ export async function setupProvider(
   if (!models.ok) {
     warn(`${models.reason}; the provider was added without models`)
   } else if (models.skipped > 0) {
-    warn(`ignored ${models.skipped} model entries from GET /v1/models (invalid id, duplicate or over ${MAX_MODELS})`)
+    warn(
+      `ignored ${models.skipped} model entries from GET /v1/models (invalid id, duplicate or over ${MAX_MODELS})`
+    )
   }
   const ids = models.ok ? models.ids : []
 
@@ -97,7 +105,10 @@ export async function fetchModelList(
   let response: Response
   try {
     response = await fetchImpl(`${proxyBaseUrl}/models`, {
-      headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: 'application/json',
+      },
       // A redirect could carry the key to another origin.
       redirect: 'error',
       signal: AbortSignal.timeout(MODELS_TIMEOUT_MS),
@@ -112,14 +123,21 @@ export async function fetchModelList(
     }
   }
   if (!response.ok) {
-    const hint = response.status === 401 ? ' (check TOKEN_SPLITWISE_API_KEY)' : ''
-    return { ok: false, reason: `GET /v1/models returned HTTP ${response.status}${hint}` }
+    const hint =
+      response.status === 401 ? ' (check TOKEN_SPLITWISE_API_KEY)' : ''
+    return {
+      ok: false,
+      reason: `GET /v1/models returned HTTP ${response.status}${hint}`,
+    }
   }
   let body: unknown
   try {
     body = await response.json()
   } catch {
-    return { ok: false, reason: 'GET /v1/models returned a body that is not JSON' }
+    return {
+      ok: false,
+      reason: 'GET /v1/models returned a body that is not JSON',
+    }
   }
   return parseModelList(body)
 }
@@ -131,7 +149,8 @@ export function parseModelList(body: unknown): ModelList {
   const ids = new Set<string>()
   for (const item of body.data) {
     if (ids.size === MAX_MODELS) break
-    if (isRecord(item) && typeof item.id === 'string' && MODEL_ID.test(item.id)) ids.add(item.id)
+    if (isRecord(item) && typeof item.id === 'string' && MODEL_ID.test(item.id))
+      ids.add(item.id)
   }
   return { ok: true, ids: [...ids], skipped: body.data.length - ids.size }
 }

@@ -1,12 +1,19 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test'
-
+import {
+  type Mock,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from 'bun:test'
 import plugin, {
   MAX_MODELS,
-  parseModelList,
-  setupProvider,
   type ModelInfo,
   type PluginContext,
   type ProviderInfo,
+  parseModelList,
+  setupProvider,
 } from './server'
 
 // Synthetic placeholders, not credentials.
@@ -37,7 +44,9 @@ function fakeContext(options: Record<string, unknown> = {}) {
   return { ctx, added }
 }
 
-function stubFetch(respond: (request: Request) => Response | Promise<Response>) {
+function stubFetch(
+  respond: (request: Request) => Response | Promise<Response>
+) {
   const requests: Request[] = []
   // Bun's `typeof fetch` also requires `preconnect`, which the plugin never calls.
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -49,7 +58,10 @@ function stubFetch(respond: (request: Request) => Response | Promise<Response>) 
 }
 
 const modelList = (ids: unknown[]) =>
-  Response.json({ object: 'list', data: ids.map((id) => ({ id, object: 'model', owned_by: 'bob' })) })
+  Response.json({
+    object: 'list',
+    data: ids.map((id) => ({ id, object: 'model', owned_by: 'bob' })),
+  })
 
 let warnSpy: Mock<typeof console.warn>
 let logSpy: Mock<typeof console.log>
@@ -62,7 +74,9 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  const printed = [warnSpy, logSpy, errorSpy].flatMap((spy) => spy.mock.calls.flat()).join('\n')
+  const printed = [warnSpy, logSpy, errorSpy]
+    .flatMap((spy) => spy.mock.calls.flat())
+    .join('\n')
   warnSpy.mockRestore()
   logSpy.mockRestore()
   errorSpy.mockRestore()
@@ -74,7 +88,9 @@ afterEach(() => {
 describe('setupProvider', () => {
   test('adds token-splitwise at <server>/v1 with the key and the listed models', async () => {
     const { ctx, added } = fakeContext()
-    const { fetchImpl, requests } = stubFetch(() => modelList(['01JD/claude-sonnet-4-5', 'prov_1/gpt-5']))
+    const { fetchImpl, requests } = stubFetch(() =>
+      modelList(['01JD/claude-sonnet-4-5', 'prov_1/gpt-5'])
+    )
 
     await setupProvider(ctx, ENV, fetchImpl)
 
@@ -89,9 +105,19 @@ describe('setupProvider', () => {
       name: 'Token Splitwise',
       activation: 'enabled',
       package: '@opencode/ai/providers/openai-compatible',
-      settings: { baseURL: 'https://splitwise.test/v1', apiKey: KEY, provider: 'token-splitwise' },
+      settings: {
+        baseURL: 'https://splitwise.test/v1',
+        apiKey: KEY,
+        provider: 'token-splitwise',
+      },
     })
-    expect(added[0]?.models.map((model) => [model.id, model.modelID, model.providerID])).toEqual([
+    expect(
+      added[0]?.models.map((model) => [
+        model.id,
+        model.modelID,
+        model.providerID,
+      ])
+    ).toEqual([
       ['01JD/claude-sonnet-4-5', '01JD/claude-sonnet-4-5', 'token-splitwise'],
       ['prov_1/gpt-5', 'prov_1/gpt-5', 'token-splitwise'],
     ])
@@ -122,24 +148,39 @@ describe('setupProvider', () => {
     await setupProvider(ctx, ENV, fetchImpl)
 
     expect(added[0]?.models).toEqual([])
-    expect(warnSpy.mock.calls[0]?.[0]).toContain('GET /v1/models timed out after 5s')
+    expect(warnSpy.mock.calls[0]?.[0]).toContain(
+      'GET /v1/models timed out after 5s'
+    )
   })
 
   test('points at the key on 401 without echoing the error body', async () => {
     const { ctx, added } = fakeContext()
     const { fetchImpl } = stubFetch(() =>
-      Response.json({ error: { code: 'unauthorized', message: `bad key ${KEY}` } }, { status: 401 })
+      Response.json(
+        { error: { code: 'unauthorized', message: `bad key ${KEY}` } },
+        { status: 401 }
+      )
     )
 
     await setupProvider(ctx, ENV, fetchImpl)
 
     expect(added[0]?.models).toEqual([])
-    expect(warnSpy.mock.calls[0]?.[0]).toContain('returned HTTP 401 (check TOKEN_SPLITWISE_API_KEY)')
+    expect(warnSpy.mock.calls[0]?.[0]).toContain(
+      'returned HTTP 401 (check TOKEN_SPLITWISE_API_KEY)'
+    )
   })
 
   test.each([
-    ['a body that is not JSON', () => new Response('<html>', { status: 200 }), 'not JSON'],
-    ['a body of the wrong shape', () => Response.json({ data: 'nope' }), 'unexpected body'],
+    [
+      'a body that is not JSON',
+      () => new Response('<html>', { status: 200 }),
+      'not JSON',
+    ],
+    [
+      'a body of the wrong shape',
+      () => Response.json({ data: 'nope' }),
+      'unexpected body',
+    ],
   ])('treats %s as a failed fetch', async (_name, respond, expected) => {
     const { ctx, added } = fakeContext()
     const { fetchImpl } = stubFetch(respond)
@@ -154,11 +195,17 @@ describe('setupProvider', () => {
     const { ctx, added } = fakeContext()
     const { fetchImpl, requests } = stubFetch(() => modelList([]))
 
-    await setupProvider(ctx, { TOKEN_SPLITWISE_URL: 'https://splitwise.test' }, fetchImpl)
+    await setupProvider(
+      ctx,
+      { TOKEN_SPLITWISE_URL: 'https://splitwise.test' },
+      fetchImpl
+    )
 
     expect(requests).toHaveLength(0)
     expect(added).toHaveLength(0)
-    expect(warnSpy.mock.calls[0]?.[0]).toContain('TOKEN_SPLITWISE_API_KEY is not set')
+    expect(warnSpy.mock.calls[0]?.[0]).toContain(
+      'TOKEN_SPLITWISE_API_KEY is not set'
+    )
   })
 
   test('adds nothing, fetches nothing and does not throw when misconfigured', async () => {
@@ -169,7 +216,9 @@ describe('setupProvider', () => {
 
     expect(requests).toHaveLength(0)
     expect(added).toHaveLength(0)
-    expect(warnSpy.mock.calls[0]?.[0]).toContain('not configured: unknown plugin option "apiKey"')
+    expect(warnSpy.mock.calls[0]?.[0]).toContain(
+      'not configured: unknown plugin option "apiKey"'
+    )
   })
 
   test('the default export is a plugin with id token-splitwise', () => {
@@ -193,11 +242,17 @@ describe('parseModelList', () => {
         { id: 'prov_2/model-b' },
       ],
     })
-    expect(result).toEqual({ ok: true, ids: ['share_1/model-a', 'prov_2/model-b'], skipped: 6 })
+    expect(result).toEqual({
+      ok: true,
+      ids: ['share_1/model-a', 'prov_2/model-b'],
+      skipped: 6,
+    })
   })
 
   test(`caps the list at ${MAX_MODELS} models`, () => {
-    const data = Array.from({ length: MAX_MODELS + 5 }, (_, index) => ({ id: `s/m${index}` }))
+    const data = Array.from({ length: MAX_MODELS + 5 }, (_, index) => ({
+      id: `s/m${index}`,
+    }))
     const result = parseModelList({ object: 'list', data })
     if (!result.ok) throw new Error(result.reason)
     expect(result.ids).toHaveLength(MAX_MODELS)
@@ -205,12 +260,25 @@ describe('parseModelList', () => {
   })
 
   test('accepts an empty list', () => {
-    expect(parseModelList({ object: 'list', data: [] })).toEqual({ ok: true, ids: [], skipped: 0 })
+    expect(parseModelList({ object: 'list', data: [] })).toEqual({
+      ok: true,
+      ids: [],
+      skipped: 0,
+    })
   })
 
   test('rejects bodies that are not an OpenAI model list', () => {
-    for (const body of [null, [], 'list', { object: 'list' }, { object: 'page', data: [] }]) {
-      expect(parseModelList(body)).toEqual({ ok: false, reason: 'GET /v1/models returned an unexpected body' })
+    for (const body of [
+      null,
+      [],
+      'list',
+      { object: 'list' },
+      { object: 'page', data: [] },
+    ]) {
+      expect(parseModelList(body)).toEqual({
+        ok: false,
+        reason: 'GET /v1/models returned an unexpected body',
+      })
     }
   })
 })

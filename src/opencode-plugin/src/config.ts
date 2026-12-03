@@ -1,4 +1,4 @@
-import { createClient, type ApiClient } from '@token-splitwise/sdk'
+import { type ApiClient, createClient } from '@token-splitwise/sdk'
 
 export interface Config {
   readonly apiBaseUrl: string
@@ -42,7 +42,10 @@ export function loadConfig(
   if (server === undefined || server === '') {
     return notConfigured('TOKEN_SPLITWISE_URL is not set')
   }
-  const origin = parseOrigin(server, envUrl === undefined ? 'option serverUrl' : 'TOKEN_SPLITWISE_URL')
+  const origin = parseOrigin(
+    server,
+    envUrl === undefined ? 'option serverUrl' : 'TOKEN_SPLITWISE_URL'
+  )
   if ('error' in origin) return notConfigured(origin.error)
 
   let dashboardUrl = origin.origin
@@ -67,7 +70,10 @@ export function loadConfig(
   }
 
   const apiKey = nonEmpty(env.TOKEN_SPLITWISE_API_KEY)
-  if (apiKey !== undefined && !(apiKey.startsWith('tsk_') && isHeaderSafe(apiKey))) {
+  if (
+    apiKey !== undefined &&
+    !(apiKey.startsWith('tsk_') && isHeaderSafe(apiKey))
+  ) {
     return notConfigured(
       'TOKEN_SPLITWISE_API_KEY must be a proxy API key starting with "tsk_"; create one in the dashboard'
     )
@@ -85,7 +91,10 @@ export function loadConfig(
   }
 }
 
-export function createApiClient(config: Config, fetchImpl?: typeof fetch): ApiClient {
+export function createApiClient(
+  config: Config,
+  fetchImpl?: typeof fetch
+): ApiClient {
   return createClient({
     baseUrl: config.apiBaseUrl,
     auth: { type: 'bearer', getToken: () => config.sessionToken },
@@ -107,10 +116,17 @@ function isHeaderSafe(secret: string): boolean {
 
 // `hostname` is already normalised by URL, so "127.1" arrives as "127.0.0.1".
 function isLoopback(hostname: string): boolean {
-  return hostname === 'localhost' || hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(hostname)
+  return (
+    hostname === 'localhost' ||
+    hostname === '[::1]' ||
+    /^127\.\d+\.\d+\.\d+$/.test(hostname)
+  )
 }
 
-function parseOrigin(raw: unknown, source: string): { origin: string } | { error: string } {
+function parseOrigin(
+  raw: unknown,
+  source: string
+): { origin: string } | { error: string } {
   if (typeof raw !== 'string') return { error: `${source} must be a string` }
   let url: URL
   try {
@@ -119,8 +135,13 @@ function parseOrigin(raw: unknown, source: string): { origin: string } | { error
     return { error: `${source} is not a valid URL` }
   }
   // The URL carries the session token and proxy key, so plain http is only for this machine.
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopback(url.hostname))) {
-    return { error: `${source} must use https (http is allowed only for localhost)` }
+  if (
+    url.protocol !== 'https:' &&
+    !(url.protocol === 'http:' && isLoopback(url.hostname))
+  ) {
+    return {
+      error: `${source} must use https (http is allowed only for localhost)`,
+    }
   }
   if (url.username !== '' || url.password !== '') {
     return { error: `${source} must not contain credentials` }
@@ -130,7 +151,9 @@ function parseOrigin(raw: unknown, source: string): { origin: string } | { error
     return { error: `${source} must not contain a query or fragment` }
   }
   if (url.pathname !== '/') {
-    return { error: `${source} must be a server origin such as https://splitwise.example.com, without a path` }
+    return {
+      error: `${source} must be a server origin such as https://splitwise.example.com, without a path`,
+    }
   }
   return { origin: url.origin }
 }

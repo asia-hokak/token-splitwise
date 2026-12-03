@@ -60,8 +60,13 @@
         "@token-splitwise/sdk": "workspace:*",
       },
       "devDependencies": {
+        "@eslint/js": "10.0.1",
+        "@trivago/prettier-plugin-sort-imports": "6.0.3",
         "@types/bun": "1.4.5",
+        "eslint": "10.16.0",
+        "prettier": "3.10.2",
         "typescript": "5.9.3",
+        "typescript-eslint": "8.74.0",
       },
     },
     "src/sdk": {
