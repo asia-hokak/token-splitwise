@@ -148,15 +148,16 @@ func (h *eventHub) route() api.Route {
 
 func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 	ctx, userID := r.Context(), api.UserID(r.Context())
-	cursor := ""
+	var lastEventID any // nil: start live
 	if v := r.Header.Get("Last-Event-ID"); v != "" {
 		if !api.ValidID(v) {
 			api.Validation(w, map[string]string{"Last-Event-ID": "must be 1 to 64 letters, digits, _ or -"})
 			return
 		}
-		// A valid Id that is not a UUID was never one of ours, so it orders against nothing:
-		// the stream starts live, as without the header.
-		cursor, _ = api.ParseID(v)
+		// A valid Id that is not a UUID was never issued here.
+		if id, ok := api.ParseID(v); ok {
+			lastEventID = id
+		}
 	}
 
 	wake, ok := h.subscribe(userID)
@@ -167,13 +168,16 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 	defer h.unsubscribe(userID, wake)
 
 	// Subscribe before taking the starting point, so nothing committed in between is lost.
-	if cursor == "" {
-		err := h.pool.QueryRow(ctx, `SELECT COALESCE((SELECT id FROM notifications WHERE user_id = $1
-			ORDER BY id DESC LIMIT 1), $2::uuid)::text`, userID, zeroID).Scan(&cursor)
-		if err != nil {
-			api.Internal(w, r, err)
-			return
-		}
+	// Replay starts after Last-Event-ID only if this server issued it, to anyone: an id it never
+	// issued replays nothing, so the stream starts after the caller's latest notification.
+	var cursor string
+	err := h.pool.QueryRow(ctx, `SELECT COALESCE(
+			(SELECT id FROM notifications WHERE id = $3::uuid),
+			(SELECT id FROM notifications WHERE user_id = $1 ORDER BY id DESC LIMIT 1),
+			$2::uuid)::text`, userID, zeroID, lastEventID).Scan(&cursor)
+	if err != nil {
+		api.Internal(w, r, err)
+		return
 	}
 
 	rc := http.NewResponseController(w)

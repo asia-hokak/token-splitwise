@@ -157,6 +157,50 @@ func TestEventsReplayAfterLastEventID(t *testing.T) {
 	s.none(t, 300*time.Millisecond)
 }
 
+func TestEventsReplayNeedsAnIssuedLastEventID(t *testing.T) {
+	pool, _, srv := newEventServer(t)
+	alice, bob := newUserID(t, pool, "alice"), newUserID(t, pool, "bob")
+	oldest := notify(t, pool, alice, "oldest")
+	bobs := notify(t, pool, bob, "bob's")
+	middle := notify(t, pool, alice, "middle")
+	newest := notify(t, pool, alice, "newest")
+
+	s, _ := openStream(t, srv, alice, bobs)
+	for _, want := range []string{middle, newest} {
+		if f := s.next(t); f.id != want {
+			t.Fatalf("another user's id: frame %+v, want %s", f, want)
+		}
+	}
+	s.none(t, 300*time.Millisecond)
+	s.cancel()
+
+	last := byte('0')
+	if oldest[35] == '0' {
+		last = '1'
+	}
+	mutated := oldest[:35] + string(last)
+	latest := newest
+	for _, tc := range []struct {
+		name string
+		id   func() string
+	}{
+		{"all-zero id", func() string { return zeroID }},
+		{"mutated real id", func() string { return mutated }},
+		{"latest issued id", func() string { return latest }},
+	} {
+		s, resp := openStream(t, srv, alice, tc.id())
+		if s == nil {
+			t.Fatalf("%s: status %d", tc.name, resp.StatusCode)
+		}
+		s.none(t, 300*time.Millisecond)
+		latest = notify(t, pool, alice, "live")
+		if f := s.next(t); f.id != latest {
+			t.Fatalf("%s: frame %+v, want the live notification %s", tc.name, f, latest)
+		}
+		s.cancel()
+	}
+}
+
 func TestEventsLiveOnlyWithoutLastEventID(t *testing.T) {
 	pool, _, srv := newEventServer(t)
 	alice, bob := newUserID(t, pool, "alice"), newUserID(t, pool, "bob")
