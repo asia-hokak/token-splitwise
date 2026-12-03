@@ -25,7 +25,7 @@ func Routes(svc *Service) []api.Route {
 		{Pattern: "PATCH /providers/{providerId}", Auth: api.Session, Handler: h.updateProvider},
 		{Pattern: "DELETE /providers/{providerId}", Auth: api.Session, Handler: h.deleteProvider},
 		{Pattern: "GET /shares", Auth: api.Session, Handler: h.listShares},
-		{Pattern: "POST /shares", Auth: api.Session, Idempotent: true, Handler: h.createShare},
+		{Pattern: "POST /shares", Auth: api.Session, Idempotent: true, RateLimit: api.ShareLimit, Handler: h.createShare},
 		{Pattern: "GET /shares/{shareId}", Auth: api.Session, Handler: h.getShare},
 		{Pattern: "PATCH /shares/{shareId}", Auth: api.Session, Handler: h.updateShare},
 		{Pattern: "POST /shares/{shareId}/{action}", Auth: api.Session, Handler: h.changeShareState},
