@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { negateMoney } from '@token-splitwise/sdk'
 import {
   CircleAlert,
@@ -16,6 +17,43 @@ import { EmptyState } from '@/components/states/empty-state'
 import { ErrorState } from '@/components/states/error-state'
 import { type BalanceEntry, useBalances } from '../queries'
 import { useSplitwise } from './splitwise-provider'
+
+function BalanceSection({
+  title,
+  empty,
+  entries,
+}: {
+  title: string
+  empty: string
+  entries: BalanceEntry[]
+}) {
+  const headingId = useId()
+  return (
+    <section aria-labelledby={headingId}>
+      <Card className='h-full gap-2'>
+        <CardHeader>
+          <CardTitle>
+            <h2 id={headingId}>{title}</h2>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {entries.length === 0 ? (
+            <p className='text-sm text-muted-foreground'>{empty}</p>
+          ) : (
+            <ul className='divide-y'>
+              {entries.map((entry) => (
+                <BalanceRow
+                  key={`${entry.counterparty.type}:${entry.counterparty.id}`}
+                  entry={entry}
+                />
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+    </section>
+  )
+}
 
 function StatCard({
   title,
@@ -139,14 +177,14 @@ export function BalanceOverview() {
         </p>
       )}
 
-      <Card className='gap-2'>
-        <CardHeader>
-          <CardTitle>
-            <h2>Balances</h2>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {summary.entries.length === 0 ? (
+      {summary.entries.length === 0 ? (
+        <Card className='gap-2'>
+          <CardHeader>
+            <CardTitle>
+              <h2>Balances</h2>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
             <EmptyState
               title='You are all settled up'
               description='Balances with friends and groups appear here once someone uses a shared provider.'
@@ -159,18 +197,26 @@ export function BalanceOverview() {
                 </Button>
               }
             />
-          ) : (
-            <ul className='divide-y'>
-              {summary.entries.map((entry) => (
-                <BalanceRow
-                  key={`${entry.counterparty.type}:${entry.counterparty.id}`}
-                  entry={entry}
-                />
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className='grid gap-4 lg:grid-cols-2'>
+          <BalanceSection
+            title='Friends'
+            empty='No balances with friends.'
+            entries={summary.entries.filter(
+              ({ counterparty }) => counterparty.type === 'user'
+            )}
+          />
+          <BalanceSection
+            title='Groups'
+            empty='No balances with groups.'
+            entries={summary.entries.filter(
+              ({ counterparty }) => counterparty.type === 'group'
+            )}
+          />
+        </div>
+      )}
     </>
   )
 }

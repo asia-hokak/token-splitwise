@@ -155,6 +155,39 @@ describe('Splitwise balances', () => {
     expect(within(bob).queryByRole('button') === null).toBe(true)
   })
 
+  test('splits balances into Friends and Groups, totals unchanged', async () => {
+    serve()
+    renderSplitwise()
+
+    const names = (region: HTMLElement) =>
+      [...region.querySelectorAll('li p:first-child')].map((p) => p.textContent)
+    const friends = await screen.findByRole('region', { name: 'Friends' })
+    await within(friends).findByText('Ana')
+    expect(names(friends)).toEqual(['Ana', 'Bob', 'Cy'])
+    const groups = screen.getByRole('region', { name: 'Groups' })
+    expect(names(groups)).toEqual(['Lab'])
+    expect(
+      screen.getByText('Total balance').closest('[data-slot=card]')?.textContent
+    ).toContain('-$9.50')
+  })
+
+  test('says when one side has no balances', async () => {
+    serve({
+      'GET /api/balances': () =>
+        Response.json({
+          ...BALANCES,
+          entries: BALANCES.entries.filter(
+            ({ counterparty }) => counterparty.type === 'group'
+          ),
+        }),
+    })
+    renderSplitwise()
+
+    const friends = await screen.findByRole('region', { name: 'Friends' })
+    within(friends).getByText('No balances with friends.')
+    within(screen.getByRole('region', { name: 'Groups' })).getByText('Lab')
+  })
+
   test('says you are settled up when there are no balances', async () => {
     serve({
       'GET /api/balances': () =>
