@@ -256,7 +256,11 @@ func insertShare(ctx context.Context, tx pgx.Tx, providerID, lenderID string, gr
 	} else {
 		g.user = *granteeUser
 	}
-	return id, notifyGrantees(ctx, tx, g, "share_created", "New share", "A provider was shared with you.")
+	if err := tx.QueryRow(ctx, `SELECT `+shareNamesSQL+` FROM shares s WHERE s.id = $1`, id).Scan(g.names()...); err != nil {
+		return "", fmt.Errorf("resource: read share names: %w", err)
+	}
+	return id, notifyGrantees(ctx, tx, g, "share_created", "New share",
+		fmt.Sprintf("%s shared %s with you.", g.lenderName, g.providerName))
 }
 
 func (s *Service) createShare(ctx context.Context, lenderID string, in shareCreate) (share, error) {

@@ -58,6 +58,43 @@ func TestCreateShareRules(t *testing.T) {
 	}
 }
 
+func TestShareCreatedBodies(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
+	f.exec(`UPDATE users SET display_name = initcap(handle) WHERE id IN ($1, $2, $3)`, alice, bob, carol)
+	f.befriend(alice, bob)
+	g := f.group("Night Shift", alice, bob, carol)
+	p := f.provider(alice, visibilityFriends)
+	f.exec(`UPDATE providers SET display_name = 'Mock OpenAI' WHERE id = $1`, p.ID)
+	want := func(user, shareID, w string) {
+		t.Helper()
+		if got := f.notices(user, shareID, "share_created"); got != w {
+			t.Errorf("notices = %q, want %q", got, w)
+		}
+	}
+	const created = "New share: Alice shared Mock OpenAI with you."
+
+	direct := f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms())
+	want(bob, direct.ID, created)
+	want(alice, direct.ID, "")
+
+	group := f.share(alice, p.ID, toGroup(g), approvalAuto, f.terms())
+	for _, u := range []string{bob, carol} {
+		want(u, group.ID, created+` The share is with the group "Night Shift".`)
+	}
+	want(alice, group.ID, "")
+
+	r, err := f.s.createShareRequest(f.ctx, bob, shareRequestCreate{ProviderID: p.ID, Terms: f.terms()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err = f.s.acceptShareRequest(f.ctx, alice, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	want(bob, r.ShareID, created)
+	want(alice, r.ShareID, "")
+}
+
 func TestShareStateMachine(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
