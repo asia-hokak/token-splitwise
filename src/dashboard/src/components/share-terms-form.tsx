@@ -1,4 +1,4 @@
-import type { components } from '@token-splitwise/sdk'
+import { type components, parsePositiveAmount } from '@token-splitwise/sdk'
 import { type Control, type FieldValues, type Path } from 'react-hook-form'
 import { z } from 'zod'
 import {
@@ -14,11 +14,30 @@ import { Input } from '@/components/ui/input'
 type ShareTerms = components['schemas']['ShareTerms']
 type Model = components['schemas']['Model']
 
-// contracts/openapi.yaml PositiveMoney.amount: request amounts keep a
-// 9-integer-digit cap even though response Money allows 10.
-const POSITIVE_MONEY = /^(?!0+(\.0+)?$)(0|[1-9][0-9]{0,8})(\.[0-9]{1,9})?$/
-const POSITIVE_INTEGER = /^[1-9][0-9]{0,8}$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
+const WHOLE_NUMBER = /^[1-9][0-9]{0,9}$/
+
+function isPositiveAmount(value: string) {
+  try {
+    parsePositiveAmount(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// Optional field: empty means no cap. Bounds follow ShareTermsFields in
+// contracts/openapi.yaml (minimum 1, inclusive maximum).
+function optionalWholeNumber(max: number, message: string) {
+  return z
+    .string()
+    .trim()
+    .refine(
+      (value) =>
+        value === '' || (WHOLE_NUMBER.test(value) && Number(value) <= max),
+      message
+    )
+}
 
 export const shareTermsShape = {
   startsOn: z.string(),
@@ -27,24 +46,23 @@ export const shareTermsShape = {
     .string()
     .trim()
     .refine(
-      (value) => value === '' || POSITIVE_MONEY.test(value),
+      (value) => value === '' || isPositiveAmount(value),
       'USD limit must be above zero, under one billion, with at most 9 decimals.'
     ),
-  requestLimit: z
-    .string()
-    .trim()
-    .refine(
-      (value) => value === '' || POSITIVE_INTEGER.test(value),
-      'Request limit must be a whole number greater than zero.'
-    ),
-  maxOutputTokens: z
-    .string()
-    .trim()
-    .refine(
-      (value) => value === '' || POSITIVE_INTEGER.test(value),
-      'Output token cap must be a whole number greater than zero.'
-    ),
-  models: z.array(z.string()).min(1, 'Choose at least one model.'),
+  requestLimit: optionalWholeNumber(
+    1_000_000_000,
+    'Request limit must be a whole number from 1 to 1,000,000,000.'
+  ),
+  maxOutputTokens: optionalWholeNumber(
+    1_000_000,
+    'Output token cap must be a whole number from 1 to 1,000,000.'
+  ),
+  models: z
+    .array(
+      z.string().min(1).max(128, 'Model ids must be 128 characters or fewer.')
+    )
+    .min(1, 'Choose at least one model.')
+    .max(100, 'Choose at most 100 models.'),
 }
 
 export type ShareTermsValues = z.infer<z.ZodObject<typeof shareTermsShape>>
