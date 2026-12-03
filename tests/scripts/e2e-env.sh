@@ -139,7 +139,7 @@ cleanup() {
   cleaned=1
   [[ -n $COMMAND_PID ]] && stop_pid "$COMMAND_PID"
   [[ -n $SERVER_PID ]] && stop_pid "$SERVER_PID"
-  [[ -n $CONTAINER ]] && docker rm -f "$CONTAINER" >/dev/null 2>&1
+  [[ -n $CONTAINER ]] && docker rm -f -v "$CONTAINER" >/dev/null 2>&1
   [[ -n $RUNTIME_DIR ]] && rm -rf -- "$RUNTIME_DIR"
   [[ -n $LOG_FILE && -f $LOG_FILE ]] && log "server log: $LOG_FILE"
   exit "$status"
@@ -168,7 +168,9 @@ pg_password=$(rand_hex 32)
 CONTAINER=ts-test-e2e-$run_id
 log "starting $PG_IMAGE as $CONTAINER"
 # Bare -e reads the value from the environment, keeping the password off argv.
+# tmpfs over the image's VOLUME path, so no anonymous volume is created to leak.
 POSTGRES_PASSWORD=$pg_password docker run -d --rm --name "$CONTAINER" \
+  --tmpfs /var/lib/postgresql \
   -e POSTGRES_PASSWORD -e POSTGRES_USER=ts -e POSTGRES_DB=ts \
   -p 127.0.0.1::5432 "$PG_IMAGE" >/dev/null || die "docker run $PG_IMAGE failed"
 
