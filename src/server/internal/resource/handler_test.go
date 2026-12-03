@@ -83,6 +83,14 @@ func ids(list []obj, key func(obj) string) []string {
 	return out
 }
 
+func manyModels(n int) string {
+	models := make([]string, n)
+	for i := range models {
+		models[i] = fmt.Sprintf(`"model-%d"`, i)
+	}
+	return strings.Join(models, ",")
+}
+
 func byID(o obj) string { return o["id"].(string) }
 
 func borrowedID(o obj) string { return o["provider"].(obj)["id"].(string) }
@@ -123,6 +131,10 @@ func TestProviderRoutes(t *testing.T) {
 		{"kind", strings.Replace(providerBody(credential, ""), `"anthropic"`, `"sec_kind"`, 1)},
 		{"base_url", strings.Replace(providerBody(credential, `,"base_url":"https://127.0.0.1/v1"`), `"anthropic"`, `"openai_compatible"`, 1)},
 		{"base_url", strings.Replace(providerBody(credential, ""), `"anthropic"`, `"openai_compatible"`, 1)},
+		{"base_url", providerBody(credential, `,"base_url":"https://example.com/`+strings.Repeat("a", 2048)+`"`)},
+		{"models", strings.Replace(providerBody(credential, ""), `"model-b"`, `"`+strings.Repeat("m", 129)+`"`, 1)},
+		{"models", strings.Replace(providerBody(credential, ""), `"model-a","model-b"`, manyModels(101), 1)},
+		{"visible_group_ids", strings.Replace(providerBody(credential, `,"visible_group_ids":[`+strings.Repeat(`"`+unknownID+`",`, 100)+`"`+unknownID+`"]`), `"friends"`, `"groups"`, 1)},
 	} {
 		f.invalid(c.field, alice, "POST", "/providers", c.body)
 	}
@@ -187,7 +199,9 @@ func TestShareRoutes(t *testing.T) {
 	f.invalid("usd_limit.amount", alice, "POST", "/shares", shareBody(p.ID, userGrantee(bob), `,"usd_limit":{"amount":1.5,"currency":"USD"}`))
 	f.invalid("sec_extra", alice, "POST", "/shares", shareBody(p.ID, userGrantee(bob), `,"usd_limit":{"amount":"1","currency":"USD","sec_extra":"x"}`))
 	f.invalid("lender_id", alice, "POST", "/shares", shareBody(p.ID, userGrantee(bob), `,"lender_id":"x"`))
-	f.invalid("request_limit", alice, "POST", "/shares", shareBody(p.ID, userGrantee(bob), `,"request_limit":3000000000`))
+	f.invalid("request_limit", alice, "POST", "/shares", shareBody(p.ID, userGrantee(bob), `,"request_limit":1000000001`))
+	f.invalid("max_output_tokens", alice, "POST", "/shares", shareBody(p.ID, userGrantee(bob), `,"max_output_tokens":1000001`))
+	f.invalid("models", alice, "POST", "/shares", strings.Replace(shareBody(p.ID, userGrantee(bob), ""), `["model-a"]`, `["`+strings.Repeat("m", 129)+`"]`, 1))
 	f.invalid("provider_id", alice, "POST", "/shares", `{}`)
 	f.want(http.StatusNotFound, alice, "POST", "/shares", shareBody(unknownID, userGrantee(bob), ""))
 	f.want(http.StatusNotFound, alice, "POST", "/shares", shareBody(p.ID, groupGrantee(theirs), ""))
@@ -207,6 +221,10 @@ func TestShareRoutes(t *testing.T) {
 
 	f.want(http.StatusNotFound, bob, "PATCH", "/shares/"+id, `{"models":["model-b"]}`)
 	f.invalid("request_limit", alice, "PATCH", "/shares/"+id, `{"request_limit":0}`)
+	f.invalid("request_limit", alice, "PATCH", "/shares/"+id, `{"request_limit":1000000001}`)
+	f.invalid("max_output_tokens", alice, "PATCH", "/shares/"+id, `{"max_output_tokens":1000001}`)
+	f.invalid("models", alice, "PATCH", "/shares/"+id, `{"models":[`+manyModels(101)+`]}`)
+	f.want(http.StatusOK, alice, "PATCH", "/shares/"+id, `{"request_limit":1000000000,"max_output_tokens":1000000}`)
 	f.invalid("usd_limit", alice, "PATCH", "/shares/"+id, `{"usd_limit":{"amount":"0","currency":"USD"}}`)
 	if out := f.want(http.StatusOK, alice, "PATCH", "/shares/"+id, `{"request_limit":100}`); out["terms"].(obj)["usd_limit"] == nil {
 		t.Fatal("PATCH without usd_limit removed the cap")
@@ -296,6 +314,7 @@ func TestShareRequestRoutes(t *testing.T) {
 		f.want(http.StatusNotFound, owner, "POST", "/share-requests/has.dot/"+action, counter)
 	}
 	f.invalid("ends_at", owner, "POST", "/share-requests/"+id+"/counter", `{}`)
+	f.invalid("request_limit", owner, "POST", "/share-requests/"+id+"/counter", strings.Replace(counter, "10}", "1000000001}", 1))
 	f.invalid("body", owner, "POST", "/share-requests/"+id+"/counter", "")
 
 	out := f.want(http.StatusOK, owner, "POST", "/share-requests/"+id+"/counter", counter)

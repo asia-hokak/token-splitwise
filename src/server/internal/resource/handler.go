@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
 	"time"
 
@@ -99,13 +98,6 @@ func (o *optional[T]) UnmarshalJSON(b []byte) error {
 	return dec.Decode(o.Value)
 }
 
-// The columns are PostgreSQL integer; a larger value would fail as a 500.
-func checkCount(bad map[string]string, field string, n *int) {
-	if n != nil && *n > math.MaxInt32 {
-		bad[field] = "must be at most 2147483647"
-	}
-}
-
 func parseLimit(bad map[string]string, m *api.Money) *accounting.Money {
 	if m == nil {
 		return nil
@@ -135,8 +127,6 @@ func (b termsBody) terms(bad map[string]string) ShareTerms {
 	} else {
 		t.EndsAt = *b.EndsAt
 	}
-	checkCount(bad, "request_limit", b.RequestLimit)
-	checkCount(bad, "max_output_tokens", b.MaxOutputTokens)
 	return t
 }
 
@@ -462,8 +452,6 @@ func (h *handler) updateShare(w http.ResponseWriter, r *http.Request) {
 		SetMaxOutputTokens: b.MaxOutputTokens.Set, MaxOutputTokens: b.MaxOutputTokens.Value,
 		Models: b.Models, ApprovalMode: b.ApprovalMode,
 	}
-	checkCount(bad, "request_limit", in.RequestLimit)
-	checkCount(bad, "max_output_tokens", in.MaxOutputTokens)
 	if len(bad) > 0 {
 		api.Validation(w, bad)
 		return

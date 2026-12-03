@@ -26,6 +26,9 @@ const (
 
 	GranteeUser  = "user"
 	GranteeGroup = "group"
+
+	maxRequestLimit = 1_000_000_000
+	maxOutputTokens = 1_000_000
 )
 
 type ShareTerms struct {
@@ -171,11 +174,11 @@ func checkLimits(f fieldErrors, usd *accounting.Money, requests, maxOutput *int)
 	if usd != nil && usd.Nanos() <= 0 {
 		f.add("usd_limit", "must be greater than zero")
 	}
-	if requests != nil && *requests < 1 {
-		f.add("request_limit", "must be at least 1")
+	if requests != nil && (*requests < 1 || *requests > maxRequestLimit) {
+		f.add("request_limit", fmt.Sprintf("must be from 1 to %d", maxRequestLimit))
 	}
-	if maxOutput != nil && *maxOutput < 1 {
-		f.add("max_output_tokens", "must be at least 1")
+	if maxOutput != nil && (*maxOutput < 1 || *maxOutput > maxOutputTokens) {
+		f.add("max_output_tokens", fmt.Sprintf("must be from 1 to %d", maxOutputTokens))
 	}
 }
 

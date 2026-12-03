@@ -25,7 +25,8 @@ const (
 
 const (
 	maxModels         = 100
-	maxModelLength    = 200
+	maxModelLength    = 128
+	maxVisibleGroups  = 100
 	maxCredentialSize = 4096
 	maxDisplayName    = 64
 )
@@ -114,6 +115,10 @@ func checkVisibility(f fieldErrors, visibility string, groupIDs []string) []stri
 			f.add("visible_group_ids", "required when visibility is groups")
 			return nil
 		}
+		if len(groupIDs) > maxVisibleGroups {
+			f.add("visible_group_ids", fmt.Sprintf("must list at most %d groups", maxVisibleGroups))
+			return nil
+		}
 		out := make([]string, 0, len(groupIDs))
 		for _, id := range groupIDs {
 			if !isID(id) {
@@ -147,6 +152,10 @@ func checkOwnGroups(ctx context.Context, q storage.Querier, ownerID string, grou
 }
 
 func (s *Service) checkBaseURL(ctx context.Context, f fieldErrors, kind, raw string) string {
+	if len(raw) > maxBaseURLLength {
+		f.add("base_url", fmt.Sprintf("must be at most %d characters", maxBaseURLLength))
+		return ""
+	}
 	if kind != KindOpenAICompatible {
 		return ""
 	}
