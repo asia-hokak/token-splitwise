@@ -402,6 +402,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * @description The owner declines a `pending` request, or the requester declines a `countered` one;
+         *     the other party is notified with `share_request_decided`. A request you are not party
+         *     to is 404; one already decided, or not in a state you may decline, is 409.
+         */
         post: operations["declineShareRequest"];
         delete?: never;
         options?: never;
