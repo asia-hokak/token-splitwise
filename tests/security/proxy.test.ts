@@ -106,8 +106,16 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     const res = await chat(keyC, `${shareId}/${M_FAIL}`);
     expectStatus(res, 502);
     expect(errorOf(res).code).toBe("upstream_error");
+    expect(res.headers.get("x-should-retry")).toBeNull();
     expect(mockSaw(M_FAIL)).toBe(before + 1);
     expect(wholeResponse(res)).not.toContain(credential);
+  });
+
+  test("a /v1 body without messages is 400 with x-should-retry false", async () => {
+    ready();
+    const res = await call("POST", "/v1/chat/completions", { token: keyC, body: { model: `${shareId}/${M_OK}` } });
+    expectStatus(res, 400);
+    expect(res.headers.get("x-should-retry")).toBe("false");
   });
 
   const intruderTargets: [string, () => string][] = [
@@ -122,6 +130,7 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     const res = await chat(keyB, model());
     expectStatus(res, 404);
     expect(errorOf(res).code).toBeString();
+    expect(res.headers.get("x-should-retry")).toBe("false");
     expect(mockSaw(M_OK)).toBe(before);
   });
 
@@ -138,6 +147,7 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     const res = await chat(keyC, `${shareId}/${M_DENIED}`);
     expectStatus(res, 403);
     expect(errorOf(res).code).toBe("model_not_allowed");
+    expect(res.headers.get("x-should-retry")).toBe("false");
     expect(mockSaw(M_DENIED)).toBe(0);
   });
 
@@ -172,6 +182,7 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     const res = await chat(keyC, `${shareId}/${M_OK}`);
     expectStatus(res, 403);
     expect(errorOf(res).code).toBe("share_paused");
+    expect(res.headers.get("x-should-retry")).toBe("false");
     expect(mockSaw(M_OK)).toBe(before);
   });
 });

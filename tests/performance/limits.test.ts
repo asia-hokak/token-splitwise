@@ -89,6 +89,7 @@ describe.skipIf(!BASE)("share limits under concurrent requests", () => {
         expect(extra.status).toBe(429);
         expect((await extra.json()).error?.code).toBe("rate_limited");
         expect(extra.headers.get("retry-after")).toMatch(/^[1-9][0-9]*$/);
+        expect(extra.headers.get("x-should-retry")).toBeNull();
       } finally {
         hold.abort();
         s.mock.setScenario(PRICED_MODEL, { usage: DEFAULT_USAGE });

@@ -6,11 +6,11 @@ import {
   call,
   createMockProvider,
   createShare,
+  expectStreamError,
   mockUpstream,
   must,
   newUser,
-  openStream,
-  readSSE,
+  stalledStream,
   within,
   type User,
 } from "./helpers";
@@ -39,19 +39,6 @@ async function groupShare(slug: string) {
   return { owner, a, b, group, models, share };
 }
 
-async function stalledStream(user: User, shareId: string, model: string, controller: AbortController) {
-  const mock = await mockUpstream();
-  mock.setScenario(model, { stallAfterChunks: 1 });
-  const res = await openStream(user.key, `${shareId}/${model}`, controller.signal);
-  if (res.status !== 200) throw new Error(`stream as ${user.handle} on ${model}: expected HTTP 200, got ${res.status}: ${await res.text()}`);
-  const upstream = await mock.waitForStall(model, 10_000);
-  let ended = false;
-  const result = readSSE(res).finally(() => {
-    ended = true;
-  });
-  return { upstream, result, ended: () => ended };
-}
-
 describe.skipIf(!BASE)("a member removed from or leaving a group loses only their own in-flight requests", () => {
   test.each(CASES)(
     "when %s, A's stream on the group share ends with share_revoked within about a second and B's stays open",
@@ -71,7 +58,7 @@ describe.skipIf(!BASE)("a member removed from or leaving a group loses only thei
         // B gets the whole window A had to be cancelled in.
         await Bun.sleep(Math.max(0, started + CANCEL_BOUND_MS - performance.now()));
 
-        expect(JSON.parse(streamA.data.at(-1) ?? "{}").error?.code).toBe("share_revoked");
+        expectStreamError(streamA, "share_revoked");
         expect(endedAfterMs).toBeLessThan(CANCEL_BOUND_MS);
         expect(abortedUpstream).toBe(a.upstream);
         expect({ ended: b.ended(), upstreamAborted: b.upstream.aborted }).toEqual({ ended: false, upstreamAborted: false });

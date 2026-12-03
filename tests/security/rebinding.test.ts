@@ -53,6 +53,7 @@ describe.skipIf(!BASE || !STUB)("DNS rebinding of an openai_compatible base_url"
     if (proxied) {
       expectStatus(proxied, 502);
       expect(errorOf(proxied).code).toBe("upstream_blocked");
+      expect(proxied.headers.get("x-should-retry")).toBe("false");
     }
   });
 });

@@ -325,6 +325,24 @@ export async function readSSE(res: Response): Promise<StreamResult> {
   return result;
 }
 
+export function expectStreamError(stream: StreamResult, code: string): void {
+  expect(JSON.parse(stream.data.at(-1) ?? "{}")).toEqual({ error: { message: expect.stringMatching(/\S/), type: code, code } });
+  expect(stream.done).toBe(false);
+}
+
+export async function stalledStream(user: User, shareId: string, model: string, controller: AbortController) {
+  const mock = await mockUpstream();
+  mock.setScenario(model, { stallAfterChunks: 1 });
+  const res = await openStream(user.key, `${shareId}/${model}`, controller.signal);
+  if (res.status !== 200) throw new Error(`stream as ${user.handle} on ${model}: expected HTTP 200, got ${res.status}: ${await res.text()}`);
+  const upstream = await mock.waitForStall(model, 10_000);
+  let ended = false;
+  const result = readSSE(res).finally(() => {
+    ended = true;
+  });
+  return { upstream, result, ended: () => ended };
+}
+
 export function streamedText(stream: StreamResult): string {
   return stream.data.map((d) => JSON.parse(d).choices?.[0]?.delta?.content ?? "").join("");
 }

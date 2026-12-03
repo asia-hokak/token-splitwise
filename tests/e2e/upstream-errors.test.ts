@@ -10,6 +10,7 @@ import {
   borrowableRemaining,
   call,
   expectNotCountedAsZero,
+  expectStreamError,
   friendsPair,
   lend,
   mockUpstream,
@@ -108,6 +109,7 @@ function expectError(res: Omit<Proxied, "ms">, what: string, status = 502, code 
   }
   expect(validate({ $ref: "#/components/schemas/Error" }, body)).toEqual([]);
   expect(body.error.code).toBe(code);
+  expect(res.headers.get("x-should-retry")).toBeNull();
 }
 
 function expectNothingFromUpstream(res: Omit<Proxied, "ms">, lent: Lent, mock: MockUpstream): void {
@@ -268,7 +270,7 @@ describe.skipIf(!BASE)("broken upstream streams through the proxy", () => {
           // Any silence on a started stream is bounded by the idle timeout.
           const stream = await within(readSSE(res), IDLE_TIMEOUT_MS + MARGIN_MS, "the client stream ending");
           if (fault.stallAfterChunks !== undefined) {
-            expect(JSON.parse(stream.data.at(-1) ?? "{}").error?.code).toBe("upstream_error");
+            expectStreamError(stream, "upstream_error");
             expectNothingFromUpstream({ status: res.status, headers: res.headers, text: stream.data.join("\n") }, lent, mock);
           }
         } else {

@@ -83,6 +83,7 @@ describe.skipIf(!BASE || PHASE !== "after")("after the server restarts with a ne
       const res = await viaShare(s);
       expect(res.status).toBe(502);
       expect(res.body?.error?.code).toBe("credential_unavailable");
+      expect(res.headers.get("x-should-retry")).toBe("false");
       expect(mock.requests).toEqual([]);
       expect(whole(res)).not.toContain(s.lent.credential);
       expect(whole(res)).not.toContain(new URL(mock.url).host);

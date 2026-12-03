@@ -9,6 +9,7 @@ import {
   chat,
   expectNotCountedAsZero,
   expectRejected,
+  expectStreamError,
   friendsPair,
   lend,
   mockUpstream,
@@ -20,10 +21,37 @@ import {
   poll,
   randomHex,
   readSSE,
+  stalledStream,
   upstreamCalls,
   usageIds,
   within,
+  type HttpResult,
+  type Json,
+  type Lent,
+  type Pair,
+  type ShareTerms,
 } from "./helpers";
+
+const STOP_WITHIN_MS = 10_000;
+
+function expectFinal(res: HttpResult, status: number, code?: string): void {
+  expectRejected(res, status, code);
+  expect(res.headers.get("x-should-retry")).toBe("false");
+}
+
+async function stopMidStream(p: Pair, model: string, terms: Partial<ShareTerms>, stop: (lent: Lent & { share: Json }) => Promise<unknown>) {
+  const mock = await mockUpstream();
+  const lent = await lend(p, [model], { models: [model], ...terms });
+  const controller = new AbortController();
+  try {
+    const s = await stalledStream(p.borrower, lent.share.id, model, controller);
+    await stop(lent);
+    const stream = await within(s.result, STOP_WITHIN_MS, `the stream on ${model} ending`);
+    return { stream, upstream: s.upstream, aborted: await mock.waitForAbort(model, STOP_WITHIN_MS) };
+  } finally {
+    controller.abort();
+  }
+}
 
 describe.skipIf(!BASE)("share enforcement", () => {
   const pair = once(friendsPair);
@@ -91,8 +119,34 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const r = await revokeMidStream();
       must(r.revoke, 200, "revoke share");
       const calls = upstreamCalls(r.mock, r.lent.credential).length;
-      expectRejected(await chat(r.borrower.key, `${r.lent.share.id}/${PRICED_MODEL}`), 403, "share_revoked");
+      expectFinal(await chat(r.borrower.key, `${r.lent.share.id}/${PRICED_MODEL}`), 403, "share_revoked");
       expect(upstreamCalls(r.mock, r.lent.credential)).toHaveLength(calls);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "deleting the provider ends its share's in-flight stream with share_revoked and cancels the upstream request",
+    async () => {
+      const p = await pair();
+      const r = await stopMidStream(p, "e2e-enforce-stop-delete", {}, async (lent) =>
+        must(await call("DELETE", `/providers/${lent.provider.id}`, { session: p.lender.session }), 204, "delete provider"),
+      );
+      expectStreamError(r.stream, "share_revoked");
+      expect(r.aborted).toBe(r.upstream);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a share expiring mid-stream ends the stream with share_expired and cancels the upstream request",
+    async () => {
+      const endsAt = Date.now() + 5_000;
+      const r = await stopMidStream(await pair(), "e2e-enforce-stop-expiry", { ends_at: new Date(endsAt).toISOString() }, () =>
+        Bun.sleep(Math.max(0, endsAt - Date.now())),
+      );
+      expectStreamError(r.stream, "share_expired");
+      expect(r.aborted).toBe(r.upstream);
     },
     TEST_TIMEOUT_MS,
   );
@@ -105,7 +159,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const model = "e2e-enforce-limit";
       const lent = await lend(p, [model], { models: [model], request_limit: 1 });
       must(await chat(p.borrower.key, `${lent.share.id}/${model}`), 200, "first request");
-      expectRejected(await chat(p.borrower.key, `${lent.share.id}/${model}`), 402, "limit_exhausted");
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 402, "limit_exhausted");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
       const share = await poll(
         "share status exhausted",
@@ -129,7 +183,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       must(await chat(p.borrower.key, `${lent.share.id}/${model}`), 200, "request before expiry");
       // Expiry is wall-clock time; there is nothing to poll.
       await Bun.sleep(Math.max(0, endsAt + 1_000 - Date.now()));
-      expectRejected(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_expired");
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_expired");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
       await poll(
         "share status expired",
@@ -151,7 +205,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       must(await chat(p.borrower.key, `${lent.share.id}/${model}`), 200, "request before pause");
       const paused = must(await call("POST", `/shares/${lent.share.id}/pause`, { session: p.lender.session }), 200, "pause");
       expect(paused.status).toBe("paused");
-      expectRejected(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_paused");
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_paused");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
     },
     TEST_TIMEOUT_MS,
@@ -165,7 +219,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const [allowed, withheld] = ["e2e-enforce-allowed", "e2e-enforce-withheld"];
       const lent = await lend(p, [allowed, withheld], { models: [allowed] });
       must(await chat(p.borrower.key, `${lent.share.id}/${allowed}`), 200, "allowed model");
-      expectRejected(await chat(p.borrower.key, `${lent.share.id}/${withheld}`), 403, "model_not_allowed");
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${withheld}`), 403, "model_not_allowed");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
     },
     TEST_TIMEOUT_MS,
@@ -178,7 +232,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const mock = await mockUpstream();
       const model = "e2e-enforce-provider";
       const lent = await lend(p, [model], { models: [model] });
-      expectRejected(await chat(p.borrower.key, `${lent.provider.id}/${model}`), 404);
+      expectFinal(await chat(p.borrower.key, `${lent.provider.id}/${model}`), 404);
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(0);
     },
     TEST_TIMEOUT_MS,
@@ -193,7 +247,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const other = await newUser();
       await befriend(other, p.lender);
       const lent = await lend({ lender: p.lender, borrower: other }, [model], { models: [model] });
-      expectRejected(await chat(p.borrower.key, `${lent.share.id}/${model}`), 404);
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 404);
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(0);
     },
     TEST_TIMEOUT_MS,
@@ -205,7 +259,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const p = await pair();
       const mock = await mockUpstream();
       const requests = mock.requests.length;
-      expectRejected(await chat(p.borrower.key, `e2e_unknown_${randomHex()}/e2e-enforce-unknown`), 404);
+      expectFinal(await chat(p.borrower.key, `e2e_unknown_${randomHex()}/e2e-enforce-unknown`), 404);
       expect(mock.requests).toHaveLength(requests);
     },
     TEST_TIMEOUT_MS,
