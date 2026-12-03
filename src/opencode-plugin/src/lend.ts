@@ -41,6 +41,8 @@ const ACTION_LABELS: Record<ShareAction, string> = {
 const SHARE_DAYS = [1, 7, 30] as const
 const MAX_TERMS_MODELS = 100
 const REQUEST_ROW_PROVIDER_WIDTH = 24
+// OpenCode shows about 60 title columns: provider + " for group " + group + " · asked by" = 60.
+const REQUEST_ROW_NAMES_WIDTH = 38
 const CREDENTIAL_MISSING = 'credential missing — re-enter it in the dashboard'
 
 interface Page<Item> {
@@ -349,17 +351,26 @@ async function answerRequest(
   }
   const groupOf = (request: ShareRequest) =>
     request.group && label(request.group.name, request.group.id)
-  const asks = (request: ShareRequest, name: string) => {
-    const group = groupOf(request)
+  const asks = (
+    request: ShareRequest,
+    name: string,
+    group: string | undefined
+  ) => {
     const scope = group === undefined ? '' : ` for group ${group}`
     return `${name}${scope} · asked by ${label(request.requester.display_name, request.requester.handle)}`
+  }
+  const listed = (request: ShareRequest) => {
+    const name = shortName(nameOf(request), REQUEST_ROW_PROVIDER_WIDTH)
+    const group = groupOf(request)
+    const room = REQUEST_ROW_NAMES_WIDTH - Bun.stringWidth(name)
+    return asks(request, name, group && shortName(group, room))
   }
   const request = await selectWide(
     ui,
     {
       title: firstPage('Requests for access', requests),
       options: requests.items.map((item) => ({
-        title: asks(item, shortProviderName(nameOf(item))),
+        title: listed(item),
         value: item,
         description:
           item.message === undefined
@@ -377,7 +388,7 @@ async function answerRequest(
   const provider = nameOf(request)
   const group = groupOf(request)
   const decision = await selectWide<Decision>(ui, {
-    title: asks(request, provider),
+    title: asks(request, provider, group),
     options: [
       {
         title: 'Accept',
@@ -454,14 +465,14 @@ function providerName(provider: Provider): string {
   return label(provider.display_name, provider.id)
 }
 
-// OpenCode cuts a row title at about 60 columns: a long provider name would hide who asked.
-function shortProviderName(name: string): string {
-  if (Bun.stringWidth(name) <= REQUEST_ROW_PROVIDER_WIDTH) return name
-  const words = wholeWordsThatFit(name, REQUEST_ROW_PROVIDER_WIDTH)
+// OpenCode cuts a row title at about 60 columns: a long provider or group name would hide who asked.
+function shortName(name: string, room: number): string {
+  if (Bun.stringWidth(name) <= room) return name
+  const words = wholeWordsThatFit(name, room)
   if (words !== undefined) return words
   let kept = ''
   for (const char of name) {
-    if (Bun.stringWidth(`${kept}${char}…`) > REQUEST_ROW_PROVIDER_WIDTH) break
+    if (Bun.stringWidth(`${kept}${char}…`) > room) break
     kept += char
   }
   return `${kept}…`

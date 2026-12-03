@@ -577,6 +577,68 @@ describe('lend: requests for access', () => {
   })
 
   test.each([
+    ['Work Claude', 'Hackers', 'Work Claude for group Hackers'],
+    [
+      'Work Claude',
+      'Northern Hemisphere Distributed Inference Research Cooperative',
+      'Work Claude for group Northern Hemisphere…',
+    ],
+    [
+      "Bob's Second Provider For Requests From Friends And Groups",
+      'Northern Hemisphere Distributed Inference Research Cooperative',
+      "Bob's Second Provider… for group Northern…",
+    ],
+    [
+      'P'.repeat(64),
+      'G'.repeat(64),
+      `${'P'.repeat(23)}… for group ${'G'.repeat(13)}…`,
+    ],
+    [
+      '東'.repeat(64),
+      '京'.repeat(64),
+      `${'東'.repeat(11)}… for group ${'京'.repeat(7)}…`,
+    ],
+  ])(
+    'lists provider %p for group %p in a request row as %p',
+    async (name, group, shortened) => {
+      const requester = { ...USER, display_name: LONGEST_NAME }
+      const { ctx, shown } = fakeContext(['Requests for access', undefined])
+      const { fetchImpl } = server({
+        providers: [{ ...PROVIDER, display_name: name }],
+        requests: [
+          { ...REQUEST, requester, group: { id: 'g-1', name: group } },
+        ],
+      })
+
+      await runCommand(ctx, ENV, fetchImpl, lend)
+
+      const title = shown[1]?.options?.[0]?.title ?? ''
+      expect(title).toBe(`${shortened} · asked by ${LONGEST_NAME}`)
+      expect(columnsThrough(title, 'asked by')).toBeLessThanOrEqual(60)
+    }
+  )
+
+  test('answers a request under the full provider and group names', async () => {
+    const provider =
+      "Bob's Second Provider For Requests From Friends And Groups"
+    const group =
+      'Northern Hemisphere Distributed Inference Research Cooperative'
+    const requester = { ...USER, display_name: LONGEST_NAME }
+    const row = `Bob's Second Provider… for group Northern… · asked by ${LONGEST_NAME}`
+    const { ctx, shown } = fakeContext(['Requests for access', row, undefined])
+    const { fetchImpl } = server({
+      providers: [{ ...PROVIDER, display_name: provider }],
+      requests: [{ ...REQUEST, requester, group: { id: 'g-1', name: group } }],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown[2]?.title).toBe(
+      `${provider} for group ${group} · asked by ${LONGEST_NAME}`
+    )
+  })
+
+  test.each([
     ['Work Claude', 'Work Claude'],
     ['Exactly Twenty-Four Cols', 'Exactly Twenty-Four Cols'],
     ['Supercalifragilisticexpialidocious Provider', 'Supercalifragilisticexp…'],
