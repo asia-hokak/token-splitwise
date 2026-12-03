@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,7 +74,7 @@ func (u upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req pa
 				"finish_reason": finishReason(msg.StopReason),
 			}},
 		}
-		if msg.Usage != nil && res.Usage != nil {
+		if res.Usage != nil {
 			completion["usage"] = msg.Usage.openAIShape()
 		}
 		writeJSON(w, mustJSON(completion))
@@ -163,15 +164,13 @@ func (u upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req pa
 			if err := out.send(chunk(map[string]any{}, finishReason(stop))); err != nil {
 				return false, err
 			}
-			if usage != nil {
-				if u, _ := usage.tokenUsage(); u != nil {
-					final := map[string]any{
-						"id": id, "object": "chat.completion.chunk", "created": created, "model": req.Model,
-						"choices": []any{}, "usage": usage.openAIShape(),
-					}
-					if err := out.send(mustJSON(final)); err != nil {
-						return false, err
-					}
+			if u, _ := usage.tokenUsage(); u != nil {
+				final := map[string]any{
+					"id": id, "object": "chat.completion.chunk", "created": created, "model": req.Model,
+					"choices": []any{}, "usage": usage.openAIShape(),
+				}
+				if err := out.send(mustJSON(final)); err != nil {
+					return false, err
 				}
 			}
 			return true, out.send([]byte("[DONE]"))
@@ -209,17 +208,7 @@ type pricingFlags struct {
 }
 
 func (p pricingFlags) unmodelled() bool {
-	is := func(v *string, ok ...string) bool {
-		if v == nil || *v == "" {
-			return true
-		}
-		for _, o := range ok {
-			if *v == o {
-				return true
-			}
-		}
-		return false
-	}
+	is := func(v *string, ok ...string) bool { return v == nil || *v == "" || slices.Contains(ok, *v) }
 	return !is(p.ServiceTier, "standard") || !is(p.InferenceGeo, "global", "not_available") || !is(p.Speed, "standard")
 }
 
@@ -247,31 +236,22 @@ func (u *anthropicUsage) merge(later *anthropicUsage) *anthropicUsage {
 		return later
 	}
 	m := *u
-	set := func(dst **int64, src *int64) {
-		if src != nil {
-			*dst = src
-		}
-	}
 	set(&m.InputTokens, later.InputTokens)
 	set(&m.OutputTokens, later.OutputTokens)
 	set(&m.CacheReadInputTokens, later.CacheReadInputTokens)
 	set(&m.CacheCreationInputTokens, later.CacheCreationInputTokens)
-	if later.CacheCreation != nil {
-		m.CacheCreation = later.CacheCreation
-	}
-	if later.ServerToolUse != nil {
-		m.ServerToolUse = later.ServerToolUse
-	}
-	if later.ServiceTier != nil {
-		m.ServiceTier = later.ServiceTier
-	}
-	if later.InferenceGeo != nil {
-		m.InferenceGeo = later.InferenceGeo
-	}
-	if later.Speed != nil {
-		m.Speed = later.Speed
-	}
+	set(&m.CacheCreation, later.CacheCreation)
+	set(&m.ServerToolUse, later.ServerToolUse)
+	set(&m.ServiceTier, later.ServiceTier)
+	set(&m.InferenceGeo, later.InferenceGeo)
+	set(&m.Speed, later.Speed)
 	return &m
+}
+
+func set[T any](dst **T, src *T) {
+	if src != nil {
+		*dst = src
+	}
 }
 
 // Without the per-TTL breakdown every write is a 5-minute write, the API default.
@@ -392,7 +372,7 @@ type openAIMessage struct {
 // Content Anthropic cannot take is rejected, never silently dropped; sampling
 // parameters it lacks (penalties, seed, logit bias) are ignored.
 func anthropicRequestBody(req parsedRequest) ([]byte, error) {
-	for _, name := range []string{"functions", "function_call", "response_format", "audio", "modalities", "logprobs", "top_logprobs", "prediction"} {
+	for _, name := range []string{"functions", "function_call", "response_format", "modalities", "logprobs", "top_logprobs", "prediction"} {
 		if present(req.Fields, name) {
 			return nil, invalid(name, "not supported for Anthropic providers")
 		}

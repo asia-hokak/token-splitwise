@@ -218,7 +218,7 @@ func newGateway(t *testing.T) *gateway {
 		StoppedGrants: resources.StoppedGrants,
 		Usage:         ledger.New(pool),
 		RateCard: func(ctx context.Context, q storage.Querier, kind, model string, at time.Time) (*accounting.RateCard, error) {
-			card, _, _, err := ledger.LookupRateCard(ctx, q, kind, model, at)
+			card, _, err := ledger.LookupRateCard(ctx, q, kind, model, at)
 			return card, err
 		},
 		Dial:          (&net.Dialer{Timeout: 5 * time.Second}).DialContext,

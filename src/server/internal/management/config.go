@@ -126,7 +126,6 @@ func loadConfig(getenv func(string) string) (config, error) {
 			hp, err := resource.ParseHostPort(entry)
 			if err != nil {
 				bad("TS_UPSTREAM_ALLOW_INSECURE_HOSTS", "each entry must be an exact host:port with a port from 1 to 65535; no empty entries, wildcards, CIDR, scheme or path")
-				c.UpstreamAllowInsecureHosts = nil
 				break
 			}
 			c.UpstreamAllowInsecureHosts = append(c.UpstreamAllowInsecureHosts, hp)
@@ -138,7 +137,6 @@ func loadConfig(getenv func(string) string) (config, error) {
 			p, ok := parseTrustedProxy(strings.TrimSpace(entry))
 			if !ok {
 				bad("TS_TRUSTED_PROXIES", "each entry must be an IPv4 or IPv6 address or CIDR prefix; no empty entries, hostnames or ports, and no /0 prefix that trusts every address")
-				c.TrustedProxies = nil
 				break
 			}
 			c.TrustedProxies = append(c.TrustedProxies, p)

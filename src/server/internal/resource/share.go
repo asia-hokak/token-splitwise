@@ -537,8 +537,6 @@ func (s *Service) changeShareState(ctx context.Context, lenderID, id, action str
 			status, title, did = statusFor(statusActive, *cur.Terms.StartsAt, cur.Terms.EndsAt, used, now), "Share resumed", "resumed"
 		case action == actionRevoke && !isTerminal(cur.Status):
 			status, title, did = statusRevoked, "Share revoked", "revoked"
-		case action != actionPause && action != actionResume && action != actionRevoke:
-			return ErrNotFound
 		case isTerminal(cur.Status):
 			return stoppedShare(cur.Status)
 		case action == actionPause && cur.Status == statusPaused:

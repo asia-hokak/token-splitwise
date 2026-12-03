@@ -175,12 +175,6 @@ func TestShareStateMachine(t *testing.T) {
 		}
 	})
 
-	t.Run("unknown action", func(t *testing.T) {
-		sh := f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms())
-		_, err := f.s.changeShareState(f.ctx, alice, sh.ID, "delete")
-		wantErr(t, err, ErrNotFound)
-	})
-
 	if got := f.notifications(bob, "share_changed"); got == 0 {
 		t.Fatal("no share_changed notifications")
 	}

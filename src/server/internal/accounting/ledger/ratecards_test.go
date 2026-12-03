@@ -83,9 +83,9 @@ func TestLoadRateCardsReloadIsNoOpAndStoredCardsPriceLikeTheSeed(t *testing.T) {
 	usage := &accounting.TokenUsage{Input: 7, Output: 11, CacheRead: 13, CacheWrite: 17, Reasoning: 19,
 		Other: map[string]int64{accounting.OtherCacheWrite1h: 23, accounting.OtherWebSearchRequests: 2}}
 	for _, c := range cards {
-		stored, id, ok, err := ledger.LookupRateCard(ctx, pool, "anthropic", c.Model, afterSeed)
-		if err != nil || !ok || id == "" {
-			t.Fatalf("%s: lookup = %v, %q, %v", c.Model, ok, id, err)
+		stored, id, err := ledger.LookupRateCard(ctx, pool, "anthropic", c.Model, afterSeed)
+		if err != nil || stored == nil || id == "" {
+			t.Fatalf("%s: lookup = %v, %q, %v", c.Model, stored, id, err)
 		}
 		want, got := accounting.Price(usage, &c), accounting.Price(usage, stored)
 		if want.Cost == nil || got.Cost == nil || *got.Cost != *want.Cost ||
@@ -126,15 +126,15 @@ func TestLoadRateCardsRejectsChangedRatesUnderAStoredVersion(t *testing.T) {
 
 func TestLookupRateCardMatchesKindAndModelExactly(t *testing.T) {
 	f := newFixture(t)
-	lookup := func(kind, model string, at time.Time) (*accounting.RateCard, bool) {
+	lookup := func(kind, model string, at time.Time) *accounting.RateCard {
 		t.Helper()
-		card, _, ok, err := ledger.LookupRateCard(f.ctx, f.pool, kind, model, at)
+		card, _, err := ledger.LookupRateCard(f.ctx, f.pool, kind, model, at)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return card, ok
+		return card
 	}
-	if _, ok := lookup("anthropic", "claude-opus-5-5", afterSeed); !ok {
+	if lookup("anthropic", "claude-opus-5-5", afterSeed) == nil {
 		t.Fatal("no card for anthropic claude-opus-5-5")
 	}
 	for _, tc := range []struct{ kind, model string }{
@@ -142,11 +142,11 @@ func TestLookupRateCardMatchesKindAndModelExactly(t *testing.T) {
 		{"anthropic", "claude-opus-5-5-latest"},
 		{"anthropic", "Claude-Opus-5-5"},
 	} {
-		if card, ok := lookup(tc.kind, tc.model, afterSeed); ok || card != nil {
+		if lookup(tc.kind, tc.model, afterSeed) != nil {
 			t.Errorf("lookup(%q, %q) found a card", tc.kind, tc.model)
 		}
 	}
-	if _, ok := lookup("anthropic", "claude-opus-5-5", afterSeed.AddDate(0, 0, -30)); ok {
+	if lookup("anthropic", "claude-opus-5-5", afterSeed.AddDate(0, 0, -30)) != nil {
 		t.Error("found a card before its effective time")
 	}
 
@@ -165,8 +165,8 @@ func TestLookupRateCardMatchesKindAndModelExactly(t *testing.T) {
 	}
 	v1Want, v2Want := want{"v1", 2_000_000}, want{"v2", 5_500_000}
 	for at, w := range map[time.Time]want{t0: v1Want, change.Add(-time.Microsecond): v1Want, change: v2Want} {
-		card, ok := lookup("openai_compatible", "m", at)
-		if !ok || card.Version != w.version {
+		card := lookup("openai_compatible", "m", at)
+		if card == nil || card.Version != w.version {
 			t.Errorf("at %s: card %+v, want %s", at, card, w.version)
 			continue
 		}

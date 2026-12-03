@@ -157,11 +157,8 @@ func wire(ctx context.Context, cfg config, pool *pgxpool.Pool, deps *handlerDeps
 }
 
 func rateCard(ctx context.Context, q storage.Querier, kind, model string, at time.Time) (*accounting.RateCard, error) {
-	card, _, ok, err := ledger.LookupRateCard(ctx, q, kind, model, at)
-	if err != nil || !ok {
-		return nil, err
-	}
-	return card, nil
+	card, _, err := ledger.LookupRateCard(ctx, q, kind, model, at)
+	return card, err
 }
 
 func serve(ctx context.Context, cfg config, handler http.Handler, onShutdown func()) error {

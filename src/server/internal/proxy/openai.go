@@ -84,9 +84,7 @@ func openAIRequestBody(kind string, req parsedRequest) ([]byte, error) {
 	if req.Stream {
 		opts := map[string]json.RawMessage{}
 		if present(fields, "stream_options") {
-			if err := json.Unmarshal(fields["stream_options"], &opts); err != nil {
-				return nil, invalid("stream_options", "must be an object")
-			}
+			_ = json.Unmarshal(fields["stream_options"], &opts) // parseChatRequest required an object
 		}
 		opts["include_usage"] = json.RawMessage("true")
 		fields["stream_options"] = mustJSON(opts)

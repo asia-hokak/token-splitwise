@@ -42,7 +42,7 @@ func (*Service) RecordUsage(ctx context.Context, tx pgx.Tx, in UsageInput) (even
 		return "", nil, false, errors.New("ledger: record usage: own-resource use cannot have a share")
 	}
 
-	card, cardID, _, err := LookupRateCard(ctx, tx, in.ProviderKind, in.Model, in.OccurredAt)
+	card, cardID, err := LookupRateCard(ctx, tx, in.ProviderKind, in.Model, in.OccurredAt)
 	if err != nil {
 		return "", nil, false, err
 	}

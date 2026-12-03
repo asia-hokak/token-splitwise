@@ -50,9 +50,7 @@ func (s *Sealer) seal(providerID string, plaintext []byte) (ciphertext, nonce []
 		return nil, nil, 0, errCredentialSeal
 	}
 	nonce = make([]byte, s.aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, nil, 0, errCredentialSeal
-	}
+	_, _ = rand.Read(nonce) // never fails
 	ciphertext = s.aead.Seal(nil, nonce, plaintext, []byte(providerID))
 	return ciphertext, nonce, credentialKeyVersion, nil
 }

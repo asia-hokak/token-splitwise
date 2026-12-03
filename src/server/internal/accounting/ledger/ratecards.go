@@ -46,7 +46,7 @@ func LoadRateCards(ctx context.Context, pool *pgxpool.Pool, cards []accounting.R
 
 // LookupRateCard reads the card in force at `at` from the database, so cards added after
 // startup are used. It never falls back across provider kinds or model aliases.
-func LookupRateCard(ctx context.Context, q storage.Querier, kind, model string, at time.Time) (card *accounting.RateCard, id string, ok bool, err error) {
+func LookupRateCard(ctx context.Context, q storage.Querier, kind, model string, at time.Time) (card *accounting.RateCard, id string, err error) {
 	var version string
 	var row cardRow
 	// UNIQUE (provider_kind, model, effective_from) rules out a tie for the latest card.
@@ -59,13 +59,13 @@ func LookupRateCard(ctx context.Context, q storage.Querier, kind, model string, 
 		LIMIT 1`, kind, model, at).Scan(&id, &version, &row.source, &row.effectiveFrom, &row.input,
 		&row.output, &row.cacheRead, &row.cacheWrite, &row.reasn, &row.other)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, "", false, nil
+		return nil, "", nil
 	}
 	if err != nil {
-		return nil, "", false, fmt.Errorf("ledger: look up rate card: %w", err)
+		return nil, "", fmt.Errorf("ledger: look up rate card: %w", err)
 	}
 	c := row.card(kind, model, version)
-	return &c, id, true, nil
+	return &c, id, nil
 }
 
 func checkLoadable(c *accounting.RateCard) error {
