@@ -102,4 +102,18 @@ describe.skipIf(!BASE)("share_changed notices", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  test(
+    "an owner removing a lending member tells the other members their share of it ended, and the owner gets nothing",
+    async () => {
+      const g = await groupWithLendingMember("remove");
+      must(await call("DELETE", `/groups/${g.group.id}/members/${g.lender.id}`, { session: g.owner.session }), 204, "owner removes the lender");
+
+      await expectTold(g.share.id, [
+        [g.member, [g.noLongerInGroup]],
+        [g.owner, []],
+      ]);
+    },
+    TEST_TIMEOUT_MS,
+  );
 });
