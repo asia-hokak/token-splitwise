@@ -41,13 +41,14 @@ containers.
    | `TS_ALLOWED_ORIGINS` | Optional. More exact origins (`scheme://host[:port]`, no path or wildcard), comma-separated, for CORS and the cookie `Origin` check. The origin of `TS_PUBLIC_URL` is always allowed. |
    | `TS_LOG_LEVEL` | Optional. `debug`, `info`, `warn` or `error`; defaults to `info`. |
    | `TS_PERSIST_REQUEST_BODIES` | Optional. Leave it `false`: body persistence is not implemented, and the server refuses to start with `true`. |
+   | `TS_UPSTREAM_HEADER_TIMEOUT` | Optional. Go duration within which an upstream must send response headers; defaults to `300s`. |
+   | `TS_UPSTREAM_IDLE_TIMEOUT` | Optional. Go duration after which a silent upstream response is cut off; defaults to `120s`. |
 
    `TS_HTTP_ADDR` in `.env` is for running the server outside Docker. Compose ignores it and
    sets `0.0.0.0:8080` inside the container. Only the variables listed in
    `deploy/compose.yaml` reach a container, so the server never sees `POSTGRES_PASSWORD`
-   directly. `TS_DASHBOARD_DIR`, `TS_UPSTREAM_HEADER_TIMEOUT` and `TS_UPSTREAM_IDLE_TIMEOUT`
-   in `.env` have no effect either: the image sets `/app/dashboard`, and the timeouts keep
-   their defaults of `300s` and `120s`.
+   directly. `TS_DASHBOARD_DIR` in `.env` has no effect either: the image sets
+   `/app/dashboard`.
 
 3. Build and start, waiting for the database and server health checks:
 
