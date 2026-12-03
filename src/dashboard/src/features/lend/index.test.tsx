@@ -441,6 +441,37 @@ describe('Providers', () => {
     })
     await waitFor(() => expect(api.countGets('/shares')).toBe(shareGets + 1))
   })
+
+  test('deleting a provider refreshes the requests the server declined with it', async () => {
+    let deleted = false
+    serve({
+      providers: () => page(deleted ? [] : [claude]),
+      incoming: () =>
+        page([
+          deleted ? { ...pendingRequest, status: 'declined' } : pendingRequest,
+        ]),
+      mutate: () => {
+        deleted = true
+        return new Response(null, { status: 204 })
+      },
+    })
+    renderPage(<Lend />)
+
+    const requests = await table('Requests for your providers')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Claude Team' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete provider' })
+    )
+    await closed('alertdialog')
+
+    await waitFor(() => expect(requests.textContent).toContain('Declined'))
+    expect(
+      within(requests).queryByRole('button', {
+        name: /^Accept request from Bob/,
+      }) === null
+    ).toBe(true)
+  })
 })
 
 describe('Shares', () => {

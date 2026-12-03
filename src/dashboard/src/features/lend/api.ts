@@ -130,7 +130,12 @@ export function useSaveProvider() {
 }
 
 export function useDeleteProvider() {
-  const onSuccess = useInvalidate(lendKeys.providers, lendKeys.shares)
+  // The server also declines the provider's open requests.
+  const onSuccess = useInvalidate(
+    lendKeys.providers,
+    lendKeys.shares,
+    lendKeys.incoming
+  )
   return useMutation({
     mutationFn: (providerId: string) =>
       unwrap(
