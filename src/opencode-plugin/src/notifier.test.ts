@@ -43,6 +43,11 @@ function openStream(...items: Notification[]) {
   )
 }
 
+const endedStream = (...items: Notification[]) =>
+  new Response(items.map(message).join(''), {
+    headers: { 'Content-Type': 'text/event-stream' },
+  })
+
 const unreadPage = (ids: string[], nextCursor: string | null = null) =>
   Response.json({
     items: ids.map((id) => notification(id)),
@@ -177,6 +182,69 @@ test('skips replayed notifications that were already read', async () => {
   await until(() => run.saved.length === 1)
   expect(run.toasts.map((t) => t.message)).toEqual(['Title n2'])
   expect(run.saved).toEqual(['n2'])
+  run.controller.abort()
+  await run.done
+})
+
+// The burst window (500 ms) closes before the reconnect backoff (1000 ms) ends.
+const scaledSleep = (ms: number, signal: AbortSignal | undefined) =>
+  abortable(ms / 50)(ms, signal)
+
+test('toasts a notification redelivered after a reconnect only once', async () => {
+  const run = start(
+    {
+      events: [
+        () => endedStream(notification('n1')),
+        () => openStream(notification('n1')),
+      ],
+    },
+    { lastEventId: 'n0', sleep: scaledSleep }
+  )
+  await until(() => run.saved.length === 2)
+  expect(run.toasts.map((t) => t.message)).toEqual(['Title n1'])
+  expect(run.saved).toEqual(['n1', 'n1'])
+  run.controller.abort()
+  await run.done
+})
+
+test('counts only unseen notifications in a burst', async () => {
+  const run = start(
+    {
+      events: [
+        () =>
+          endedStream(
+            notification('n1'),
+            notification('n2'),
+            notification('n1')
+          ),
+        () => openStream(notification('n3'), notification('n2')),
+      ],
+    },
+    { lastEventId: 'n0', sleep: scaledSleep }
+  )
+  await until(() => run.saved.length === 2)
+  expect(run.toasts.map((t) => t.message)).toEqual([
+    '2 new notifications',
+    'Title n3',
+  ])
+  expect(run.saved).toEqual(['n1', 'n2'])
+  run.controller.abort()
+  await run.done
+})
+
+test('still toasts a lower id that arrives after a higher one', async () => {
+  const run = start(
+    {
+      events: [
+        () => endedStream(notification('n2')),
+        () => openStream(notification('n1')),
+      ],
+    },
+    { lastEventId: 'n0', sleep: scaledSleep }
+  )
+  await until(() => run.saved.length === 2)
+  expect(run.toasts.map((t) => t.message)).toEqual(['Title n2', 'Title n1'])
+  expect(run.saved).toEqual(['n2', 'n1'])
   run.controller.abort()
   await run.done
 })

@@ -31,6 +31,8 @@ export interface NotifierOptions {
 // Toasts replace each other, so notifications this close together become one toast.
 const BURST_WINDOW_MS = 500
 const UNREAD_LIMIT = 100
+// The stream only redelivers recent notifications, so a short memory of ids is enough.
+const SEEN_LIMIT = 500
 const SUMMARY_TIMEOUT_MS = 10_000
 const TITLE_CHARS = 80
 const APP = 'Token Splitwise'
@@ -131,6 +133,7 @@ async function deliver(
     ...(options.fetch ? { fetch: options.fetch } : {}),
     ...(options.sleep ? { sleep: options.sleep } : {}),
   })
+  const seen = new Set<string>()
   let next = events.next()
   // An ended stream leaves `next` settled as done, so the outer await sees it right away.
   for (let first = await next; !first.done; first = await next) {
@@ -149,18 +152,23 @@ async function deliver(
     }
     // Unshown events are not saved, so they are replayed next time.
     if (options.signal.aborted) return
-    await present(options, burst)
+    await present(options, burst, seen)
   }
 }
 
 async function present(
   options: NotifierOptions,
-  burst: StreamedEvent[]
+  burst: StreamedEvent[],
+  seen: Set<string>
 ): Promise<void> {
   // A replayed notification may already have been read elsewhere, e.g. in the dashboard.
   const unread = burst
     .map((item) => item.event.notification)
-    .filter((notification) => notification.read_at === undefined)
+    .filter(
+      (notification) =>
+        notification.read_at === undefined &&
+        firstSighting(seen, notification.id)
+    )
   const [first] = unread
   if (unread.length > 1) {
     options.toast({
@@ -171,8 +179,19 @@ async function present(
   } else if (first) {
     options.toast(notificationToast(first))
   }
+  // The last id received, not the highest: a lower id may still be on its way.
   const lastId = burst.at(-1)?.id
   if (lastId !== undefined) await options.saveLastEventId(lastId)
+}
+
+function firstSighting(seen: Set<string>, id: string): boolean {
+  if (seen.has(id)) return false
+  seen.add(id)
+  if (seen.size > SEEN_LIMIT) {
+    const [oldest] = seen
+    if (oldest !== undefined) seen.delete(oldest)
+  }
+  return true
 }
 
 function notificationToast(notification: Notification): Toast {
