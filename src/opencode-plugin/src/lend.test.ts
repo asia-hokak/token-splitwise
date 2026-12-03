@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { lend } from './lend'
-import { ENV, fakeContext, posts, stubFetch } from './test-support'
+import {
+  ENV,
+  LONGEST_NAME,
+  columnsThrough,
+  fakeContext,
+  posts,
+  stubFetch,
+} from './test-support'
 import { runCommand } from './tui'
 
 const ESC = String.fromCharCode(0x1b)
@@ -434,7 +441,7 @@ describe('lend: requests for access', () => {
   test('lists pending incoming requests and accepts one', async () => {
     const { ctx, shown, toasts } = fakeContext([
       'Requests for access',
-      'Bob asks for Work Claude',
+      'Work Claude · asked by Bob',
       'Accept',
     ])
     const { fetchImpl, requests } = server({
@@ -452,6 +459,7 @@ describe('lend: requests for access', () => {
     )
     expect(new URL(list?.url ?? '').searchParams.get('status')).toBe('pending')
     expect(shown[1]?.options?.[0]?.description).toContain('“for the hackathon”')
+    expect(shown[2]?.title).toBe('Work Claude · asked by Bob')
     expect(posts(requests).map((request) => request.url)).toEqual([
       'https://splitwise.test/api/share-requests/r-1/accept',
     ])
@@ -513,10 +521,33 @@ describe('lend: requests for access', () => {
     ])
   })
 
+  test('keeps the provider and group in view when the requester has the longest name', async () => {
+    const requester = { ...USER, display_name: LONGEST_NAME }
+    const { ctx, shown } = fakeContext(['Requests for access', undefined])
+    const { fetchImpl } = server({
+      requests: [
+        { ...REQUEST, requester },
+        { ...GROUP_REQUEST, id: 'r-2', requester },
+      ],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    const [single, group] = shown[1]?.options?.map((o) => o.title) ?? []
+    expect([single, group]).toEqual([
+      `Work Claude · asked by ${LONGEST_NAME}`,
+      `Work Claude for group Hackers · asked by ${LONGEST_NAME}`,
+    ])
+    expect(columnsThrough(single ?? '', 'Work Claude')).toBeLessThanOrEqual(60)
+    expect(
+      columnsThrough(group ?? '', 'Work Claude for group Hackers')
+    ).toBeLessThanOrEqual(60)
+  })
+
   test('a request that can no longer be accepted says why', async () => {
     const { ctx, toasts } = fakeContext([
       'Requests for access',
-      'Bob asks for Work Claude',
+      'Work Claude · asked by Bob',
       'Accept',
     ])
     const { fetchImpl } = server({
@@ -543,7 +574,7 @@ describe('lend: requests for access', () => {
   test('accepts a group request only after confirming the whole group gets it', async () => {
     const { ctx, shown, toasts } = fakeContext([
       'Requests for access',
-      'Bob asks for Work Claude for group Hackers',
+      'Work Claude for group Hackers · asked by Bob',
       'Accept',
       true,
     ])
@@ -572,7 +603,7 @@ describe('lend: requests for access', () => {
   test('sends nothing when the group confirmation is cancelled', async () => {
     const { ctx, toasts } = fakeContext([
       'Requests for access',
-      'Bob asks for Work Claude for group Hackers',
+      'Work Claude for group Hackers · asked by Bob',
       'Accept',
       false,
     ])
@@ -588,7 +619,7 @@ describe('lend: requests for access', () => {
     const hostile = { id: 'g-1', name: `${ESC}[31mHack${RLO}ers` }
     const { ctx, shown } = fakeContext([
       'Requests for access',
-      'Bob asks for Work Claude for group [31mHackers',
+      'Work Claude for group [31mHackers · asked by Bob',
       'Accept',
       false,
     ])
@@ -609,7 +640,7 @@ describe('lend: requests for access', () => {
   test('declines a request', async () => {
     const { ctx } = fakeContext([
       'Requests for access',
-      'Bob asks for Work Claude',
+      'Work Claude · asked by Bob',
       'Decline',
     ])
     const { fetchImpl, requests } = server({
@@ -626,7 +657,7 @@ describe('lend: requests for access', () => {
   test('counters with new terms as the request body', async () => {
     const { ctx, toasts } = fakeContext([
       'Requests for access',
-      'Bob asks for Work Claude',
+      'Work Claude · asked by Bob',
       'Propose different terms',
       'claude-b',
       '1 day',
@@ -650,14 +681,10 @@ describe('lend: requests for access', () => {
   })
 
   test('keeps what a counter means when the requester has the longest name', async () => {
-    const requester = {
-      ...USER,
-      display_name:
-        'Alexandra Northwood-Lindqvist, Platform Engineering Team Lead EU',
-    }
+    const requester = { ...USER, display_name: LONGEST_NAME }
     const { ctx, shown } = fakeContext([
       'Requests for access',
-      `${requester.display_name} asks for Work Claude`,
+      `Work Claude · asked by ${LONGEST_NAME}`,
       undefined,
     ])
     const { fetchImpl } = server({ requests: [{ ...REQUEST, requester }] })

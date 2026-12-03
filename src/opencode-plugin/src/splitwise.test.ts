@@ -8,7 +8,14 @@ import {
   splitwise,
   usageChoice,
 } from './splitwise'
-import { ENV, fakeContext, posts, stubFetch } from './test-support'
+import {
+  ENV,
+  LONGEST_NAME,
+  columnsThrough,
+  fakeContext,
+  posts,
+  stubFetch,
+} from './test-support'
 import { runCommand } from './tui'
 
 type BalanceSummary = components['schemas']['BalanceSummary']
@@ -290,24 +297,46 @@ describe('settlementChoices', () => {
       }))
     ).toEqual([
       {
-        title: 'Bob paid you $1.25',
+        title: '$1.25 from Bob',
         description: 'confirm or reject',
         footer: '2026-12-03 10:00 UTC',
         category: AWAITING_YOU,
       },
       {
-        title: 'You paid Carol $0.50',
+        title: '$0.50 to Carol',
         description: 'awaiting confirmation · lunch',
         footer: '2026-12-03 10:00 UTC',
         category: 'History',
       },
       {
-        title: 'Bob paid you $1.25',
+        title: '$1.25 from Bob',
         description: 'confirmed',
         footer: '2026-12-03 12:00 UTC',
         category: 'History',
       },
     ])
+  })
+
+  test('keeps the amount in view when the other person has the longest name', () => {
+    const long = { ...bob, display_name: LONGEST_NAME }
+    const amount = usd('123456.123456789')
+    const titles = settlementChoices(
+      [
+        settlement({ from: long, amount }),
+        settlement({ id: 'st_out', from: me, to: long, amount }),
+      ],
+      ME
+    ).map((choice) => choice.title)
+
+    expect(titles).toEqual([
+      `$123,456.123456789 from ${LONGEST_NAME}`,
+      `$123,456.123456789 to ${LONGEST_NAME}`,
+    ])
+    for (const title of titles) {
+      expect(columnsThrough(title, '$123,456.123456789')).toBeLessThanOrEqual(
+        60
+      )
+    }
   })
 })
 
@@ -504,7 +533,7 @@ describe('/splitwise', () => {
     async (answer, decision, message) => {
       const { ctx, toasts } = fakeContext([
         'Settlements',
-        'Bob paid you $1.25',
+        '$1.25 from Bob',
         answer,
       ])
       const { fetchImpl, requests } = server({ settlements: [settlement()] })
@@ -556,7 +585,7 @@ describe('/splitwise', () => {
 
   test('Settlements: picking history or my own pending payment sends nothing', async () => {
     const outgoing = settlement({ id: 'st_out', from: me, to: carol })
-    const { ctx } = fakeContext(['Settlements', 'You paid Carol $1.25'])
+    const { ctx } = fakeContext(['Settlements', '$1.25 to Carol'])
     const { fetchImpl, requests } = server({ settlements: [outgoing] })
 
     await runCommand(ctx, ENV, fetchImpl, splitwise)
@@ -595,7 +624,7 @@ describe('/splitwise', () => {
     async (status, body, expected) => {
       const { ctx, toasts } = fakeContext([
         'Settlements',
-        'Bob paid you $1.25',
+        '$1.25 from Bob',
         'Confirm',
       ])
       const { fetchImpl } = server({

@@ -341,9 +341,9 @@ async function answerRequest(
   const groupOf = (request: ShareRequest) =>
     request.group && label(request.group.name, request.group.id)
   const asks = (request: ShareRequest) => {
-    const line = `${label(request.requester.display_name, request.requester.handle)} asks for ${nameOf(request)}`
     const group = groupOf(request)
-    return group === undefined ? line : `${line} for group ${group}`
+    const scope = group === undefined ? '' : ` for group ${group}`
+    return `${nameOf(request)}${scope} · asked by ${label(request.requester.display_name, request.requester.handle)}`
   }
   const request = await selectWide(
     ui,

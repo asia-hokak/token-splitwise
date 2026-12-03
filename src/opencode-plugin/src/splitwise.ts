@@ -365,8 +365,8 @@ function settlementChoice(
   const note = plain(settlement.note)
   return {
     title: incoming
-      ? `${person(settlement.from)} paid you ${amount}`
-      : `You paid ${person(settlement.to)} ${amount}`,
+      ? `${amount} from ${person(settlement.from)}`
+      : `${amount} to ${person(settlement.to)}`,
     value: settlement,
     description: note === '' ? status : `${status} · ${note}`,
     footer: day(settlement.resolved_at ?? settlement.created_at),

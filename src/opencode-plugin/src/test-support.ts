@@ -83,3 +83,14 @@ export function stubFetch(
 export function posts(requests: Request[]): Request[] {
   return requests.filter((request) => request.method === 'POST')
 }
+
+export const LONGEST_NAME =
+  'Alexandra Northwood-Lindqvist, Platform Engineering Team Lead EU'
+
+// OpenCode 2.4.1 cuts a select row's title at about 60 columns.
+export function columnsThrough(text: string, fact: string): number {
+  const at = text.indexOf(fact)
+  return at === -1
+    ? Number.POSITIVE_INFINITY
+    : Bun.stringWidth(text.slice(0, at + fact.length))
+}
