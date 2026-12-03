@@ -79,7 +79,7 @@ func (s *Service) Register(ctx context.Context, handle, displayName, password st
 			RETURNING id, handle, display_name, created_at`, handle, displayName, hash,
 		).Scan(&u.ID, &u.Handle, &u.DisplayName, &u.CreatedAt)
 		if isUniqueViolation(err, "users_handle_key") {
-			return ErrConflict
+			return conflict("That handle is taken; pick another.")
 		}
 		if err != nil {
 			return fmt.Errorf("auth: insert user: %w", err)

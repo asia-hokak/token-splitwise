@@ -54,6 +54,7 @@ func (h *handler) routes() []api.Route {
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *ValidationError
+	var ce *conflictError
 	switch {
 	case errors.As(err, &ve):
 		api.Validation(w, ve.Fields)
@@ -65,8 +66,10 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		api.NotFound(w)
 	case errors.Is(err, errTooManyAPIKeys):
 		api.Error(w, http.StatusConflict, "conflict", fmt.Sprintf("you already have %d active API keys; revoke one first", maxAPIKeys))
+	case errors.As(err, &ce):
+		api.Error(w, http.StatusConflict, "conflict", ce.message)
 	case errors.Is(err, ErrConflict):
-		api.Error(w, http.StatusConflict, "conflict", "this conflicts with the current state")
+		api.Error(w, http.StatusConflict, "conflict", "This conflicts with the current state; reload and try again.")
 	case errors.Is(err, errKDFBusy):
 		api.RateLimited(w, kdfWait)
 	default:

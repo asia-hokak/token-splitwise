@@ -69,7 +69,7 @@ func (s *Service) SendFriendRequest(ctx context.Context, fromID, toHandle string
 			return err
 		}
 		if friends {
-			return ErrConflict
+			return conflict("You are already friends with @" + toHandle + ".")
 		}
 		// The pending-pair unique index makes a duplicate either way, even a concurrent one, a conflict.
 		fr, err = scanFriendRequest(tx.QueryRow(ctx, `WITH r AS (
@@ -77,7 +77,7 @@ func (s *Service) SendFriendRequest(ctx context.Context, fromID, toHandle string
 			SELECT `+friendRequestColumns+` FROM r
 			JOIN users f ON f.id = r.from_user JOIN users t ON t.id = r.to_user`, fromID, toID))
 		if isUniqueViolation(err, "friend_requests_one_pending_per_pair") {
-			return ErrConflict
+			return conflict("A friend request between you two is already waiting for an answer.")
 		}
 		if err != nil {
 			return fmt.Errorf("auth: insert friend request: %w", err)
@@ -147,7 +147,7 @@ func (s *Service) RespondFriendRequest(ctx context.Context, userID, requestID st
 			return fmt.Errorf("auth: find friend request: %w", err)
 		}
 		if current != "pending" {
-			return ErrConflict
+			return conflict("You already answered this friend request.")
 		}
 		fr, err = scanFriendRequest(tx.QueryRow(ctx, `WITH r AS (
 				UPDATE friend_requests SET status = $2, responded_at = now() WHERE id = $1 RETURNING *)

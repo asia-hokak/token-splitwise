@@ -248,7 +248,7 @@ func (s *Service) AddMember(ctx context.Context, actorID, groupID, userID string
 			groupID, userID,
 		).Scan(&m.User.ID, &m.User.Handle, &m.User.DisplayName, &m.Role, &m.JoinedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrConflict
+			return conflict("This person is already in the group.")
 		}
 		if err != nil {
 			return fmt.Errorf("auth: insert member: %w", err)
@@ -278,7 +278,7 @@ func (s *Service) RemoveMember(ctx context.Context, actorID, groupID, userID str
 			return ErrNotFound
 		}
 		if userID == actorID && actor == RoleOwner {
-			return ErrConflict // the contract has no ownership transfer, and a group keeps its owner
+			return conflict("You own this group, so you cannot leave it.") // the contract has no ownership transfer
 		}
 		if userID != actorID && actor != RoleOwner && (actor != RoleAdmin || target != RoleMember) {
 			return ErrForbidden

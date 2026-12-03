@@ -42,6 +42,14 @@ func invalid(field, message string) error {
 	return &ValidationError{Fields: map[string]string{field: message}}
 }
 
+// conflictError is ErrConflict with a message the handler shows the caller as is.
+type conflictError struct{ message string }
+
+func (e *conflictError) Error() string        { return "auth: conflict: " + e.message }
+func (e *conflictError) Is(target error) bool { return target == ErrConflict }
+
+func conflict(message string) error { return &conflictError{message} }
+
 // ShareRevoker runs in the caller's tx, so a failed revocation rolls the relationship change back.
 type ShareRevoker interface {
 	RevokeDirectShares(ctx context.Context, tx pgx.Tx, a, b string) error

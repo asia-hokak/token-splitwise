@@ -634,3 +634,66 @@ func TestPasswordRoutesRefuseWhenKDFBusy(t *testing.T) {
 	wantError(t, h.do(p, "POST", "/me/password",
 		`{"current_password":"`+testPassword+`","new_password":"another-password-456"}`), 429, "rate_limited")
 }
+
+func TestConflictMessages(t *testing.T) {
+	h := newHTTPFixture(t)
+	alice, bob := h.signUp("alice"), h.signUp("bob")
+	var fr struct{ ID string }
+	decode(t, h.do(alice, "POST", "/friend-requests", `{"handle":"bob"}`), &fr)
+	var g struct{ ID string }
+
+	cases := []struct {
+		name, want string
+		call       func() *httptest.ResponseRecorder
+	}{
+		{"register a taken handle", "That handle is taken; pick another.", func() *httptest.ResponseRecorder {
+			return h.do(principal{}, "POST", "/auth/register", `{"handle":"alice","display_name":"A","password":"`+testPassword+`"}`)
+		}},
+		{"ask back while a request waits", "A friend request between you two is already waiting for an answer.", func() *httptest.ResponseRecorder {
+			return h.do(bob, "POST", "/friend-requests", `{"handle":"alice"}`)
+		}},
+		{"answer twice", "You already answered this friend request.", func() *httptest.ResponseRecorder {
+			want(t, h.do(bob, "POST", "/friend-requests/"+fr.ID+"/accept", ""), http.StatusOK)
+			return h.do(bob, "POST", "/friend-requests/"+fr.ID+"/decline", "")
+		}},
+		{"ask a friend", "You are already friends with @bob.", func() *httptest.ResponseRecorder {
+			return h.do(alice, "POST", "/friend-requests", `{"handle":"bob"}`)
+		}},
+		{"add a member twice", "This person is already in the group.", func() *httptest.ResponseRecorder {
+			decode(t, h.do(bob, "POST", "/groups", `{"name":"g"}`), &g)
+			want(t, h.do(bob, "POST", "/groups/"+g.ID+"/members", `{"user_id":"`+alice.userID+`"}`), http.StatusCreated)
+			return h.do(bob, "POST", "/groups/"+g.ID+"/members", `{"user_id":"`+alice.userID+`"}`)
+		}},
+		{"owner leaves", "You own this group, so you cannot leave it.", func() *httptest.ResponseRecorder {
+			return h.do(bob, "DELETE", "/groups/"+g.ID+"/members/"+bob.userID, "")
+		}},
+	}
+	for _, c := range cases {
+		rec := c.call()
+		var out struct {
+			Error struct{ Code, Message string }
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusConflict ||
+			out.Error.Code != "conflict" || out.Error.Message != c.want {
+			t.Errorf("%s: %d %s, want 409 conflict %q", c.name, rec.Code, rec.Body, c.want)
+		}
+	}
+}
+
+func TestBareConflictIsStill409(t *testing.T) {
+	for err, msg := range map[error]string{
+		ErrConflict: "This conflicts with the current state; reload and try again.",
+		fmt.Errorf("auth: wrapped: %w", ErrConflict): "This conflicts with the current state; reload and try again.",
+		errTooManyAPIKeys: "you already have 25 active API keys; revoke one first",
+	} {
+		rec := httptest.NewRecorder()
+		writeError(rec, httptest.NewRequest("POST", "/x", nil), err)
+		var out struct {
+			Error struct{ Code, Message string }
+		}
+		if jerr := json.Unmarshal(rec.Body.Bytes(), &out); jerr != nil || rec.Code != http.StatusConflict ||
+			out.Error.Code != "conflict" || out.Error.Message != msg {
+			t.Errorf("%v: %d %s, want %q", err, rec.Code, rec.Body, msg)
+		}
+	}
+}
