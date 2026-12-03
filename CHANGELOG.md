@@ -11,6 +11,27 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with `pg_restore --list`, and restores one while the server is stopped. `deploy/README.md`
   explains that restoring needs the same `TS_CREDENTIAL_ENCRYPTION_KEY`, so the key must be
   backed up separately from the dumps.
+- **Dashboard, OpenCode plugin:** a borrower now sees which group their own share requests
+  were made for: in Borrow's requests table, and in `/borrow` for pending and countered
+  requests. Accepting a group counter-offer in the dashboard says the whole group gets access.
+
+### Changed
+
+- **Dashboard:** form dialogs and inline forms load only when opened or shown, so Borrow,
+  Lend, Splitwise and Settings each load about 40 kB (gzip) less on first visit.
+- **Contract:** defines `POST /api/auth/logout-all`, `POST /api/me/password`, and caps of 50
+  sessions and 25 API keys per user. The server does not implement them yet.
+
+### Fixed
+
+- **Server, proxy:** a member removed from a group, or leaving it, now has in-flight requests
+  on the group's shares cancelled. A stream ends with a `share_revoked` event; a
+  non-streaming request gets 502 `upstream_error`. Other members' requests continue.
+- **Dashboard:** after the event stream reconnects, every list an event can change is
+  refetched, not only notifications, so changes made while it was down appear.
+- **Dashboard:** Lend's incoming requests table fits at 1280px, with Decline in view.
+- **SDK:** event timestamps with an impossible date (such as `2024-04-31`) or hour 24 are
+  rejected instead of rolled over.
 
 ## [0.1.0] - 2026-12-04
 
