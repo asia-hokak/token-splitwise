@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/argon2"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/accounting/ledger"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
 )
@@ -113,15 +114,17 @@ func (f *fixture) exec(sql string, args ...any) {
 }
 
 // A settlement "from paid to" posts debtor = to, creditor = from.
-func (f *fixture) settle(from, to user, nanos int64) {
+func (f *fixture) settle(from, to user, nanos int64) { f.settleIn("", from, to, nanos) }
+
+func (f *fixture) settleIn(groupID string, from, to user, nanos int64) {
 	f.t.Helper()
 	var id string
-	if err := f.pool.QueryRow(f.ctx, `INSERT INTO settlements (from_id, to_id, amount_nano, status, resolved_at)
-		VALUES ($1, $2, $3, 'confirmed', now()) RETURNING id`, from.ID, to.ID, nanos).Scan(&id); err != nil {
+	if err := f.pool.QueryRow(f.ctx, `INSERT INTO settlements (from_id, to_id, group_id, amount_nano, status, resolved_at)
+		VALUES ($1, $2, NULLIF($4, '')::uuid, $3, 'confirmed', now()) RETURNING id`, from.ID, to.ID, nanos, groupID).Scan(&id); err != nil {
 		f.t.Fatal(err)
 	}
-	f.exec(`INSERT INTO ledger_entries (kind, debtor_id, creditor_id, amount_nano, settlement_id)
-		VALUES ('settlement', $1, $2, $3, $4)`, to.ID, from.ID, nanos, id)
+	f.exec(`INSERT INTO ledger_entries (kind, debtor_id, creditor_id, group_id, amount_nano, settlement_id)
+		VALUES ('settlement', $1, $2, NULLIF($5, '')::uuid, $3, $4)`, to.ID, from.ID, nanos, id, groupID)
 }
 
 func wantErr(t *testing.T, err, want error) {
@@ -779,6 +782,37 @@ func TestListFriendsNetBalance(t *testing.T) {
 	}
 	if none, _ := f.svc.listFriends(f.ctx, dave.ID, 10, ""); len(none) != 0 {
 		t.Fatalf("dave friends = %+v", none)
+	}
+}
+
+func TestListFriendsNetIsTheDirectBalanceOnly(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.register("alice"), f.register("bob")
+	f.befriend(alice, bob)
+	g, err := f.svc.createGroup(f.ctx, alice.ID, "Night Shift", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`INSERT INTO group_members (group_id, user_id, role) VALUES ($1, $2, 'member')`, g.ID, bob.ID)
+	f.settle(alice, bob, 3_000_000_000)
+	f.settleIn(g.ID, alice, bob, 5_000_000_000)
+
+	friends, err := f.svc.listFriends(f.ctx, alice.ID, 10, "")
+	if err != nil || len(friends) != 1 || friends[0].Net.Nanos() != 3_000_000_000 {
+		t.Fatalf("alice friends = %+v, %v; want bob at +3 USD", friends, err)
+	}
+	balances, err := ledger.New(f.pool).Balances(f.ctx, alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var direct []accounting.Money
+	for _, e := range balances.Entries {
+		if e.Counterparty.Type == "user" && e.Counterparty.ID == bob.ID {
+			direct = append(direct, e.Net)
+		}
+	}
+	if len(direct) != 1 || direct[0] != friends[0].Net {
+		t.Fatalf("/balances direct entries with bob = %v, Friend.net = %v", direct, friends[0].Net)
 	}
 }
 

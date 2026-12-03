@@ -190,8 +190,9 @@ func (s *Service) listFriends(ctx context.Context, userID string, limit int, cur
 		SELECT u.id, u.handle, u.display_name, f.created_at,
 			COALESCE((SELECT sum(CASE WHEN l.creditor_id = $1 THEN l.amount_nano ELSE -l.amount_nano END)
 				FROM ledger_entries l
-				WHERE (l.debtor_id = u.id AND l.creditor_id = $1)
-				   OR (l.debtor_id = $1 AND l.creditor_id = u.id)), 0)::bigint
+				WHERE l.group_id IS NULL
+				  AND ((l.debtor_id = u.id AND l.creditor_id = $1)
+				    OR (l.debtor_id = $1 AND l.creditor_id = u.id))), 0)::bigint
 		FROM f JOIN users u ON u.id = f.friend_id
 		WHERE $2::uuid IS NULL OR f.friend_id < $2
 		ORDER BY f.friend_id DESC LIMIT $3`, userID, after, limit+1)
