@@ -2,8 +2,11 @@ package management
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
 )
 
@@ -213,5 +217,26 @@ func TestEventsCloseEndsStreams(t *testing.T) {
 	case <-s.closed:
 	case <-time.After(2 * time.Second):
 		t.Fatal("stream still open after hub.close")
+	}
+}
+
+func TestEventsClientAbortDuringAuthIsNotAnError(t *testing.T) {
+	var logs bytes.Buffer
+	defer func(old *slog.Logger) { slog.SetDefault(old) }(slog.Default())
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+
+	d := testDeps()
+	d.sessionAuth = func(ctx context.Context, _ string) (string, string, error) {
+		return "", "", fmt.Errorf("auth: find session: %w", ctx.Err())
+	}
+	h := newTestHandler(t, d, []api.Route{{Pattern: "GET /events", Auth: api.Session, Handler: whoami}})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest("GET", "/api/events", nil).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer "+sessionToken)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 499 || strings.Contains(logs.String(), `"level":"ERROR"`) {
+		t.Fatalf("status %d, log %s", rec.Code, logs.String())
 	}
 }

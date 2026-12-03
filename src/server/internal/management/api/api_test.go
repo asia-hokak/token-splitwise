@@ -1,8 +1,12 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -110,6 +114,29 @@ func TestInternalHidesError(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "db.internal") || decodeEnvelope(t, rec).Code != "internal" {
 		t.Fatalf("internal error leaked or wrong code: %s", rec.Body)
+	}
+}
+
+func TestInternalClientCancellation(t *testing.T) {
+	var logs bytes.Buffer
+	defer func(old *slog.Logger) { slog.SetDefault(old) }(slog.Default())
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodPost, "/x", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	Internal(rec, req, fmt.Errorf("storage: begin: %w", context.Canceled))
+	if rec.Code != statusClientClosed || !strings.Contains(logs.String(), `"level":"INFO"`) || strings.Contains(logs.String(), "ERROR") {
+		t.Fatalf("cancelled request: status %d, log %s", rec.Code, logs.String())
+	}
+
+	// The request is still live, so a cancellation from elsewhere is a server failure.
+	logs.Reset()
+	rec = httptest.NewRecorder()
+	Internal(rec, httptest.NewRequest(http.MethodPost, "/x", nil), fmt.Errorf("storage: begin: %w", context.Canceled))
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(logs.String(), `"level":"ERROR"`) {
+		t.Fatalf("live request: status %d, log %s", rec.Code, logs.String())
 	}
 }
 

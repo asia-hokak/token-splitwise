@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -52,10 +53,22 @@ func NotFound(w http.ResponseWriter) {
 	Error(w, http.StatusNotFound, "not_found", "not found")
 }
 
-// Internal logs err with the request id; the client gets a generic 500.
+// statusClientClosed is nginx's 499: nobody receives it, but the access log then does not
+// count a hang-up as a server error.
+const statusClientClosed = 499
+
+// Internal logs err with the request id; the client gets a generic 500. A failure caused by
+// the client hanging up is not a server fault and is logged at Info instead.
 func Internal(w http.ResponseWriter, r *http.Request, err error) {
-	slog.ErrorContext(r.Context(), "internal error",
-		"request_id", RequestID(r.Context()), "method", r.Method, "route", r.Pattern, "error", err)
+	ctx := r.Context()
+	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		slog.InfoContext(ctx, "request cancelled by client",
+			"request_id", RequestID(ctx), "method", r.Method, "route", r.Pattern)
+		w.WriteHeader(statusClientClosed)
+		return
+	}
+	slog.ErrorContext(ctx, "internal error",
+		"request_id", RequestID(ctx), "method", r.Method, "route", r.Pattern, "error", err)
 	Error(w, http.StatusInternalServerError, "internal", "internal server error")
 }
 
