@@ -603,8 +603,9 @@ export interface paths {
         /**
          * @description Server-Sent Events. Each `data:` line is one `Event` JSON object; the SSE `id` is the
          *     notification id. With `Last-Event-ID` the server first replays the caller's
-         *     notifications with a later id, oldest first (ids are time-ordered), then streams live
-         *     ones; an id the caller never received still orders correctly, a well-formed id that was
+         *     notifications with an id later than 10 seconds before that id, oldest first (ids are
+         *     time-ordered), then streams live ones, so a notification that committed late is not
+         *     lost across a reconnect; an id the caller never received still orders correctly, a well-formed id that was
          *     never issued by this server replays nothing, and a malformed id is a 400. Without it,
          *     only live events are sent. Delivery is at least once: a notification may arrive up to
          *     10 seconds out of id order, and after a reconnect one already received may arrive
