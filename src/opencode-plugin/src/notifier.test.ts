@@ -364,7 +364,7 @@ test('bounds an oversized list of saved ids, keeping the newest', async () => {
 test('shows server text only as bounded plain text', async () => {
   const hostile = notification('n1', {
     title: '\u001b[31mAlice‮ wants\n\tyour​ share\u0007',
-    body: `${'x'.repeat(300)}\r\n`,
+    body: `${'x'.repeat(301)}\r\n`,
   })
   const run = start(
     { events: [() => openStream(hostile)] },
@@ -373,7 +373,33 @@ test('shows server text only as bounded plain text', async () => {
   await until(() => run.toasts.length === 1)
   const [toast] = run.toasts
   expect(toast?.title).toBe('[31mAlice wants your share')
-  expect(toast?.message).toBe(`${'x'.repeat(199)}…`)
+  expect(toast?.message).toBe(`${'x'.repeat(299)}…`)
+  run.controller.abort()
+  await run.done
+})
+
+test('shows the longest removed-from-group body whole', async () => {
+  const group =
+    'Night Shift Platform Engineering and Infrastructure Guild EUWest'
+  const lender =
+    'Alexandra Northwood-Lindqvist, Platform Engineering Team Lead EU'
+  const provider =
+    'Anthropic Claude Production Workspace for the Research Team 2026'
+  const body = `You were removed from the group "${group}", so you can no longer use ${lender}'s share of ${provider}.`
+  expect([group, lender, provider, body].map((s) => s.length)).toEqual([
+    64, 64, 64, 266,
+  ])
+  const run = start(
+    {
+      events: [
+        () =>
+          openStream(notification('n1', { title: 'Removed from group', body })),
+      ],
+    },
+    { saved: { lastEventId: 'n0' } }
+  )
+  await until(() => run.toasts.length === 1)
+  expect(run.toasts[0]?.message).toBe(body)
   run.controller.abort()
   await run.done
 })

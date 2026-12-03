@@ -39,6 +39,7 @@ const UNREAD_LIMIT = 100
 const SEEN_LIMIT = 100
 const SUMMARY_TIMEOUT_MS = 10_000
 const TITLE_CHARS = 80
+const BODY_CHARS = 300
 const APP = 'Token Splitwise'
 const WINDOW_CLOSED = Symbol('window closed')
 
@@ -221,7 +222,7 @@ function burstMessage(firstTitle: string | undefined, count: number): string {
 
 function notificationToast(notification: Notification): Toast {
   const title = plain(notification.title, 'New notification', TITLE_CHARS)
-  const body = plain(notification.body)
+  const body = plain(notification.body, '', BODY_CHARS)
   return body === ''
     ? { title: APP, message: title, variant: 'info' }
     : { title, message: body, variant: 'info' }
