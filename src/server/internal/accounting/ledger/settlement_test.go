@@ -2,6 +2,7 @@ package ledger_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -58,6 +59,17 @@ func TestSettlementLifecycle(t *testing.T) {
 	if got := net(f.balances(alice), bob); got != -debt {
 		t.Fatalf("a pending settlement moved the balance to %d", got)
 	}
+	settlementExpenses := func(t *testing.T) []ledger.Expense {
+		t.Helper()
+		all, err := f.svc.Expenses(f.ctx, alice, bob, "", api.PageParams{Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.DeleteFunc(all, func(e ledger.Expense) bool { return e.Kind != "settlement" })
+	}
+	if got := settlementExpenses(t); len(got) != 0 {
+		t.Fatalf("a pending settlement is listed as an expense: %+v", got)
+	}
 
 	t.Run("only the recipient decides", func(t *testing.T) {
 		_, err := f.svc.RespondSettlement(f.ctx, alice, st.ID, true)
@@ -85,6 +97,9 @@ func TestSettlementLifecycle(t *testing.T) {
 		if got := net(f.balances(alice), bob); got != -debt {
 			t.Fatalf("a rejected settlement moved the balance to %d", got)
 		}
+		if got := settlementExpenses(t); len(got) != 0 {
+			t.Fatalf("a rejected settlement is listed as an expense: %+v", got)
+		}
 		_, err = f.svc.RespondSettlement(f.ctx, bob, other.ID, true)
 		wantErr(t, err, ledger.ErrConflict)
 	})
@@ -110,6 +125,14 @@ func TestSettlementLifecycle(t *testing.T) {
 		}
 		if kinds := f.notificationKinds(alice); len(kinds) != 2 || kinds[0] != "settlement_decided" || kinds[1] != "settlement_decided" {
 			t.Fatalf("alice's notifications = %v", kinds)
+		}
+		if kinds := f.notificationKinds(bob); !slices.Equal(kinds, []string{"settlement_proposed", "settlement_proposed"}) {
+			t.Fatalf("bob's notifications = %v", kinds)
+		}
+		got := settlementExpenses(t)
+		if len(got) != 1 || got[0].SettlementID != st.ID || got[0].Debtor.ID != bob ||
+			got[0].Creditor.ID != alice || got[0].Amount.Nanos() != paid {
+			t.Fatalf("settlement expenses = %+v, want bob owing alice %d", got, paid)
 		}
 	})
 

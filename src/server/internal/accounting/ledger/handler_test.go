@@ -202,6 +202,7 @@ func TestHandlerSettlementsAndExpenses(t *testing.T) {
 		{"bad group", `{"to_user_id":"` + bob + `","group_id":"g","amount":{"amount":"1","currency":"USD"}}`, "group_id"},
 		{"unknown field", `{"to_user_id":"` + bob + `","amount":{"amount":"1","currency":"USD"},"status":"confirmed"}`, "status"},
 		{"self", body(alice, "1"), "to_user_id"},
+		{"self in upper case", body(strings.ToUpper(alice), "1"), "to_user_id"},
 		{"long note", `{"to_user_id":"` + bob + `","amount":{"amount":"1","currency":"USD"},"note":"` + strings.Repeat("x", 201) + `"}`, "note"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
