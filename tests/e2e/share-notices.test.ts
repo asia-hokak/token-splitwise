@@ -21,16 +21,16 @@ import {
 
 const REVOKED = "Share revoked";
 
-async function shareChanged(user: User, shareId: string): Promise<Json[]> {
+async function shareNotices(user: User, shareId: string, kind: string): Promise<Json[]> {
   return (await listed(user, "/notifications"))
-    .filter((n) => n.kind === "share_changed" && n.subject?.type === "share" && n.subject.id === shareId)
+    .filter((n) => n.kind === kind && n.subject?.type === "share" && n.subject.id === shareId)
     .map((n) => ({ title: n.title, body: n.body }));
 }
 
-async function expectTold(shareId: string, told: [User, Json[]][]): Promise<void> {
-  const read = () => Promise.all(told.map(([user]) => shareChanged(user, shareId)));
+async function expectTold(shareId: string, told: [User, Json[]][], kind = "share_changed"): Promise<void> {
+  const read = () => Promise.all(told.map(([user]) => shareNotices(user, shareId, kind)));
   await poll(
-    `share_changed about share ${shareId} for every recipient`,
+    `${kind} about share ${shareId} for every recipient`,
     read,
     (lists) => lists.every((list, i) => list.length >= told[i][1].length),
   );
@@ -202,6 +202,35 @@ describe.skipIf(!BASE)("share_changed notices", () => {
         [g.member, [await removed(g.owner, provider.display_name)]],
         [g.owner, []],
       ]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe.skipIf(!BASE)("share_created notices", () => {
+  // Contract: `share_created` "New share", to the grantee users: `<lender> shared <provider> with you.`
+  const newShare = async (lender: User, share: Json, suffix = "") => ({
+    title: "New share",
+    body: `${await displayName(lender)} shared ${share.provider.display_name} with you.${suffix}`,
+  });
+
+  test(
+    "a direct share tells the borrower, and the lender gets nothing",
+    async () => {
+      const p = await friendsPair();
+      const model = "e2e-notice-created";
+      const { share } = await lend(p, [model], { models: [model] });
+      await expectTold(share.id, [[p.borrower, [await newShare(p.lender, share)]], [p.lender, []]], "share_created");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a group share tells every other member, and the lender gets nothing",
+    async () => {
+      const g = await groupWithLendingMember("created");
+      const told = await newShare(g.lender, g.share, g.suffix);
+      await expectTold(g.share.id, [[g.owner, [told]], [g.member, [told]], [g.lender, []]], "share_created");
     },
     TEST_TIMEOUT_MS,
   );
