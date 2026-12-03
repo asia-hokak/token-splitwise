@@ -274,6 +274,7 @@ describe('Splitwise activity', () => {
     lender: ANA,
     resolution: 'unresolved_pricing',
     own_resource: false,
+    subscription_equivalent: false,
     tokens: {
       input: 1200,
       output: 300,
@@ -581,6 +582,7 @@ describe('group rows name their group', () => {
     lender: ANA,
     resolution: 'unresolved_pricing',
     own_resource: false,
+    subscription_equivalent: false,
   }
 
   function serveGroupRows() {
@@ -664,6 +666,7 @@ describe('long names wrap instead of being cut', () => {
               lender: ANA,
               resolution: 'unresolved_pricing',
               own_resource: false,
+              subscription_equivalent: false,
               tokens: { input: 1, output: 1 },
             },
           ])

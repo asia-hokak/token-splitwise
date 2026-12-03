@@ -73,6 +73,7 @@ function providerSchema(isEdit: boolean) {
         .max(4096, 'API key must be 4096 characters or fewer.')
         .refine((value) => isEdit || value !== '', 'API key is required.'),
       models: z.string(),
+      subscription: z.boolean(),
       visibility: z.enum(['private', 'friends', 'groups']),
       groupIds: z
         .array(z.string())
@@ -122,6 +123,7 @@ const serverFields: Record<string, keyof ProviderForm> = {
   base_url: 'baseUrl',
   credential: 'credential',
   models: 'models',
+  subscription: 'subscription',
   visibility: 'visibility',
   visible_group_ids: 'groupIds',
 }
@@ -149,6 +151,7 @@ export function ProviderDialog({
       baseUrl: provider?.base_url ?? '',
       credential: '',
       models: provider?.models.map((model) => model.id).join(', ') ?? '',
+      subscription: provider?.subscription ?? false,
       visibility: provider?.visibility ?? 'private',
       groupIds: provider?.visible_group_ids ?? [],
     },
@@ -164,6 +167,7 @@ export function ProviderDialog({
       display_name: values.displayName,
       models: parseModels(values.models),
       visibility: values.visibility,
+      subscription: values.subscription,
       ...(values.visibility === 'groups'
         ? { visible_group_ids: values.groupIds }
         : {}),
@@ -326,6 +330,31 @@ export function ProviderDialog({
                   </FormControl>
                   <FormDescription>
                     Upstream model ids, separated by commas.
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='subscription'
+              render={({ field: { value, onChange, ...field } }) => (
+                <FormItem>
+                  <div className='flex items-center gap-2'>
+                    <FormControl>
+                      <input
+                        type='checkbox'
+                        className='size-4 accent-primary'
+                        checked={value}
+                        onChange={(event) => onChange(event.target.checked)}
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormLabel>Subscription plan</FormLabel>
+                  </div>
+                  <FormDescription>
+                    Usage is valued at API prices for reference; it isn&apos;t
+                    what you pay for the plan.
                   </FormDescription>
                   <FormMessage />
                 </FormItem>

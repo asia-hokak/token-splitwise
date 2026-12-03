@@ -1,6 +1,7 @@
 import { createColumnHelper, useTable } from '@tanstack/react-table'
 import type { components } from '@token-splitwise/sdk'
 import { KeyRound, Pencil, Trash2, TriangleAlert } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DataTable } from '@/components/data-table/data-table'
 import {
@@ -68,6 +69,11 @@ const columns = helper.columns([
         <span className='text-xs text-muted-foreground'>
           {providerKindLabels[row.original.kind]}
         </span>
+        {row.original.subscription && (
+          <Badge variant='secondary' className='mt-1'>
+            Subscription
+          </Badge>
+        )}
       </div>
     ),
   }),

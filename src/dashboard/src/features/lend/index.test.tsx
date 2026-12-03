@@ -20,6 +20,7 @@ const claude: Provider = {
   display_name: 'Claude Team',
   models: [{ id: 'claude-sonnet' }, { id: 'claude-haiku' }],
   visibility: 'friends',
+  subscription: false,
   credential_set: true,
   created_at: '2026-11-01T00:00:00Z',
 }
@@ -274,6 +275,7 @@ describe('Providers', () => {
       display_name: 'OpenAI Pro',
       models: [{ id: 'gpt-5' }, { id: 'gpt-5-mini' }],
       visibility: 'private',
+      subscription: false,
       credential_set: true,
       created_at: '2026-12-02T00:00:00Z',
     }
@@ -312,6 +314,7 @@ describe('Providers', () => {
           credential: secret,
           models: ['gpt-5', 'gpt-5-mini'],
           visibility: 'private',
+          subscription: false,
         },
         idempotencyKey: null,
       },
@@ -371,6 +374,7 @@ describe('Providers', () => {
       credential: secret,
       models: ['llama'],
       visibility: 'groups',
+      subscription: false,
       visible_group_ids: ['g_lab'],
     })
   })
@@ -451,6 +455,90 @@ describe('Providers', () => {
     expect(alert.textContent).toBe('Too many requests. Try again in 1 minute.')
   })
 
+  test('a subscription plan is sent as such and badged in the table', async () => {
+    let providers = [claude]
+    const plan: Provider = {
+      id: 'p_max',
+      kind: 'anthropic',
+      display_name: 'Claude Max',
+      models: [{ id: 'claude-opus' }],
+      visibility: 'private',
+      subscription: true,
+      credential_set: true,
+      created_at: '2026-12-02T00:00:00Z',
+    }
+    const api = serve({
+      providers: () => page(providers),
+      mutate: () => {
+        providers = [claude, plan]
+        return Response.json(plan, { status: 201 })
+      },
+    })
+    renderPage(<Lend />)
+
+    await table('Your providers')
+    fireEvent.click(screen.getByRole('button', { name: 'Add provider' }))
+    const dialog = await screen.findByRole('dialog')
+    const checkbox = within(dialog).getByLabelText(
+      'Subscription plan'
+    ) as HTMLInputElement
+    expect(checkbox.type).toBe('checkbox')
+    expect(checkbox.checked).toBe(false)
+    const help = (checkbox.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' ')
+    expect(help).toContain(
+      "Usage is valued at API prices for reference; it isn't what you pay for the plan."
+    )
+
+    change(dialog, 'Name', 'Claude Max')
+    change(dialog, 'API key', secret)
+    change(dialog, 'Models', 'claude-opus')
+    fireEvent.click(checkbox)
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Add provider' })
+    )
+
+    await closed('dialog')
+    expect(api.mutations[0]?.body).toMatchObject({ subscription: true })
+    await waitFor(() =>
+      expect(
+        rowsOf(screen.getByRole('table', { name: 'Your providers' })).length
+      ).toBe(2)
+    )
+    const [team, max] = rowsOf(
+      screen.getByRole('table', { name: 'Your providers' })
+    )
+    expect(within(max!).queryByText('Subscription') !== null).toBe(true)
+    expect(within(team!).queryByText('Subscription') === null).toBe(true)
+  })
+
+  test('editing loads the subscription flag and sends a change', async () => {
+    const plan: Provider = { ...claude, subscription: true }
+    const api = serve({
+      providers: () => page([plan]),
+      mutate: () => Response.json({ ...plan, subscription: false }),
+    })
+    renderPage(<Lend />)
+
+    await table('Your providers')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Claude Team' }))
+    const dialog = await screen.findByRole('dialog')
+    const checkbox = within(dialog).getByLabelText(
+      'Subscription plan'
+    ) as HTMLInputElement
+    expect(checkbox.checked).toBe(true)
+
+    fireEvent.click(checkbox)
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Save changes' })
+    )
+
+    await waitFor(() => expect(api.mutations).toHaveLength(1))
+    expect(api.mutations[0]?.body).toMatchObject({ subscription: false })
+  })
+
   test('editing without a new key leaves the credential out of the patch', async () => {
     const api = serve({ mutate: () => Response.json(claude) })
     renderPage(<Lend />)
@@ -471,6 +559,7 @@ describe('Providers', () => {
         display_name: 'Claude Max',
         models: ['claude-sonnet', 'claude-haiku'],
         visibility: 'friends',
+        subscription: false,
       },
     })
   })
