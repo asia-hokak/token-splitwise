@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/auth"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
 )
 
@@ -47,11 +48,20 @@ func TestWiredRoutesAreServed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/api/me", "/api/balances"} {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("GET %s = %d, want 401 from a registered session route", path, rec.Code)
+	// Drives the real auth service: an invalid credential must be a 401, never a 500.
+	for _, path := range []string{"/api/events", "/api/me", "/api/balances"} {
+		for name, set := range map[string]func(*http.Request){
+			"none":   func(*http.Request) {},
+			"bearer": func(r *http.Request) { r.Header.Set("Authorization", "Bearer tss_invalid") },
+			"cookie": func(r *http.Request) { r.AddCookie(&http.Cookie{Name: api.SessionCookie, Value: "tss_invalid"}) },
+		} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			set(req)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Errorf("GET %s with %s credential = %d %s, want 401", path, name, rec.Code, rec.Body)
+			}
 		}
 	}
 }
