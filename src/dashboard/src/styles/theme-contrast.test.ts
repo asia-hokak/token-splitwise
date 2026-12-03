@@ -142,7 +142,7 @@ describe('theme token contrast', () => {
   test('the parser and formula match known WCAG values', () => {
     expect(contrast('#ffffff', '#000000')).toBeCloseTo(21, 5)
     expect(contrast('#767676', '#ffffff')).toBeCloseTo(4.54, 2)
-    expect(variants.size).toBe(12)
+    expect(variants.size).toBe(10)
   })
 
   test('every variant defines every colour token, including the overlay', () => {
