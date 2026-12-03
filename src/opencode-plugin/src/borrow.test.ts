@@ -179,6 +179,7 @@ describe('/borrow', () => {
         usd_limit: { amount: '5', currency: 'USD' },
       },
     })
+    expect(body).not.toHaveProperty('group_id')
     const endsAt = Date.parse(body.terms.ends_at)
     expect(endsAt - before).toBeGreaterThanOrEqual(7 * 86_400_000)
     expect(endsAt - Date.now()).toBeLessThanOrEqual(7 * 86_400_000)
@@ -193,6 +194,29 @@ describe('/borrow', () => {
         variant: 'success',
       },
     ])
+  })
+
+  test('Ask through a group sends its group_id and names the group', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '',
+      true,
+    ])
+    const { fetchImpl, requests } = server([
+      item({ via: { type: 'group', id: 'g_1', display_name: 'Alpha team' } }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(await requests[1]!.json()).toMatchObject({
+      provider_id: 'prov_1',
+      group_id: 'g_1',
+    })
+    expect(shown.find((dialog) => dialog.kind === 'confirm')?.message).toMatch(
+      /^Ask Bob for group Alpha team for /
+    )
   })
 
   test('Ask for all models with a blank limit sends no USD cap', async () => {

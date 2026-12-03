@@ -133,6 +133,11 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
   if (available.length === 0)
     throw new CommandError(`${providerName(item)} lists no models to ask for.`)
   const owner = ownerName(item)
+  // Server rejects a non-friend ask without group_id; with it, an accepted share goes to the group.
+  const group =
+    item.via.type === 'group'
+      ? { id: item.via.id, name: plain(item.via.display_name, item.via.id) }
+      : undefined
   const models = await ui.dialog.select<readonly string[]>({
     title: `Ask ${owner} for access to ${providerName(item)}`,
     options: [
@@ -167,7 +172,7 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
   const terms = askTerms(models, days, usdLimit)
   const confirmed = await ui.dialog.confirm({
     title: 'Send request?',
-    message: `Ask ${owner} for ${models.map((model) => plain(model)).join(', ')} until ${day(terms.ends_at)}, ${
+    message: `Ask ${owner}${group ? ` for group ${group.name}` : ''} for ${models.map((model) => plain(model)).join(', ')} until ${day(terms.ends_at)}, ${
       terms.usd_limit ? `up to ${usd(terms.usd_limit)}` : 'with no USD cap'
     }?`,
     label: { confirm: 'Ask' },
@@ -176,7 +181,11 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
   await unwrap(
     client.POST('/share-requests', {
       params: { header: { 'Idempotency-Key': crypto.randomUUID() } },
-      body: { provider_id: item.provider.id, terms },
+      body: {
+        provider_id: item.provider.id,
+        ...(group && { group_id: group.id }),
+        terms,
+      },
     })
   )
   ui.toast.show({
