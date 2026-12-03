@@ -7,6 +7,7 @@ import {
   PROBE_TERMS,
   TEST_TIMEOUT_MS,
   balances,
+  borrowableRemaining,
   call,
   expectNotCountedAsZero,
   friendsPair,
@@ -39,6 +40,7 @@ const RESPONSE_WITHIN_MS = 15_000;
 const MAX_RETRY_AFTER_S = 3600;
 const UPSTREAM_MESSAGE = "Incorrect API key provided";
 const REJECTIONS = 3;
+const RELEASE_WITHIN_MS = 2_000;
 
 const M = (slug: string) => `e2e-uperr-${slug}`;
 const STATUS_CASES: [string, number, "json" | "html" | "huge", boolean][] = [
@@ -179,6 +181,13 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
       const { spent: reservation } = await probeReservation(pair);
       const capped = await lend(pair, [PRICED_MODEL], { ...PROBE_TERMS, usd_limit: usd(reservation) });
       const send = async () => {
+        // Contract: a rejection's release is not ordered before its 502 reaches the client.
+        await poll(
+          "the share's remaining to cover one reservation again",
+          () => borrowableRemaining(pair.borrower, capped.share.id),
+          (remaining) => nano(remaining) >= reservation,
+          RELEASE_WITHIN_MS,
+        );
         const res = await openProbeStream(pair.borrower.key, capped.share.id, AbortSignal.timeout(RESPONSE_WITHIN_MS));
         return { status: res.status, text: await res.text() };
       };

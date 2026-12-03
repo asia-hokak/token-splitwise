@@ -5,12 +5,15 @@ import {
   PROBE_TERMS,
   TEST_TIMEOUT_MS,
   abandonStream,
+  borrowableRemaining,
   friendsPair,
   lend,
   mockUpstream,
+  nano,
   once,
   openProbeStream,
   probeReservation,
+  spentOf,
   upstreamCalls,
   usd,
   type Json,
@@ -41,6 +44,17 @@ describe.skipIf(!BASE)("streams the client abandons on a USD-limited share", () 
     return { reservation, capped, abandoned, next, nextBody, mock };
   });
 
+  const inFlight = once(async () => {
+    const { p, spent: reservation } = await probe();
+    const limit = 2n * reservation;
+    const lent = await lend(p, [PRICED_MODEL], { ...PROBE_TERMS, usd_limit: usd(limit) });
+    let during: Json;
+    const after = await abandonStream(p, lent.share, async () => {
+      during = { remaining: nano(await borrowableRemaining(p.borrower, lent.share.id)), spent: await spentOf(p.lender, lent.share.id) };
+    });
+    return { reservation, limit, during, after };
+  });
+
   const unresolved = (event: Json): Json => ({ resolution: event.resolution, tokens: event.tokens, cost: event.cost });
 
   test(
@@ -60,6 +74,18 @@ describe.skipIf(!BASE)("streams the client abandons on a USD-limited share", () 
       expect(r.abandoned.map(({ event }) => event.share_id)).toEqual(r.abandoned.map(() => r.capped.share.id));
       expect(r.abandoned.map(({ event }) => unresolved(event))).toEqual(r.abandoned.map(() => ({ resolution: "unresolved_usage" })));
       expect(r.abandoned.map(({ spent }) => spent)).toEqual(r.abandoned.map((_, i) => BigInt(i + 1) * r.reservation));
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a stream in flight holds its reservation in remaining but not in spent; once abandoned, spent is that reservation",
+    async () => {
+      const r = await inFlight();
+      expect(r.during.spent).toBe(0n);
+      expect(r.during.remaining).toBeLessThanOrEqual(r.limit - r.reservation);
+      expect(r.during.remaining).toBeGreaterThanOrEqual(0n);
+      expect(r.after.spent).toBe(r.reservation);
     },
     TEST_TIMEOUT_MS,
   );

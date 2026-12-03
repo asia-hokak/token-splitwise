@@ -258,7 +258,7 @@ async function readContentDeltas(body: ReadableStream<Uint8Array>, count: number
   }
 }
 
-export async function abandonStream(p: Pair, share: Json): Promise<{ event: Json; spent: bigint }> {
+export async function abandonStream(p: Pair, share: Json, whileInFlight?: () => Promise<void>): Promise<{ event: Json; spent: bigint }> {
   const mock = await mockUpstream();
   const seen = await usageIds(p.borrower);
   const controller = new AbortController();
@@ -267,14 +267,25 @@ export async function abandonStream(p: Pair, share: Json): Promise<{ event: Json
     if (res.status !== 200 || !res.body) throw new Error(`stream via ${share.id}: expected HTTP 200, got ${res.status}: ${await res.text()}`);
     await within(readContentDeltas(res.body, PROBE_DELTAS), 10_000, `${PROBE_DELTAS} content deltas`);
     await mock.waitForStall(PRICED_MODEL, 10_000);
+    await whileInFlight?.();
   } finally {
     controller.abort();
   }
   const event = await newUsageEvent(p.borrower, seen);
   // The shared mock queues upstream aborts per model; take ours so later files waiting on PRICED_MODEL get their own.
   await mock.waitForAbort(PRICED_MODEL, 2_000).catch(() => undefined);
-  const read = must(await call("GET", `/shares/${share.id}`, { session: p.lender.session }), 200, "get share");
-  return { event, spent: nano(read.spent) };
+  return { event, spent: await spentOf(p.lender, share.id) };
+}
+
+export async function spentOf(lender: User, shareId: string): Promise<bigint> {
+  return nano(must(await call("GET", `/shares/${shareId}`, { session: lender.session }), 200, "get share").spent);
+}
+
+export async function borrowableRemaining(borrower: User, shareId: string): Promise<Json> {
+  const items = must(await call("GET", "/borrow?limit=100", { session: borrower.session }), 200, "list borrowable").items;
+  const entry = items.find((b: Json) => b.share?.id === shareId);
+  if (!entry?.remaining) throw new Error(`GET /borrow has no remaining for share ${shareId}: ${JSON.stringify(entry)}`);
+  return entry.remaining;
 }
 
 // Contract: an abandoned stream keeps its whole reservation counted, so the probe share's spent is one reservation.
