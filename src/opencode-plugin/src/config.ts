@@ -85,7 +85,6 @@ export function loadConfig(
   }
 }
 
-/** Management API client at `<server>/api`, authenticated with the session token. */
 export function createApiClient(config: Config, fetchImpl?: typeof fetch): ApiClient {
   return createClient({
     baseUrl: config.apiBaseUrl,
@@ -106,6 +105,11 @@ function isHeaderSafe(secret: string): boolean {
   return secret.length <= MAX_SECRET_LENGTH && VISIBLE_ASCII.test(secret)
 }
 
+// `hostname` is already normalised by URL, so "127.1" arrives as "127.0.0.1".
+function isLoopback(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(hostname)
+}
+
 function parseOrigin(raw: unknown, source: string): { origin: string } | { error: string } {
   if (typeof raw !== 'string') return { error: `${source} must be a string` }
   let url: URL
@@ -114,8 +118,9 @@ function parseOrigin(raw: unknown, source: string): { origin: string } | { error
   } catch {
     return { error: `${source} is not a valid URL` }
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    return { error: `${source} must use http or https` }
+  // The URL carries the session token and proxy key, so plain http is only for this machine.
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopback(url.hostname))) {
+    return { error: `${source} must use https (http is allowed only for localhost)` }
   }
   if (url.username !== '' || url.password !== '') {
     return { error: `${source} must not contain credentials` }

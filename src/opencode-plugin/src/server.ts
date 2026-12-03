@@ -50,11 +50,7 @@ export default {
   setup: (ctx: PluginContext) => setupProvider(ctx, process.env, fetch),
 }
 
-/**
- * Adds provider `token-splitwise` pointing at `<server>/v1` with the proxy key. Models are
- * read once, here; if that fails the provider is still added, without models, and a
- * warning says why. A missing or invalid configuration adds nothing and warns.
- */
+/** If GET /v1/models fails, the provider is still added, without models. */
 export async function setupProvider(
   ctx: PluginContext,
   env: Env,

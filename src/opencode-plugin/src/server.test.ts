@@ -13,7 +13,7 @@ import plugin, {
 const KEY = 'tsk_test_0123456789abcdef'
 const SESSION = 'test-session-placeholder'
 const ENV = {
-  TOKEN_SPLITWISE_URL: 'http://splitwise.test/',
+  TOKEN_SPLITWISE_URL: 'https://splitwise.test/',
   TOKEN_SPLITWISE_API_KEY: KEY,
   TOKEN_SPLITWISE_SESSION_TOKEN: SESSION,
 }
@@ -79,7 +79,7 @@ describe('setupProvider', () => {
     await setupProvider(ctx, ENV, fetchImpl)
 
     expect(requests).toHaveLength(1)
-    expect(requests[0]?.url).toBe('http://splitwise.test/v1/models')
+    expect(requests[0]?.url).toBe('https://splitwise.test/v1/models')
     expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${KEY}`)
     expect(requests[0]?.redirect).toBe('error')
 
@@ -89,7 +89,7 @@ describe('setupProvider', () => {
       name: 'Token Splitwise',
       activation: 'enabled',
       package: '@opencode/ai/providers/openai-compatible',
-      settings: { baseURL: 'http://splitwise.test/v1', apiKey: KEY, provider: 'token-splitwise' },
+      settings: { baseURL: 'https://splitwise.test/v1', apiKey: KEY, provider: 'token-splitwise' },
     })
     expect(added[0]?.models.map((model) => [model.id, model.modelID, model.providerID])).toEqual([
       ['01JD/claude-sonnet-4-5', '01JD/claude-sonnet-4-5', 'token-splitwise'],
@@ -154,7 +154,7 @@ describe('setupProvider', () => {
     const { ctx, added } = fakeContext()
     const { fetchImpl, requests } = stubFetch(() => modelList([]))
 
-    await setupProvider(ctx, { TOKEN_SPLITWISE_URL: 'http://splitwise.test' }, fetchImpl)
+    await setupProvider(ctx, { TOKEN_SPLITWISE_URL: 'https://splitwise.test' }, fetchImpl)
 
     expect(requests).toHaveLength(0)
     expect(added).toHaveLength(0)
