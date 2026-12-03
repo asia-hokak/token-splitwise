@@ -1,0 +1,206 @@
+package proxy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// fakeCredential is obviously not a real provider key.
+const fakeCredential = "test-credential"
+
+type captured struct {
+	path   string
+	header http.Header
+	body   map[string]any
+}
+
+// mockUpstream starts an httptest upstream. Each request's path, headers and JSON
+// body are sent on the returned channel before handler runs.
+func mockUpstream(t *testing.T, handler http.HandlerFunc) (*httptest.Server, <-chan captured) {
+	t.Helper()
+	seen := make(chan captured, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		select {
+		case seen <- captured{path: r.URL.Path, header: r.Header.Clone(), body: body}:
+		default:
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, seen
+}
+
+func testUpstream(kind, baseURL string) Upstream {
+	return Upstream{
+		Kind:       kind,
+		BaseURL:    baseURL,
+		Credential: []byte(fakeCredential),
+		Client:     NewClient((&net.Dialer{Timeout: 5 * time.Second}).DialContext),
+	}
+}
+
+func chatRequest(t *testing.T, body, upstreamModel string, maxOutput int) ChatRequest {
+	t.Helper()
+	req, err := ParseChatRequest([]byte(body))
+	if err != nil {
+		t.Fatalf("ParseChatRequest: %v", err)
+	}
+	req.UpstreamModel, req.MaxOutputTokens = upstreamModel, maxOutput
+	return req
+}
+
+// writeSSE writes one SSE event, one data line per line of data, and flushes it.
+func writeSSE(w http.ResponseWriter, event, data string) {
+	if event != "" {
+		fmt.Fprintf(w, "event: %s\n", event)
+	}
+	for line := range strings.SplitSeq(data, "\n") {
+		fmt.Fprintf(w, "data: %s\n", line)
+	}
+	fmt.Fprint(w, "\n")
+	w.(http.Flusher).Flush()
+}
+
+// clientEvents splits the SSE the adapter wrote into its data payloads.
+func clientEvents(t *testing.T, body string) []string {
+	t.Helper()
+	var out []string
+	for _, ev := range strings.Split(strings.TrimSpace(body), "\n\n") {
+		data, ok := strings.CutPrefix(ev, "data: ")
+		if !ok {
+			t.Fatalf("event without data line: %q", ev)
+		}
+		out = append(out, data)
+	}
+	return out
+}
+
+func decode(t *testing.T, s string) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(s), &m); err != nil {
+		t.Fatalf("decode %q: %v", s, err)
+	}
+	return m
+}
+
+func TestParseChatRequest(t *testing.T) {
+	const msgs = `"messages":[{"role":"user","content":"hi"}]`
+	rejects := map[string]string{
+		"not an object":       `[1,2]`,
+		"missing model":       `{` + msgs + `}`,
+		"empty messages":      `{"model":"m","messages":[]}`,
+		"message not object":  `{"model":"m","messages":["hi"]}`,
+		"stream not bool":     `{"model":"m",` + msgs + `,"stream":"yes"}`,
+		"n of 2":              `{"model":"m",` + msgs + `,"n":2}`,
+		"zero max_tokens":     `{"model":"m",` + msgs + `,"max_tokens":0}`,
+		"fractional max":      `{"model":"m",` + msgs + `,"max_completion_tokens":1.5}`,
+		"priority tier":       `{"model":"m",` + msgs + `,"service_tier":"priority"}`,
+		"stream_options list": `{"model":"m",` + msgs + `,"stream":true,"stream_options":[]}`,
+	}
+	for name, body := range rejects {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseChatRequest([]byte(body))
+			var ve *ValidationError
+			if !errors.As(err, &ve) {
+				t.Fatalf("err = %v, want *ValidationError", err)
+			}
+		})
+	}
+
+	req, err := ParseChatRequest([]byte(`{"model":"s/m",` + msgs + `,"n":1,"stream":true,"max_tokens":500,"max_completion_tokens":200,"service_tier":"auto"}`))
+	if err != nil {
+		t.Fatalf("valid request rejected: %v", err)
+	}
+	if req.Model != "s/m" || !req.Stream || req.MaxTokens != 200 {
+		t.Fatalf("got model %q stream %v max %d; want s/m true 200", req.Model, req.Stream, req.MaxTokens)
+	}
+}
+
+func TestUpstreamErrorBodyNeverReachesClient(t *testing.T) {
+	const leak = "internal detail test-credential-echo"
+	for _, tc := range []struct {
+		status int
+		want   error
+	}{
+		{http.StatusInternalServerError, ErrUpstream},
+		{http.StatusBadRequest, ErrUpstream},
+		{http.StatusTooManyRequests, ErrUpstreamRateLimited},
+	} {
+		for _, kind := range []string{KindOpenAI, KindAnthropic} {
+			t.Run(fmt.Sprintf("%s %d", kind, tc.status), func(t *testing.T) {
+				srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(tc.status)
+					fmt.Fprintf(w, `{"error":{"message":%q}}`, leak)
+				})
+				rec := httptest.NewRecorder()
+				res, err := testUpstream(kind, srv.URL).Do(context.Background(), rec,
+					chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16))
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("err = %v, want %v", err, tc.want)
+				}
+				if strings.Contains(err.Error(), "internal detail") {
+					t.Fatalf("error message carries the upstream body: %v", err)
+				}
+				if res.WroteResponse || rec.Body.Len() != 0 {
+					t.Fatalf("wrote %q to the client", rec.Body.String())
+				}
+				if res.Outcome != OutcomeUpstreamError || res.Usage != nil {
+					t.Fatalf("result = %+v", res)
+				}
+			})
+		}
+	}
+}
+
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	var hits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	t.Cleanup(target.Close)
+	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/v1/chat/completions", http.StatusTemporaryRedirect)
+	})
+
+	rec := httptest.NewRecorder()
+	res, err := testUpstream(KindOpenAI, srv.URL+"/v1").Do(context.Background(), rec,
+		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16))
+	if !errors.Is(err, ErrUpstream) || res.Outcome != OutcomeUpstreamError {
+		t.Fatalf("err = %v, outcome %q; want ErrUpstream, upstream_error", err, res.Outcome)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("redirect target was contacted %d times", hits.Load())
+	}
+}
+
+func TestDoRefusesNilClient(t *testing.T) {
+	u := Upstream{Kind: KindOpenAI, BaseURL: "http://127.0.0.1:1", Credential: []byte(fakeCredential)}
+	if _, err := u.Do(context.Background(), httptest.NewRecorder(),
+		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16)); err == nil {
+		t.Fatal("Do with a nil client succeeded")
+	}
+}
+
+// cancelOnWrite cancels the request context once the client has received bytes.
+type cancelOnWrite struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (c cancelOnWrite) Write(b []byte) (int, error) {
+	n, err := c.ResponseRecorder.Write(b)
+	c.cancel()
+	return n, err
+}
