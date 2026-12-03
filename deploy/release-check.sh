@@ -58,7 +58,7 @@ go_test_race() {
   local pw addr
   pw=$(openssl rand -hex 16) &&
     POSTGRES_PASSWORD=$pw docker run -d --name "$pg" --tmpfs /var/lib/postgresql \
-      -e POSTGRES_PASSWORD -p 127.0.0.1::5432 postgres:18-alpine || return
+      -e POSTGRES_PASSWORD -p 127.0.0.1::5432 postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 || return
   for _ in $(seq 30); do
     docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres && break
     sleep 1
