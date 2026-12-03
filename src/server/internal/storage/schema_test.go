@@ -1,4 +1,4 @@
-package storage
+package storage_test
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
 )
 
 const (
@@ -38,7 +40,7 @@ type schemaFixture struct {
 
 func newSchemaFixture(t *testing.T) schemaFixture {
 	t.Helper()
-	f := schemaFixture{pool: migratedTestDB(t)}
+	f := schemaFixture{pool: storagetest.NewDB(t)}
 	f.alice = f.id(t, insertUser+" RETURNING id", "alice")
 	f.bob = f.id(t, insertUser+" RETURNING id", "bob")
 	f.provider = f.id(t, `INSERT INTO providers

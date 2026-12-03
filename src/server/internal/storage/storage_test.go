@@ -1,13 +1,11 @@
-package storage
+package storage_test
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
-	"net/url"
-	"os"
+	"io/fs"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -15,71 +13,20 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/asia-hokak/token-splitwise/server/internal/storage"
+	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
 	"github.com/asia-hokak/token-splitwise/server/migrations"
 )
 
-// newTestDB creates an empty, uniquely named database on the server named by
-// TS_TEST_DATABASE_URL (URL form, role needs CREATEDB) and drops it when the test ends.
-func newTestDB(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	base := os.Getenv("TS_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("TS_TEST_DATABASE_URL is not set; skipping PostgreSQL integration test")
-	}
-	ctx := context.Background()
-
-	admin, err := Open(ctx, base)
-	if err != nil {
-		t.Fatalf("open admin pool: %v", err)
-	}
-	suffix := make([]byte, 8)
-	if _, err := rand.Read(suffix); err != nil {
-		t.Fatal(err)
-	}
-	dbName := "ts_test_" + hex.EncodeToString(suffix)
-	name := pgx.Identifier{dbName}.Sanitize()
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		admin.Close()
-		t.Fatalf("create test database: %v", err)
-	}
-
-	u, err := url.Parse(base)
-	if err != nil {
-		t.Fatalf("TS_TEST_DATABASE_URL must be a postgres:// URL")
-	}
-	u.Path = "/" + dbName
-	pool, err := Open(ctx, u.String())
-	if err != nil {
-		t.Fatalf("open test pool: %v", err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		if _, err := admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
-			t.Errorf("drop test database: %v", err)
-		}
-		admin.Close()
-	})
-	return pool
-}
-
-func migratedTestDB(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	pool := newTestDB(t)
-	if err := Migrate(context.Background(), pool); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	return pool
-}
-
 func embeddedVersions(t *testing.T) []string {
 	t.Helper()
-	files, err := loadMigrations(migrations.FS)
+	files, err := fs.Glob(migrations.FS, "*.sql") // sorted, as Migrate applies them
 	if err != nil {
 		t.Fatal(err)
 	}
 	var versions []string
-	for _, m := range files {
-		versions = append(versions, m.version)
+	for _, name := range files {
+		versions = append(versions, strings.TrimSuffix(name, ".sql"))
 	}
 	return versions
 }
@@ -99,7 +46,7 @@ func appliedVersions(t *testing.T, pool *pgxpool.Pool) []string {
 }
 
 func TestOpenRejectsBadURLWithoutEchoingIt(t *testing.T) {
-	_, err := Open(context.Background(), "postgres://u:must-not-leak@[bad")
+	_, err := storage.Open(context.Background(), "postgres://u:must-not-leak@[bad")
 	if err == nil {
 		t.Fatal("expected an error for an unparsable URL")
 	}
@@ -109,11 +56,11 @@ func TestOpenRejectsBadURLWithoutEchoingIt(t *testing.T) {
 }
 
 func TestMigrateIsIdempotent(t *testing.T) {
-	pool := newTestDB(t)
+	pool := storagetest.NewEmptyDB(t)
 	ctx := context.Background()
 
 	for run := 1; run <= 2; run++ {
-		if err := Migrate(ctx, pool); err != nil {
+		if err := storage.Migrate(ctx, pool); err != nil {
 			t.Fatalf("run %d: %v", run, err)
 		}
 	}
@@ -128,14 +75,14 @@ func TestMigrateIsIdempotent(t *testing.T) {
 }
 
 func TestMigrateConcurrentRunnersAreSerialized(t *testing.T) {
-	pool := newTestDB(t)
+	pool := storagetest.NewEmptyDB(t)
 	ctx := context.Background()
 
 	const runners = 4
 	errs := make([]error, runners)
 	var wg sync.WaitGroup
 	for i := range runners {
-		wg.Go(func() { errs[i] = Migrate(ctx, pool) })
+		wg.Go(func() { errs[i] = storage.Migrate(ctx, pool) })
 	}
 	wg.Wait()
 	for i, err := range errs {
@@ -149,14 +96,14 @@ func TestMigrateConcurrentRunnersAreSerialized(t *testing.T) {
 }
 
 func TestMigrateRefusesChangedAppliedMigration(t *testing.T) {
-	pool := migratedTestDB(t)
+	pool := storagetest.NewDB(t)
 	ctx := context.Background()
 
 	tampered := fstest.MapFS{
 		"0001_init.sql": {Data: []byte("-- edited after merge\nCREATE TABLE should_not_exist (id int);\n")},
 	}
-	err := migrate(ctx, pool, tampered)
-	if !errors.Is(err, ErrChecksumMismatch) {
+	err := storage.MigrateFS(ctx, pool, tampered)
+	if !errors.Is(err, storage.ErrChecksumMismatch) {
 		t.Fatalf("migrate with edited file: err = %v, want ErrChecksumMismatch", err)
 	}
 
@@ -170,14 +117,14 @@ func TestMigrateRefusesChangedAppliedMigration(t *testing.T) {
 }
 
 func TestMigrateRollsBackFailedMigration(t *testing.T) {
-	pool := migratedTestDB(t)
+	pool := storagetest.NewDB(t)
 	ctx := context.Background()
 
 	broken := fstest.MapFS{
 		"0001_init.sql":   {Data: mustReadEmbedded(t, "0001_init.sql")},
 		"9999_broken.sql": {Data: []byte("CREATE TABLE half_done (id int);\nSELECT * FROM no_such_table;\n")},
 	}
-	if err := migrate(ctx, pool, broken); err == nil {
+	if err := storage.MigrateFS(ctx, pool, broken); err == nil {
 		t.Fatal("expected the broken migration to fail")
 	}
 
@@ -213,11 +160,11 @@ func countUsers(t *testing.T, pool *pgxpool.Pool, handle string) int {
 const insertUser = "INSERT INTO users (handle, display_name, password_hash) VALUES ($1, $1, 'x')"
 
 func TestWithTx(t *testing.T) {
-	pool := migratedTestDB(t)
+	pool := storagetest.NewDB(t)
 	ctx := context.Background()
 
 	t.Run("commits on nil", func(t *testing.T) {
-		err := WithTx(ctx, pool, func(tx pgx.Tx) error {
+		err := storage.WithTx(ctx, pool, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, insertUser, "tx_commit")
 			return err
 		})
@@ -231,7 +178,7 @@ func TestWithTx(t *testing.T) {
 
 	t.Run("rolls back on error", func(t *testing.T) {
 		sentinel := errors.New("stop")
-		err := WithTx(ctx, pool, func(tx pgx.Tx) error {
+		err := storage.WithTx(ctx, pool, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, insertUser, "tx_error"); err != nil {
 				return err
 			}
@@ -252,7 +199,7 @@ func TestWithTx(t *testing.T) {
 					t.Fatalf("recovered %v, want the original panic", p)
 				}
 			}()
-			_ = WithTx(ctx, pool, func(tx pgx.Tx) error {
+			_ = storage.WithTx(ctx, pool, func(tx pgx.Tx) error {
 				if _, err := tx.Exec(ctx, insertUser, "tx_panic"); err != nil {
 					return err
 				}
