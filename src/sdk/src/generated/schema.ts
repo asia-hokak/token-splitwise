@@ -315,7 +315,10 @@ export interface paths {
         get: operations["getProvider"];
         put?: never;
         post?: never;
-        /** @description Revokes every share of this provider and cancels active upstream requests. Incurred usage stays billable. */
+        /**
+         * @description Revokes every share of this provider (each then reads `revoked`, and /v1 on it gets 403
+         *     `share_revoked`) and cancels active upstream requests. Incurred usage stays billable.
+         */
         delete: operations["deleteProvider"];
         options?: never;
         head?: never;
