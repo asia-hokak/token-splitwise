@@ -13,6 +13,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `deploy/README.md` explains that restoring needs the same `TS_CREDENTIAL_ENCRYPTION_KEY`,
   so the key must be backed up separately from the dumps, and that a table created after
   the backup with a foreign key into a table in the dump makes a restore fail and roll back.
+  After a restore it prints the command that starts the server with the `COMPOSE_FILE`,
+  `COMPOSE_ENV_FILES` and `COMPOSE_PROJECT_NAME` it used, and reminds you to add
+  `deploy/compose.tls.yaml` on a TLS deployment.
 - **Dashboard, OpenCode plugin:** a borrower now sees which group their own share requests
   were made for: in Borrow's requests table, and in `/borrow` for pending and countered
   requests. Accepting a group counter-offer in the dashboard says the whole group gets access.
@@ -27,8 +30,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   list and in the share confirmation.
 - **Server, proxy:** `/v1` errors that a retry cannot fix carry `x-should-retry: false`, so
   OpenAI-compatible clients such as OpenCode do not retry them: 400, 402, 403, 404, and 502
-  `credential_unavailable` or `upstream_blocked`. 429 `rate_limited` and
-  `upstream_rate_limited`, and 502 `upstream_error`, stay retryable.
+  `credential_unavailable` or `upstream_blocked`, and 502 `upstream_error` once the upstream
+  may have accepted the request (a timeout, reset or broken response after it was sent, or
+  the maximum duration), since a retry could be billed twice. 429 `rate_limited` and
+  `upstream_rate_limited`, and `upstream_error` for an upstream error status or before the
+  request was sent, stay retryable. The server never retries the upstream itself.
 - **SDK:** `formatUsd(nano, { fractionDigits: 'exact' })` shows every significant fraction
   digit, at least 2, without rounding.
 - **Tests and CI, Deploy:** CI's new `black-box` job and a `black-box` gate in
@@ -57,12 +63,58 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the group balance and the providers shared in the group. Splitwise's balances are split
   into Friends and Groups.
 
+- **Server, Deploy:** `TS_TRUSTED_PROXIES` lists the IPs or CIDRs of reverse proxies whose
+  `X-Forwarded-For` the server believes. The per-IP limits on register, login and password
+  change, and the per-address cap on open `/api/events` streams, then key on the rightmost
+  hop not in the list. From any other address, or when a hop does not parse, the header is
+  ignored and the connection's address is used, as before. Empty by default; an entry that
+  is not an IP or CIDR stops the server at startup. `deploy/README.md` says which address to
+  set under Compose.
+- **Server:** when `TS_PUBLIC_URL` is `http://` on a host other than `localhost` or a
+  loopback IP, the server logs a startup warning that browsers drop the `Secure` session
+  cookie there, so nobody can sign in.
+- **Deploy:** `deploy/release-check.sh` adds a `db-private` gate, which checks with `jq`
+  that `db` publishes no port and joins only internal networks, with and without
+  `deploy/compose.tls.yaml`, and a `backup-restore` gate, which registers a user, dumps,
+  deletes the volume, restores and signs that user in. The script now needs `jq`.
+- **Tests and CI:** CI checks that the SDK's generated types match `contracts/openapi.yaml`
+  (`check:generated`) and validates `deploy/compose.tls.yaml` with `docker compose config`.
+- **Server, Dashboard, OpenCode plugin:** a balance left after an unfriend, a group leave or
+  a removal can still be settled: a payment may go to anyone you have a non-zero balance
+  with in that scope. A pair with nothing left to settle there is still refused.
+- **Server, notifications:** a member an owner or admin removes from a group gets one
+  `share_changed` "Removed from group" notice for each of the group's shares they could
+  use. The dashboard refreshes its group lists on any `share_changed`, and Borrow's group
+  filter falls back to all friends and groups when its group is gone.
+- **Deploy:** `deploy/README.md` has upgrade notes from v0.1.3, and `docs/install.md` lists
+  what changed for local development.
+
 ### Changed
 
 - **Server, security:** the session cookie is now `__Host-ts_session` (Secure, `Path=/`, no
   `Domain`), so a sibling subdomain cannot plant a session cookie the server would read
   first. A `ts_session` cookie is no longer a credential: everyone signed in to the dashboard
-  signs in once more after upgrading. Plugin and CLI bearer tokens are unaffected.
+  signs in once more after upgrading. Plugin and CLI bearer tokens are unaffected. The old
+  `ts_session` cookie is left in the browser, not cleared.
+- **Deploy:** `.env.example` leaves `TS_ALLOWED_ORIGINS` empty instead of allowing the Vite
+  dev server, `http://localhost:5173`, and drops the `VITE_API_BASE_URL` block, which
+  nothing read: Vite loads `.env` only from `src/dashboard`, and the dashboard calls `/api`
+  on its own origin.
+- **Deploy:** the `db` container's log is capped like the server's, at five 10 MB
+  `json-file` files.
+- **Tests and CI:** CI fails when `go test` skips a test, as `deploy/release-check.sh`
+  already did, so losing `TS_TEST_DATABASE_URL` can no longer pass the database tests by
+  skipping them.
+- **Server, notifications:** limit and expiry notices name the provider and the other
+  person, such as "Bob's share of your Mock OpenAI reached its USD limit.", and every share
+  notice on a group share ends with the group's name. The user whose action caused a share
+  notice is never sent it. When a borrower ends a friendship, the lender is told their share
+  ended.
+- **OpenCode plugin:** notification text runs to 300 characters, so the longest notice is
+  shown whole, and a burst of notices with one title shows the first one's text with
+  "(+N more)". `/borrow` picks terms the way `/lend` does: a provider with no shareable
+  models says so, model ids the contract cannot accept are left out, and there is no "All
+  models" choice above 100 models.
 - **Dashboard:** form dialogs and inline forms load only when opened or shown, so Borrow,
   Lend, Splitwise and Settings each load about 40 kB (gzip) less on first visit.
 - **Server, proxy:** `/v1` error messages, including those in stream error events and the
@@ -115,7 +167,25 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   request limit never stops a started stream.
 - **Server, proxy:** a member removed from a group, or leaving it, now has in-flight requests
   on the group's shares cancelled. A stream ends with a `share_revoked` event; a
-  non-streaming request gets 502 `upstream_error`. Other members' requests continue.
+  non-streaming request gets 403 `share_revoked`. Other members' requests continue.
+- **Server, proxy:** a non-streaming request the server stops because its share was revoked
+  or expired or its limit ran out gets 403 `share_revoked` or `share_expired`, or 402
+  `limit_exhausted`, with `x-should-retry: false`, instead of a retryable 502
+  `upstream_error`.
+- **Server, accounting:** a friend's `net` in the friends list counts only direct balances,
+  as `/balances` does; it used to add group debts too.
+- **Server, accounting:** a usage record whose write fails is retried up to 3 times before it
+  is logged and dropped. A retry after a write that succeeded no longer releases the
+  reservation a second time, which could free another request's reservation and let a
+  share spend past its limit.
+- **Deploy:** `deploy/compose.yaml` passes `TS_UPSTREAM_HEADER_TIMEOUT`,
+  `TS_UPSTREAM_IDLE_TIMEOUT` and `TS_UPSTREAM_MAX_DURATION` to the server. Before, Compose
+  dropped them and the server always used `300s`, `120s` and `60m`. A value that is not a
+  positive Go duration with a unit, such as `60`, now stops the server at startup.
+- **Dashboard:** the Use dialog's Connect OpenCode link is underlined and readable (6.57:1
+  in light mode, was 4.45:1).
+- **OpenCode plugin:** the `/lend` menu counts exhausted shares by name: "N active, paused,
+  scheduled or exhausted".
 - **Dashboard:** lists no longer stay stale after a change: Lend's incoming requests refetch
   after a provider is deleted or when accepting, declining or countering fails; Borrow's lists
   refetch when asking or answering a counter-offer fails; friend balances in Settings refetch
@@ -203,6 +273,16 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- **Deploy:** the Dockerfile's `# syntax=` frontend and base images, `postgres:18-alpine` in
+  `deploy/compose.yaml`, `deploy/release-check.sh`, CI and `tests/scripts/e2e-env.sh` are
+  pinned by digest, so `pull` and `build --pull` fetch only what the checkout pins, and a
+  retagged image cannot change a build. A newer image arrives with a commit that bumps the
+  pin; `deploy/README.md` lists where.
+- **Server:** the server sends HSTS when `TS_PUBLIC_URL` is `https://`, not only when it
+  serves TLS itself, so a deployment behind a TLS-terminating proxy gets it too.
+- **Deploy:** `.env.example` leaves `POSTGRES_PASSWORD`, `TS_DATABASE_URL` and
+  `TS_CREDENTIAL_ENCRYPTION_KEY` empty, so Compose refuses to start until they are set.
+  Before, a copied template initialised the database volume with the password `CHANGE_ME`.
 - **Server:** a user may have at most 4 requests waiting on an `Idempotency-Key` whose first
   request is still running; one more gets 409 `conflict` at once, saying to retry later.
   Before, any number could wait, each polling the database, so one user could tie up the
