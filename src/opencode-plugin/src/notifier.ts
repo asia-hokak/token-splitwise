@@ -16,14 +16,18 @@ export interface Toast {
   readonly variant: 'info' | 'warning'
 }
 
+export interface NotifierState {
+  readonly lastEventId: string | undefined
+  readonly seenIds: string[]
+}
+
 export interface NotifierOptions {
   readonly config: Config
   readonly signal: AbortSignal
   readonly toast: (toast: Toast) => void
   /** As loaded from storage, so not yet validated. */
-  readonly lastEventId: unknown
-  /** `undefined` clears the saved id. */
-  readonly saveLastEventId: (id: string | undefined) => Promise<void>
+  readonly saved: unknown
+  readonly save: (state: NotifierState) => Promise<void>
   readonly fetch?: typeof fetch
   readonly sleep?: StreamEventsOptions['sleep']
 }
@@ -31,8 +35,8 @@ export interface NotifierOptions {
 // Toasts replace each other, so notifications this close together become one toast.
 const BURST_WINDOW_MS = 500
 const UNREAD_LIMIT = 100
-// The stream only redelivers recent notifications, so a short memory of ids is enough.
-const SEEN_LIMIT = 500
+// A resume replays only 10 s before its id, so the latest 100 ids cover any realistic replay.
+const SEEN_LIMIT = 100
 const SUMMARY_TIMEOUT_MS = 10_000
 const TITLE_CHARS = 80
 const APP = 'Token Splitwise'
@@ -56,11 +60,11 @@ export async function startNotifier(options: NotifierOptions): Promise<void> {
   const stop = new AbortController()
   const streamSignal = AbortSignal.any([signal, stop.signal])
   try {
+    const { lastEventId, seen } = loadSaved(options.saved)
     const lastId =
-      validId(options.lastEventId) ??
-      (await summariseUnread(options, streamSignal))
+      lastEventId ?? (await summariseUnread(options, streamSignal, seen))
     try {
-      await deliver(options, streamSignal, lastId)
+      await deliver(options, streamSignal, lastId, seen)
     } catch (error) {
       const rejectedId =
         lastId !== undefined &&
@@ -68,11 +72,12 @@ export async function startNotifier(options: NotifierOptions): Promise<void> {
         error.status === 400
       if (!rejectedId) throw error
       // The server rejected the saved id: start over rather than fail on every launch.
-      await options.saveLastEventId(undefined)
+      await save(options, undefined, seen)
       await deliver(
         options,
         streamSignal,
-        await summariseUnread(options, streamSignal)
+        await summariseUnread(options, streamSignal, seen),
+        seen
       )
     }
   } catch (error) {
@@ -82,9 +87,31 @@ export async function startNotifier(options: NotifierOptions): Promise<void> {
   }
 }
 
+function loadSaved(saved: unknown): {
+  lastEventId: string | undefined
+  seen: Set<string>
+} {
+  const seen = new Set<string>()
+  if (typeof saved !== 'object' || saved === null)
+    return { lastEventId: undefined, seen }
+  const seenIds: unknown[] =
+    'seenIds' in saved && Array.isArray(saved.seenIds)
+      ? saved.seenIds.slice(-SEEN_LIMIT)
+      : []
+  for (const id of seenIds) {
+    const valid = validId(id)
+    if (valid !== undefined) remember(seen, valid)
+  }
+  const lastEventId =
+    'lastEventId' in saved ? validId(saved.lastEventId) : undefined
+  if (lastEventId !== undefined) remember(seen, lastEventId)
+  return { lastEventId, seen }
+}
+
 async function summariseUnread(
   options: NotifierOptions,
-  signal: AbortSignal
+  signal: AbortSignal,
+  seen: Set<string>
 ): Promise<string | undefined> {
   let page: { items?: unknown; next_cursor?: string | null }
   try {
@@ -110,19 +137,19 @@ async function summariseUnread(
     message: `${count} unread notification${count === '1' ? '' : 's'}`,
     variant: 'info',
   })
-  const newest: unknown = items[0]
-  const anchor =
-    typeof newest === 'object' && newest !== null && 'id' in newest
-      ? validId(newest.id)
-      : undefined
-  if (anchor !== undefined) await options.saveLastEventId(anchor)
+  const ids = items.map(idOf)
+  const anchor = ids[0]
+  // Oldest first, so the newest are the last to be evicted.
+  for (const id of ids.reverse()) if (id !== undefined) remember(seen, id)
+  if (anchor !== undefined) await save(options, anchor, seen)
   return anchor
 }
 
 async function deliver(
   options: NotifierOptions,
   signal: AbortSignal,
-  lastEventId: string | undefined
+  lastEventId: string | undefined,
+  seen: Set<string>
 ): Promise<void> {
   const sleep = options.sleep ?? delay
   const events = streamEvents({
@@ -133,7 +160,6 @@ async function deliver(
     ...(options.fetch ? { fetch: options.fetch } : {}),
     ...(options.sleep ? { sleep: options.sleep } : {}),
   })
-  const seen = new Set<string>()
   let next = events.next()
   // An ended stream leaves `next` settled as done, so the outer await sees it right away.
   for (let first = await next; !first.done; first = await next) {
@@ -166,8 +192,7 @@ async function present(
     .map((item) => item.event.notification)
     .filter(
       (notification) =>
-        notification.read_at === undefined &&
-        firstSighting(seen, notification.id)
+        notification.read_at === undefined && remember(seen, notification.id)
     )
   const [first] = unread
   if (unread.length > 1) {
@@ -181,10 +206,19 @@ async function present(
   }
   // The last id received, not the highest: a lower id may still be on its way.
   const lastId = burst.at(-1)?.id
-  if (lastId !== undefined) await options.saveLastEventId(lastId)
+  if (lastId !== undefined) await save(options, lastId, seen)
 }
 
-function firstSighting(seen: Set<string>, id: string): boolean {
+function save(
+  options: NotifierOptions,
+  lastEventId: string | undefined,
+  seen: Set<string>
+): Promise<void> {
+  return options.save({ lastEventId, seenIds: [...seen] })
+}
+
+/** Returns whether `id` is new. */
+function remember(seen: Set<string>, id: string): boolean {
   if (seen.has(id)) return false
   seen.add(id)
   if (seen.size > SEEN_LIMIT) {
@@ -222,6 +256,12 @@ function reportProblem(options: NotifierOptions, message: string): void {
   } catch {
     // A failing toast leaves no channel to report on, and must not reject into OpenCode.
   }
+}
+
+function idOf(item: unknown): string | undefined {
+  return typeof item === 'object' && item !== null && 'id' in item
+    ? validId(item.id)
+    : undefined
 }
 
 function validId(id: unknown): string | undefined {

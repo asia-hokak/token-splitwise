@@ -78,6 +78,7 @@ export interface TuiContext {
 
 interface Saved {
   lastEventId?: string
+  seenIds?: string[]
 }
 
 export type Command = (ui: Ui, client: ApiClient) => Promise<void>
@@ -98,10 +99,11 @@ export default {
       config: loaded.config,
       signal: controller.signal,
       toast: (toast) => ctx.ui.toast.show(toast),
-      lastEventId: saved.lastEventId,
-      saveLastEventId: (id) =>
+      saved,
+      save: (state) =>
         save((draft) => {
-          draft.lastEventId = id
+          draft.lastEventId = state.lastEventId
+          draft.seenIds = state.seenIds
         }),
     })
     return () => {

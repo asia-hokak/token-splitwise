@@ -1,7 +1,12 @@
 import type { Notification } from '@token-splitwise/sdk'
 import { expect, test } from 'bun:test'
 import type { Config } from './config'
-import { type NotifierOptions, type Toast, startNotifier } from './notifier'
+import {
+  type NotifierOptions,
+  type NotifierState,
+  type Toast,
+  startNotifier,
+} from './notifier'
 
 const CONFIG: Config = {
   apiBaseUrl: 'http://api.test/api',
@@ -70,6 +75,7 @@ function start(
   overrides: Partial<NotifierOptions> = {}
 ) {
   const toasts: Toast[] = []
+  const states: NotifierState[] = []
   const saved: Array<string | undefined> = []
   const requests: Request[] = []
   const controller = new AbortController()
@@ -89,9 +95,10 @@ function start(
     config: CONFIG,
     signal: controller.signal,
     toast: (toast) => toasts.push(toast),
-    lastEventId: undefined,
-    saveLastEventId: async (id) => {
-      saved.push(id)
+    saved: undefined,
+    save: async (state) => {
+      states.push(state)
+      saved.push(state.lastEventId)
     },
     // Bun's `typeof fetch` also requires `preconnect`, which the SDK never calls.
     fetch: fetchStub as typeof fetch,
@@ -100,7 +107,7 @@ function start(
   })
   const eventRequests = () =>
     requests.filter((r) => r.url.endsWith('/api/events'))
-  return { toasts, saved, requests, eventRequests, controller, done }
+  return { toasts, states, saved, requests, eventRequests, controller, done }
 }
 
 async function until(condition: () => boolean) {
@@ -111,7 +118,7 @@ async function until(condition: () => boolean) {
 test('resumes from the saved id and shows the missed notification', async () => {
   const run = start(
     { events: [() => openStream(notification('n7'))] },
-    { lastEventId: 'n6' }
+    { saved: { lastEventId: 'n6' } }
   )
   await until(() => run.toasts.length === 1)
   expect(run.eventRequests()[0]?.headers.get('Last-Event-ID')).toBe('n6')
@@ -158,7 +165,7 @@ test('coalesces a burst into one toast and saves the last id', async () => {
   const burst = [notification('n1'), notification('n2'), notification('n3')]
   const run = start(
     { events: [() => openStream(...burst)] },
-    { lastEventId: 'n0' }
+    { saved: { lastEventId: 'n0' } }
   )
   await until(() => run.saved.length === 1)
   expect(run.toasts).toEqual([
@@ -177,7 +184,7 @@ test('skips replayed notifications that were already read', async () => {
   const read = notification('n1', { read_at: '2026-12-04T11:00:00Z' })
   const run = start(
     { events: [() => openStream(read, notification('n2'))] },
-    { lastEventId: 'n0' }
+    { saved: { lastEventId: 'n0' } }
   )
   await until(() => run.saved.length === 1)
   expect(run.toasts.map((t) => t.message)).toEqual(['Title n2'])
@@ -198,7 +205,7 @@ test('toasts a notification redelivered after a reconnect only once', async () =
         () => openStream(notification('n1')),
       ],
     },
-    { lastEventId: 'n0', sleep: scaledSleep }
+    { saved: { lastEventId: 'n0' }, sleep: scaledSleep }
   )
   await until(() => run.saved.length === 2)
   expect(run.toasts.map((t) => t.message)).toEqual(['Title n1'])
@@ -220,7 +227,7 @@ test('counts only unseen notifications in a burst', async () => {
         () => openStream(notification('n3'), notification('n2')),
       ],
     },
-    { lastEventId: 'n0', sleep: scaledSleep }
+    { saved: { lastEventId: 'n0' }, sleep: scaledSleep }
   )
   await until(() => run.saved.length === 2)
   expect(run.toasts.map((t) => t.message)).toEqual([
@@ -240,11 +247,98 @@ test('still toasts a lower id that arrives after a higher one', async () => {
         () => openStream(notification('n1')),
       ],
     },
-    { lastEventId: 'n0', sleep: scaledSleep }
+    { saved: { lastEventId: 'n0' }, sleep: scaledSleep }
   )
   await until(() => run.saved.length === 2)
   expect(run.toasts.map((t) => t.message)).toEqual(['Title n2', 'Title n1'])
   expect(run.saved).toEqual(['n2', 'n1'])
+  run.controller.abort()
+  await run.done
+})
+
+test('after a restart, toasts only what the replay adds to the previous run', async () => {
+  const first = start(
+    { events: [() => openStream(notification('n1'), notification('n2'))] },
+    { saved: { lastEventId: 'n0' } }
+  )
+  await until(() => first.saved.length === 1)
+  first.controller.abort()
+  await first.done
+  expect(first.toasts.map((t) => t.message)).toEqual(['2 new notifications'])
+
+  const replay = [notification('n1'), notification('n2'), notification('n3')]
+  const second = start(
+    { events: [() => openStream(...replay)] },
+    { saved: first.states.at(-1) }
+  )
+  await until(() => second.saved.length === 1)
+  expect(second.eventRequests()[0]?.headers.get('Last-Event-ID')).toBe('n2')
+  expect(second.toasts.map((t) => t.message)).toEqual(['Title n3'])
+  expect(second.saved).toEqual(['n3'])
+  second.controller.abort()
+  await second.done
+})
+
+test('never toasts a notification already counted in the start-up summary', async () => {
+  const run = start({
+    notifications: () => unreadPage(['n2', 'n1']),
+    events: [
+      () =>
+        openStream(notification('n1'), notification('n2'), notification('n3')),
+    ],
+  })
+  await until(() => run.saved.at(-1) === 'n3')
+  expect(run.eventRequests()[0]?.headers.get('Last-Event-ID')).toBe('n2')
+  expect(run.toasts.map((t) => t.message)).toEqual([
+    '2 unread notifications',
+    'Title n3',
+  ])
+  run.controller.abort()
+  await run.done
+})
+
+test.each<[string, unknown]>([
+  ['not an object', 'n1'],
+  ['null', null],
+  ['ids not an array', { lastEventId: 'n0', seenIds: 'n1' }],
+  ['ids array-like', { lastEventId: 'n0', seenIds: { length: 1, 0: 'n1' } }],
+  [
+    'ids not contract ids',
+    { lastEventId: 'n0', seenIds: [7, null, {}, 'bad id!', 'x'.repeat(65)] },
+  ],
+])('ignores corrupt saved state (%s) and still toasts', async (_, saved) => {
+  const run = start(
+    { events: [() => openStream(notification('n1'))] },
+    { saved }
+  )
+  await until(() => run.toasts.length === 1)
+  expect(run.toasts.map((t) => t.message)).toEqual(['Title n1'])
+  run.controller.abort()
+  await run.done
+})
+
+test('keeps the valid saved ids when others are corrupt', async () => {
+  const run = start(
+    { events: [() => openStream(notification('n1'), notification('n2'))] },
+    { saved: { lastEventId: 'n0', seenIds: [7, 'bad id!', 'n1'] } }
+  )
+  await until(() => run.saved.length === 1)
+  expect(run.toasts.map((t) => t.message)).toEqual(['Title n2'])
+  run.controller.abort()
+  await run.done
+})
+
+test('bounds an oversized list of saved ids, keeping the newest', async () => {
+  const seenIds = [...Array.from({ length: 10_000 }, (_, i) => `x${i}`), 'n1']
+  const run = start(
+    { events: [() => openStream(notification('n1'), notification('n2'))] },
+    { saved: { lastEventId: 'n0', seenIds } }
+  )
+  await until(() => run.saved.length === 1)
+  expect(run.toasts.map((t) => t.message)).toEqual(['Title n2'])
+  const persisted = run.states.at(-1)?.seenIds ?? []
+  expect(persisted.length).toBeLessThanOrEqual(100)
+  expect(persisted).toContain('n2')
   run.controller.abort()
   await run.done
 })
@@ -256,7 +350,7 @@ test('shows server text only as bounded plain text', async () => {
   })
   const run = start(
     { events: [() => openStream(hostile)] },
-    { lastEventId: 'n0' }
+    { saved: { lastEventId: 'n0' } }
   )
   await until(() => run.toasts.length === 1)
   const [toast] = run.toasts
@@ -281,7 +375,10 @@ test('reports a rejected session token once and stops', async () => {
 })
 
 test('reports a missing event stream once and stops instead of retrying', async () => {
-  const run = start({ events: [() => status(404)] }, { lastEventId: 'n1' })
+  const run = start(
+    { events: [() => status(404)] },
+    { saved: { lastEventId: 'n1' } }
+  )
   await run.done
   expect(run.toasts.map((t) => t.message)).toEqual([
     'Token Splitwise notifications stopped: no event stream at http://api.test. Check TOKEN_SPLITWISE_URL.',
@@ -303,7 +400,7 @@ test('reports a missing session token without any request', async () => {
 test('starts over when the server rejects the saved id', async () => {
   const run = start(
     { events: [() => status(400), () => openStream()] },
-    { lastEventId: 'stale' }
+    { saved: { lastEventId: 'stale' } }
   )
   await until(() => run.eventRequests().length === 2)
   expect(run.saved).toEqual([undefined])
@@ -323,7 +420,7 @@ test('abort during reconnect backoff stops without another request', async () =>
   }
   const run = start(
     { events: [() => status(503)] },
-    { lastEventId: 'n1', sleep: untilAborted }
+    { saved: { lastEventId: 'n1' }, sleep: untilAborted }
   )
   await until(() => sleeping)
   run.controller.abort()
