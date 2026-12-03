@@ -406,6 +406,13 @@ func (h *handler) record(reqCtx context.Context, userID, model string, start tim
 		Usage: usage, UnmodelledPricing: res.UnmodelledPricing, Outcome: res.Outcome,
 	}
 	stop, err := h.book(ctx, in, adm.ReservedNano)
+	for _, wait := range bookBackoff {
+		if err == nil {
+			break
+		}
+		time.Sleep(wait)
+		stop, err = h.book(ctx, in, adm.ReservedNano)
+	}
 	if err != nil {
 		// The reservation stays held: the upstream may have billed, and releasing it unbooked
 		// would let new admissions spend past the USD limit.
@@ -418,20 +425,20 @@ func (h *handler) record(reqCtx context.Context, userID, model string, start tim
 	}
 }
 
+var bookBackoff = []time.Duration{50 * time.Millisecond, 200 * time.Millisecond}
+
 // book records the usage and settles the reservation in one transaction. A replayed
-// request id settles with no cost: the reservation is released, the spend not repeated.
-// An unpriced event charges its whole reservation to the share: the upstream may have
-// billed up to it, so releasing it would let the borrower spend past the USD limit.
+// request id is a retry whose earlier commit's ack was lost, so it settles nothing: that
+// commit already settled the reservation. An unpriced event charges its whole reservation
+// to the share: the upstream may have billed up to it, so releasing it would let the
+// borrower spend past the USD limit.
 func (h *handler) book(ctx context.Context, in ledger.UsageInput, reservedNano int64) (stopInFlight bool, err error) {
 	err = storage.WithTx(ctx, h.d.Pool, func(tx pgx.Tx) error {
 		_, cost, created, err := h.d.Usage.RecordUsage(ctx, tx, in)
-		if err != nil || in.ShareID == "" {
+		if err != nil || in.ShareID == "" || !created {
 			return err
 		}
-		switch {
-		case !created:
-			cost = nil
-		case cost == nil:
+		if cost == nil {
 			hold := accounting.FromNanos(reservedNano)
 			cost = &hold
 		}

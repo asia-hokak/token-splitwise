@@ -406,6 +406,8 @@ func TestGatewayBorrowedRequestRecordsAndSettles(t *testing.T) {
 	}
 }
 
+// A replay is a retried booking whose first commit's ack was lost: that commit already
+// settled the reservation, so the replay must not release it again, or another request's.
 func TestGatewayReplayedRequestIDIsNotDoubleCounted(t *testing.T) {
 	g := newGateway(t)
 	g.exec(`UPDATE shares SET reserved_nano = 200 WHERE id = $1`, g.shareID)
@@ -422,11 +424,8 @@ func TestGatewayReplayedRequestIDIsNotDoubleCounted(t *testing.T) {
 	if len(g.events()) != 1 || g.ledgerRows() != 1 {
 		t.Fatalf("events %d ledger rows %d; want 1 and 1", len(g.events()), g.ledgerRows())
 	}
-	if spent, reserved := g.spentReserved(); spent != 1_000_000 || reserved != 0 {
-		t.Fatalf("spent %d reserved %d; want 1000000 once and both reservations released", spent, reserved)
-	}
-	if g.settles[1].cost != nil {
-		t.Fatalf("replay settled with cost %v, want nil", g.settles[1].cost)
+	if spent, reserved := g.spentReserved(); spent != 1_000_000 || reserved != 100 || len(g.settles) != 1 {
+		t.Fatalf("spent %d reserved %d settles %d; want 1000000, the other 100 still reserved, and one settle", spent, reserved, len(g.settles))
 	}
 }
 
@@ -1188,15 +1187,43 @@ func TestEstimateReserveNeverUndershoots(t *testing.T) {
 	}
 }
 
-type failingRecorder struct{}
+// flakyRecorder fails its first fails calls, then records through UsageRecorder.
+type flakyRecorder struct {
+	UsageRecorder
+	fails int
+	ids   []string
+}
 
-func (failingRecorder) RecordUsage(context.Context, pgx.Tx, ledger.UsageInput) (string, *accounting.Money, bool, error) {
-	return "", nil, false, errors.New("record failed")
+func (f *flakyRecorder) RecordUsage(ctx context.Context, tx pgx.Tx, in ledger.UsageInput) (string, *accounting.Money, bool, error) {
+	f.ids = append(f.ids, in.RequestID)
+	if len(f.ids) <= f.fails {
+		return "", nil, false, errors.New("record failed")
+	}
+	return f.UsageRecorder.RecordUsage(ctx, tx, in)
+}
+
+func TestGatewayTransientBookingFailureIsRetried(t *testing.T) {
+	g := newGateway(t)
+	rec := &flakyRecorder{UsageRecorder: g.h.d.Usage, fails: 1}
+	g.h.d.Usage = rec
+	if resp := g.chat(g.shareID, modelPriced, false); resp.Code != http.StatusOK {
+		t.Fatalf("status %d", resp.Code)
+	}
+	if len(rec.ids) != 2 || rec.ids[0] != rec.ids[1] {
+		t.Fatalf("request ids %v; want two tries with the same id", rec.ids)
+	}
+	if len(g.events()) != 1 || g.ledgerRows() != 1 || len(g.settles) != 1 {
+		t.Fatalf("events %d ledger rows %d settles %d; want 1, 1 and 1", len(g.events()), g.ledgerRows(), len(g.settles))
+	}
+	if spent, reserved := g.spentReserved(); spent != pricedCostNano || reserved != 0 {
+		t.Fatalf("spent %d reserved %d; want %d and 0", spent, reserved, pricedCostNano)
+	}
 }
 
 func TestGatewayFailedBookingKeepsReservation(t *testing.T) {
 	g := newGateway(t)
-	g.h.d.Usage = failingRecorder{}
+	rec := &flakyRecorder{fails: 1 << 30}
+	g.h.d.Usage = rec
 	var logs bytes.Buffer
 	defer slog.SetDefault(slog.Default())
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
@@ -1204,6 +1231,9 @@ func TestGatewayFailedBookingKeepsReservation(t *testing.T) {
 	body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}]}`, g.shareID+"/"+modelPriced)
 	if rec := g.chatAs(ctx, g.borrower, body); rec.Code != http.StatusOK {
 		t.Fatalf("status %d", rec.Code)
+	}
+	if len(rec.ids) != 3 {
+		t.Fatalf("booking tried %d times, want 3", len(rec.ids))
 	}
 	if _, reserved := g.spentReserved(); reserved == 0 || g.releases != 0 {
 		t.Fatalf("reserved %d releases %d; want the reservation still held", reserved, g.releases)
