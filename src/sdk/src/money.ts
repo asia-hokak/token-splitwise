@@ -82,8 +82,16 @@ export function negateMoney(money: Money): Money {
 const groupWholeDollars = new Intl.NumberFormat('en-US', { useGrouping: true })
 
 interface FormatUsdOptions {
-  /** Fraction digits to show, 2–9. Rounds half away from zero. Default 2 (cents). */
-  fractionDigits?: number
+  /** 2–9 rounds half away from zero; 'exact' shows every significant digit, at least 2. Default 2 (cents). */
+  fractionDigits?: number | 'exact'
+}
+
+function exactFractionDigits(magnitude: bigint): number {
+  let digits = NANO_DIGITS
+  for (let rest = magnitude; digits > 2 && rest % 10n === 0n; rest /= 10n) {
+    digits--
+  }
+  return digits
 }
 
 /** Display only. Rounds in bigint (Intl only groups digits); a value rounding to 0 is unsigned. */
@@ -91,12 +99,18 @@ export function formatUsd(
   value: Money | bigint,
   options: FormatUsdOptions = {}
 ): string {
-  const digits = options.fractionDigits ?? 2
-  if (!Number.isInteger(digits) || digits < 2 || digits > NANO_DIGITS) {
-    throw new RangeError('fractionDigits must be an integer from 2 to 9')
+  const option = options.fractionDigits ?? 2
+  if (
+    option !== 'exact' &&
+    (!Number.isInteger(option) || option < 2 || option > NANO_DIGITS)
+  ) {
+    throw new RangeError(
+      "fractionDigits must be an integer from 2 to 9 or 'exact'"
+    )
   }
   const nano = typeof value === 'bigint' ? value : toNano(value)
   const magnitude = nano < 0n ? -nano : nano
+  const digits = option === 'exact' ? exactFractionDigits(magnitude) : option
   const step = 10n ** BigInt(NANO_DIGITS - digits)
   let units = magnitude / step
   if ((magnitude % step) * 2n >= step) units += 1n

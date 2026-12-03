@@ -142,8 +142,10 @@ describe('formatUsd', () => {
     expect(formatUsd(-1n, { fractionDigits: 9 })).toBe('-$0.000000001')
   })
 
-  test('rejects an out-of-range fractionDigits', () => {
+  test('rejects an out-of-range or unknown fractionDigits', () => {
     expect(() => formatUsd(0n, { fractionDigits: 1 })).toThrow(RangeError)
     expect(() => formatUsd(0n, { fractionDigits: 10 })).toThrow(RangeError)
+    // @ts-expect-error untyped callers can pass any value
+    expect(() => formatUsd(0n, { fractionDigits: 'auto' })).toThrow(RangeError)
   })
 })

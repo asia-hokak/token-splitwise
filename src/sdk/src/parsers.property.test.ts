@@ -308,6 +308,19 @@ test('formatUsd matches a bigint reference for every int64 nano and 2-9 digits',
   )
 })
 
+test("formatUsd 'exact' shows every digit of every int64 nano, at least 2", () => {
+  forAll(int64Nano, (nano) => {
+    const amount = formatAmount(nano)
+    const fraction = amount.split('.')[1] ?? ''
+    const display = referenceUsd(nano, Math.max(2, fraction.length))
+    expect(formatUsd(nano, { fractionDigits: 'exact' })).toBe(display)
+    expect(formatUsd(fromNano(nano), { fractionDigits: 'exact' })).toBe(display)
+    const digits = display.replace(/[$,]/g, '')
+    expect(parseAmount(digits)).toBe(nano)
+    if (fraction.length >= 2) expect(digits).toBe(amount)
+  })
+})
+
 type Payload = Record<string, unknown>
 
 const ID_CHARS = [
