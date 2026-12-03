@@ -224,12 +224,14 @@ paths:
                 handle: { $ref: "#/components/schemas/Handle" }
       responses:
         "201":
-          description: Request sent. Also returned (with no new request) when the handle does not exist, so handles cannot be enumerated.
+          description: Request sent. Handles are public identifiers; abuse is bounded by rate limiting.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/FriendRequest" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
   /friend-requests/{requestId}/{decision}:
     post:
@@ -1005,7 +1007,11 @@ components:
       description: The share's USD or usage limit cannot cover this request.
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
     TooManyRequests:
-      description: Rate limited. See `Retry-After`.
+      description: Rate limited.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema: { type: integer, minimum: 1 }
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
     UpstreamError:
       description: The upstream provider failed. Upstream error bodies are not passed through verbatim.
@@ -1027,10 +1033,20 @@ components:
       properties:
         amount:
           type: string
-          description: Exact decimal, up to 9 fractional digits. Never parse into a float.
-          pattern: "^-?(0|[1-9][0-9]{0,14})(\\.[0-9]{1,9})?$"
+          description: |
+            Exact decimal, at most 9 integer and 9 fractional digits, so every amount fits
+            int64 nano-USD. Never parse into a float.
+          pattern: "^-?(0|[1-9][0-9]{0,8})(\\.[0-9]{1,9})?$"
           examples: ["0.004125", "-12.50"]
         currency: { type: string, const: USD }
+
+    NonNegativeMoney:
+      description: Money that cannot be negative. Used for limits and payments.
+      allOf:
+        - $ref: "#/components/schemas/Money"
+        - type: object
+          properties:
+            amount: { pattern: "^[^-]" }
 
     Error:
       type: object
@@ -1217,13 +1233,15 @@ components:
         id: { $ref: "#/components/schemas/Id" }
         display_name: { type: string, readOnly: true }
     ShareTerms:
+      allOf: [{ $ref: "#/components/schemas/ShareTermsFields" }]
+      unevaluatedProperties: false
+    ShareTermsFields:
       type: object
       required: [ends_at, models]
-      additionalProperties: false
       properties:
         starts_at: { $ref: "#/components/schemas/Timestamp" }
         ends_at: { $ref: "#/components/schemas/Timestamp" }
-        usd_limit: { $ref: "#/components/schemas/Money", description: Absent means no USD cap. }
+        usd_limit: { $ref: "#/components/schemas/NonNegativeMoney", description: Absent means no USD cap. }
         request_limit: { type: integer, minimum: 1 }
         max_output_tokens: { type: integer, minimum: 1, description: Per-request output cap; reduces limit overshoot. }
         models: { type: array, minItems: 1, items: { type: string } }
@@ -1233,8 +1251,9 @@ components:
       enum: [auto, ask]
     ShareStatus: { type: string, enum: [scheduled, active, paused, expired, revoked, exhausted] }
     ShareCreate:
+      unevaluatedProperties: false
       allOf:
-        - $ref: "#/components/schemas/ShareTerms"
+        - $ref: "#/components/schemas/ShareTermsFields"
         - type: object
           required: [provider_id, grantee, approval_mode]
           properties:
@@ -1246,7 +1265,7 @@ components:
       additionalProperties: false
       properties:
         ends_at: { $ref: "#/components/schemas/Timestamp" }
-        usd_limit: { oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }] }
+        usd_limit: { oneOf: [{ $ref: "#/components/schemas/NonNegativeMoney" }, { type: "null" }] }
         request_limit: { type: [integer, "null"], minimum: 1 }
         max_output_tokens: { type: [integer, "null"], minimum: 1 }
         models: { type: array, minItems: 1, items: { type: string } }
@@ -1338,11 +1357,11 @@ components:
       enum: [resolved, unresolved_usage, unresolved_pricing]
     UsageEvent:
       type: object
-      required: [id, occurred_at, share_id, provider_id, model, borrower, lender, resolution, own_resource]
+      required: [id, occurred_at, provider_id, model, borrower, lender, resolution, own_resource]
       properties:
         id: { $ref: "#/components/schemas/Id" }
         occurred_at: { $ref: "#/components/schemas/Timestamp" }
-        share_id: { $ref: "#/components/schemas/Id" }
+        share_id: { $ref: "#/components/schemas/Id", description: Absent exactly when own_resource is true. }
         provider_id: { $ref: "#/components/schemas/Id" }
         model: { type: string }
         borrower: { $ref: "#/components/schemas/UserRef" }
@@ -1400,7 +1419,7 @@ components:
       properties:
         to_user_id: { $ref: "#/components/schemas/Id" }
         group_id: { $ref: "#/components/schemas/Id" }
-        amount: { $ref: "#/components/schemas/Money" }
+        amount: { $ref: "#/components/schemas/NonNegativeMoney", description: Must be greater than zero. }
         note: { type: string, maxLength: 200 }
     Settlement:
       type: object
