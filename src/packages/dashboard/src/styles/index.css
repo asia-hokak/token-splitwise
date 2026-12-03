@@ -4,14 +4,6 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* theme.css is generated and quotes 'sans-serif', which makes it a family
- * name rather than the generic fallback; without Inter installed the browser
- * would drop to its default serif. Fix belongs in the generator. */
-@theme inline {
-  --font-inter: 'Inter', ui-sans-serif, system-ui, sans-serif;
-  --font-manrope: 'Manrope', ui-sans-serif, system-ui, sans-serif;
-}
-
 @layer base {
   * {
     @apply border-border outline-ring/50;
