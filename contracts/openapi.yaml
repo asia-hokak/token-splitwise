@@ -1208,6 +1208,9 @@ components:
         /v1/chat/completions also uses `upstream_rate_limited`, for the provider's own 429.
         Per-address limits use the connection's address; `X-Forwarded-For` counts only when that
         address is in `TS_TRUSTED_PROXIES`, and then the rightmost hop not in it is the client.
+        Register, login and password change hash passwords one at a time per address: a
+        request that cannot start within a short wait is 429 even under the request-count
+        limit, so a client should send these one at a time.
       headers:
         Retry-After:
           description: Seconds to wait before retrying.
