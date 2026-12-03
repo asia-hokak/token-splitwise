@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/fstest"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
 )
 
@@ -240,6 +242,42 @@ func TestSchemaConstraints(t *testing.T) {
 		}
 	})
 
+	// ---- pricing
+
+	t.Run("other unit rates accept an object of non-negative bigint integers", func(t *testing.T) {
+		for _, rates := range []string{
+			`{}`,
+			`{"cache_write_1h": 600000000}`,
+			`{"web_search_requests": 10000000000000, "free_units": 0}`,
+			`{"largest": 9223372036854775807}`,
+		} {
+			if err := f.exec("UPDATE rate_cards SET other_nano_per_mtok = $1 WHERE id = $2", rates, f.rateID); err != nil {
+				t.Errorf("%s rejected: %v", rates, err)
+			}
+		}
+	})
+
+	t.Run("other unit rates reject anything else", func(t *testing.T) {
+		for _, rates := range []string{
+			`{"u": -1}`,                            // negative
+			`{"u": 1.5}`,                           // fractional
+			`{"u": 1.0}`,                           // integral value, but would not decode into an int64
+			`{"u": 9223372036854775808}`,           // overflows bigint
+			`{"u": "5"}`,                           // string
+			`{"u": null}`,                          // null value
+			`{"u": true}`,                          // boolean
+			`{"u": {"v": 1}}`,                      // nested object
+			`{"": 1}`,                              // empty unit name
+			`{"ok": 1, "u": -1}`,                   // one bad entry among good ones
+			`[]`, `[{"u": 1}]`, `5`, `"u"`, `null`, // not an object
+		} {
+			t.Run(rates, func(t *testing.T) {
+				err := f.exec("UPDATE rate_cards SET other_nano_per_mtok = $1 WHERE id = $2", rates, f.rateID)
+				requireViolation(t, err, checkViolation, "rate_cards_other_rates_valid")
+			})
+		}
+	})
+
 	// ---- negative money
 
 	t.Run("negative money is rejected", func(t *testing.T) {
@@ -259,4 +297,33 @@ func TestSchemaConstraints(t *testing.T) {
 		requireViolation(t, f.exec(insertUsageLedger, f.alice, f.bob, int64(0), event),
 			checkViolation, "ledger_entries_amount_positive")
 	})
+}
+
+func TestRateCardOtherRatesDefaultToEmptyForExistingRows(t *testing.T) {
+	pool := storagetest.NewEmptyDB(t)
+	ctx := context.Background()
+
+	before := fstest.MapFS{}
+	for _, name := range []string{"0001_init.sql", "0002_notification_events.sql"} {
+		before[name] = &fstest.MapFile{Data: mustReadEmbedded(t, name)}
+	}
+	if err := storage.MigrateFS(ctx, pool, before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO rate_cards
+		(provider_kind, model, version, source, effective_from, input_nano_per_mtok, output_nano_per_mtok)
+		VALUES ('anthropic', 'm', 'v1', 'test fixture', now(), 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate over an existing rate card: %v", err)
+	}
+
+	var rates string
+	if err := pool.QueryRow(ctx, "SELECT other_nano_per_mtok::text FROM rate_cards").Scan(&rates); err != nil {
+		t.Fatal(err)
+	}
+	if rates != "{}" {
+		t.Fatalf("existing row has other_nano_per_mtok = %s, want {}", rates)
+	}
 }
