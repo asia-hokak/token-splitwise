@@ -84,7 +84,8 @@ func (l *bucketLimiter) sweep(now time.Time) {
 }
 
 // ClientIP trusts RemoteAddr only: with no reverse proxy, X-Forwarded-For is attacker-set.
-// IPv6 is keyed by /64 so rotating addresses within one allocation does not reset a limit.
+// IPv6 is keyed by /56, a common end-site allocation, so rotating through the /64s one
+// customer holds does not reset a limit or fill the limiter with fresh keys.
 func ClientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -97,7 +98,7 @@ func ClientIP(r *http.Request) string {
 	if ip4 := ip.To4(); ip4 != nil {
 		return ip4.String()
 	}
-	return ip.Mask(net.CIDRMask(64, 128)).String()
+	return ip.Mask(net.CIDRMask(56, 128)).String()
 }
 
 // RateLimited writes 429 with Retry-After in whole seconds, at least 1.
