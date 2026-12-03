@@ -123,6 +123,7 @@ func wire(ctx context.Context, cfg Config, pool *pgxpool.Pool, deps *handlerDeps
 	routes = append(routes, proxyRoutes...)
 	// Started only now: the sweeper reads OnSharesStopped.
 	go resources.RunSweeper(ctx, shareSweepInterval)
+	go runPurge(ctx, pool, purgeInterval)
 	return routes, hub, nil
 }
 
