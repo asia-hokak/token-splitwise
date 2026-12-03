@@ -12,8 +12,8 @@ const MARGIN_MS = 1_000;
 async function connectEvents(user: User, cursor: Cursor = {}) {
   const controller = new AbortController();
   const headers: Record<string, string> = { authorization: `Bearer ${user.session.bearer}`, accept: "text/event-stream" };
-  if (cursor.header) headers["last-event-id"] = cursor.header;
-  const query = cursor.query ? `?last_event_id=${encodeURIComponent(cursor.query)}` : "";
+  if (cursor.header !== undefined) headers["last-event-id"] = cursor.header;
+  const query = cursor.query !== undefined ? `?last_event_id=${encodeURIComponent(cursor.query)}` : "";
   const res = await fetch(url(`/events${query}`), { headers, signal: controller.signal });
   if (res.status !== 200 || !res.body) {
     controller.abort();
@@ -111,26 +111,34 @@ describe.skipIf(!BASE)("event stream", () => {
   }
 
   test(
-    "with both Last-Event-ID and ?last_event_id=, the header wins",
+    "with both Last-Event-ID and ?last_event_id=, the header wins and the query is ignored, even when malformed",
     async () => {
       const { target, newest, middle, oldest } = await lookBack();
       const headerOldest = await connectEvents(target, { header: oldest, query: newest });
       const headerNewest = await connectEvents(target, { header: newest, query: oldest });
+      const malformedQuery = await connectEvents(target, { header: oldest, query: "bad.id" });
       try {
-        await poll("the newest id", async () => headerOldest.frames.some((f) => f.id === newest), Boolean, 10_000);
+        await poll(
+          "the newest id",
+          async () => [headerOldest, malformedQuery].every((s) => s.frames.some((f) => f.id === newest)),
+          Boolean,
+          10_000,
+        );
         await Bun.sleep(1_000);
         expect(distinctIds(headerOldest.frames).filter((id) => id !== oldest)).toEqual([middle, newest]);
         expect(distinctIds(headerNewest.frames).filter((id) => id !== newest)).toEqual([]);
+        expect(distinctIds(malformedQuery.frames).filter((id) => id !== oldest)).toEqual([middle, newest]);
       } finally {
         headerOldest.close();
         headerNewest.close();
+        malformedQuery.close();
       }
     },
     TEST_TIMEOUT_MS,
   );
 
   test(
-    "a malformed ?last_event_id= is 400",
+    "a malformed ?last_event_id= is 400 validation_failed keyed by last_event_id",
     async () => {
       const user = await newUser();
       for (const malformed of ["a".repeat(65), "bad.id", "bad id"]) {
@@ -138,8 +146,31 @@ describe.skipIf(!BASE)("event stream", () => {
           headers: { authorization: `Bearer ${user.session.bearer}`, accept: "text/event-stream" },
           signal: AbortSignal.timeout(10_000),
         });
-        await res.body?.cancel();
-        expect({ malformed, status: res.status }).toEqual({ malformed, status: 400 });
+        const body = res.status === 400 ? await res.json() : await res.body?.cancel();
+        expect({ malformed, status: res.status, error: body?.error }).toEqual({
+          malformed,
+          status: 400,
+          error: expect.objectContaining({ code: "validation_failed", fields: expect.objectContaining({ last_event_id: expect.any(String) }) }),
+        });
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "an empty cursor is no resume: ?last_event_id= replays nothing, and an empty Last-Event-ID leaves the query in use",
+    async () => {
+      const { target, newest, middle, oldest } = await lookBack();
+      const emptyQuery = await connectEvents(target, { query: "" });
+      const emptyHeader = await connectEvents(target, { header: "", query: oldest });
+      try {
+        await poll("the newest id", async () => emptyHeader.frames.some((f) => f.id === newest), Boolean, 10_000);
+        await Bun.sleep(1_000);
+        expect(distinctIds(emptyHeader.frames).filter((id) => id !== oldest)).toEqual([middle, newest]);
+        expect(emptyQuery.frames).toEqual([]);
+      } finally {
+        emptyQuery.close();
+        emptyHeader.close();
       }
     },
     TEST_TIMEOUT_MS,
