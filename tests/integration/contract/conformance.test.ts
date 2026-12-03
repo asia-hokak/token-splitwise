@@ -223,6 +223,13 @@ describe.skipIf(!BASE)("contract conformance", () => {
       await checked("DELETE", "/me/api-keys/{keyId}", 404, { token, params: { keyId: unknownId() } });
       await checked("POST", "/auth/logout", 204, { token });
       await checked("GET", "/me", 401, { token });
+      const session = registered.token;
+      await checked("POST", "/me/password", 400, { token: session, body: { current_password: password, new_password: "short" } });
+      await checked("POST", "/me/password", 204, { token: session, body: { current_password: password, new_password: `conf-pw-${crypto.randomUUID()}` } });
+      await checked("POST", "/auth/logout-all", 400, { token: session, body: { everywhere: true } });
+      await checked("POST", "/auth/logout-all", 204, { token: session, body: { keep_current: true } });
+      await checked("POST", "/auth/logout-all", 204, { token: session });
+      await checked("GET", "/me", 401, { token: session });
     },
     TEST_TIMEOUT_MS,
   );

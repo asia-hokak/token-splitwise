@@ -99,6 +99,10 @@ const SKIPPED: [RegExp, string][] = [
   [/ path:\w+ pattern$/, "out-of-range path ids are in tests/security/input-validation.test.ts; an in-range unknown id only reaches 404"],
   [/ (body|query):[\w.]*(_id|_ids\[\]|\.id) pattern$/, "must name an existing object, and the server picks its id length"],
   [/^(updateShare|createShareRequest|counterShareRequest) body:(terms\.)?usd_limit\.amount pattern$/, "the same PositiveMoney schema as createShare"],
+  [
+    /^changePassword body:current_password minLength$/,
+    "no account has a password shorter than register's minLength, and a wrong current_password is the same 400 as an empty one",
+  ],
 ];
 
 const LISTS = operations().filter((op) => BOUNDS.has(`${op.id} query:limit maximum`) && !SKIPPED.some(([re]) => re.test(`${op.id} `)));
@@ -119,6 +123,10 @@ const register = (fields: Json) =>
     body: { handle: `b_${hex(20)}`, display_name: "bnd", password: `pw-${crypto.randomUUID()}`, session_mode: "bearer", ...fields },
   });
 const login = (handle: string, password: string) => call("POST", "/auth/login", { body: { handle, password, session_mode: "bearer" } });
+// A fresh account per send: a successful change replaces the password the next send would need.
+const changePassword = async (password: string, body: Json) =>
+  call("POST", "/me/password", { session: { bearer: must(await register({ password }), 201, "register").token }, body });
+const currentPasswordKey = "changePassword body:current_password maxLength";
 const providerBody = async (fields: Json) => ({
   kind: "openai_compatible",
   base_url: `${(await mockUpstream()).url}/v1`,
@@ -283,6 +291,22 @@ const UPPER_CASES: Case[] = [
     ok: 201,
     send: (v) => register({ display_name: v }),
     echo: (b) => b.user.display_name,
+  },
+  {
+    key: "changePassword body:new_password maxLength",
+    make: text,
+    ok: 204,
+    send: (v) => {
+      const password = `pw-${crypto.randomUUID()}`;
+      return changePassword(password, { current_password: password, new_password: v });
+    },
+  },
+  // A wrong current_password is also 400, so only the limit itself is attributable.
+  {
+    key: currentPasswordKey,
+    values: { at: text(currentPasswordKey).at },
+    ok: 204,
+    send: (v) => changePassword(v, { current_password: v, new_password: `pw-${crypto.randomUUID()}` }),
   },
   { key: "createApiKey body:name maxLength", make: text, ok: 201, send: (v) => post("/me/api-keys", { name: v }), echo: (b) => b.name },
   { key: "createGroup body:name maxLength", make: text, ok: 201, send: (v) => post("/groups", { name: v }), echo: (b) => b.name },
@@ -584,20 +608,21 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
     }, TEST_TIMEOUT_MS);
   }
 
-  test("listApiKeys query:limit maximum: a full page is exactly the limit and the next page holds the rest", async () => {
-    const pageSize = limit("listApiKeys query:limit maximum");
+  // Not listApiKeys: a user holds at most 25 active keys, fewer than a full page.
+  test("listGroups query:limit maximum: a full page is exactly the limit and the next page holds the rest", async () => {
+    const pageSize = limit("listGroups query:limit maximum");
     const owner = await newUser();
-    await createMany(pageSize, (i) => post("/me/api-keys", { name: `bnd ${i}` }, owner), "create api key");
-    const first = must(await call("GET", `/me/api-keys?limit=${pageSize}`, { session: owner.session }), 200, "first page");
+    await createMany(pageSize + 1, (i) => post("/groups", { name: `bnd ${i}` }, owner), "create group");
+    const first = must(await call("GET", `/groups?limit=${pageSize}`, { session: owner.session }), 200, "first page");
     expect(first.items).toHaveLength(pageSize);
     expect(first.next_cursor).toBeString();
     const second = must(
-      await call("GET", `/me/api-keys?limit=${pageSize}&cursor=${encodeURIComponent(first.next_cursor)}`, { session: owner.session }),
+      await call("GET", `/groups?limit=${pageSize}&cursor=${encodeURIComponent(first.next_cursor)}`, { session: owner.session }),
       200,
       "second page",
     );
     expect(second.items).toHaveLength(1);
     expect(second.next_cursor ?? null).toBeNull();
-    expect(new Set([...first.items, ...second.items].map((k: Json) => k.id)).size).toBe(pageSize + 1);
+    expect(new Set([...first.items, ...second.items].map((g: Json) => g.id)).size).toBe(pageSize + 1);
   }, TEST_TIMEOUT_MS);
 });
