@@ -71,6 +71,9 @@ function text(key: string, asciiOnly = false): Values {
   return { at: asciiOnly ? [ascii(n)] : [ascii(n), wide(n)], beyond: ascii(n + 1) };
 }
 
+// A reused key with a different body is a 409, so every send gets a new key of the same length.
+const freshKey = async (sample: string) => hex(sample.length);
+
 function randomText(key: string): Values {
   return { at: [hex(limit(key))], beyond: hex(beyond(key)) };
 }
@@ -102,6 +105,10 @@ const LISTS = operations().filter((op) => BOUNDS.has(`${op.id} query:limit maxim
 
 let A: User;
 let B: User;
+// Share requests are rate-limited per user (429), so the requests of one run are spread over these.
+let requesters: User[] = [];
+let requestsSent = 0;
+const requester = () => requesters[requestsSent++ % requesters.length];
 
 const post = (path: string, body: Json, user = A, headers?: Record<string, string>) => call("POST", path, { session: user.session, body, headers });
 const patch = (path: string, body: Json) => call("PATCH", path, { session: A.session, body });
@@ -136,7 +143,7 @@ const shareBody = async (fields: Json) => ({
 // A fresh provider per request, so an open request never collides with the next one.
 async function askFor(fields: Json, headers: Record<string, string>): Promise<HttpResult> {
   const provider = must(await post("/providers", await providerBody({})), 201, "create a provider to ask for");
-  return post("/share-requests", { provider_id: provider.id, terms: { ends_at: inOneHour(), models: [MODEL] }, ...fields }, B, headers);
+  return post("/share-requests", { provider_id: provider.id, terms: { ends_at: inOneHour(), models: [MODEL] }, ...fields }, requester(), headers);
 }
 
 const modelId = (i: number) => `bnd-model-${String(i).padStart(3, "0")}`;
@@ -166,8 +173,7 @@ const sortedGroups = (body: Json) => [...body.visible_group_ids].sort();
 
 const terms = (fields: Json) => ({ ends_at: inOneHour(), models: [MODEL], ...fields });
 
-// The provider offers what the terms name. A model just outside the provider's own bounds cannot be
-// offered, so those one-beyond share cases are also invalid by membership and their 400 is not attributable.
+// A model outside the provider's own bounds can't be offered, so those one-beyond 400s are unattributable.
 async function providerOffering(models: string[]): Promise<{ id: string; models: string[] }> {
   const fits = (m: string) => [...m].length >= limit("createProvider body:models[] minLength") && [...m].length <= limit("createProvider body:models[] maxLength");
   const usable = [...new Set(models)].filter(fits);
@@ -210,7 +216,7 @@ const TERMS_OPS: TermsOp[] = [
     terms: (b) => b.terms,
     send: async (fields) => {
       const t = terms(fields);
-      return post("/share-requests", { provider_id: (await providerOffering(t.models)).id, terms: t }, B, idempotent());
+      return post("/share-requests", { provider_id: (await providerOffering(t.models)).id, terms: t }, requester(), idempotent());
     },
   },
   {
@@ -222,7 +228,7 @@ const TERMS_OPS: TermsOp[] = [
       const t = terms(fields);
       const provider = await providerOffering(t.models);
       const asked = must(
-        await post("/share-requests", { provider_id: provider.id, terms: terms({ models: [provider.models[0]] }) }, B, idempotent()),
+        await post("/share-requests", { provider_id: provider.id, terms: terms({ models: [provider.models[0]] }) }, requester(), idempotent()),
         201,
         "ask for a share to counter",
       );
@@ -345,6 +351,7 @@ const UPPER_CASES: Case[] = [
     key: "createShare header:Idempotency-Key maxLength",
     make: randomText,
     ok: 201,
+    prepare: freshKey,
     send: async (v) => post("/shares", await shareBody({}), A, { "idempotency-key": v }),
   },
   {
@@ -358,6 +365,7 @@ const UPPER_CASES: Case[] = [
     key: "createShareRequest header:Idempotency-Key maxLength",
     make: randomText,
     ok: 201,
+    prepare: freshKey,
     send: (v) => askFor({}, { "idempotency-key": v }),
   },
   {
@@ -492,8 +500,9 @@ describe("contract bounds: the case table matches the contract", () => {
 
 describe.skipIf(!BASE)("contract bounds against the server", () => {
   beforeAll(async () => {
-    [A, B] = await Promise.all([newUser(), newUser()]);
-    await befriend(B, A);
+    [A, ...requesters] = await Promise.all(Array.from({ length: 5 }, () => newUser()));
+    B = requesters[0];
+    for (const user of requesters) await befriend(user, A);
   }, TEST_TIMEOUT_MS);
 
   for (const c of CASES) {
