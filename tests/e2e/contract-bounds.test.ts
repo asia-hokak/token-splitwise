@@ -1,9 +1,17 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { type Json, type Schema, deref, operations, validate } from "../integration/contract/schema";
-import { BASE, type HttpResult, TEST_TIMEOUT_MS, type User, befriend, call, mockUpstream, must, newUser, once, randomHex, url } from "./helpers";
+import { BASE, type HttpResult, TEST_TIMEOUT_MS, type User, befriend, call, lend, mockUpstream, must, newUser, once, randomHex, url } from "./helpers";
 
 type Values = { at: Json[]; over?: Json };
-type Case = { key: string; values: Values; ok: number; send: (value: Json) => Promise<HttpResult>; echo?: (body: Json) => Json };
+type Case = {
+  key: string;
+  values: Values;
+  ok: number;
+  send: (value: Json) => Promise<HttpResult>;
+  echo?: (body: Json) => Json;
+  // Maps the contract-checked value to the one sent, for values that depend on the running server.
+  prepare?: (value: Json) => Promise<Json>;
+};
 
 const UPPER = ["maxLength", "maxItems", "maximum", "pattern"];
 
@@ -55,6 +63,10 @@ function text(key: string, asciiOnly = false): Values {
 function randomText(key: string): Values {
   const n = limit(key);
   return { at: [hex(n)], over: hex(n + 1) };
+}
+
+function number(key: string): Values {
+  return { at: [limit(key)], over: limit(key) + 1 };
 }
 
 function items(key: string, item: (i: number) => string): Values {
@@ -119,6 +131,132 @@ async function askFor(fields: Json, headers: Record<string, string>): Promise<Ht
 
 const modelId = (i: number) => `bnd-model-${String(i).padStart(3, "0")}`;
 const modelIds = (body: Json) => body.models.map((m: Json) => m.id);
+
+async function createMany(count: number, create: (i: number) => Promise<HttpResult>, what: string): Promise<Json[]> {
+  const created: Json[] = [];
+  for (let i = 0; i < count; i += 20) {
+    const batch = await Promise.all(Array.from({ length: Math.min(20, count - i) }, (_, j) => create(i + j)));
+    created.push(...batch.map((res) => must(res, 201, what)));
+  }
+  return created;
+}
+
+const PLACEHOLDER_ORIGIN = "http://127.0.0.1:65535";
+const urlOfLength = (origin: string, n: number) => `${origin}/v1/${ascii(n - origin.length - 4)}`;
+const baseUrlKey = "createProvider body:base_url maxLength";
+const groupIdsKey = "createProvider body:visible_group_ids maxItems";
+
+const manyGroups = once(async (): Promise<string[]> => {
+  const groups = await createMany(limit(groupIdsKey) + 1, (i) => post("/groups", { name: `bnd ${i}` }), "create group");
+  return groups.map((g) => g.id).sort();
+});
+const groupValues = (key: string): Values => items(key, (i) => `g${i}`);
+const realGroups = async (ids: string[]) => (await manyGroups()).slice(0, ids.length);
+const sortedGroups = (body: Json) => [...body.visible_group_ids].sort();
+
+const terms = (fields: Json) => ({ ends_at: inOneHour(), models: [MODEL], ...fields });
+
+// The provider offers exactly what the terms name, so only the bound under test can make them invalid.
+async function providerOffering(models: string[]): Promise<{ id: string; models: string[] }> {
+  const usable = [...new Set(models)].filter((m) => [...m].length <= limit("createProvider body:models[] maxLength"));
+  const offered = usable.length ? usable.slice(0, limit("createProvider body:models maxItems")) : [MODEL];
+  const provider = must(await post("/providers", await providerBody({ models: offered })), 201, "create a provider offering the models");
+  return { id: provider.id, models: offered };
+}
+
+async function shareOffering(models: string[]): Promise<Json> {
+  const provider = await providerOffering(models);
+  const body = { provider_id: provider.id, grantee: { type: "user", id: B.id }, approval_mode: "auto", ...terms({ models: [provider.models[0]] }) };
+  return must(await post("/shares", body, A, idempotent()), 201, "create a share");
+}
+
+type TermsOp = { id: string; at: string; ok: number; send: (fields: Json) => Promise<HttpResult>; terms: (body: Json) => Json };
+
+const TERMS_OPS: TermsOp[] = [
+  {
+    id: "createShare",
+    at: "",
+    ok: 201,
+    terms: (b) => b.terms,
+    send: async (fields) => {
+      const t = terms(fields);
+      const provider = await providerOffering(t.models);
+      return post("/shares", { provider_id: provider.id, grantee: { type: "user", id: B.id }, approval_mode: "auto", ...t }, A, idempotent());
+    },
+  },
+  {
+    id: "updateShare",
+    at: "",
+    ok: 200,
+    terms: (b) => b.terms,
+    send: async (fields) => patch(`/shares/${(await shareOffering(fields.models ?? [MODEL])).id}`, fields),
+  },
+  {
+    id: "createShareRequest",
+    at: "terms.",
+    ok: 201,
+    terms: (b) => b.terms,
+    send: async (fields) => {
+      const t = terms(fields);
+      return post("/share-requests", { provider_id: (await providerOffering(t.models)).id, terms: t }, B, idempotent());
+    },
+  },
+  {
+    id: "counterShareRequest",
+    at: "",
+    ok: 200,
+    terms: (b) => b.counter_terms,
+    send: async (fields) => {
+      const t = terms(fields);
+      const provider = await providerOffering(t.models);
+      const asked = must(
+        await post("/share-requests", { provider_id: provider.id, terms: terms({ models: [provider.models[0]] }) }, B, idempotent()),
+        201,
+        "ask for a share to counter",
+      );
+      return post(`/share-requests/${asked.id}/counter`, t, A);
+    },
+  },
+];
+
+const TERMS_CASES: Case[] = TERMS_OPS.flatMap((op) => {
+  const key = (field: string, keyword: string) => `${op.id} body:${op.at}${field} ${keyword}`;
+  return [
+    {
+      key: key("request_limit", "maximum"),
+      values: number(key("request_limit", "maximum")),
+      ok: op.ok,
+      send: (v) => op.send({ request_limit: v }),
+      echo: (b) => op.terms(b).request_limit,
+    },
+    {
+      key: key("max_output_tokens", "maximum"),
+      values: number(key("max_output_tokens", "maximum")),
+      ok: op.ok,
+      send: (v) => op.send({ max_output_tokens: v }),
+      echo: (b) => op.terms(b).max_output_tokens,
+    },
+    {
+      key: key("models", "maxItems"),
+      values: items(key("models", "maxItems"), modelId),
+      ok: op.ok,
+      send: (v) => op.send({ models: v }),
+      echo: (b) => [...op.terms(b).models].sort(),
+    },
+    {
+      key: key("models[]", "maxLength"),
+      values: text(key("models[]", "maxLength")),
+      ok: op.ok,
+      send: (v) => op.send({ models: [v] }),
+      echo: (b) => op.terms(b).models[0],
+    },
+  ];
+});
+
+const lent = once(() => lend({ lender: A, borrower: B }, [MODEL], { models: [MODEL] }));
+const chatWith = (fields: Json) => call("POST", "/v1/chat/completions", { key: B.key, body: { messages: [{ role: "user", content: "bnd" }], ...fields } });
+const modelRefKey = "proxyChatCompletions body:model maxLength";
+const refOfLength = (n: number, name: (n: number) => string) => `${hex(64)}/${name(n - 65)}`;
 
 const CASES: Case[] = [
   {
@@ -229,11 +367,63 @@ const CASES: Case[] = [
     ok: 204,
     send: (v) => post("/notifications/read", { ids: [v] }),
   },
+  {
+    key: baseUrlKey,
+    values: { at: [urlOfLength(PLACEHOLDER_ORIGIN, limit(baseUrlKey))], over: urlOfLength(PLACEHOLDER_ORIGIN, limit(baseUrlKey) + 1) },
+    ok: 201,
+    prepare: async (v) => urlOfLength((await mockUpstream()).url, v.length),
+    send: async (v) => post("/providers", await providerBody({ base_url: v })),
+    echo: (b) => b.base_url,
+  },
+  {
+    key: "createProvider body:models[] maxLength",
+    values: text("createProvider body:models[] maxLength"),
+    ok: 201,
+    send: async (v) => post("/providers", await providerBody({ models: [v] })),
+    echo: (b) => modelIds(b)[0],
+  },
+  {
+    key: "updateProvider body:models[] maxLength",
+    values: text("updateProvider body:models[] maxLength"),
+    ok: 200,
+    send: async (v) => patch(`/providers/${await sharedProvider()}`, { models: [v] }),
+    echo: (b) => modelIds(b)[0],
+  },
+  {
+    key: groupIdsKey,
+    values: groupValues(groupIdsKey),
+    ok: 201,
+    prepare: realGroups,
+    send: async (v) => post("/providers", await providerBody({ visibility: "groups", visible_group_ids: v })),
+    echo: sortedGroups,
+  },
+  {
+    key: "updateProvider body:visible_group_ids maxItems",
+    values: groupValues("updateProvider body:visible_group_ids maxItems"),
+    ok: 200,
+    prepare: realGroups,
+    send: async (v) => patch(`/providers/${await sharedProvider()}`, { visibility: "groups", visible_group_ids: v }),
+    echo: sortedGroups,
+  },
+  {
+    key: "proxyChatCompletions body:max_tokens maximum",
+    values: number("proxyChatCompletions body:max_tokens maximum"),
+    ok: 200,
+    send: async (v) => chatWith({ model: `${(await lent()).share.id}/${MODEL}`, max_tokens: v }),
+  },
+  // A well-formed `<id>/<model>` that names nothing is a 404 by contract, so a 400 can only come from the length.
+  {
+    key: modelRefKey,
+    values: { at: [refOfLength(limit(modelRefKey), ascii), refOfLength(limit(modelRefKey), wide)], over: refOfLength(limit(modelRefKey) + 1, ascii) },
+    ok: 404,
+    send: (v) => chatWith({ model: v }),
+  },
+  ...TERMS_CASES,
 ];
 
 const LIST_VALUES = new Map(
   LISTS.flatMap((op): [string, Values][] => [
-    [`${op.id} query:limit maximum`, { at: [limit(`${op.id} query:limit maximum`)], over: limit(`${op.id} query:limit maximum`) + 1 }],
+    [`${op.id} query:limit maximum`, number(`${op.id} query:limit maximum`)],
     [`${op.id} query:cursor maxLength`, { at: [], over: ascii(limit(`${op.id} query:cursor maxLength`) + 1) }],
   ]),
 );
@@ -263,6 +453,7 @@ describe("contract bounds: the case table matches the contract", () => {
     const untested = [...BOUNDS.keys()].filter((k) => !VALUES.has(k) && !SKIPPED.some(([re]) => re.test(k)));
     expect(untested).toEqual([]);
     expect([...VALUES.keys()].filter((k) => !BOUNDS.has(k))).toEqual([]);
+    expect(SKIPPED.filter(([re]) => ![...BOUNDS.keys()].some((k) => re.test(k))).map(([re]) => String(re))).toEqual([]);
   });
 
   test.each([...VALUES])("%s: values at the limit satisfy it and one past does not", (key, values) => {
@@ -284,15 +475,18 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
       test(
         `${c.key}: ${label(value)} at the limit is ${c.ok}${c.echo ? " and echoed unchanged" : ""}`,
         async () => {
-          const body = must(await c.send(value), c.ok, c.key);
-          if (c.echo) expect(c.echo(body)).toEqual(value);
+          const sent = c.prepare ? await c.prepare(value) : value;
+          const body = must(await c.send(sent), c.ok, c.key);
+          if (c.echo) expect(c.echo(body)).toEqual(sent);
         },
         TEST_TIMEOUT_MS,
       );
     }
     if (c.values.over !== undefined) {
-      test(`${c.key}: ${label(c.values.over)}, one past the limit, is 400`, async () => {
-        must(await c.send(c.values.over), 400, c.key);
+      test(`${c.key}: ${label(c.values.over)}, one past the limit, is 400 while the limit itself is ${c.ok}`, async () => {
+        const prepare = c.prepare ?? (async (v: Json) => v);
+        must(await c.send(await prepare(c.values.at[0])), c.ok, `${c.key} at the limit (control)`);
+        must(await c.send(await prepare(c.values.over)), 400, c.key);
       }, TEST_TIMEOUT_MS);
     }
   }
@@ -356,10 +550,7 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
   test("listApiKeys query:limit maximum: a full page is exactly the limit and the next page holds the rest", async () => {
     const pageSize = limit("listApiKeys query:limit maximum");
     const owner = await newUser();
-    for (let made = 1; made <= pageSize; made += 20) {
-      const batch = Array.from({ length: Math.min(20, pageSize + 1 - made) }, (_, i) => post("/me/api-keys", { name: `bnd ${made + i}` }, owner));
-      for (const res of await Promise.all(batch)) must(res, 201, "create api key");
-    }
+    await createMany(pageSize, (i) => post("/me/api-keys", { name: `bnd ${i}` }, owner), "create api key");
     const first = must(await call("GET", `/me/api-keys?limit=${pageSize}`, { session: owner.session }), 200, "first page");
     expect(first.items).toHaveLength(pageSize);
     expect(first.next_cursor).toBeString();
