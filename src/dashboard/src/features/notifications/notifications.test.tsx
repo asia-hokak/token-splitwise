@@ -1,3 +1,4 @@
+import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
 import { renderPage } from '@/test/render'
 import { useQuery } from '@tanstack/react-query'
@@ -73,6 +74,33 @@ describe('Notifications list', () => {
     const read = screen.getByText(READ.title).closest('li')!
     expect(read.textContent).not.toContain('Unread')
     expect(within(read).queryByRole('button') === null).toBe(true)
+  })
+
+  test('each mark-as-read button is described by its own body', async () => {
+    const revoked = (id: string, provider: string): Notification => ({
+      id,
+      kind: 'share_changed',
+      title: 'Share revoked',
+      body: `Ana revoked your share of ${provider}.`,
+      created_at: '2026-11-30T10:00:00Z',
+    })
+    serve({
+      'GET /api/notifications': () =>
+        Response.json(
+          page([revoked('n_3', 'Claude'), revoked('n_4', 'GPT'), SETTLED])
+        ),
+    })
+    renderNotifications()
+
+    const [claude, gpt] = await screen.findAllByRole('button', {
+      name: 'Mark “Share revoked” as read',
+    })
+    expect(describedText(claude!)).toBe('Ana revoked your share of Claude.')
+    expect(describedText(gpt!)).toBe('Ana revoked your share of GPT.')
+    const bodiless = screen.getByRole('button', {
+      name: `Mark “${SETTLED.title}” as read`,
+    })
+    expect(bodiless.hasAttribute('aria-describedby')).toBe(false)
   })
 
   test('the Unread tab asks the server for unread only', async () => {

@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { BellOff, Check, CheckCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
@@ -20,6 +21,8 @@ function NotificationItem({
   onMarkRead,
 }: NotificationItemProps) {
   const unread = !notification.read_at
+  // Titles repeat ("Share revoked"); the body says which one this is.
+  const bodyId = useId()
   return (
     <li className='flex items-start gap-3 py-3'>
       <div className='flex min-w-0 flex-1 flex-col gap-1'>
@@ -35,7 +38,7 @@ function NotificationItem({
           {unread && <Badge variant='secondary'>Unread</Badge>}
         </div>
         {notification.body && (
-          <p className='text-sm break-words text-muted-foreground'>
+          <p id={bodyId} className='text-sm break-words text-muted-foreground'>
             {notification.body}
           </p>
         )}
@@ -49,6 +52,7 @@ function NotificationItem({
           variant='ghost'
           size='icon-sm'
           aria-label={`Mark “${notification.title}” as read`}
+          aria-describedby={notification.body ? bodyId : undefined}
           disabled={marking}
           onClick={onMarkRead}
         >
