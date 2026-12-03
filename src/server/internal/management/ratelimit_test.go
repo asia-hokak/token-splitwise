@@ -116,3 +116,25 @@ func TestIdempotentReplaySpendsNoToken(t *testing.T) {
 		t.Fatalf("handler ran %d times", calls.Load())
 	}
 }
+
+func TestFloodRoutesAreLimitedPerUser(t *testing.T) {
+	pool := storagetest.NewDB(t)
+	deps := testDeps()
+	deps.pool = pool
+	routes, _, err := wire(t.Context(), Config{CredentialKey: make([]byte, 32)}, pool, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]api.RateLimit{"POST /shares": api.ShareLimit, "POST /settlements": api.SettlementLimit}
+	for _, rt := range routes {
+		if l, ok := want[rt.Pattern]; ok {
+			if rt.RateLimit != l || perIP(l) {
+				t.Errorf("%s limit = %v", rt.Pattern, rt.RateLimit)
+			}
+			delete(want, rt.Pattern)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("routes not found: %v", want)
+	}
+}
