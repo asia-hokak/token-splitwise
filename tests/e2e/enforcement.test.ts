@@ -10,11 +10,13 @@ import {
   chat,
   expectFinal,
   expectNotCountedAsZero,
+  expectRejected,
   expectStreamError,
   friendsPair,
   lend,
   mockUpstream,
   must,
+  nano,
   newUsageEvent,
   newUser,
   once,
@@ -24,11 +26,13 @@ import {
   probeReservation,
   randomHex,
   readSSE,
+  resolvedUsageEvent,
   stalledStream,
   upstreamCalls,
   usageIds,
   usd,
   within,
+  type HttpResult,
   type Json,
   type Lent,
   type Pair,
@@ -36,6 +40,26 @@ import {
 } from "./helpers";
 
 const STOP_WITHIN_MS = 10_000;
+// The rate card prices an input token at 1000 nano-USD.
+const INPUT_TOKEN_NANO = 1_000n;
+const PRICED_INPUT_TOKENS = 10;
+const PRICED_COST = BigInt(PRICED_INPUT_TOKENS) * INPUT_TOKEN_NANO;
+
+function changeState(p: Pair, shareId: string, action: string): Promise<HttpResult> {
+  return call("POST", `/shares/${shareId}/${action}`, { session: p.lender.session });
+}
+
+async function shareStatus(p: Pair, shareId: string): Promise<string> {
+  return must(await call("GET", `/shares/${shareId}`, { session: p.lender.session }), 200, "get share").status;
+}
+
+async function pricedChat(p: Pair, shareId: string): Promise<Json> {
+  const mock = await mockUpstream();
+  mock.setScenario(PRICED_MODEL, { usage: { prompt_tokens: PRICED_INPUT_TOKENS, completion_tokens: 0 } });
+  const seen = await usageIds(p.borrower);
+  must(await chat(p.borrower.key, `${shareId}/${PRICED_MODEL}`), 200, "priced request");
+  return resolvedUsageEvent(p.borrower, seen, PRICED_MODEL);
+}
 
 async function stopMidStream(p: Pair, model: string, terms: Partial<ShareTerms>, stop: (lent: Lent & { share: Json }) => Promise<unknown>) {
   const mock = await mockUpstream();
@@ -158,8 +182,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       // Fits both requests' reservations, so only the second request's priced usage can reach it.
       const limit = 2n * reservation;
       const r = await stopMidStream(p, PRICED_MODEL, { ...PROBE_TERMS, usd_limit: usd(limit) }, async (lent) => {
-        // The rate card prices an input token at 1000 nano-USD.
-        mock.setScenario(PRICED_MODEL, { usage: { prompt_tokens: Number(limit / 1_000n) + 1, completion_tokens: 0 } });
+        mock.setScenario(PRICED_MODEL, { usage: { prompt_tokens: Number(limit / INPUT_TOKEN_NANO) + 1, completion_tokens: 0 } });
         const res = await openProbeStream(p.borrower.key, lent.share.id, AbortSignal.timeout(15_000));
         expect(res.status).toBe(200);
         expect((await readSSE(res)).done).toBe(true);
@@ -244,6 +267,58 @@ describe.skipIf(!BASE)("share enforcement", () => {
       expect(paused.status).toBe("paused");
       expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_paused");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "resuming a paused share restores access: the next request reaches upstream and is billed",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const lent = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL] });
+      must(await changeState(p, lent.share.id, "pause"), 200, "pause");
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${PRICED_MODEL}`), 403, "share_paused");
+      expect(must(await changeState(p, lent.share.id, "resume"), 200, "resume").status).toBe("active");
+      const ev = await pricedChat(p, lent.share.id);
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+      expect(ev.share_id).toBe(lent.share.id);
+      expect(nano(ev.cost)).toBe(PRICED_COST);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each(["resume", "pause"])(
+    "revoke is terminal: %s after it is 409 and the share stays revoked, 403 share_revoked before upstream",
+    async (action) => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const model = `e2e-enforce-revoked-${action}`;
+      const lent = await lend(p, [model], { models: [model] });
+      must(await changeState(p, lent.share.id, "revoke"), 200, "revoke");
+      expectRejected(await changeState(p, lent.share.id, action), 409);
+      expect(await shareStatus(p, lent.share.id)).toBe("revoked");
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_revoked");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(0);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "resuming an expired share does not reactivate it: 403 share_expired before upstream",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const model = "e2e-enforce-resume-expired";
+      const endsAt = Date.now() + 3_000;
+      const lent = await lend(p, [model], { models: [model], ends_at: new Date(endsAt).toISOString() });
+      await Bun.sleep(Math.max(0, endsAt + 1_000 - Date.now()));
+      const resumed = await changeState(p, lent.share.id, "resume");
+      // The contract allows refusing the transition or answering with the unchanged state.
+      expect(resumed.status === 409 ? "409" : `${resumed.status} ${resumed.body?.status}`).toBeOneOf(["409", "200 expired"]);
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_expired");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(0);
+      await poll("share status expired", () => shareStatus(p, lent.share.id), (s) => s === "expired", 5_000);
     },
     TEST_TIMEOUT_MS,
   );
