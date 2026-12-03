@@ -1,6 +1,7 @@
 package api
 
 import (
+	"container/list"
 	"math"
 	"net"
 	"net/http"
@@ -21,28 +22,28 @@ func NewLimiter(burst int, window time.Duration) Limiter {
 // NewLoginLimiter is the per-account brute-force limit; key it handle+"|"+ClientIP(r).
 func NewLoginLimiter() Limiter { return NewLimiter(10, 15*time.Minute) }
 
-const (
-	// When full and nothing is idle, new keys are refused rather than growing memory.
-	maxLimiterKeys = 100_000
-	sweepEvery     = time.Minute
-)
+// When full, the least recently used key is forgotten, so a flood of new keys can never
+// lock a fresh one out. That key's bucket has refilled the longest, so forgetting it loses
+// the least; refusing new keys instead would let a spray of junk handles deny every login.
+const maxLimiterKeys = 100_000
 
 type bucket struct {
+	key    string
 	tokens float64
 	last   time.Time
 }
 
 type bucketLimiter struct {
-	burst     float64
-	window    time.Duration
-	now       func() time.Time
-	mu        sync.Mutex
-	buckets   map[string]*bucket
-	lastSweep time.Time
+	burst   float64
+	window  time.Duration
+	now     func() time.Time
+	mu      sync.Mutex
+	buckets map[string]*list.Element // of *bucket, in lru
+	lru     list.List                // most recently used first
 }
 
 func newBucketLimiter(burst float64, window time.Duration, now func() time.Time) *bucketLimiter {
-	return &bucketLimiter{burst: burst, window: window, now: now, buckets: map[string]*bucket{}, lastSweep: now()}
+	return &bucketLimiter{burst: burst, window: window, now: now, buckets: map[string]*list.Element{}}
 }
 
 func (l *bucketLimiter) Allow(key string) (bool, time.Duration) {
@@ -50,20 +51,22 @@ func (l *bucketLimiter) Allow(key string) (bool, time.Duration) {
 	defer l.mu.Unlock()
 
 	now := l.now()
-	rate := l.burst / l.window.Seconds()
-	// At most once a second when full, so a flood cannot make every request walk the map.
-	if since := now.Sub(l.lastSweep); since >= sweepEvery || (len(l.buckets) >= maxLimiterKeys && since >= time.Second) {
-		l.sweep(now)
+	// A bucket idle for a whole window is full again, so forgetting it changes nothing.
+	for e := l.lru.Back(); e != nil && now.Sub(e.Value.(*bucket).last) >= l.window; e = l.lru.Back() {
+		l.forget(e)
 	}
 
-	b, found := l.buckets[key]
+	e, found := l.buckets[key]
 	if !found {
 		if len(l.buckets) >= maxLimiterKeys {
-			return false, sweepEvery
+			l.forget(l.lru.Back())
 		}
-		b = &bucket{tokens: l.burst, last: now}
-		l.buckets[key] = b
+		e = l.lru.PushFront(&bucket{key: key, tokens: l.burst, last: now})
+		l.buckets[key] = e
 	}
+	l.lru.MoveToFront(e)
+	b := e.Value.(*bucket)
+	rate := l.burst / l.window.Seconds()
 	b.tokens = math.Min(l.burst, b.tokens+now.Sub(b.last).Seconds()*rate)
 	b.last = now
 	if b.tokens >= 1 {
@@ -73,14 +76,8 @@ func (l *bucketLimiter) Allow(key string) (bool, time.Duration) {
 	return false, time.Duration((1 - b.tokens) / rate * float64(time.Second))
 }
 
-// A bucket idle for a whole window is full again, so forgetting it changes nothing.
-func (l *bucketLimiter) sweep(now time.Time) {
-	for k, b := range l.buckets {
-		if now.Sub(b.last) >= l.window {
-			delete(l.buckets, k)
-		}
-	}
-	l.lastSweep = now
+func (l *bucketLimiter) forget(e *list.Element) {
+	delete(l.buckets, l.lru.Remove(e).(*bucket).key)
 }
 
 // ClientIP trusts RemoteAddr only: with no reverse proxy, X-Forwarded-For is attacker-set.

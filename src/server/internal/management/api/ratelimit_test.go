@@ -49,17 +49,25 @@ func TestLimiterEvictsIdleKeys(t *testing.T) {
 	}
 }
 
-func TestLimiterBoundedKeys(t *testing.T) {
+func TestLimiterFullEvictsLeastRecentlyUsed(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1_700_000_000, 0)}
-	l := newBucketLimiter(5, time.Hour, clock.now)
+	l := newBucketLimiter(1, time.Hour, clock.now)
 	for i := range maxLimiterKeys {
 		l.Allow(fmt.Sprint(i))
 	}
-	if ok, _ := l.Allow("one-too-many"); ok {
-		t.Fatal("new key admitted beyond the memory bound")
+	clock.t = clock.t.Add(time.Second)
+	l.Allow("1") // used recently: must outlive "0"
+	if ok, _ := l.Allow("fresh"); !ok {
+		t.Fatal("a full limiter refused a new key")
 	}
-	if ok, _ := l.Allow("0"); !ok {
-		t.Fatal("existing key refused at the bound")
+	if len(l.buckets) != maxLimiterKeys {
+		t.Fatalf("buckets = %d, want the bound %d", len(l.buckets), maxLimiterKeys)
+	}
+	if _, kept := l.buckets["0"]; kept {
+		t.Error("least recently used key was not the one evicted")
+	}
+	if ok, _ := l.Allow("1"); ok {
+		t.Error("a recently used key lost its bucket")
 	}
 }
 
