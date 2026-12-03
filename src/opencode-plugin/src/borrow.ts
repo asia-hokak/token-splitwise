@@ -72,6 +72,14 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
     })
     return
   }
+  if (item.share?.status === 'scheduled') {
+    ui.toast.show({
+      title: `${providerName(item)} starts ${startDay(item.share)}`,
+      message: 'It appears in /models when it starts.',
+      variant: 'info',
+    })
+    return
+  }
   await ask(ui, client, item)
 }
 
@@ -81,6 +89,9 @@ export function toOption(
 ): SelectOption<Borrowable> {
   const details = [
     `from ${ownerName(item)}`,
+    ...(item.share?.status === 'scheduled'
+      ? [`starts ${startDay(item.share)}`]
+      : []),
     ...(item.share ? limits(item, item.share) : []),
     modelSummary(item.provider.models),
     ...(requestGroup === undefined
@@ -266,6 +277,10 @@ function limits(item: Borrowable, share: Share): string[] {
   return parts
 }
 
+function startDay(share: Share): string {
+  return day(share.terms.starts_at ?? '') ?? 'later'
+}
+
 async function openRequests(
   client: ApiClient
 ): Promise<Map<string, { status: ShareRequest['status']; group?: string }>> {
@@ -312,6 +327,7 @@ export function forGroup(name: string | undefined): string {
 function accessLabel(item: Borrowable): string {
   if (item.usable) return 'ready'
   if (item.pending_request_id !== undefined) return 'requested'
+  if (item.share?.status === 'scheduled') return 'scheduled'
   if (item.share && item.share.status !== 'active')
     return `${item.share.status}, Ask`
   return 'Ask'

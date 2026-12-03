@@ -70,6 +70,13 @@ const pending = item({
   via: { type: 'group', id: 'g_1', display_name: 'Alpha team' },
   pending_request_id: 'req_1',
 })
+const scheduled = item({
+  share: share({
+    status: 'scheduled',
+    terms: { ...share().terms, starts_at: '2026-12-20T09:30:00Z' },
+  }),
+  remaining: { amount: '10', currency: 'USD' },
+})
 
 function outgoing(
   group?: ShareRequest['group'],
@@ -234,6 +241,36 @@ describe('/borrow', () => {
     expect(shown[1]?.message?.split('\n')[2]).toBe(
       `  claude-sonnet-4-5 · bob's ${'P'.repeat(63)}…`
     )
+  })
+
+  test('lists a scheduled share with its start date, kept when the row is cut', async () => {
+    const { ctx, shown } = fakeContext([undefined])
+    const { fetchImpl } = server([scheduled])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    const [option] = shown[0]?.options ?? []
+    expect(option?.description).toBe(
+      'from Bob · starts 2026-12-20 09:30 UTC · $10.00 left · until 2026-12-31 00:00 UTC'
+    )
+    expect(option?.footer).toBe('scheduled')
+  })
+
+  test('says when a scheduled share starts instead of asking for it again', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Bob Anthropic'])
+    const { fetchImpl, requests } = server([scheduled])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(posts(requests)).toEqual([])
+    expect(shown).toHaveLength(1)
+    expect(toasts).toEqual([
+      {
+        title: 'Bob Anthropic starts 2026-12-20 09:30 UTC',
+        message: 'It appears in /models when it starts.',
+        variant: 'info',
+      },
+    ])
   })
 
   test('does not ask again while a request is pending', async () => {
