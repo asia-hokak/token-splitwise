@@ -1,5 +1,5 @@
 import { nano, randomHex, url } from "../e2e/helpers";
-import type { MockUpstream } from "../mocks/upstream";
+import { DEFAULT_USAGE, type MockUpstream, sharedMockUpstream } from "../mocks/upstream";
 
 export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "") || undefined;
 
@@ -107,7 +107,6 @@ export async function friendsPair(): Promise<Pair> {
 
 // The harness owns this mock and allow-lists its port: never close it.
 const pricedMock = async (): Promise<MockUpstream> => {
-  const { sharedMockUpstream, DEFAULT_USAGE } = await import("../mocks/upstream");
   const mock = await sharedMockUpstream();
   // Other suites in this process may have left a different scenario on the shared model.
   mock.setScenario(PRICED_MODEL, { usage: DEFAULT_USAGE });
@@ -232,7 +231,6 @@ export async function getShare(lender: User, shareId: string): Promise<Json> {
   return must(await call("GET", `/shares/${shareId}`, { bearer: lender.bearer }), 200, "get share");
 }
 
-// A missing entry reads as zero.
 export async function netWith(user: User, counterpartyId: string): Promise<bigint> {
   const summary = must(await call("GET", "/balances", { bearer: user.bearer }), 200, "get balances");
   const entry = summary.entries.find((e: Json) => e.counterparty.type === "user" && e.counterparty.id === counterpartyId);

@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import type { MockUpstream } from "../mocks/upstream";
+import { type MockUpstream, sharedMockUpstream } from "../mocks/upstream";
 
 export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "");
 export const ORIGIN = process.env.TS_E2E_ALLOWED_ORIGIN ?? "http://localhost:5173";
@@ -43,11 +43,7 @@ export function once<T>(fn: () => Promise<T>): () => Promise<T> {
 }
 
 // The harness owns this mock and the server allow-lists its port: never close it.
-export const mockUpstream = once(async (): Promise<MockUpstream> => {
-  // Lazy, so these files load and skip without the mock.
-  const { sharedMockUpstream } = await import("../mocks/upstream");
-  return sharedMockUpstream();
-});
+export const mockUpstream = sharedMockUpstream;
 
 export async function call(
   method: string,
@@ -444,7 +440,6 @@ export async function balances(user: User): Promise<Json> {
   return must(await call("GET", "/balances", { session: user.session }), 200, "get balances");
 }
 
-// A missing entry reads as zero.
 export function netWith(summary: Json, counterpartyId: string, type: "user" | "group" = "user"): bigint {
   const entry = summary.entries.find((e: Json) => e.counterparty.type === type && e.counterparty.id === counterpartyId);
   return entry ? nano(entry.net) : 0n;

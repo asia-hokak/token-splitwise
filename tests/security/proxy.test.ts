@@ -15,16 +15,15 @@ import {
   wholeResponse,
   type User,
 } from "./helpers";
+import { type MockUpstream, sharedMockUpstream } from "../mocks/upstream";
 
 // The mock is shared by every file in the run: models are unique here and traffic is counted per model.
-type Mock = Awaited<ReturnType<typeof import("../mocks/upstream").sharedMockUpstream>>;
-
 const M_OK = `sec-proxy-ok-${rand()}`;
 const M_DENIED = `sec-proxy-denied-${rand()}`; // offered by the provider, not by the share
 const M_FAIL = `sec-proxy-fail-${rand()}`;
 
 describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
-  let mock: Mock;
+  let mock: MockUpstream;
   let setupError: string | undefined;
   let A: User, B: User, C: User;
   const credential = syntheticCredential();
@@ -48,8 +47,7 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
 
   beforeAll(async () => {
     try {
-      // Dynamic import: the file must still load and skip where the mock is absent.
-      mock = await (await import("../mocks/upstream")).sharedMockUpstream();
+      mock = await sharedMockUpstream();
     } catch (err) {
       setupError = `shared mock upstream unavailable: ${err}`;
       return;
@@ -70,9 +68,7 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
       },
     });
     if (provider.status !== 201) {
-      setupError =
-        `creating the mock-backed provider returned ${provider.status}: ${provider.text} — ` +
-        "SSRF rules block the loopback http mock upstream — see Testing Lead finding";
+      setupError = `creating the mock-backed provider returned ${provider.status}: ${provider.text}`;
       return;
     }
     providerId = provider.body.id;
