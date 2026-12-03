@@ -329,6 +329,27 @@ describe.skipIf(!BASE)("share enforcement", () => {
   );
 
   test(
+    "before starts_at a share is scheduled and requests get 403 share_scheduled before upstream; after it they reach upstream",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const model = "e2e-enforce-scheduled";
+      const lent = await lend(p, [model], { models: [model], starts_at: new Date(Date.now() + 3_000).toISOString() });
+      expect(lent.share.status).toBe("scheduled");
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_scheduled");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(0);
+      const after = await poll(
+        "a request past starts_at",
+        () => chat(p.borrower.key, `${lent.share.id}/${model}`),
+        (res) => res.body?.error?.code !== "share_scheduled",
+      );
+      must(after, 200, "request after starts_at");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "a paused share rejects requests with 403 share_paused before upstream",
     async () => {
       const p = await pair();
