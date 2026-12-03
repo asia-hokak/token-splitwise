@@ -119,6 +119,21 @@ describe('deduplicating at-least-once delivery', () => {
     globalThis.EventSource = realEventSource
   })
 
+  // A body names who, which provider and which group: up to ~280 characters.
+  test('a live notification toast stays up for 10 seconds', async () => {
+    const { unmount } = renderStream()
+    emit(FakeEventSource.instances[0], 'n_9')
+
+    await waitFor(() => expect(toastCount('n_9')).toBe(1))
+    const shown = toast
+      .getToasts()
+      .find((item) => 'title' in item && item.title === 'Payment n_9 confirmed')
+    expect(shown && 'duration' in shown ? shown.duration : undefined).toBe(
+      10_000
+    )
+    unmount()
+  })
+
   test('the same event twice toasts and invalidates once', async () => {
     const { invalidations, unmount } = renderStream()
     const [stream] = FakeEventSource.instances

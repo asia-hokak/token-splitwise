@@ -94,7 +94,10 @@ export function useEventStream() {
         if (!isFirstDelivery(seen, notification.id)) return
         invalidate('notifications')
         affectedQueries[notification.kind].forEach(invalidate)
-        toast(notification.title, { description: notification.body })
+        toast(notification.title, {
+          description: notification.body,
+          duration: 10_000,
+        })
       }
 
       current.onerror = () => {
