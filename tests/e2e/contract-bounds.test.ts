@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { type Json, type Schema, deref, operations, validate } from "../integration/contract/schema";
-import { BASE, type HttpResult, TEST_TIMEOUT_MS, type User, befriend, call, lend, mockUpstream, must, newUser, once, randomHex, url } from "./helpers";
+import { BASE, type HttpResult, TEST_TIMEOUT_MS, type User, befriend, call, expectFinal, lend, mockUpstream, must, newUser, once, randomHex, url } from "./helpers";
 
 type Values = { at: Json[]; beyond?: Json };
 type Case = {
@@ -103,7 +103,6 @@ const SKIPPED: [RegExp, string][] = [
     /^changePassword body:current_password minLength$/,
     "no account has a password shorter than register's minLength, and a wrong current_password is the same 400 as an empty one",
   ],
-  [/^proxyChatCompletions body:messages maxItems$/, "enforced by the server's R-1 fix; pinned black-box in a follow-up once it lands"],
 ];
 
 const LISTS = operations().filter((op) => BOUNDS.has(`${op.id} query:limit maximum`) && !SKIPPED.some(([re]) => re.test(`${op.id} `)));
@@ -284,6 +283,13 @@ const lent = once(() => lend({ lender: A, borrower: B }, [MODEL], { models: [MOD
 const chatWith = (fields: Json) => call("POST", "/v1/chat/completions", { key: B.key, body: { messages: [{ role: "user", content: "bnd" }], ...fields } });
 const modelRefKey = "proxyChatCompletions body:model maxLength";
 const refOfLength = (n: number, name: (n: number) => string) => `${hex(64)}/${name(n - 65)}`;
+const borrowedModel = async () => `${(await lent()).share.id}/${MODEL}`;
+const messagesKey = "proxyChatCompletions body:messages maxItems";
+const userMessages = (n: number) => Array.from({ length: n }, () => ({ role: "user", content: "m" }));
+const MESSAGES: Values = { at: [userMessages(limit(messagesKey))], beyond: userMessages(beyond(messagesKey)) };
+// Stated only in the messages description, so no schema keyword carries it.
+const CONTENT_PARTS_LIMIT = 1000;
+const partsMessage = (n: number) => [{ role: "user", content: Array.from({ length: n }, () => ({ type: "text", text: "p" })) }];
 
 const UPPER_CASES: Case[] = [
   {
@@ -492,6 +498,7 @@ const VALUES = new Map<string, Values>([
   ...HANDLE_KEYS.map((k): [string, Values] => [k, HANDLE]),
   ...PASSWORD_KEYS.map((k): [string, Values] => [k, PASSWORD]),
   ["streamEvents header:Last-Event-ID pattern", LAST_EVENT_ID],
+  [messagesKey, MESSAGES],
   ...LIST_VALUES,
 ]);
 
@@ -577,6 +584,24 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
   test(`${PASSWORD_KEYS.join(", ")}: ${label(PASSWORD.beyond)}, one past the limit, is 400`, async () => {
     must(await register({ password: PASSWORD.beyond }), 400, "register");
     must(await login(A.handle, PASSWORD.beyond), 400, "login");
+  }, TEST_TIMEOUT_MS);
+
+  test(`${messagesKey}: ${label(MESSAGES.at[0])} at the limit is 200`, async () => {
+    must(await chatWith({ model: await borrowedModel(), messages: MESSAGES.at[0] }), 200, messagesKey);
+  }, TEST_TIMEOUT_MS);
+
+  test(`${messagesKey}: ${label(MESSAGES.beyond)}, one past the limit, is a final 400 validation_failed on messages`, async () => {
+    const res = await chatWith({ model: await borrowedModel(), messages: MESSAGES.beyond });
+    expectFinal(res, 400, "validation_failed");
+    expect(res.body.error.fields?.messages).toBeString();
+  }, TEST_TIMEOUT_MS);
+
+  test(`proxyChatCompletions body:messages[].content: a message of ${CONTENT_PARTS_LIMIT} content parts is 200`, async () => {
+    must(await chatWith({ model: await borrowedModel(), messages: partsMessage(CONTENT_PARTS_LIMIT) }), 200, "content parts at the limit");
+  }, TEST_TIMEOUT_MS);
+
+  test(`proxyChatCompletions body:messages[].content: a message of ${CONTENT_PARTS_LIMIT + 1} content parts is a final 400 validation_failed`, async () => {
+    expectFinal(await chatWith({ model: await borrowedModel(), messages: partsMessage(CONTENT_PARTS_LIMIT + 1) }), 400, "validation_failed");
   }, TEST_TIMEOUT_MS);
 
   test("streamEvents header:Last-Event-ID pattern: an id at the limit opens the stream", async () => {
