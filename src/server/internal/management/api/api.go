@@ -25,6 +25,8 @@ const (
 	LoginIPLimit
 	FriendRequestLimit
 	ShareRequestLimit
+	ShareLimit
+	SettlementLimit
 	ProxyLimit
 )
 
