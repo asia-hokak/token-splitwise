@@ -461,6 +461,10 @@ func TestGatewayRequestValidation(t *testing.T) {
 	if rec := g.chatAs(g.ctx, g.borrower, `{"model":"`+g.shareID+`/m","n":3,"messages":[{"role":"user","content":"hi"}]}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("n=3: %d", rec.Code)
 	}
+	if rec := g.chatAs(g.ctx, g.borrower, `{"model":"`+g.shareID+`/m","max_tokens":1000001,"messages":[{"role":"user","content":"hi"}]}`); rec.Code != http.StatusBadRequest ||
+		decodeErrorCode(t, rec) != "validation_failed" {
+		t.Errorf("max_tokens over 1e6: %d %s", rec.Code, rec.Body.String())
+	}
 }
 
 func TestGatewayInconsistentUsageIsUnresolved(t *testing.T) {

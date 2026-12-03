@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
@@ -38,6 +39,9 @@ const (
 	defaultOpenAIBaseURL    = "https://api.openai.com/v1"
 	defaultAnthropicBaseURL = "https://api.anthropic.com/v1"
 	anthropicVersion        = "2023-06-01"
+
+	maxModelChars   = 128
+	maxOutputTokens = 1_000_000
 
 	maxResponseBytes = 10 << 20
 	maxEventBytes    = 1 << 20
@@ -123,8 +127,8 @@ func ParseChatRequest(body []byte) (ChatRequest, error) {
 	}
 	req := ChatRequest{Fields: fields}
 
-	if json.Unmarshal(fields["model"], &req.Model) != nil || req.Model == "" {
-		return ChatRequest{}, invalid("model", "must be a non-empty string")
+	if json.Unmarshal(fields["model"], &req.Model) != nil || req.Model == "" || utf8.RuneCountInString(req.Model) > maxModelChars {
+		return ChatRequest{}, invalid("model", "must be a string of 1 to 128 characters")
 	}
 	var messages []json.RawMessage
 	if json.Unmarshal(fields["messages"], &messages) != nil || len(messages) == 0 {
@@ -176,8 +180,8 @@ func ParseChatRequest(body []byte) (ChatRequest, error) {
 			continue
 		}
 		var v int
-		if json.Unmarshal(fields[name], &v) != nil || v < 1 {
-			return ChatRequest{}, invalid(name, "must be a positive integer")
+		if json.Unmarshal(fields[name], &v) != nil || v < 1 || v > maxOutputTokens {
+			return ChatRequest{}, invalid(name, "must be an integer from 1 to 1000000")
 		}
 		if req.MaxTokens == 0 || v < req.MaxTokens {
 			req.MaxTokens = v
