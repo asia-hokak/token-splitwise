@@ -1,8 +1,6 @@
 export type { components } from './generated/schema'
 export { ApiError, createClient, unwrap, type ApiClient } from './client'
 export {
-  addMoney,
-  compareMoney,
   formatAmount,
   formatUsd,
   fromNano,

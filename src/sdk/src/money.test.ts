@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
   type Money,
-  addMoney,
-  compareMoney,
   formatAmount,
   formatUsd,
   fromNano,
@@ -107,40 +105,10 @@ describe('parsePositiveAmount', () => {
 })
 
 describe('arithmetic', () => {
-  test('0.1 + 0.2 is exactly 0.3', () => {
-    expect(addMoney(usd('0.1'), usd('0.2'))).toEqual(usd('0.3'))
-  })
-
-  test('keeps nano-USD precision at large magnitudes', () => {
-    expect(addMoney(usd('999999998.999999999'), usd('0.000000001'))).toEqual(
-      usd('999999999')
-    )
-    expect(addMoney(usd('999999999'), usd('0.999999999'))).toEqual(
-      usd('999999999.999999999')
-    )
-  })
-
-  test('sum that leaves int64 nano-USD throws instead of wrapping', () => {
-    expect(() =>
-      addMoney(usd('9223372036.854775807'), usd('0.000000001'))
-    ).toThrow(RangeError)
-    expect(() =>
-      addMoney(usd('-9223372036.854775807'), usd('-0.000000001'))
-    ).toThrow(RangeError)
-  })
-
   test('negate', () => {
     expect(negateMoney(usd('12.5'))).toEqual(usd('-12.5'))
     expect(negateMoney(usd('-0.004125'))).toEqual(usd('0.004125'))
     expect(negateMoney(usd('0'))).toEqual(usd('0'))
-  })
-
-  test('compare orders by value, not by string', () => {
-    expect(compareMoney(usd('9.5'), usd('10'))).toBe(-1)
-    expect(compareMoney(usd('10.0'), usd('10'))).toBe(0)
-    expect(compareMoney(usd('-1'), usd('-2'))).toBe(1)
-    const sorted = [usd('10'), usd('-3'), usd('9.99')].sort(compareMoney)
-    expect(sorted.map((m) => m.amount)).toEqual(['-3', '9.99', '10'])
   })
 
   test('rejects a non-USD currency from an untrusted payload', () => {

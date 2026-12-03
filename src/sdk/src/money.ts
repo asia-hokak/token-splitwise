@@ -75,18 +75,8 @@ export function fromNano(nano: bigint): Money {
   return { amount: formatAmount(nano), currency: 'USD' }
 }
 
-export function addMoney(a: Money, b: Money): Money {
-  return fromNano(toNano(a) + toNano(b))
-}
-
 export function negateMoney(money: Money): Money {
   return fromNano(-toNano(money))
-}
-
-export function compareMoney(a: Money, b: Money): -1 | 0 | 1 {
-  const left = toNano(a)
-  const right = toNano(b)
-  return left < right ? -1 : left > right ? 1 : 0
 }
 
 const groupWholeDollars = new Intl.NumberFormat('en-US', { useGrouping: true })
