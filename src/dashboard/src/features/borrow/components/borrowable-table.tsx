@@ -152,8 +152,6 @@ export function BorrowableTable({ data }: { data: Borrowable[] }) {
     columns,
     data,
     getRowId: (row) => `${row.provider.id}:${row.via.type}:${row.via.id}`,
-    manualPagination: true,
-    enableSorting: false,
   })
 
   return (

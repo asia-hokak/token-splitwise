@@ -140,8 +140,6 @@ export function IncomingRequestsTable({
     columns,
     data: rows,
     getRowId: (row) => row.id,
-    manualPagination: true,
-    enableSorting: false,
   })
 
   return (

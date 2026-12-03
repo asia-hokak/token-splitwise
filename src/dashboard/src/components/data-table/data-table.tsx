@@ -20,12 +20,6 @@ type DataTableProps<TData extends RowData> = {
   caption: string
 }
 
-function ariaSort(sorted: false | 'asc' | 'desc') {
-  if (sorted === 'asc') return 'ascending'
-  if (sorted === 'desc') return 'descending'
-  return 'none'
-}
-
 export function DataTable<TData extends RowData>({
   table,
   empty,
@@ -41,15 +35,7 @@ export function DataTable<TData extends RowData>({
           {table.getHeaderGroups().map((headerGroup) => (
             <TableRow key={headerGroup.id}>
               {headerGroup.headers.map((header) => (
-                <TableHead
-                  key={header.id}
-                  colSpan={header.colSpan}
-                  aria-sort={
-                    header.column.getCanSort()
-                      ? ariaSort(header.column.getIsSorted())
-                      : undefined
-                  }
-                >
+                <TableHead key={header.id} colSpan={header.colSpan}>
                   {header.isPlaceholder ? null : <FlexRender header={header} />}
                 </TableHead>
               ))}

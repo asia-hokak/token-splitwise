@@ -118,8 +118,6 @@ export function ProvidersTable({ data }: { data: Provider[] }) {
     columns,
     data,
     getRowId: (row) => row.id,
-    manualPagination: true,
-    enableSorting: false,
   })
 
   return <DataTable table={table} caption='Your providers' empty={null} />

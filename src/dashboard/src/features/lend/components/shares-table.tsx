@@ -199,8 +199,6 @@ export function SharesTable({ data }: { data: Share[] }) {
     columns,
     data,
     getRowId: (row) => row.id,
-    manualPagination: true,
-    enableSorting: false,
   })
 
   return <DataTable table={table} caption='Your shares' empty={null} />

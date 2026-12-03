@@ -115,8 +115,6 @@ export function OutgoingRequestsTable({
     columns,
     data: rows,
     getRowId: (row) => row.id,
-    manualPagination: true,
-    enableSorting: false,
   })
 
   return <DataTable table={table} caption='Your access requests' empty={null} />
