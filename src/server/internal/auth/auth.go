@@ -113,13 +113,13 @@ func (s *Service) user(ctx context.Context, userID string) (user, error) {
 	return u, nil
 }
 
-var (
-	handlePattern = regexp.MustCompile(`^[a-z0-9_]{3,32}$`)
-	uuidPattern   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-)
+var handlePattern = regexp.MustCompile(`^[a-z0-9_]{3,32}$`)
 
 // A malformed id must not reach SQL, where it would be a 500 instead of a 404.
-func isUUID(s string) bool { return uuidPattern.MatchString(s) }
+func isUUID(s string) bool {
+	_, ok := api.ParseID(s)
+	return ok
+}
 
 func checkHandle(s string) error {
 	if !handlePattern.MatchString(s) {

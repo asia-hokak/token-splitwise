@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -230,6 +231,28 @@ func TestWiredShareRevocationLetsFriendsPart(t *testing.T) {
 	var n int
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM friendships`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("friendship rows = %d, %v", n, err)
+	}
+}
+
+// Handlers lowercase path ids before the services check them.
+func TestWiredUppercaseIDsResolveLikeLowercase(t *testing.T) {
+	h, _ := wiredHandler(t)
+	_, token := register(t, h, "alice")
+	for collection, body := range map[string]any{
+		"/api/groups": map[string]string{"name": "Team"},
+		"/api/providers": map[string]any{"kind": "anthropic", "display_name": "Claude", "credential": rand.Text(),
+			"models": []string{"model-a"}, "visibility": "friends"},
+	} {
+		rec := serveJSON(h, http.MethodPost, collection, token, body)
+		var created struct{ ID string }
+		if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &created) != nil {
+			t.Fatalf("POST %s = %d %s", collection, rec.Code, rec.Body)
+		}
+		lower := serveJSON(h, http.MethodGet, collection+"/"+created.ID, token, nil)
+		upper := serveJSON(h, http.MethodGet, collection+"/"+strings.ToUpper(created.ID), token, nil)
+		if lower.Code != http.StatusOK || upper.Code != lower.Code || upper.Body.String() != lower.Body.String() {
+			t.Errorf("GET %s/{id}: lowercase %d %s, uppercase %d %s", collection, lower.Code, lower.Body, upper.Code, upper.Body)
+		}
 	}
 }
 
