@@ -129,6 +129,9 @@ func newClient(dial func(ctx context.Context, network, addr string) (net.Conn, e
 			ExpectContinueTimeout: time.Second,
 			IdleConnTimeout:       90 * time.Second,
 			MaxIdleConns:          100,
+
+			// Go's default lets an upstream send 10 MiB of headers.
+			MaxResponseHeaderBytes: 64 << 10,
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
