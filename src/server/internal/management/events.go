@@ -48,6 +48,8 @@ type eventHub struct {
 	// writeTimeout bounds each write, so a client that stops reading cannot hold the stream,
 	// its session recheck or shutdown in Write.
 	writeTimeout time.Duration
+	// beforeSubscribe is a test hook, nil in production.
+	beforeSubscribe func(userID, sessionID string)
 
 	mu        sync.Mutex
 	streams   map[string]map[*subscriber]struct{}
@@ -191,12 +193,19 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if h.beforeSubscribe != nil {
+		h.beforeSubscribe(userID, api.SessionID(ctx))
+	}
 	sub, ok := h.subscribe(userID, api.SessionID(ctx))
 	if !ok {
 		api.RateLimited(w, 30*time.Second)
 		return
 	}
 	defer h.unsubscribe(userID, sub)
+	// A revoke that committed before subscribe found no stream to end; one after it will.
+	if !authOK(w, r, api.Session, userID, h.checkSession(r, userID)) {
+		return
+	}
 
 	// Subscribe before taking the starting point, so nothing committed in between is lost.
 	// Replay starts lateCommitWindow before Last-Event-ID only if this server issued it, to
@@ -244,7 +253,7 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 	defer heartbeat.Stop()
 	recheck := time.NewTicker(h.recheck)
 	defer recheck.Stop()
-	checkedAt := time.Now() // the middleware just authenticated this request
+	checkedAt := time.Now()
 	for {
 		if time.Since(checkedAt) >= h.recheck {
 			if !h.sessionValid(r, userID) {
@@ -289,8 +298,18 @@ func resumeFrom(r *http.Request) (field, value string) {
 }
 
 func (h *eventHub) sessionValid(r *http.Request, userID string) bool {
+	err := h.checkSession(r, userID)
+	if err != nil && !errors.Is(err, api.ErrUnauthenticated) && r.Context().Err() == nil {
+		slog.WarnContext(r.Context(), "event stream session check", "request_id", api.RequestID(r.Context()), "error", err)
+	}
+	return err == nil
+}
+
+// checkSession re-authenticates the stream's credentials. An error other than
+// api.ErrUnauthenticated means the session could not be verified.
+func (h *eventHub) checkSession(r *http.Request, userID string) error {
 	if h.sessionAuth == nil {
-		return false
+		return api.ErrUnauthenticated
 	}
 	token, hasBearer := bearerToken(r)
 	if !hasBearer {
@@ -299,10 +318,10 @@ func (h *eventHub) sessionValid(r *http.Request, userID string) bool {
 		}
 	}
 	id, _, err := h.sessionAuth(r.Context(), token)
-	if err != nil && !errors.Is(err, api.ErrUnauthenticated) && r.Context().Err() == nil {
-		slog.WarnContext(r.Context(), "event stream session check", "request_id", api.RequestID(r.Context()), "error", err)
+	if err == nil && id != userID {
+		return api.ErrUnauthenticated
 	}
-	return err == nil && id == userID
+	return err
 }
 
 // setDeadline bounds the next write. A writer without deadlines writes unbounded, as before.

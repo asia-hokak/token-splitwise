@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -520,14 +521,17 @@ func TestEventsSessionCheckIsCached(t *testing.T) {
 	})
 	alice := newUserID(t, pool, "alice")
 	s, _ := openStream(t, srv, alice, "")
+	if n := checks.Load(); n != 1 {
+		t.Fatalf("session checked %d times at open, want 1", n)
+	}
 	for range 5 {
 		live := notify(t, pool, alice, "live")
 		if f := s.next(t); f.id != live {
 			t.Fatalf("frame %+v, want %s", f, live)
 		}
 	}
-	if n := checks.Load(); n != 0 {
-		t.Fatalf("session re-checked %d times within one interval", n)
+	if n := checks.Load(); n != 1 {
+		t.Fatalf("session re-checked %d times within one interval", n-1)
 	}
 }
 
@@ -553,6 +557,52 @@ func TestEventsEndWhenSessionEnds(t *testing.T) {
 	case <-s.closed:
 	case <-time.After(2 * time.Second):
 		t.Fatal("stream outlived its session")
+	}
+}
+
+// A revoke that commits after the middleware's check but before the stream registers finds no
+// stream to end, so the stream must see the revocation itself.
+func TestEventsRevokeBeforeRegisterEndsStream(t *testing.T) {
+	var revoked atomic.Bool
+	pool, _, srv := newEventServer(t, func(h *eventHub) {
+		h.sessionAuth = func(ctx context.Context, token string) (string, string, error) {
+			if revoked.Load() {
+				return "", "", api.ErrUnauthenticated
+			}
+			return userIDAuth(ctx, token)
+		}
+		h.beforeSubscribe = func(userID, sessionID string) {
+			revoked.Store(true)
+			h.endSessions(userID, []string{sessionID})
+		}
+	})
+	alice := newUserID(t, pool, "alice")
+	s, resp := openStream(t, srv, alice, "")
+	if s != nil {
+		notify(t, pool, alice, "after revoke")
+		select {
+		case f := <-s.frames:
+			t.Fatalf("revoked session's stream delivered %+v", f)
+		case <-s.closed:
+			t.Fatal("revoked session's stream opened with 200")
+		case <-time.After(time.Second):
+			t.Fatal("revoked session's stream still open after 1s")
+		}
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("revoked session's stream = %d, want 401", resp.StatusCode)
+	}
+}
+
+func TestEventsUnverifiableSessionFailsClosed(t *testing.T) {
+	pool, _, srv := newEventServer(t, func(h *eventHub) {
+		h.sessionAuth = func(context.Context, string) (string, string, error) {
+			return "", "", errors.New("auth: find session: connection refused")
+		}
+	})
+	_, resp := openStream(t, srv, newUserID(t, pool, "alice"), "")
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("stream with an unverifiable session = %d, want 500", resp.StatusCode)
 	}
 }
 
