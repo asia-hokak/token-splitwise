@@ -44,6 +44,7 @@ it must never be committed.
   PostgreSQL, environment variables
 - [docs/architecture.md](docs/architecture.md): how the parts fit together
 - [deploy/README.md](deploy/README.md): Docker Compose deployment, backup and restore
+- [docs/releasing.md](docs/releasing.md): branches, cutting and tagging releases, patch releases
 
 ## Repository layout
 
