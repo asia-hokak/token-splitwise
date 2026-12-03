@@ -108,8 +108,7 @@ describe.skipIf(!BASE)("the plugin's notifier against the server", () => {
       await halt();
       const before = tui.toasts.length;
       must(await call("POST", `/shares/${share.id}/pause`, { session: pair.lender.session }), 200, "pause share");
-      const missed = await newest();
-      expect(missed.kind).toBe("share_changed");
+      const missed = await poll("the pause notice", newest, (n) => n.kind === "share_changed");
 
       start();
       await toastCount(before + 1);
