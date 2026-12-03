@@ -120,14 +120,14 @@ describe('Settings page', () => {
     })
     renderWithProviders(<Settings />)
 
-    expect(await screen.findByText('@me')).toBeDefined()
-    expect(screen.getByText('Mia')).toBeDefined()
-    expect(screen.getByRole('button', { name: /switch to/i })).toBeDefined()
+    await screen.findByText('@me')
+    screen.getByText('Mia')
+    screen.getByRole('button', { name: /switch to/i })
 
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'API keys' }), {
       button: 0,
     })
-    expect(await screen.findByText('Laptop')).toBeDefined()
+    await screen.findByText('Laptop')
   })
 
   test('profile error offers a retry that refetches', async () => {
@@ -142,7 +142,7 @@ describe('Settings page', () => {
     expect(alert.textContent).toContain("Couldn't load your profile.")
     fail = false
     await click(within(alert).getByRole('button', { name: 'Try again' }))
-    expect(await screen.findByText('@me')).toBeDefined()
+    await screen.findByText('@me')
   })
 })
 
@@ -160,7 +160,7 @@ describe('API keys', () => {
 
     expect(screen.getByRole('status').textContent).toBe('Loading API keys…')
     release()
-    expect(await screen.findByText('No API keys yet')).toBeDefined()
+    await screen.findByText('No API keys yet')
     expect(callsTo('GET', '/api/me/api-keys')[0]?.search).toBe('?limit=50')
   })
 
@@ -183,9 +183,11 @@ describe('API keys', () => {
     await click(within(alert).getByRole('button', { name: 'Try again' }))
 
     await click(await screen.findByRole('button', { name: 'Load more' }))
-    expect(await screen.findByText('Desktop')).toBeDefined()
-    expect(screen.getByText('Laptop')).toBeDefined()
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    await screen.findByText('Desktop')
+    screen.getByText('Laptop')
+    expect(screen.queryByRole('button', { name: 'Load more' }) === null).toBe(
+      true
+    )
   })
 
   test('create shows the plaintext once and drops it on close', async () => {
@@ -211,7 +213,7 @@ describe('API keys', () => {
     await click(screen.getByRole('button', { name: 'Create key' }))
     const dialog = screen.getByRole('dialog', { name: 'Create API key' })
     await click(within(dialog).getByRole('button', { name: 'Create key' }))
-    expect(within(dialog).getByText('Name is required.')).toBeDefined()
+    within(dialog).getByText('Name is required.')
     expect(callsTo('POST', '/api/me/api-keys')).toHaveLength(0)
 
     type(within(dialog).getByLabelText('Name'), '  Work laptop ')
@@ -223,7 +225,7 @@ describe('API keys', () => {
     expect(callsTo('POST', '/api/me/api-keys')[0]?.body).toEqual({
       name: 'Work laptop',
     })
-    expect(within(reveal).getByText(/won't see this key again/)).toBeDefined()
+    within(reveal).getByText(/won't see this key again/)
     expect(
       (within(reveal).getByLabelText('API key') as HTMLInputElement).value
     ).toBe(SECRET)
@@ -240,15 +242,17 @@ describe('API keys', () => {
     expect(writeText).toHaveBeenCalledWith(SECRET)
 
     await click(within(reveal).getByRole('button', { name: 'Done' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog') === null).toBe(true)
+    )
     expect(document.body.innerHTML).not.toContain(SECRET)
     await waitFor(() =>
       expect(queryClient.getMutationCache().getAll()).toHaveLength(0)
     )
-    expect(await screen.findByText('Work laptop')).toBeDefined()
+    await screen.findByText('Work laptop')
 
     await click(screen.getByRole('button', { name: 'Create key' }))
-    expect(screen.getByRole('dialog', { name: 'Create API key' })).toBeDefined()
+    screen.getByRole('dialog', { name: 'Create API key' })
     expect(document.body.innerHTML).not.toContain(SECRET)
   })
 
@@ -273,7 +277,7 @@ describe('API keys', () => {
       })
     )
     await click(await screen.findByRole('button', { name: 'Copy API key' }))
-    expect(await screen.findByText(/copy it manually/)).toBeDefined()
+    await screen.findByText(/copy it manually/)
   })
 
   test('revoke asks first, then deletes the key and refreshes', async () => {
@@ -298,7 +302,7 @@ describe('API keys', () => {
     await click(within(confirm).getByRole('button', { name: 'Revoke' }))
 
     expect(callsTo('DELETE', '/api/me/api-keys/k_1')).toHaveLength(1)
-    expect(await screen.findByText('No API keys yet')).toBeDefined()
+    await screen.findByText('No API keys yet')
   })
 })
 
@@ -327,8 +331,8 @@ describe('Friends', () => {
     serveRequests()
     renderWithProviders(<FriendRequests />)
 
-    expect(await screen.findByText('Ana')).toBeDefined()
-    expect(await screen.findByText('No sent requests')).toBeDefined()
+    await screen.findByText('Ana')
+    await screen.findByText('No sent requests')
     const searches = callsTo('GET', '/api/friend-requests').map(
       (call) => call.search
     )
@@ -351,7 +355,7 @@ describe('Friends', () => {
 
     type(handle, 'Ana!')
     await click(screen.getByRole('button', { name: 'Send request' }))
-    expect(screen.getByText(/3 to 32 lowercase letters/)).toBeDefined()
+    screen.getByText(/3 to 32 lowercase letters/)
     expect(callsTo('POST', '/api/friend-requests')).toHaveLength(0)
 
     type(handle, ' ana ')
@@ -359,9 +363,7 @@ describe('Friends', () => {
     expect(callsTo('POST', '/api/friend-requests')[0]?.body).toEqual({
       handle: 'ana',
     })
-    expect(
-      await screen.findByText('Friend request sent to @ana.')
-    ).toBeDefined()
+    await screen.findByText('Friend request sent to @ana.')
     expect((handle as HTMLInputElement).value).toBe('')
   })
 
@@ -373,9 +375,7 @@ describe('Friends', () => {
 
     type(await screen.findByLabelText("Friend's handle"), 'ghost')
     await click(screen.getByRole('button', { name: 'Send request' }))
-    expect(
-      await screen.findByText('No user has the handle @ghost.')
-    ).toBeDefined()
+    await screen.findByText('No user has the handle @ghost.')
   })
 
   test('accept and decline post the decision with no body', async () => {
@@ -398,9 +398,7 @@ describe('Friends', () => {
     expect(callsTo('POST', '/api/friend-requests/r_2/decline')).toEqual([
       expect.objectContaining({ body: undefined }),
     ])
-    expect(
-      await screen.findByText('You and Ana are now friends.')
-    ).toBeDefined()
+    await screen.findByText('You and Ana are now friends.')
     await waitFor(() =>
       expect(
         callsTo('GET', '/api/friend-requests').length
@@ -431,7 +429,7 @@ describe('Friends', () => {
       </>
     )
 
-    expect(await screen.findByText('-$1.50')).toBeDefined()
+    await screen.findByText('-$1.50')
     await screen.findByText('Laptop')
     const unrelatedFetches = callsTo('GET', '/api/me/api-keys').length
     await click(screen.getByRole('button', { name: 'Remove Ana' }))
@@ -439,7 +437,7 @@ describe('Friends', () => {
     await click(within(confirm).getByRole('button', { name: 'Remove friend' }))
 
     expect(callsTo('DELETE', '/api/friends/u_ana')).toHaveLength(1)
-    expect(await screen.findByText('No friends yet')).toBeDefined()
+    await screen.findByText('No friends yet')
     await waitFor(() =>
       expect(callsTo('GET', '/api/me/api-keys').length).toBeGreaterThan(
         unrelatedFetches
@@ -508,7 +506,7 @@ describe('Groups', () => {
     await click(screen.getByRole('button', { name: 'Create group' }))
     const dialog = screen.getByRole('dialog', { name: 'Create group' })
     await click(within(dialog).getByRole('button', { name: 'Create group' }))
-    expect(within(dialog).getByText('Name is required.')).toBeDefined()
+    within(dialog).getByText('Name is required.')
 
     type(within(dialog).getByLabelText('Name'), ' Night owls ')
     await click(within(dialog).getByRole('button', { name: 'Create group' }))
@@ -516,9 +514,7 @@ describe('Groups', () => {
     expect(callsTo('POST', '/api/groups')[0]?.body).toEqual({
       name: 'Night owls',
     })
-    expect(
-      await screen.findByRole('heading', { name: 'Night owls' })
-    ).toBeDefined()
+    await screen.findByRole('heading', { name: 'Night owls' })
   })
 
   test('an owner adds a friend and removes a member', async () => {
@@ -529,10 +525,12 @@ describe('Groups', () => {
     const select = await screen.findByLabelText('Friend to add')
     await waitFor(() =>
       expect(
-        within(select).queryByRole('option', { name: /Ana/ })
-      ).not.toBeNull()
+        within(select).queryByRole('option', { name: /Ana/ }) !== null
+      ).toBe(true)
     )
-    expect(within(select).queryByRole('option', { name: /Bob/ })).toBeNull()
+    expect(within(select).queryByRole('option', { name: /Bob/ }) === null).toBe(
+      true
+    )
     type(select, ANA.id)
     await click(screen.getByRole('button', { name: 'Add member' }))
     expect(callsTo('POST', '/api/groups/g_1/members')[0]?.body).toEqual({
@@ -544,7 +542,9 @@ describe('Groups', () => {
     await click(within(confirm).getByRole('button', { name: 'Remove member' }))
     expect(callsTo('DELETE', '/api/groups/g_1/members/u_bob')).toHaveLength(1)
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Remove Bob' })).toBeNull()
+      expect(
+        screen.queryByRole('button', { name: 'Remove Bob' }) === null
+      ).toBe(true)
     )
   })
 
@@ -576,17 +576,19 @@ describe('Groups', () => {
     await openGroup('GPU pool')
 
     const leave = await screen.findByRole('button', { name: 'Leave GPU pool' })
-    expect(screen.queryByRole('button', { name: 'Edit group' })).toBeNull()
-    expect(screen.queryByLabelText('Friend to add')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Remove Bob' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Edit group' }) === null).toBe(
+      true
+    )
+    expect(screen.queryByLabelText('Friend to add') === null).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Remove Bob' }) === null).toBe(
+      true
+    )
 
     await click(leave)
     const confirm = screen.getByRole('alertdialog', { name: 'Leave GPU pool?' })
     await click(within(confirm).getByRole('button', { name: 'Leave group' }))
     expect(callsTo('DELETE', '/api/groups/g_1/members/u_me')).toHaveLength(1)
-    expect(
-      await screen.findByRole('button', { name: 'Open GPU pool' })
-    ).toBeDefined()
+    await screen.findByRole('button', { name: 'Open GPU pool' })
   })
 
   test('a 403 on add reports it and refetches the role', async () => {
@@ -600,16 +602,14 @@ describe('Groups', () => {
     const select = await screen.findByLabelText('Friend to add')
     await waitFor(() =>
       expect(
-        within(select).queryByRole('option', { name: /Ana/ })
-      ).not.toBeNull()
+        within(select).queryByRole('option', { name: /Ana/ }) !== null
+      ).toBe(true)
     )
     const before = callsTo('GET', '/api/groups/g_1').length
     type(select, ANA.id)
     await click(screen.getByRole('button', { name: 'Add member' }))
 
-    expect(
-      await screen.findByText("You don't have permission to do that.")
-    ).toBeDefined()
+    await screen.findByText("You don't have permission to do that.")
     await waitFor(() =>
       expect(callsTo('GET', '/api/groups/g_1').length).toBeGreaterThan(before)
     )
