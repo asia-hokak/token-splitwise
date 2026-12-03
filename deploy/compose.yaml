@@ -7,6 +7,8 @@ services:
       dockerfile: deploy/Dockerfile
     image: token-splitwise:local
     restart: unless-stopped
+    # Shutdown waits up to 15s for in-flight requests; Docker's default is 10s.
+    stop_grace_period: 20s
     depends_on:
       db:
         condition: service_healthy
