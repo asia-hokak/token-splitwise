@@ -47,9 +47,11 @@ func TestWiredRoutesAreServed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/me", nil))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("GET /api/me = %d, want 401 from a registered session route", rec.Code)
+	for _, path := range []string{"/api/me", "/api/balances"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("GET %s = %d, want 401 from a registered session route", path, rec.Code)
+		}
 	}
 }
