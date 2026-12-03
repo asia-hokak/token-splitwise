@@ -30,8 +30,8 @@ func TestRegistryCancelShares(t *testing.T) {
 
 	r.CancelShares(map[string]error{"a": resource.ErrShareExpired, "": resource.ErrShareRevoked, "missing": resource.ErrShareRevoked})
 
-	if ctxA1.Err() == nil || ctxA2.Err() == nil {
-		t.Error("requests on share a were not cancelled")
+	if context.Cause(ctxA1) != resource.ErrShareExpired || context.Cause(ctxA2) != resource.ErrShareExpired {
+		t.Errorf("causes on share a = %v, %v; want ErrShareExpired", context.Cause(ctxA1), context.Cause(ctxA2))
 	}
 	if ctxB.Err() != nil || ctxOwn.Err() != nil {
 		t.Error("a request outside the stopped shares was cancelled")
@@ -137,8 +137,8 @@ func TestWatchdogCancelsStoppedSharesAndRevokedGrants(t *testing.T) {
 	if !errors.Is(context.Cause(ctxA1), resource.ErrShareRevoked) {
 		t.Errorf("revoked grant's cause = %v, want ErrShareRevoked", context.Cause(ctxA1))
 	}
-	if errors.Is(context.Cause(ctxB), resource.ErrShareRevoked) {
-		t.Error("a stopped share's requests were cancelled as a revoked grant")
+	if !errors.Is(context.Cause(ctxB), resource.ErrLimitExhausted) {
+		t.Errorf("stopped share's cause = %v, want its reason ErrLimitExhausted", context.Cause(ctxB))
 	}
 	want := []resource.Grant{{ShareID: "a", BorrowerID: "u1"}, {ShareID: "a", BorrowerID: "u2"}, {ShareID: "b", BorrowerID: "u1"}}
 	if grants := <-asked; !reflect.DeepEqual(grants, want) {

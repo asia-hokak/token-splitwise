@@ -47,21 +47,26 @@ func (r *Registry) Register(shareID, borrowerID string, cancel context.CancelCau
 	})
 }
 
-// CancelShares never cancels own-resource requests, even when given "".
+// CancelShares cancels every request on each share with that share's reason as the cause.
+// It never cancels own-resource requests, even when given "".
 func (r *Registry) CancelShares(stopped map[string]error) {
-	var cancels []context.CancelCauseFunc
+	type stop struct {
+		cancel context.CancelCauseFunc
+		reason error
+	}
+	var stops []stop
 	r.mu.Lock()
-	for id := range stopped {
+	for id, reason := range stopped {
 		if id == "" {
 			continue
 		}
 		for _, f := range r.byShare[id] {
-			cancels = append(cancels, f.cancel)
+			stops = append(stops, stop{f.cancel, reason})
 		}
 	}
 	r.mu.Unlock()
-	for _, cancel := range cancels {
-		cancel(nil)
+	for _, s := range stops {
+		s.cancel(s.reason)
 	}
 }
 

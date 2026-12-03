@@ -90,6 +90,19 @@ func (s *sseWriter) sendError(code, message string) {
 	_ = s.send(b)
 }
 
+// stopCode gives a stream the server stopped the code admission returns for the same cause.
+func stopCode(cause error) (code, reason string) {
+	switch {
+	case errors.Is(cause, resource.ErrShareRevoked):
+		return "share_revoked", "This share was revoked; the request was stopped."
+	case errors.Is(cause, resource.ErrShareExpired):
+		return "share_expired", "This share has expired; the request was stopped."
+	case errors.Is(cause, resource.ErrLimitExhausted):
+		return "limit_exhausted", "This share's limit is used up; the request was stopped."
+	}
+	return "request_cancelled", "request cancelled"
+}
+
 var errStreamEvent = fmt.Errorf("%w: error event in stream", ErrUpstream)
 
 // A stream that ends before handle reports done is an upstream error.
@@ -108,11 +121,9 @@ func pump(ctx context.Context, in *sseReader, out *sseWriter, handle func(data [
 			continue
 		}
 		switch {
-		case errors.Is(context.Cause(ctx), resource.ErrShareRevoked):
-			out.sendError("share_revoked", "the share is revoked")
-			return OutcomeCancelled, ctx.Err()
 		case ctx.Err() != nil:
-			out.sendError("request_cancelled", "request cancelled")
+			code, reason := stopCode(context.Cause(ctx))
+			out.sendError(code, reason)
 			return OutcomeCancelled, ctx.Err()
 		case errors.Is(err, errClientGone):
 			return OutcomeCancelled, err

@@ -410,36 +410,59 @@ func TestGatewayReplayedRequestIDIsNotDoubleCounted(t *testing.T) {
 	}
 }
 
-func TestGatewayStoppedShareCancelsStreamWithinWatchdogInterval(t *testing.T) {
-	g := newGateway(t)
-	ctx, stop := context.WithCancel(g.ctx)
-	defer stop()
-	go g.h.runWatchdog(ctx)
+// A stream the watchdog stops ends with the code admission would give for the same reason.
+func TestGatewayStoppedShareEndsStreamWithAdmissionCode(t *testing.T) {
+	for _, tc := range []struct{ name, stop, code string }{
+		{"revoked", `UPDATE shares SET status = 'revoked' WHERE id = $1`, "share_revoked"},
+		{"provider deleted", `UPDATE providers SET deleted_at = now() WHERE id = (SELECT provider_id FROM shares WHERE id = $1)`, "share_revoked"},
+		{"expired", `UPDATE shares SET status = 'expired' WHERE id = $1`, "share_expired"},
+		{"past ends_at", `UPDATE shares SET starts_at = now() - interval '1 hour', ends_at = now() WHERE id = $1`, "share_expired"},
+		{"USD cap spent", `UPDATE shares SET spent_nano = usd_limit_nano WHERE id = $1`, "limit_exhausted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newGateway(t)
+			ctx, stop := context.WithCancel(g.ctx)
+			defer stop()
+			go g.h.runWatchdog(ctx)
 
-	done := make(chan *httptest.ResponseRecorder)
-	go func() { done <- g.chat(g.shareID, modelStall, true) }()
-	select {
-	case <-g.stalled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("stream never reached the upstream")
-	}
-	g.exec(`UPDATE shares SET status = 'revoked' WHERE id = $1`, g.shareID)
+			done := make(chan *httptest.ResponseRecorder)
+			go func() { done <- g.chat(g.shareID, modelStall, true) }()
+			select {
+			case <-g.stalled:
+			case <-time.After(5 * time.Second):
+				t.Fatal("stream never reached the upstream")
+			}
+			g.exec(tc.stop, g.shareID)
 
-	var rec *httptest.ResponseRecorder
-	select {
-	case rec = <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("revoked share's stream was not cancelled")
+			var rec *httptest.ResponseRecorder
+			select {
+			case rec = <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("stopped share's stream was not cancelled")
+			}
+			assertStopEnd(t, rec.Body.String(), tc.code)
+			evs := g.events()
+			if len(evs) != 1 || evs[0].outcome != OutcomeCancelled || evs[0].resolution != "unresolved_usage" || evs[0].input != nil {
+				t.Fatalf("events = %+v, want one cancelled unresolved_usage event", evs)
+			}
+			if _, reserved := g.spentReserved(); reserved != 0 {
+				t.Fatalf("reserved = %d after cancellation, want 0", reserved)
+			}
+		})
 	}
-	if !strings.Contains(rec.Body.String(), "request_cancelled") {
-		t.Errorf("client stream did not end with a cancellation event: %q", rec.Body.String())
-	}
-	evs := g.events()
-	if len(evs) != 1 || evs[0].outcome != OutcomeCancelled || evs[0].resolution != "unresolved_usage" || evs[0].input != nil {
-		t.Fatalf("events = %+v, want one cancelled unresolved_usage event", evs)
-	}
-	if _, reserved := g.spentReserved(); reserved != 0 {
-		t.Fatalf("reserved = %d after cancellation, want 0", reserved)
+}
+
+func assertStopEnd(t *testing.T, body, code string) {
+	t.Helper()
+	assertGenericErrorEnd(t, body, code)
+	want := map[string]string{
+		"share_revoked":   "This share was revoked; the request was stopped.",
+		"share_expired":   "This share has expired; the request was stopped.",
+		"limit_exhausted": "This share's limit is used up; the request was stopped.",
+	}[code]
+	events := clientEvents(t, body)
+	if e, _ := decode(t, events[len(events)-1])["error"].(map[string]any); e["message"] != want || e["type"] != code {
+		t.Fatalf("stop event = %v, want message %q and type %q", e, want, code)
 	}
 }
 
@@ -481,9 +504,7 @@ func TestGatewayRemovedMemberStreamEndsOthersContinue(t *testing.T) {
 	g.exec(`DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`, group, g.borrower)
 	select {
 	case rec := <-removed:
-		if !strings.Contains(rec.Body.String(), `"code":"share_revoked"`) {
-			t.Errorf("removed member's stream did not end with share_revoked: %q", rec.Body.String())
-		}
+		assertStopEnd(t, rec.Body.String(), "share_revoked")
 	case <-time.After(2 * time.Second):
 		t.Fatal("removed member's stream was not cancelled")
 	}
@@ -534,9 +555,7 @@ func TestGatewayRevokedGroupShareCancelsEveryMember(t *testing.T) {
 	for _, done := range streams {
 		select {
 		case rec := <-done:
-			if !strings.Contains(rec.Body.String(), "request_cancelled") {
-				t.Errorf("stream did not end with a cancellation event: %q", rec.Body.String())
-			}
+			assertStopEnd(t, rec.Body.String(), "share_revoked")
 		case <-time.After(2 * time.Second):
 			t.Fatal("revoked share's stream was not cancelled")
 		}
@@ -559,9 +578,7 @@ func TestGatewaySpentCapCancelsInFlightWithoutWatchdog(t *testing.T) {
 	}
 	select {
 	case rec := <-done:
-		if !strings.Contains(rec.Body.String(), "request_cancelled") {
-			t.Errorf("stream did not end with a cancellation event: %q", rec.Body.String())
-		}
+		assertStopEnd(t, rec.Body.String(), "limit_exhausted")
 	case <-time.After(2 * time.Second):
 		t.Fatal("settling past the USD cap did not cancel the in-flight stream")
 	}
