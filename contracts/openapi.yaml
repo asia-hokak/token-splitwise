@@ -1162,7 +1162,7 @@ components:
     Handle:
       type: string
       pattern: "^[a-z0-9_]{3,32}$"
-    Timestamp: { type: string, format: date-time }
+    Timestamp: { type: string, format: date-time, description: RFC 3339; seconds are 00-59 (never a leap second). }
     Money:
       type: object
       required: [amount, currency]

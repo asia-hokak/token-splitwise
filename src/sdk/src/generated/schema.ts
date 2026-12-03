@@ -688,7 +688,10 @@ export interface components {
         /** @description Opaque, URL-safe identifier. */
         Id: string;
         Handle: string;
-        /** Format: date-time */
+        /**
+         * Format: date-time
+         * @description RFC 3339; seconds are 00-59 (never a leap second).
+         */
         Timestamp: string;
         Money: {
             /**
