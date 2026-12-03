@@ -84,7 +84,7 @@ func (s *Service) Register(ctx context.Context, handle, displayName, password st
 		if err != nil {
 			return fmt.Errorf("auth: insert user: %w", err)
 		}
-		sess, err = createSession(ctx, tx, u.ID)
+		sess, _, err = createSession(ctx, tx, u.ID)
 		return err
 	})
 	if err != nil {
@@ -120,21 +120,24 @@ func (s *Service) Login(ctx context.Context, handle, password string) (User, Ses
 		return User{}, Session{}, ErrUnauthenticated
 	}
 	var sess Session
+	var evicted []string
 	err = storage.WithTx(ctx, s.pool, func(tx pgx.Tx) (err error) {
-		sess, err = createSession(ctx, tx, u.ID)
+		sess, evicted, err = createSession(ctx, tx, u.ID)
 		return err
 	})
 	if err != nil {
 		return User{}, Session{}, err
 	}
+	s.sessionsRevoked(u.ID, evicted)
 	return u, sess, nil
 }
 
 // createSession keeps the user's maxSessions newest live sessions and deletes the rest,
-// dead ones included, so the cap also bounds the rows a user can accumulate.
-func createSession(ctx context.Context, tx pgx.Tx, userID string) (Session, error) {
+// dead ones included, so the cap also bounds the rows a user can accumulate. It returns the
+// ids it deleted.
+func createSession(ctx context.Context, tx pgx.Tx, userID string) (Session, []string, error) {
 	if err := lockUser(ctx, tx, userID); err != nil {
-		return Session{}, err
+		return Session{}, nil, err
 	}
 	token, digest := newToken(sessionPrefix)
 	sess := Session{Token: token}
@@ -143,16 +146,24 @@ func createSession(ctx context.Context, tx pgx.Tx, userID string) (Session, erro
 		userID, digest, SessionTTL.Seconds(),
 	).Scan(&sess.ID, &sess.ExpiresAt)
 	if err != nil {
-		return Session{}, fmt.Errorf("auth: insert session: %w", err)
+		return Session{}, nil, fmt.Errorf("auth: insert session: %w", err)
 	}
 	// uuidv7 ids are time-ordered; created_at is the transaction start, which a lock wait skews.
-	_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id NOT IN (
+	evicted, err := sessionIDs(ctx, tx, `DELETE FROM sessions WHERE user_id = $1 AND id NOT IN (
 			SELECT id FROM sessions WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
-			ORDER BY id DESC LIMIT $2)`, userID, maxSessions)
+			ORDER BY id DESC LIMIT $2) RETURNING id::text`, userID, maxSessions)
 	if err != nil {
-		return Session{}, fmt.Errorf("auth: evict sessions: %w", err)
+		return Session{}, nil, fmt.Errorf("auth: evict sessions: %w", err)
 	}
-	return sess, nil
+	return sess, evicted, nil
+}
+
+func sessionIDs(ctx context.Context, q storage.Querier, sql string, args ...any) ([]string, error) {
+	rows, err := q.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // lockUser serialises a user's capped inserts so two of them cannot both see room. NO KEY
@@ -189,28 +200,34 @@ func (s *Service) Logout(ctx context.Context, userID, sessionID string) error {
 	if !isUUID(sessionID) {
 		return nil
 	}
-	_, err := s.pool.Exec(ctx, `UPDATE sessions SET revoked_at = now()
-		WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`, sessionID, userID)
+	revoked, err := sessionIDs(ctx, s.pool, `UPDATE sessions SET revoked_at = now()
+		WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING id::text`, sessionID, userID)
 	if err != nil {
 		return fmt.Errorf("auth: revoke session: %w", err)
 	}
+	s.sessionsRevoked(userID, revoked)
 	return nil
 }
 
 // LogoutAll revokes every session of the user except keepSessionID; "" keeps none.
 func (s *Service) LogoutAll(ctx context.Context, userID, keepSessionID string) error {
-	return revokeSessions(ctx, s.pool, userID, keepSessionID)
+	revoked, err := revokeSessions(ctx, s.pool, userID, keepSessionID)
+	if err != nil {
+		return err
+	}
+	s.sessionsRevoked(userID, revoked)
+	return nil
 }
 
-func revokeSessions(ctx context.Context, q storage.Querier, userID, keepSessionID string) error {
+func revokeSessions(ctx context.Context, q storage.Querier, userID, keepSessionID string) ([]string, error) {
 	var keep any
 	if isUUID(keepSessionID) {
 		keep = keepSessionID
 	}
-	_, err := q.Exec(ctx, `UPDATE sessions SET revoked_at = now()
-		WHERE user_id = $1 AND revoked_at IS NULL AND id IS DISTINCT FROM $2::uuid`, userID, keep)
+	revoked, err := sessionIDs(ctx, q, `UPDATE sessions SET revoked_at = now()
+		WHERE user_id = $1 AND revoked_at IS NULL AND id IS DISTINCT FROM $2::uuid RETURNING id::text`, userID, keep)
 	if err != nil {
-		return fmt.Errorf("auth: revoke sessions: %w", err)
+		return nil, fmt.Errorf("auth: revoke sessions: %w", err)
 	}
-	return nil
+	return revoked, nil
 }

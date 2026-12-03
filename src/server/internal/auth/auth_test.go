@@ -295,7 +295,7 @@ func TestSessionCapEvictsOldest(t *testing.T) {
 	var second string
 	for i := range maxSessions - 1 {
 		err := storage.WithTx(f.ctx, f.pool, func(tx pgx.Tx) error {
-			s, err := createSession(f.ctx, tx, alice.ID)
+			s, _, err := createSession(f.ctx, tx, alice.ID)
 			if i == 0 {
 				second = s.ID
 			}

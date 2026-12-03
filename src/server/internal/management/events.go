@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -49,50 +50,74 @@ type eventHub struct {
 	writeTimeout time.Duration
 
 	mu        sync.Mutex
-	streams   map[string]map[chan struct{}]struct{}
+	streams   map[string]map[*subscriber]struct{}
 	total     int
 	closeOnce sync.Once
 }
 
+type subscriber struct {
+	sessionID string
+	// wake holds at most one pending wake-up, so bursts coalesce.
+	wake chan struct{}
+	// revoked is closed, under the hub's mutex, when the stream's session is revoked.
+	revoked chan struct{}
+	ended   bool
+}
+
+func (s *subscriber) signal() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
 func newEventHub(pool *pgxpool.Pool) *eventHub {
-	return &eventHub{pool: pool, done: make(chan struct{}), streams: map[string]map[chan struct{}]struct{}{},
+	return &eventHub{pool: pool, done: make(chan struct{}), streams: map[string]map[*subscriber]struct{}{},
 		recheck: sessionRecheck, maxStreams: maxStreamsTotal, writeTimeout: eventWriteTimeout}
 }
 
-// subscribe returns a wake channel; it holds at most one pending wake-up, so bursts coalesce.
-func (h *eventHub) subscribe(userID string) (chan struct{}, bool) {
+func (h *eventHub) subscribe(userID, sessionID string) (*subscriber, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.streams[userID]) >= maxStreamsPerUser || h.total >= h.maxStreams {
 		return nil, false
 	}
 	if h.streams[userID] == nil {
-		h.streams[userID] = map[chan struct{}]struct{}{}
+		h.streams[userID] = map[*subscriber]struct{}{}
 	}
-	wake := make(chan struct{}, 1)
-	h.streams[userID][wake] = struct{}{}
+	sub := &subscriber{sessionID: sessionID, wake: make(chan struct{}, 1), revoked: make(chan struct{})}
+	h.streams[userID][sub] = struct{}{}
 	h.total++
-	return wake, true
+	return sub, true
 }
 
-func (h *eventHub) unsubscribe(userID string, wake chan struct{}) {
+func (h *eventHub) unsubscribe(userID string, sub *subscriber) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	delete(h.streams[userID], wake)
+	delete(h.streams[userID], sub)
 	h.total--
 	if len(h.streams[userID]) == 0 {
 		delete(h.streams, userID)
 	}
 }
 
+// endSessions ends the open streams of sessions just revoked; the recheck is only a backstop.
+func (h *eventHub) endSessions(userID string, sessionIDs []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for sub := range h.streams[userID] {
+		if !sub.ended && slices.Contains(sessionIDs, sub.sessionID) {
+			sub.ended = true
+			close(sub.revoked)
+		}
+	}
+}
+
 func (h *eventHub) wake(userID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for c := range h.streams[userID] {
-		select {
-		case c <- struct{}{}:
-		default:
-		}
+	for sub := range h.streams[userID] {
+		sub.signal()
 	}
 }
 
@@ -100,11 +125,8 @@ func (h *eventHub) wakeAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, user := range h.streams {
-		for c := range user {
-			select {
-			case c <- struct{}{}:
-			default:
-			}
+		for sub := range user {
+			sub.signal()
 		}
 	}
 }
@@ -169,12 +191,12 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	wake, ok := h.subscribe(userID)
+	sub, ok := h.subscribe(userID, api.SessionID(ctx))
 	if !ok {
 		api.RateLimited(w, 30*time.Second)
 		return
 	}
-	defer h.unsubscribe(userID, wake)
+	defer h.unsubscribe(userID, sub)
 
 	// Subscribe before taking the starting point, so nothing committed in between is lost.
 	// Replay starts lateCommitWindow before Last-Event-ID only if this server issued it, to
@@ -229,9 +251,9 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			checkedAt = time.Now()
 		}
-		next, err := h.send(ctx, w, rc, userID, cursor, sent)
+		next, err := h.send(ctx, w, rc, sub.revoked, userID, cursor, sent)
 		if err != nil {
-			if ctx.Err() == nil && !errors.Is(err, errClientGone) {
+			if ctx.Err() == nil && !errors.Is(err, errClientGone) && !errors.Is(err, errRevoked) {
 				slog.ErrorContext(ctx, "event stream", "request_id", api.RequestID(ctx), "error", err)
 			}
 			return
@@ -242,7 +264,9 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-h.done:
 			return
-		case <-wake:
+		case <-sub.revoked:
+			return
+		case <-sub.wake:
 		case <-recheck.C:
 			checkedAt = time.Time{}
 		case <-heartbeat.C:
@@ -285,16 +309,25 @@ func (h *eventHub) setDeadline(rc *http.ResponseController) {
 	_ = rc.SetWriteDeadline(time.Now().Add(h.writeTimeout))
 }
 
-var errClientGone = errors.New("client gone")
+var (
+	errClientGone = errors.New("client gone")
+	errRevoked    = errors.New("session revoked")
+)
 
 // send writes the rows after windowStart(cursor) that are not in sent, and returns the highest
 // id sent. sent keeps only ids inside the window.
-func (h *eventHub) send(ctx context.Context, w http.ResponseWriter, rc *http.ResponseController, userID, cursor string, sent map[string]struct{}) (string, error) {
+func (h *eventHub) send(ctx context.Context, w http.ResponseWriter, rc *http.ResponseController, revoked <-chan struct{}, userID, cursor string, sent map[string]struct{}) (string, error) {
 	after := windowStart(cursor)
 	for {
 		batch, err := notificationsAfter(ctx, h.pool, userID, after, replayBatch)
 		if err != nil {
 			return cursor, err
+		}
+		// Checked after the read: a row that committed after the revocation is never sent.
+		select {
+		case <-revoked:
+			return cursor, errRevoked
+		default:
 		}
 		wrote := false
 		for _, n := range batch {

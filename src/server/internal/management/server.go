@@ -111,6 +111,7 @@ func wire(ctx context.Context, cfg Config, pool *pgxpool.Pool, deps *handlerDeps
 
 	hub := newEventHub(pool)
 	hub.sessionAuth = deps.sessionAuth
+	authService.OnSessionsRevoked = hub.endSessions
 	routes := []api.Route{healthRoute, hub.route()}
 	routes = append(routes, notificationRoutes(pool)...)
 	routes = append(routes, auth.Routes(authService)...)

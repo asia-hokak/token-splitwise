@@ -64,8 +64,15 @@ func serveJSON(h http.Handler, method, path, bearer string, body any) *httptest.
 
 func register(t *testing.T, h http.Handler, handle string) (id, token string) {
 	t.Helper()
+	id, token, _ = registerWithPassword(t, h, handle)
+	return id, token
+}
+
+func registerWithPassword(t *testing.T, h http.Handler, handle string) (id, token, password string) {
+	t.Helper()
+	password = rand.Text()
 	rec := serveJSON(h, http.MethodPost, "/api/auth/register", "", map[string]string{
-		"handle": handle, "display_name": handle, "password": rand.Text(), "session_mode": "bearer",
+		"handle": handle, "display_name": handle, "password": password, "session_mode": "bearer",
 	})
 	var out struct {
 		Token string `json:"token"`
@@ -76,7 +83,74 @@ func register(t *testing.T, h http.Handler, handle string) (id, token string) {
 	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
 		t.Fatalf("register %s = %d %s", handle, rec.Code, rec.Body)
 	}
-	return out.User.ID, out.Token
+	return out.User.ID, out.Token, password
+}
+
+func login(t *testing.T, h http.Handler, handle, password string) string {
+	t.Helper()
+	rec := serveJSON(h, http.MethodPost, "/api/auth/login", "", map[string]string{
+		"handle": handle, "password": password, "session_mode": "bearer",
+	})
+	var out struct{ Token string }
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+		t.Fatalf("login %s = %d %s", handle, rec.Code, rec.Body)
+	}
+	return out.Token
+}
+
+// serveListening serves h with the hub listening, as Run does.
+func serveListening(t *testing.T, h http.Handler, pool *pgxpool.Pool, hub *eventHub) *httptest.Server {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { hub.listen(ctx); close(stopped) }()
+	srv := httptest.NewServer(h)
+	t.Cleanup(func() { hub.close(); srv.Close(); cancel(); <-stopped })
+	waitListening(t, pool)
+	return srv
+}
+
+func mustOpen(t *testing.T, srv *httptest.Server, token string) *stream {
+	t.Helper()
+	s, resp := openStream(t, srv, token, "")
+	if s == nil {
+		t.Fatalf("open stream = %d", resp.StatusCode)
+	}
+	return s
+}
+
+// endsAtOnce is far below the session re-check, so only revocation itself can end a stream.
+const endsAtOnce = time.Second
+
+func (s *stream) endsAtOnce(t *testing.T, what string) {
+	t.Helper()
+	select {
+	case <-s.closed:
+	case <-time.After(endsAtOnce):
+		t.Fatalf("stream still open %v after %s", endsAtOnce, what)
+	}
+}
+
+func (s *stream) staysOpen(t *testing.T, what string) {
+	t.Helper()
+	select {
+	case <-s.closed:
+		t.Fatalf("stream ended after %s", what)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// ids drains a closed stream's frames.
+func (s *stream) ids() []string {
+	var ids []string
+	for {
+		select {
+		case f := <-s.frames:
+			ids = append(ids, f.id)
+		default:
+			return ids
+		}
+	}
 }
 
 func TestWiredRoutesAreServed(t *testing.T) {
@@ -168,12 +242,7 @@ func TestWiredEventStreamFollowsItsSession(t *testing.T) {
 
 func TestWiredFriendAcceptReachesRequesterStream(t *testing.T) {
 	h, pool, hub := wiredHub(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	stopped := make(chan struct{})
-	go func() { hub.listen(ctx); close(stopped) }()
-	srv := httptest.NewServer(h)
-	t.Cleanup(func() { hub.close(); srv.Close(); cancel(); <-stopped })
-	waitListening(t, pool)
+	srv := serveListening(t, h, pool, hub)
 	_, aliceToken := register(t, h, "alice")
 	_, bobToken := register(t, h, "bob")
 
@@ -209,12 +278,7 @@ func TestWiredFriendAcceptReachesRequesterStream(t *testing.T) {
 // stream survives to carry the notification.
 func TestWiredPasswordChangeReachesOwnStream(t *testing.T) {
 	h, pool, hub := wiredHub(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	stopped := make(chan struct{})
-	go func() { hub.listen(ctx); close(stopped) }()
-	srv := httptest.NewServer(h)
-	t.Cleanup(func() { hub.close(); srv.Close(); cancel(); <-stopped })
-	waitListening(t, pool)
+	srv := serveListening(t, h, pool, hub)
 
 	password := rand.Text()
 	rec := serveJSON(h, http.MethodPost, "/api/auth/register", "", map[string]string{
@@ -251,6 +315,110 @@ func TestWiredPasswordChangeReachesOwnStream(t *testing.T) {
 		n.Subject != nil {
 		t.Fatalf("event = %+v, subject %s", ev, n.Subject)
 	}
+}
+
+func TestWiredPasswordChangeEndsOtherSessionsStreams(t *testing.T) {
+	h, pool, hub := wiredHub(t)
+	srv := serveListening(t, h, pool, hub)
+	alice, s1Token, password := registerWithPassword(t, h, "alice")
+	s2Token := login(t, h, "alice", password)
+	s1, s2 := mustOpen(t, srv, s1Token), mustOpen(t, srv, s2Token)
+
+	if rec := serveJSON(h, http.MethodPost, "/api/me/password", s1Token, map[string]string{
+		"current_password": password, "new_password": rand.Text(),
+	}); rec.Code != http.StatusNoContent {
+		t.Fatalf("change password = %d %s", rec.Code, rec.Body)
+	}
+	after := notify(t, pool, alice, "after the change")
+	s2.endsAtOnce(t, "its session was revoked by a password change")
+	for _, id := range s2.ids() {
+		if id == after {
+			t.Fatalf("revoked stream received %s, inserted after the revocation", after)
+		}
+	}
+
+	var ev struct {
+		Notification struct{ Kind string } `json:"notification"`
+	}
+	if err := json.Unmarshal([]byte(s1.next(t).data), &ev); err != nil || ev.Notification.Kind != "password_changed" {
+		t.Fatalf("own stream: %+v, %v", ev, err)
+	}
+	if f := s1.next(t); f.id != after {
+		t.Fatalf("own stream: frame %+v, want %s", f, after)
+	}
+	s1.staysOpen(t, "a password change it made")
+}
+
+func TestWiredLogoutEndsItsStreamAtOnce(t *testing.T) {
+	h, pool, hub := wiredHub(t)
+	srv := serveListening(t, h, pool, hub)
+	_, token := register(t, h, "alice")
+	s := mustOpen(t, srv, token)
+	if rec := serveJSON(h, http.MethodPost, "/api/auth/logout", token, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("logout = %d %s", rec.Code, rec.Body)
+	}
+	s.endsAtOnce(t, "logout")
+}
+
+func TestWiredLogoutAllEndsRevokedStreamsAtOnce(t *testing.T) {
+	h, pool, hub := wiredHub(t)
+	srv := serveListening(t, h, pool, hub)
+	alice, s1Token, password := registerWithPassword(t, h, "alice")
+	s2Token := login(t, h, "alice", password)
+	_, bobToken := register(t, h, "bob")
+	s1, s2, bob := mustOpen(t, srv, s1Token), mustOpen(t, srv, s2Token), mustOpen(t, srv, bobToken)
+
+	if rec := serveJSON(h, http.MethodPost, "/api/auth/logout-all", s1Token, map[string]bool{"keep_current": true}); rec.Code != http.StatusNoContent {
+		t.Fatalf("logout-all keeping current = %d %s", rec.Code, rec.Body)
+	}
+	s2.endsAtOnce(t, "logout-all from another session")
+	live := notify(t, pool, alice, "live")
+	if f := s1.next(t); f.id != live {
+		t.Fatalf("kept stream: frame %+v, want %s", f, live)
+	}
+
+	if rec := serveJSON(h, http.MethodPost, "/api/auth/logout-all", s1Token, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("logout-all = %d %s", rec.Code, rec.Body)
+	}
+	s1.endsAtOnce(t, "logout-all")
+	bob.staysOpen(t, "another user's logout-all")
+}
+
+func TestWiredRolledBackPasswordChangeEndsNoStream(t *testing.T) {
+	h, pool, hub := wiredHub(t)
+	srv := serveListening(t, h, pool, hub)
+	_, s1Token, password := registerWithPassword(t, h, "alice")
+	s2Token := login(t, h, "alice", password)
+	s2 := mustOpen(t, srv, s2Token)
+	// Fails the change's last statement, after the sessions were revoked in its transaction.
+	if _, err := pool.Exec(t.Context(), `
+		CREATE FUNCTION fail_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$;
+		CREATE TRIGGER fail_insert BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION fail_insert();`); err != nil {
+		t.Fatal(err)
+	}
+
+	if rec := serveJSON(h, http.MethodPost, "/api/me/password", s1Token, map[string]string{
+		"current_password": password, "new_password": rand.Text(),
+	}); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("failed change password = %d %s", rec.Code, rec.Body)
+	}
+	s2.staysOpen(t, "a rolled-back password change")
+	if rec := serveJSON(h, http.MethodGet, "/api/me", s2Token, nil); rec.Code != http.StatusOK {
+		t.Fatalf("session after a rolled-back change = %d", rec.Code)
+	}
+}
+
+func TestWiredSessionEvictionEndsItsStream(t *testing.T) {
+	h, pool, hub := wiredHub(t)
+	srv := serveListening(t, h, pool, hub)
+	alice, oldest, password := registerWithPassword(t, h, "alice")
+	s := mustOpen(t, srv, oldest)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO sessions (user_id, token_hash, expires_at)
+		SELECT $1, sha256(gen_random_uuid()::text::bytea), now() + interval '1 day' FROM generate_series(1, 49)`, alice); err != nil {
+		t.Fatal(err)
+	}
+	login(t, h, "alice", password)
+	s.endsAtOnce(t, "its session was evicted by a newer login")
 }
 
 // A proxy stream outlives any shutdown grace: its context must be cancelled while the server

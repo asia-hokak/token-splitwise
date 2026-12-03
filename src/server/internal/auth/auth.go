@@ -53,6 +53,15 @@ type Service struct {
 	revoker ShareRevoker
 	// Each argon2id run holds 64 MiB; unbounded concurrent logins could exhaust memory.
 	kdfSlots chan struct{}
+	// OnSessionsRevoked, if set before serving, runs after a revocation or eviction commits,
+	// so open streams of those sessions end at once. It must not block.
+	OnSessionsRevoked func(userID string, sessionIDs []string)
+}
+
+func (s *Service) sessionsRevoked(userID string, sessionIDs []string) {
+	if len(sessionIDs) > 0 && s.OnSessionsRevoked != nil {
+		s.OnSessionsRevoked(userID, sessionIDs)
+	}
 }
 
 func New(pool *pgxpool.Pool, revoker ShareRevoker) *Service {

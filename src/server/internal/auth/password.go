@@ -158,7 +158,8 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID, current
 	if err != nil {
 		return err
 	}
-	return storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+	var revoked []string
+	err = storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		// Matching the verified hash means a concurrent change cannot be silently overwritten.
 		tag, err := tx.Exec(ctx, `UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2`,
 			userID, hash, newHash)
@@ -168,7 +169,7 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID, current
 		if tag.RowsAffected() == 0 {
 			return wrong
 		}
-		if err := revokeSessions(ctx, tx, userID, sessionID); err != nil {
+		if revoked, err = revokeSessions(ctx, tx, userID, sessionID); err != nil {
 			return err
 		}
 		return storage.InsertNotification(ctx, tx, storage.Notification{
@@ -178,4 +179,9 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID, current
 			Body:   "All your other sessions were signed out. If this wasn't you, contact your server's admin.",
 		})
 	})
+	if err != nil {
+		return err
+	}
+	s.sessionsRevoked(userID, revoked)
+	return nil
 }
