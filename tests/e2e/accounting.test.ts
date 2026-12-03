@@ -278,6 +278,19 @@ describe.skipIf(!BASE)("accounting", () => {
   );
 
   test(
+    "a friend's net is the pair's direct balance only, without their group debts",
+    async () => {
+      const { owner, member, directCost } = await directAndGroupDebt();
+      const netWithFriend = async (user: User, friendId: string) => {
+        const friends = must(await call("GET", "/friends?limit=100", { session: user.session }), 200, "list friends").items;
+        return nano(friends.find((f: Json) => f.user.id === friendId).net);
+      };
+      expect([await netWithFriend(owner, member.id), await netWithFriend(member, owner.id)]).toEqual([directCost, -directCost]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "the totals count every entry by its own sign, so a group debt and a direct credit do not cancel",
     async () => {
       const { owner, member, g1, directCost, groupCost } = await directAndGroupDebt();
