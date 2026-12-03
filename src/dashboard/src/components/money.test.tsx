@@ -1,8 +1,8 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, test } from 'bun:test'
-import { Money, formatUsd } from './money'
+import { Money, formatExactUsd } from './money'
 
-describe('formatUsd', () => {
+describe('formatExactUsd', () => {
   test.each([
     ['0', '$0.00'],
     ['0.0', '$0.00'],
@@ -22,9 +22,11 @@ describe('formatUsd', () => {
     ['-999999999.999999999', '-$999,999,999.999999999'],
     ['1234567890', '$1,234,567,890.00'],
     ['-9223372036.854775807', '-$9,223,372,036.854775807'],
-    ['9999999999.999999999', '$9,999,999,999.999999999'],
+    ['9223372036.854775807', '$9,223,372,036.854775807'],
+    ['0.00036', '$0.00036'],
+    ['4.99964', '$4.99964'],
   ])('%p -> %p', (amount, expected) => {
-    expect(formatUsd(amount)).toBe(expected)
+    expect(formatExactUsd(amount)).toBe(expected)
   })
 
   test.each([
@@ -45,11 +47,14 @@ describe('formatUsd', () => {
     ['Infinity'],
     ['12345678901'],
     ['-12345678901.5'],
+    ['9223372036.854775808'],
+    ['-9223372036.854775808'],
+    ['9999999999.999999999'],
     ['1.0000000001'],
     ['$1.00'],
     ['１'],
   ])('rejects %p', (amount) => {
-    expect(formatUsd(amount)).toBeNull()
+    expect(formatExactUsd(amount)).toBeNull()
   })
 })
 
@@ -82,6 +87,17 @@ describe('Money', () => {
     const icon = el.querySelector('svg')
     expect(icon?.getAttribute('aria-hidden')).toBe('true')
     expect(icon?.getAttribute('class')).toContain('text-destructive')
+  })
+
+  test.each([
+    ['-0.00036', '-$0.00036'],
+    ['-4.99964', '-$4.99964'],
+  ])('signed: %p keeps every sub-cent digit', (amount, expected) => {
+    render(<Money value={amount} signed />)
+    const el = screen.getByText(expected)
+    expect(el.querySelector('svg')?.getAttribute('class')).toContain(
+      'text-destructive'
+    )
   })
 
   test('signed: zero has no sign and no icon', () => {

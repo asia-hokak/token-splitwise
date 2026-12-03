@@ -1,23 +1,20 @@
+import { formatAmount, formatUsd, toNano } from '@token-splitwise/sdk'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 type MoneyValue = { amount: string; currency: 'USD' }
 
-// Mirrors contracts/openapi.yaml `Money.amount`: response aggregates reach 10
-// integer digits (int64 nano-USD), beyond the 9-digit request cap.
-const MONEY_AMOUNT = /^(-?)(0|[1-9][0-9]{0,9})(?:\.([0-9]{1,9}))?$/
-
-// String operations only: up to 9 fraction digits would round through a float.
-export function formatUsd(amount: string): string | null {
-  const match = MONEY_AMOUNT.exec(amount)
-  if (!match) return null
-  const [, minus = '', integer = '0', fraction = ''] = match
-
-  const cents = fraction.replace(/0+$/, '').padEnd(2, '0')
-  const grouped = integer.replace(/\B(?=(\d{3})+$)/g, ',')
-  const isZero = integer === '0' && /^0*$/.test(fraction)
-
-  return `${isZero ? '' : minus}$${grouped}.${cents}`
+// Exact display: as many fraction digits as the amount has, at least 2, so the
+// SDK's rounding never applies. Null when the SDK rejects the amount.
+export function formatExactUsd(amount: string): string | null {
+  try {
+    const nano = toNano({ amount, currency: 'USD' })
+    const fraction = formatAmount(nano).split('.')[1] ?? ''
+    return formatUsd(nano, { fractionDigits: Math.max(2, fraction.length) })
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof RangeError) return null
+    throw error
+  }
 }
 
 type MoneyProps = {
@@ -28,7 +25,7 @@ type MoneyProps = {
 
 export function Money({ value, signed = false, className }: MoneyProps) {
   const amount = typeof value === 'string' ? value : value.amount
-  const formatted = formatUsd(amount)
+  const formatted = formatExactUsd(amount)
 
   if (formatted === null) {
     return (

@@ -1,7 +1,7 @@
 import { Suspense, lazy } from 'react'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { formatUsd } from '@/components/money'
+import { formatExactUsd } from '@/components/money'
 import { useRespondSettlement } from '../queries'
 import { useSplitwise } from './splitwise-provider'
 
@@ -25,7 +25,8 @@ export function SplitwiseDialogs() {
 
   const { settlement, type: decision } = dialog
   const from = settlement.from.display_name
-  const amount = formatUsd(settlement.amount.amount) ?? 'an unreadable amount'
+  const amount =
+    formatExactUsd(settlement.amount.amount) ?? 'an unreadable amount'
   const confirming = decision === 'confirm'
   return (
     <ConfirmDialog
