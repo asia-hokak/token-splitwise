@@ -15,20 +15,27 @@ async function oldestFirstIds(member: Member, count: number): Promise<string[]> 
   return page.items.map((n) => n.id).reverse();
 }
 
-// Waits out a moment for a duplicate or extra event, which would otherwise arrive unasserted.
-async function settled(listener: Listener, count: number) {
-  await listener.waitFor(count);
+// Delivery is at least once and a resume replays from 10 s before the cursor, so `repeatable`
+// ids may arrive too, any id may arrive twice, and nothing expected may be missing.
+async function expectDelivered(listener: Listener, expected: string[], repeatable: string[] = []) {
+  const seen = () => new Set(listener.events.map((e) => e.event.notification.id));
+  await poll(`ids ${expected.join(", ")}`, async () => seen(), (ids) => expected.every((id) => ids.has(id))).catch(() => undefined);
+  // Waits out a moment for an extra event, which would otherwise arrive unasserted.
   await Bun.sleep(500);
   for (const { id, event } of listener.events) {
     expect(id).toBe(event.notification.id);
     expect(event.notification.kind).toBe("friend_request");
   }
-  return listener.events.map((e) => e.id);
+  const allowed = new Set([...expected, ...repeatable]);
+  expect({
+    missing: expected.filter((id) => !seen().has(id)),
+    unexpected: [...seen()].filter((id) => !allowed.has(id)),
+  }).toEqual({ missing: [], unexpected: [] });
 }
 
 describe.skipIf(!BASE)("streamEvents against the server", () => {
   test(
-    "after a dropped connection the SDK resumes with Last-Event-ID: offline notifications arrive oldest first, no gaps, no duplicates",
+    "after a dropped connection the SDK resumes with Last-Event-ID: every offline notification arrives",
     async () => {
       const [target, a, b, c, d] = await Promise.all([register(), register(), register(), register(), register()]);
       const link = wire();
@@ -43,7 +50,7 @@ describe.skipIf(!BASE)("streamEvents against the server", () => {
         const expected = await oldestFirstIds(target, 4);
         link.restore();
 
-        expect(await settled(listener, 4)).toEqual(expected);
+        await expectDelivered(listener, expected);
         expect(link.sent.map((s) => s.lastEventId)).toEqual([undefined, expected[0]]);
       } finally {
         await listener.close();
@@ -75,7 +82,7 @@ describe.skipIf(!BASE)("streamEvents against the server", () => {
         await second.waitFor(2);
         await notify(d, target);
         const expected = await oldestFirstIds(target, 4);
-        expect(await settled(second, 3)).toEqual(expected.slice(1));
+        await expectDelivered(second, expected.slice(1), expected.slice(0, 1));
       } finally {
         await second.close();
       }

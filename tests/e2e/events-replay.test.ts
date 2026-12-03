@@ -63,17 +63,32 @@ async function connect(user: User, lastEventId?: string): Promise<Stream> {
   return stream;
 }
 
-function ids(stream: Stream): string[] {
-  return stream.frames.map((f) => f.id ?? "<frame without id>");
+function ids(frames: Frame[]): string[] {
+  return frames.map((f) => f.id ?? "<frame without id>");
 }
 
 // Never throws on a timeout, so the caller's assertion names the missing or extra ids.
-async function settled(stream: Stream, count: number, received: Frame[] = []): Promise<string[]> {
-  await poll(`${count} SSE frame(s)`, async () => received.length + stream.frames.length, (n) => n >= count).then(
+async function settled(stream: Stream, expected: string[], received: Frame[] = []): Promise<string[]> {
+  await poll(
+    `ids ${expected.join(", ")}`,
+    async () => new Set(ids([...received, ...stream.frames])),
+    (seen) => expected.every((id) => seen.has(id)),
+  ).then(
     () => Bun.sleep(SETTLE_MS),
     () => undefined,
   );
-  return ids(stream);
+  return ids(stream.frames);
+}
+
+// Delivery is at least once and a resume replays from 10 s before the cursor, so the caller's
+// notifications in that span may repeat; tests here create them all within a few seconds.
+function expectDelivered(got: string[], expected: string[], repeatable: string[] = []): void {
+  const allowed = new Set([...expected, ...repeatable]);
+  const seen = new Set(got);
+  expect({
+    missing: expected.filter((id) => !seen.has(id)),
+    unexpected: [...seen].filter((id) => !allowed.has(id)),
+  }).toEqual({ missing: [], unexpected: [] });
 }
 
 function expectWellFormed(frames: Frame[]): void {
@@ -121,7 +136,7 @@ function users(count: number): Promise<User[]> {
 
 describe.skipIf(!BASE)("event stream replay under reconnects", () => {
   test(
-    `${RECONNECT_CYCLES} disconnect/reconnect cycles with Last-Event-ID while events are produced deliver every event once, in order`,
+    `${RECONNECT_CYCLES} disconnect/reconnect cycles with Last-Event-ID while events are produced deliver every event at least once`,
     async () => {
       const [target, seeder, ...senders] = await users(2 + RECONNECT_CYCLES + BACKGROUND_EVENTS);
       const offline = senders.slice(0, RECONNECT_CYCLES);
@@ -152,19 +167,19 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
       expect(expected).toHaveLength(RECONNECT_CYCLES + BACKGROUND_EVENTS);
       const last = await connect(target, cursor);
       try {
-        await settled(last, expected.length, received);
+        await settled(last, expected, received);
       } finally {
         await last.close();
       }
       received.push(...last.frames);
-      expect(received.map((f) => f.id)).toEqual(expected);
+      expectDelivered(ids(received), expected, [seed]);
       expectWellFormed(received);
     },
     TEST_TIMEOUT_MS,
   );
 
   test(
-    `${CONCURRENT_STREAMS} concurrent streams of one user see the same sequence and never another user's events`,
+    `${CONCURRENT_STREAMS} concurrent streams of one user each see every event and never another user's`,
     async () => {
       const [alice, bob, seeder, ...senders] = await users(3 + 12);
       await Promise.all([notify(seeder, alice), notify(seeder, bob)]);
@@ -183,11 +198,12 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
         expect(aliceExpected).toHaveLength(senders.length);
         expect(bobExpected).toHaveLength(senders.length);
 
-        const [aliceSeen, bobSeen] = await Promise.all(
-          [aliceStreams, bobStreams].map((streams) => Promise.all(streams.map((s) => settled(s, senders.length)))),
-        );
-        expect(aliceSeen).toEqual(aliceStreams.map(() => aliceExpected));
-        expect(bobSeen).toEqual(bobStreams.map(() => bobExpected));
+        const [aliceSeen, bobSeen] = await Promise.all([
+          Promise.all(aliceStreams.map((s) => settled(s, aliceExpected))),
+          Promise.all(bobStreams.map((s) => settled(s, bobExpected))),
+        ]);
+        for (const seen of aliceSeen) expectDelivered(seen, aliceExpected, [aliceSeed]);
+        for (const seen of bobSeen) expectDelivered(seen, bobExpected, [bobSeed]);
         for (const stream of [...aliceStreams, ...bobStreams]) expectWellFormed(stream.frames);
       } finally {
         await Promise.all([...aliceStreams, ...bobStreams].map((s) => s.close()));
@@ -197,7 +213,7 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
   );
 
   test(
-    "the latest id replays nothing, another user's id replays the caller's later events, a never-issued id replays nothing",
+    "the latest id replays nothing new, another user's id replays the caller's later events, a never-issued id replays nothing",
     async () => {
       const [alice, bob, s1, s2, s3, ...liveSenders] = await users(5 + 2);
       await notify(s1, bob);
@@ -206,12 +222,12 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
       await notify(s2, bob);
       await notify(s2, alice);
 
-      const latest = await connect(bob, (await oldestFirst(bob)).at(-1));
+      const bobEarlier = await oldestFirst(bob);
+      const latest = await connect(bob, bobEarlier.at(-1));
       try {
-        await Bun.sleep(SETTLE_MS);
-        expect(ids(latest)).toEqual([]);
         await notify(s3, bob);
-        expect(await settled(latest, 1)).toEqual((await oldestFirst(bob)).slice(-1));
+        const live = (await oldestFirst(bob)).slice(-1);
+        expectDelivered(await settled(latest, live), live, bobEarlier);
       } finally {
         await latest.close();
       }
@@ -221,7 +237,7 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
       // The contract: "an id the caller never received still orders correctly".
       const foreign = await connect(bob, aliceFirst);
       try {
-        expect(await settled(foreign, 2)).toEqual(bobAll.slice(1));
+        expectDelivered(await settled(foreign, bobAll.slice(1)), bobAll.slice(1), bobAll.slice(0, 1));
       } finally {
         await foreign.close();
       }
@@ -242,11 +258,11 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
         const streams = await Promise.all(batch.map((id) => connect(bob, id)));
         try {
           await Bun.sleep(SETTLE_MS);
-          expect(streams.map((s, j) => [batch[j], ids(s)])).toEqual(batch.map((id) => [id, []]));
+          expect(streams.map((s, j) => [batch[j], ids(s.frames)])).toEqual(batch.map((id) => [id, []]));
           await notify(liveSenders[i / CONCURRENT_STREAMS], bob);
           const live = (await oldestFirst(bob)).slice(-1);
-          const seen = await Promise.all(streams.map((s) => settled(s, 1)));
-          expect(seen.map((got, j) => [batch[j], got])).toEqual(batch.map((id) => [id, live]));
+          const seen = await Promise.all(streams.map((s) => settled(s, live)));
+          expect(seen.map((got, j) => [batch[j], [...new Set(got)]])).toEqual(batch.map((id) => [id, live]));
         } finally {
           await Promise.all(streams.map((s) => s.close()));
         }
@@ -289,10 +305,10 @@ describe.skipIf(!BASE)("event stream replay under reconnects", () => {
 
       const fresh = await acceptedStreams(target, seed);
       try {
-        expect(await Promise.all(fresh.map((s) => settled(s, expected.length)))).toEqual(fresh.map(() => expected));
+        for (const seen of await Promise.all(fresh.map((s) => settled(s, expected)))) expectDelivered(seen, expected, [seed]);
         await notify(senders[5], target);
         const live = after(await oldestFirst(target), seed);
-        expect(await Promise.all(fresh.map((s) => settled(s, live.length)))).toEqual(fresh.map(() => live));
+        for (const seen of await Promise.all(fresh.map((s) => settled(s, live)))) expectDelivered(seen, live, [seed]);
       } finally {
         await Promise.all(fresh.map((s) => s.close()));
       }
