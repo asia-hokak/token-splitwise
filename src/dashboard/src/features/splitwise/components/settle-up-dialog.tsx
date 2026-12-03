@@ -171,7 +171,7 @@ export function SettleUpDialog({ defaults, onClose }: SettleUpDialogProps) {
                       <Button
                         type='button'
                         variant='link'
-                        className='h-auto p-0'
+                        className='h-auto p-0 text-foreground underline'
                         onClick={() => void friends.refetch()}
                       >
                         Try again

@@ -6,6 +6,7 @@ const TEXT = 4.5
 const GRAPHIC = 3
 const STATUS = ['success', 'warning', 'info', 'destructive']
 const CHARTS = ['chart-1', 'chart-2', 'chart-3', 'chart-4', 'chart-5']
+const FOCUS_SURFACES = ['background', 'card', 'popover']
 
 function parseVariants(css: string) {
   const variants = new Map<string, Tokens>()
@@ -41,6 +42,15 @@ function luminance(value: string) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
+function over(ink: string, alpha: number, surface: string) {
+  const [i, s] = [rgb(ink), rgb(surface)]
+  const channel = (k: number) =>
+    Math.round((i[k]! * alpha + s[k]! * (1 - alpha)) * 255)
+      .toString(16)
+      .padStart(2, '0')
+  return `#${[0, 1, 2].map(channel).join('')}`
+}
+
 function contrast(a: string, b: string) {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
   return (hi! + 0.05) / (lo! + 0.05)
@@ -53,19 +63,75 @@ function pairs(tokens: Tokens) {
     if (base !== key && tokens.has(base)) list.set(`${key} on ${base}`, TEXT)
   }
   for (const ink of ['foreground', 'muted-foreground']) {
-    for (const surface of ['background', 'card', 'popover', 'muted']) {
+    for (const surface of [
+      'background',
+      'card',
+      'popover',
+      'muted',
+      'accent',
+    ]) {
       list.set(`${ink} on ${surface}`, TEXT)
     }
   }
-  for (const surface of ['background', 'card']) {
+  list.set('muted-foreground on sidebar', TEXT)
+  list.set('background on foreground', TEXT)
+  for (const surface of FOCUS_SURFACES) {
     for (const ink of STATUS) list.set(`${ink} on ${surface}`, TEXT)
     list.set(`ring on ${surface}`, GRAPHIC)
   }
+  list.set('sidebar-ring on sidebar', GRAPHIC)
   for (const ink of CHARTS) list.set(`${ink} on background`, GRAPHIC)
   return list
 }
 
 const css = await Bun.file(new URL('./theme.css', import.meta.url)).text()
+const indexCss = await Bun.file(new URL('./index.css', import.meta.url)).text()
+
+type Ring = { source: string; token: string; alpha: number }
+
+// Each focus ring and outline the UI draws, after index.css's overrides.
+async function focusIndicators(tokens: Tokens) {
+  const rings: Ring[] = []
+  const outline = /@apply[^;]*\boutline-([a-z-]+)(?:\/(\d+))?/.exec(indexCss)
+  if (!outline) throw new Error('index.css sets no global outline colour')
+  rings.push({
+    source: 'index.css outline',
+    token: outline[1]!,
+    alpha: Number(outline[2] ?? 100) / 100,
+  })
+  const overrides = [
+    ...indexCss.matchAll(
+      /([^{}]+)\{\s*--tw-ring-color:\s*var\(--([\w-]+)\);?\s*\}/g
+    ),
+  ]
+  const src = new URL('..', import.meta.url).pathname
+  for await (const file of new Bun.Glob('**/*.tsx').scan(src)) {
+    if (file.includes('.test.')) continue
+    const text = await Bun.file(src + file).text()
+    for (const [cls = '', token = '', alpha] of text.matchAll(
+      /(?:[a-z-]+:)*focus-visible:ring-([a-z-]+)(?:\/(\d+))?/g
+    )) {
+      if (!tokens.has(token)) continue
+      const selector = `.${cls.replace(/[:/]/g, (c) => `\\${c}`)}:focus-visible`
+      const override = overrides.find(([, selectors = '']) =>
+        selectors
+          .replace(/\/\*[\s\S]*?\*\//g, '')
+          .split(',')
+          .some((s) => s.trim() === selector)
+      )
+      rings.push(
+        override
+          ? { source: `${file} ${cls}`, token: override[2]!, alpha: 1 }
+          : {
+              source: `${file} ${cls}`,
+              token,
+              alpha: Number(alpha ?? 100) / 100,
+            }
+      )
+    }
+  }
+  return rings
+}
 const variants = parseVariants(css)
 const colourKeys = [...variants.get(':root')!.keys()].filter(
   (key) => key !== 'radius'
@@ -102,6 +168,24 @@ describe('theme token contrast', () => {
         const ratio = contrast(tokens.get(ink)!, tokens.get(surface)!)
         if (ratio < min)
           failures.push(`${name} ${pair}: ${ratio.toFixed(2)} < ${min}`)
+      }
+    }
+    expect(failures).toEqual([])
+  })
+
+  test('every focus ring and outline meets 3:1 on the surfaces it sits on', async () => {
+    const failures: string[] = []
+    for (const [name, tokens] of variants) {
+      for (const ring of await focusIndicators(tokens)) {
+        for (const surface of FOCUS_SURFACES) {
+          const base = tokens.get(surface)!
+          const ink = over(tokens.get(ring.token)!, ring.alpha, base)
+          const ratio = contrast(ink, base)
+          if (ratio < GRAPHIC)
+            failures.push(
+              `${name} ${ring.source} on ${surface}: ${ratio.toFixed(2)}`
+            )
+        }
       }
     }
     expect(failures).toEqual([])

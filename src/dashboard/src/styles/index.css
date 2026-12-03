@@ -25,7 +25,7 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   body {
     @apply min-h-svh w-full bg-background font-inter text-foreground;
@@ -51,4 +51,11 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+/* components/ui stays vendored, so its half-opacity focus rings are made opaque here (WCAG 1.4.11). */
+.focus-visible\:ring-ring\/50:focus-visible,
+.focus-visible\:ring-destructive\/20:focus-visible,
+.dark\:focus-visible\:ring-destructive\/40:focus-visible {
+  --tw-ring-color: var(--ring);
 }

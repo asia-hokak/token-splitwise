@@ -47,8 +47,8 @@ export function Money({ value, signed = false, className }: MoneyProps) {
     return <span className={cn('tabular-nums', className)}>{formatted}</span>
   }
 
-  // Latte's success and destructive tokens fall below 4.5:1 as text, so the
-  // tone sits on an icon and the sign in the text carries the meaning.
+  // The tone sits on an icon and the sign carries the meaning, so colour is
+  // never the only signal (mono has no hue at all).
   const Icon = positive ? ArrowUp : ArrowDown
   return (
     <span
