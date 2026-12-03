@@ -14,7 +14,7 @@ type Auth int
 
 const (
 	Public   Auth = iota
-	Session       // bearer session token or ts_session cookie; never a tsk_ key
+	Session       // bearer session token or __Host-ts_session cookie; never a tsk_ key
 	ProxyKey      // bearer tsk_ key only; cookies are ignored
 )
 
@@ -42,7 +42,9 @@ type Route struct {
 	Handler    http.HandlerFunc
 }
 
-const SessionCookie = "ts_session"
+// __Host- makes the browser refuse a Domain attribute and require Path=/, so a sibling
+// subdomain cannot plant a session cookie the server would read first.
+const SessionCookie = "__Host-ts_session"
 
 const ProxyKeyPrefix = "tsk_"
 

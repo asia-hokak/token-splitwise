@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -246,6 +247,53 @@ func TestRegisterAndLoginHTTP(t *testing.T) {
 		t.Errorf("fields = %v", f)
 	}
 	wantError(t, h.do(principal{}, "POST", "/auth/login", `{"handle":`), 400, "validation_failed")
+}
+
+var hostCookieRE = regexp.MustCompile(`^__Host-ts_session=([^;]*); Path=/; Max-Age=(\d+); HttpOnly; Secure; SameSite=Strict$`)
+
+// hostCookie checks the raw header too, so an extra attribute such as Domain fails.
+func hostCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	raw := rec.Header().Values("Set-Cookie")
+	if len(raw) != 1 || !hostCookieRE.MatchString(raw[0]) {
+		t.Fatalf("Set-Cookie = %q", raw)
+	}
+	c, err := http.ParseSetCookie(raw[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Name != "__Host-ts_session" || c.Path != "/" || c.Domain != "" || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("cookie = %+v", c)
+	}
+	return c
+}
+
+func TestSessionCookieIsHostPrefixed(t *testing.T) {
+	h := newHTTPFixture(t)
+	h.signUp("alice")
+	login := func() principal {
+		t.Helper()
+		rec := h.do(principal{}, "POST", "/auth/login", `{"handle":"alice","password":"`+testPassword+`"}`)
+		want(t, rec, http.StatusOK)
+		c := hostCookie(t, rec)
+		if c.MaxAge <= 0 || c.Value == "" {
+			t.Fatalf("login cookie = %+v", c)
+		}
+		uid, sid, err := h.svc.AuthenticateSession(h.ctx, c.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return principal{uid, sid}
+	}
+	cleared := func(rec *httptest.ResponseRecorder) {
+		t.Helper()
+		want(t, rec, http.StatusNoContent)
+		if c := hostCookie(t, rec); c.Value != "" || c.MaxAge >= 0 {
+			t.Fatalf("cleared cookie = %+v", c)
+		}
+	}
+	cleared(h.do(login(), "POST", "/auth/logout", ""))
+	cleared(h.do(login(), "POST", "/auth/logout-all", ""))
 }
 
 func TestLogoutAndMeHTTP(t *testing.T) {

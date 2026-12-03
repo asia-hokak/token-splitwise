@@ -42,7 +42,7 @@ Everything is served from one origin. The contract's default `servers` entry is 
 |---|---|---|---|
 | `GET /healthz` | Liveness only, `{"status":"ok"}`. Reports nothing about dependencies | none | main |
 | `GET /v1/models`, `POST /v1/chat/completions` | OpenAI-compatible proxy | proxy API key `tsk_...` as bearer | main |
-| `/api/*` | Management API: auth, friends, groups, providers, shares, share requests, borrow, usage, balances, expenses, settlements, notifications | session: httpOnly `ts_session` cookie (dashboard) or bearer token (plugin) | main |
+| `/api/*` | Management API: auth, friends, groups, providers, shares, share requests, borrow, usage, balances, expenses, settlements, notifications | session: httpOnly `__Host-ts_session` cookie (dashboard) or bearer token (plugin) | main |
 | `GET /api/events` | SSE, one `Event` per notification. With `Last-Event-ID`, missed notifications are replayed oldest first, then live events stream | session | main |
 | anything else | Compiled dashboard from `TS_DASHBOARD_DIR`, with an `index.html` fallback; 404 when unset | none | main |
 

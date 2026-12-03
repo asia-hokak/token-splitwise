@@ -225,7 +225,8 @@ func writeSession(w http.ResponseWriter, status int, mode string, u user, sess s
 	api.WriteJSON(w, status, body)
 }
 
-// Secure even without TLS: the contract requires it, and browsers still send it to localhost.
+// Secure even without TLS: the contract and the __Host- prefix require it, and browsers still
+// send it to localhost.
 func setSessionCookie(w http.ResponseWriter, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     api.SessionCookie,

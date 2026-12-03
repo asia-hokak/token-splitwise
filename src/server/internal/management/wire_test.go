@@ -174,6 +174,63 @@ func TestWiredRoutesAreServed(t *testing.T) {
 	}
 }
 
+func getMeWithCookies(h http.Handler, cookieHeader string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, "/api/me", nil)
+	req.Header.Set("Cookie", cookieHeader)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestWiredSessionCookieNeedsHostPrefix(t *testing.T) {
+	h, _ := wiredHandler(t)
+	alice, aliceToken := register(t, h, "alice")
+	_, bobToken := register(t, h, "bob")
+
+	rec := getMeWithCookies(h, "ts_session="+aliceToken)
+	if rec.Code != http.StatusUnauthorized || errorCode(t, rec) != "unauthorized" {
+		t.Errorf("old cookie name = %d %s, want 401", rec.Code, rec.Body)
+	}
+	if sc := rec.Header().Values("Set-Cookie"); len(sc) != 0 {
+		t.Errorf("old cookie name: Set-Cookie = %q, want none", sc)
+	}
+
+	// A sibling subdomain can plant ts_session; it must never win over the victim's cookie.
+	for _, header := range []string{
+		"__Host-ts_session=" + aliceToken,
+		"ts_session=" + bobToken + "; __Host-ts_session=" + aliceToken,
+		"__Host-ts_session=" + aliceToken + "; ts_session=" + bobToken,
+	} {
+		rec := getMeWithCookies(h, header)
+		var me struct{ ID string }
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &me) != nil || me.ID != alice {
+			t.Errorf("Cookie %q = %d %s, want alice %s", header, rec.Code, rec.Body, alice)
+		}
+	}
+}
+
+func TestWiredEventsIgnoreOldCookieName(t *testing.T) {
+	h, _, hub := wiredHub(t)
+	srv := httptest.NewServer(h)
+	t.Cleanup(func() { hub.close(); srv.Close() })
+	_, token := register(t, h, "alice")
+
+	for _, tt := range []struct {
+		cookie string
+		status int
+	}{{"", 401}, {"ts_session", 401}, {"__Host-ts_session", 200}} {
+		_, resp := openStreamWith(t, srv, "", func(r *http.Request) {
+			r.Header.Del("Authorization")
+			if tt.cookie != "" {
+				r.AddCookie(&http.Cookie{Name: tt.cookie, Value: token})
+			}
+		})
+		if resp.StatusCode != tt.status {
+			t.Errorf("events with cookie %q = %d, want %d", tt.cookie, resp.StatusCode, tt.status)
+		}
+	}
+}
+
 func TestWiredModelsListIsRateLimitedPerUser(t *testing.T) {
 	deps := testDeps()
 	deps.limiters[api.ProxyLimit] = api.NewLimiter(1, time.Minute)
