@@ -361,7 +361,7 @@ func replaceProviderModels(ctx context.Context, tx pgx.Tx, providerID string, ol
 			return fmt.Errorf("resource: check models in use: %w", err)
 		}
 		if inUse {
-			return conflict("a model you are removing is still granted by a share")
+			return conflict("A share still grants a model you are removing; revoke or change that share first.")
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM provider_models WHERE provider_id = $1 AND model = ANY($2::text[])`,
 			providerID, removed); err != nil {

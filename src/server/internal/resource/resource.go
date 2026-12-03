@@ -57,7 +57,13 @@ func (f fieldErrors) err() error {
 	return &ValidationError{Fields: f}
 }
 
-func conflict(reason string) error { return fmt.Errorf("%w: %s", ErrConflict, reason) }
+// conflictError is ErrConflict with a message the handler shows the caller as is.
+type conflictError struct{ message string }
+
+func (e *conflictError) Error() string        { return "resource: conflict: " + e.message }
+func (e *conflictError) Is(target error) bool { return target == ErrConflict }
+
+func conflict(message string) error { return &conflictError{message} }
 
 // Service methods take an authenticated user id and scope every query by it.
 type Service struct {

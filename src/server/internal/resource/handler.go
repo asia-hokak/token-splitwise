@@ -40,6 +40,7 @@ func Routes(svc *Service) []api.Route {
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *ValidationError
+	var ce *conflictError
 	switch {
 	case errors.As(err, &ve):
 		api.Validation(w, ve.Fields)
@@ -47,8 +48,10 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		api.NotFound(w)
 	case errors.Is(err, ErrForbidden):
 		api.Error(w, http.StatusForbidden, "forbidden", "you can share only with friends and your groups")
+	case errors.As(err, &ce):
+		api.Error(w, http.StatusConflict, "conflict", ce.message)
 	case errors.Is(err, ErrConflict):
-		api.Error(w, http.StatusConflict, "conflict", "this conflicts with the current state")
+		api.Error(w, http.StatusConflict, "conflict", "This conflicts with the current state; reload and try again.")
 	default:
 		api.Internal(w, r, err)
 	}

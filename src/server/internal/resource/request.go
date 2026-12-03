@@ -192,7 +192,7 @@ func (s *Service) CreateShareRequest(ctx context.Context, requesterID string, in
 			VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6) RETURNING id::text`,
 			in.ProviderID, requesterID, ownerID, in.GroupID, terms, in.Message).Scan(&id)
 		if isUniqueViolation(err, "share_requests_one_open") {
-			return conflict("you already have an open request for this provider")
+			return conflict("You already have an open request for this provider.")
 		}
 		if err != nil {
 			return fmt.Errorf("resource: insert share request: %w", err)
@@ -236,7 +236,7 @@ func lockRequest(ctx context.Context, tx pgx.Tx, userID, id string) (ShareReques
 	}
 	models, err := liveProviderModels(ctx, tx, r.ProviderID, r.Owner.ID)
 	if errors.Is(err, ErrNotFound) {
-		return ShareRequest{}, nil, conflict("the provider no longer exists")
+		return ShareRequest{}, nil, conflict("This provider was deleted.")
 	}
 	if err != nil {
 		return ShareRequest{}, nil, err
@@ -246,6 +246,13 @@ func lockRequest(ctx context.Context, tx pgx.Tx, userID, id string) (ShareReques
 }
 
 func isOpen(status string) bool { return status == RequestPending || status == RequestCountered }
+
+func notYourTurn(status string) error {
+	if isOpen(status) {
+		return conflict("This request is waiting for the other person's answer.")
+	}
+	return conflict("This request was withdrawn or already answered.")
+}
 
 // AcceptShareRequest re-checks the terms; ones that no longer hold are ErrConflict.
 func (s *Service) AcceptShareRequest(ctx context.Context, userID, id string) (ShareRequest, error) {
@@ -262,29 +269,38 @@ func (s *Service) AcceptShareRequest(ctx context.Context, userID, id string) (Sh
 		case userID == r.Requester.ID && r.Status == RequestCountered:
 			terms, other = *r.CounterTerms, r.Owner.ID
 		default:
-			return conflict("you cannot accept a request that is " + r.Status)
+			return notYourTurn(r.Status)
+		}
+		otherRole := "requester"
+		if other == r.Owner.ID {
+			otherRole = "provider's owner"
 		}
 		grantee := Grantee{Type: GranteeUser, ID: r.Requester.ID}
 		if r.GroupID != "" {
 			grantee = Grantee{Type: GranteeGroup, ID: r.GroupID}
-			for _, u := range []string{r.Requester.ID, r.Owner.ID} {
+			for _, u := range []string{userID, other} {
 				if ok, err := isMember(ctx, tx, r.GroupID, u); err != nil {
 					return err
+				} else if !ok && u == userID {
+					return conflict("You are no longer in the group.")
 				} else if !ok {
-					return conflict("the requester and the owner must both still be in the group")
+					return conflict("The " + otherRole + " is no longer in the group.")
 				}
 			}
 		} else if ok, err := areFriends(ctx, tx, r.Requester.ID, r.Owner.ID); err != nil {
 			return err
 		} else if !ok {
-			return conflict("the requester and the owner are no longer friends")
+			return conflict("You are no longer friends with the " + otherRole + ".")
 		}
 		now := s.clock()
 		f := fieldErrors{}
 		starts := checkTerms(f, terms, now)
 		checkModelSubset(f, terms.Models, models)
+		if _, ok := f["ends_at"]; ok {
+			return conflict("The requested end date has already passed.")
+		}
 		if f.err() != nil {
-			return conflict("the terms are no longer valid")
+			return conflict("The requested terms no longer fit this provider.")
 		}
 
 		shareID, err := insertShare(ctx, tx, r.ProviderID, r.Owner.ID, grantee, ApprovalAuto, terms, starts, now)
@@ -316,7 +332,7 @@ func (s *Service) DeclineShareRequest(ctx context.Context, userID, id string) (S
 		case userID == r.Requester.ID && r.Status == RequestCountered:
 			other, title = r.Owner.ID, "Counter-proposal declined"
 		default:
-			return conflict("you cannot decline a request that is " + r.Status)
+			return notYourTurn(r.Status)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE share_requests SET status = 'declined', updated_at = $2 WHERE id = $1`,
 			r.ID, s.clock()); err != nil {
@@ -345,8 +361,11 @@ func (s *Service) CounterShareRequest(ctx context.Context, ownerID, id string, t
 		if err != nil {
 			return err
 		}
-		if ownerID != r.Owner.ID || !isOpen(r.Status) {
-			return conflict("only the owner can counter an open request")
+		if ownerID != r.Owner.ID {
+			return conflict("Only the provider's owner can counter this request.")
+		}
+		if !isOpen(r.Status) {
+			return conflict("This request was withdrawn or already answered.")
 		}
 		checkModelSubset(f, terms.Models, models)
 		if err := f.err(); err != nil {

@@ -372,3 +372,203 @@ func TestGroupShareRequestShowsTheGroup(t *testing.T) {
 		t.Fatalf("notification bodies = %q, %q", asked, decided)
 	}
 }
+
+func TestConflictMessages(t *testing.T) {
+	f := newFixture(t)
+	n := 0
+	user := func() string {
+		n++
+		return f.user(fmt.Sprintf("user%d", n))
+	}
+	friends := func() (string, string) {
+		a, b := user(), user()
+		f.befriend(a, b)
+		return a, b
+	}
+	share := func(terms ShareTerms) (string, string) {
+		lender, borrower := friends()
+		p := f.provider(lender, VisibilityFriends)
+		return lender, f.share(lender, p.ID, toUser(borrower), ApprovalAuto, terms).ID
+	}
+	changeShare := func(lender, id, action string) {
+		if _, err := f.s.ChangeShareState(f.ctx, lender, id, action); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask := func(asker string, p Provider, group string, terms ShareTerms) string {
+		r, err := f.s.CreateShareRequest(f.ctx, asker, ShareRequestCreate{ProviderID: p.ID, GroupID: group, Terms: terms})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	friendRequest := func() (owner, asker string, p Provider, id string) {
+		owner, asker = friends()
+		p = f.provider(owner, VisibilityFriends)
+		return owner, asker, p, ask(asker, p, "", f.terms())
+	}
+	groupRequest := func() (owner, asker, group, id string) {
+		owner, asker = user(), user()
+		group = f.group("g", user(), owner, asker)
+		p := f.provider(owner, VisibilityGroups, group)
+		return owner, asker, group, ask(asker, p, group, f.terms())
+	}
+	counter := func(owner, id string) {
+		if _, err := f.s.CounterShareRequest(f.ctx, owner, id, f.terms()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decline := func(owner, id string) {
+		if _, err := f.s.DeclineShareRequest(f.ctx, owner, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leave := func(group, member string) {
+		f.exec(`DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`, group, member)
+	}
+	post := func(user, path, body string) [4]string { return [4]string{user, "POST", path, body} }
+
+	cases := []struct {
+		name, want string
+		setup      func() [4]string
+	}{
+		{"edit a revoked share", "This share was revoked.", func() [4]string {
+			lender, id := share(f.terms())
+			changeShare(lender, id, ActionRevoke)
+			return [4]string{lender, "PATCH", "/shares/" + id, `{"request_limit":5}`}
+		}},
+		{"edit an expired share", "This share has expired.", func() [4]string {
+			lender, id := share(f.terms())
+			f.exec(`UPDATE shares SET status = 'expired' WHERE id = $1`, id)
+			return [4]string{lender, "PATCH", "/shares/" + id, `{"request_limit":5}`}
+		}},
+		{"revoke a revoked share", "This share was revoked.", func() [4]string {
+			lender, id := share(f.terms())
+			changeShare(lender, id, ActionRevoke)
+			return post(lender, "/shares/"+id+"/revoke", "")
+		}},
+		{"pause a paused share", "This share is already paused.", func() [4]string {
+			lender, id := share(f.terms())
+			changeShare(lender, id, ActionPause)
+			return post(lender, "/shares/"+id+"/pause", "")
+		}},
+		{"pause a scheduled share", "Only an active share can be paused.", func() [4]string {
+			terms := f.terms()
+			starts := f.now.Add(time.Hour)
+			terms.StartsAt = &starts
+			lender, id := share(terms)
+			return post(lender, "/shares/"+id+"/pause", "")
+		}},
+		{"resume an active share", "This share is not paused.", func() [4]string {
+			lender, id := share(f.terms())
+			return post(lender, "/shares/"+id+"/resume", "")
+		}},
+		{"remove a shared model", "A share still grants a model you are removing; revoke or change that share first.", func() [4]string {
+			lender, borrower := friends()
+			p := f.provider(lender, VisibilityFriends)
+			f.share(lender, p.ID, toUser(borrower), ApprovalAuto, f.terms("model-a"))
+			return [4]string{lender, "PATCH", "/providers/" + p.ID, `{"models":["model-b"]}`}
+		}},
+		{"ask twice", "You already have an open request for this provider.", func() [4]string {
+			_, asker, p, _ := friendRequest()
+			return post(asker, "/share-requests", `{"provider_id":"`+p.ID+`","terms":{"ends_at":"`+inADay()+`","models":["model-a"]}}`)
+		}},
+		{"accept after the provider is deleted", "This provider was deleted.", func() [4]string {
+			owner, asker, p, id := friendRequest()
+			counter(owner, id)
+			if err := f.s.DeleteProvider(f.ctx, owner, p.ID); err != nil {
+				t.Fatal(err)
+			}
+			return post(asker, "/share-requests/"+id+"/accept", "")
+		}},
+		{"accept a declined request", "This request was withdrawn or already answered.", func() [4]string {
+			owner, _, _, id := friendRequest()
+			decline(owner, id)
+			return post(owner, "/share-requests/"+id+"/accept", "")
+		}},
+		{"accept your own counter", "This request is waiting for the other person's answer.", func() [4]string {
+			owner, _, _, id := friendRequest()
+			counter(owner, id)
+			return post(owner, "/share-requests/"+id+"/accept", "")
+		}},
+		{"accept after the requester left the group", "The requester is no longer in the group.", func() [4]string {
+			owner, asker, group, id := groupRequest()
+			leave(group, asker)
+			return post(owner, "/share-requests/"+id+"/accept", "")
+		}},
+		{"accept a counter after the owner left the group", "The provider's owner is no longer in the group.", func() [4]string {
+			owner, asker, group, id := groupRequest()
+			counter(owner, id)
+			leave(group, owner)
+			return post(asker, "/share-requests/"+id+"/accept", "")
+		}},
+		{"accept after you left the group", "You are no longer in the group.", func() [4]string {
+			owner, _, group, id := groupRequest()
+			leave(group, owner)
+			return post(owner, "/share-requests/"+id+"/accept", "")
+		}},
+		{"accept after unfriending", "You are no longer friends with the requester.", func() [4]string {
+			owner, asker, _, id := friendRequest()
+			f.unfriend(owner, asker)
+			return post(owner, "/share-requests/"+id+"/accept", "")
+		}},
+		{"accept a counter after unfriending", "You are no longer friends with the provider's owner.", func() [4]string {
+			owner, asker, _, id := friendRequest()
+			counter(owner, id)
+			f.unfriend(owner, asker)
+			return post(asker, "/share-requests/"+id+"/accept", "")
+		}},
+		{"accept after the end date", "The requested end date has already passed.", func() [4]string {
+			owner, _, _, id := friendRequest()
+			f.exec(`UPDATE share_requests SET terms = jsonb_set(terms, '{ends_at}', to_jsonb($2::text)) WHERE id = $1`,
+				id, f.now.Add(-time.Hour).Format(time.RFC3339))
+			return post(owner, "/share-requests/"+id+"/accept", "")
+		}},
+		{"accept a model the provider dropped", "The requested terms no longer fit this provider.", func() [4]string {
+			owner, _, p, id := friendRequest()
+			if _, err := f.s.UpdateProvider(f.ctx, owner, p.ID, ProviderUpdate{Models: []string{"model-b"}}); err != nil {
+				t.Fatal(err)
+			}
+			return post(owner, "/share-requests/"+id+"/accept", "")
+		}},
+		{"decline an answered request", "This request was withdrawn or already answered.", func() [4]string {
+			owner, _, _, id := friendRequest()
+			decline(owner, id)
+			return post(owner, "/share-requests/"+id+"/decline", "")
+		}},
+		{"decline your own request", "This request is waiting for the other person's answer.", func() [4]string {
+			_, asker, _, id := friendRequest()
+			return post(asker, "/share-requests/"+id+"/decline", "")
+		}},
+		{"counter as the requester", "Only the provider's owner can counter this request.", func() [4]string {
+			_, asker, _, id := friendRequest()
+			return post(asker, "/share-requests/"+id+"/counter", `{"ends_at":"`+inADay()+`","models":["model-a"]}`)
+		}},
+		{"counter an answered request", "This request was withdrawn or already answered.", func() [4]string {
+			owner, _, _, id := friendRequest()
+			decline(owner, id)
+			return post(owner, "/share-requests/"+id+"/counter", `{"ends_at":"`+inADay()+`","models":["model-a"]}`)
+		}},
+	}
+	for _, c := range cases {
+		r := c.setup()
+		status, out, raw := f.call(r[0], r[1], r[2], r[3])
+		if e, _ := out["error"].(obj); status != http.StatusConflict || e["code"] != "conflict" || e["message"] != c.want {
+			t.Errorf("%s: %s %s = %d %s, want 409 conflict %q", c.name, r[1], r[2], status, raw, c.want)
+		}
+	}
+}
+
+func TestBareConflictIsStill409(t *testing.T) {
+	for _, err := range []error{ErrConflict, fmt.Errorf("resource: wrapped: %w", ErrConflict)} {
+		rec := httptest.NewRecorder()
+		writeError(rec, httptest.NewRequest("POST", "/shares", nil), err)
+		var out struct {
+			Error struct{ Code, Message string }
+		}
+		if jerr := json.Unmarshal(rec.Body.Bytes(), &out); jerr != nil || rec.Code != http.StatusConflict ||
+			out.Error.Code != "conflict" || out.Error.Message != "This conflicts with the current state; reload and try again." {
+			t.Errorf("%v: %d %s", err, rec.Code, rec.Body)
+		}
+	}
+}

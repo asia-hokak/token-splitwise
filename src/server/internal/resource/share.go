@@ -140,6 +140,13 @@ func scanShare(row pgx.Row) (Share, error) {
 
 func isTerminal(status string) bool { return status == StatusRevoked || status == StatusExpired }
 
+func stoppedShare(status string) error {
+	if status == StatusRevoked {
+		return conflict("This share was revoked.")
+	}
+	return conflict("This share has expired.")
+}
+
 // Order matters: terminal never changes, the period's end beats a pause, a pause beats exhaustion.
 func statusFor(current string, startsAt, endsAt time.Time, limitsUsedUp bool, now time.Time) string {
 	switch {
@@ -422,7 +429,7 @@ func (s *Service) UpdateShare(ctx context.Context, lenderID, id string, in Share
 			return err
 		}
 		if isTerminal(cur.Status) {
-			return conflict("the share is " + cur.Status)
+			return stoppedShare(cur.Status)
 		}
 		now := s.clock()
 		next := cur.Terms
@@ -505,8 +512,14 @@ func (s *Service) ChangeShareState(ctx context.Context, lenderID, id, action str
 			status, title = StatusRevoked, "Share revoked"
 		case action != ActionPause && action != ActionResume && action != ActionRevoke:
 			return ErrNotFound
+		case isTerminal(cur.Status):
+			return stoppedShare(cur.Status)
+		case action == ActionPause && cur.Status == StatusPaused:
+			return conflict("This share is already paused.")
+		case action == ActionPause:
+			return conflict("Only an active share can be paused.")
 		default:
-			return conflict("cannot " + action + " a share that is " + cur.Status)
+			return conflict("This share is not paused.")
 		}
 		if _, err := tx.Exec(ctx, `UPDATE shares SET status = $2, updated_at = $3 WHERE id = $1`, id, status, now); err != nil {
 			return fmt.Errorf("resource: change share state: %w", err)
