@@ -1,0 +1,509 @@
+package resource
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/storage"
+)
+
+func priced(nanos int64) AdmitRequest {
+	return AdmitRequest{Estimate: func(context.Context, storage.Querier, string, int) (accounting.Money, bool) {
+		return accounting.FromNanos(nanos), true
+	}}
+}
+
+func (f *fixture) reservation(id string) (reserved, spent int64, used int) {
+	f.t.Helper()
+	if err := f.pool.QueryRow(f.ctx, `SELECT reserved_nano, spent_nano, requests_used FROM shares WHERE id = $1`, id).
+		Scan(&reserved, &spent, &used); err != nil {
+		f.t.Fatal(err)
+	}
+	return reserved, spent, used
+}
+
+func (f *fixture) settle(shareID string, reserved int64, cost *accounting.Money) bool {
+	f.t.Helper()
+	var exhausted bool
+	err := storage.WithTx(f.ctx, f.pool, func(tx pgx.Tx) error {
+		var err error
+		exhausted, err = Settle(f.ctx, tx, shareID, reserved, cost)
+		return err
+	})
+	if err != nil {
+		f.t.Fatalf("Settle: %v", err)
+	}
+	return exhausted
+}
+
+func TestAdmitRejections(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol, eve := f.user("alice"), f.user("bob"), f.user("carol"), f.user("eve")
+	f.befriend(alice, bob)
+	g := f.group("g", alice, carol)
+	p := f.provider(alice, VisibilityFriends)
+
+	newShare := func(mutate func(*ShareTerms)) Share {
+		terms := f.terms()
+		if mutate != nil {
+			mutate(&terms)
+		}
+		return f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+	}
+	setStatus := func(status string) string {
+		sh := newShare(nil)
+		f.exec(`UPDATE shares SET status = $2 WHERE id = $1`, sh.ID, status)
+		return sh.ID
+	}
+	ask := f.share(alice, p.ID, toUser(bob), ApprovalAsk, f.terms())
+	future := newShare(func(t *ShareTerms) { start := f.now.Add(time.Hour); t.StartsAt = &start })
+	pastEnd := newShare(nil)
+	f.exec(`UPDATE shares SET ends_at = $2, starts_at = $3 WHERE id = $1`, pastEnd.ID, f.now, f.now.Add(-time.Hour))
+	usdCapped := newShare(func(t *ShareTerms) { t.USDLimit = usd("1") })
+	requestCapped := newShare(func(t *ShareTerms) { t.RequestLimit = intp(1) })
+	f.exec(`UPDATE shares SET requests_used = 1 WHERE id = $1`, requestCapped.ID)
+	unfriended := f.share(alice, p.ID, toUser(bob), ApprovalAuto, f.terms())
+	groupShare := f.share(alice, p.ID, toGroup(g), ApprovalAuto, f.terms())
+
+	tests := []struct {
+		name, user, id, model string
+		req                   AdmitRequest
+		want                  error
+	}{
+		{"malformed id", bob, "nope", "model-a", priced(1), ErrNotFound},
+		{"unknown id", bob, "0190f1c2-0000-7000-8000-000000000009", "model-a", priced(1), ErrNotFound},
+		{"someone else's share", eve, ask.ID, "model-a", priced(1), ErrNotFound},
+		{"someone else's provider", bob, p.ID, "model-a", priced(1), ErrNotFound},
+		{"lender through own group share", alice, groupShare.ID, "model-a", priced(1), ErrNotFound},
+		{"non-member on group share", bob, groupShare.ID, "model-a", priced(1), ErrNotFound},
+		{"paused", bob, setStatus(StatusPaused), "model-a", priced(1), ErrSharePaused},
+		{"revoked", bob, setStatus(StatusRevoked), "model-a", priced(1), ErrShareRevoked},
+		{"expired", bob, setStatus(StatusExpired), "model-a", priced(1), ErrShareExpired},
+		{"exhausted", bob, setStatus(StatusExhausted), "model-a", priced(1), ErrLimitExhausted},
+		{"active past ends_at", bob, pastEnd.ID, "model-a", priced(1), ErrShareExpired},
+		{"not started", bob, future.ID, "model-a", priced(1), ErrShareScheduled},
+		{"ask mode", bob, ask.ID, "model-a", priced(1), ErrShareRequiresApproval},
+		{"model not in share", bob, newShare(nil).ID, "model-b", priced(1), ErrModelNotAllowed},
+		{"no rate card on a USD cap", bob, usdCapped.ID, "model-a", AdmitRequest{}, ErrPricingUnavailable},
+		{"reservation over the USD cap", bob, usdCapped.ID, "model-a", priced(1_000_000_001), ErrLimitExhausted},
+		{"request limit used", bob, requestCapped.ID, "model-a", priced(1), ErrLimitExhausted},
+		{"own provider, unknown model", alice, p.ID, "model-z", AdmitRequest{}, ErrModelNotAllowed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, err := f.s.Admit(f.ctx, tt.user, tt.id, tt.model, tt.req)
+			wantErr(t, err, tt.want)
+			if a.Credential != nil {
+				t.Fatal("credential returned with a rejection")
+			}
+		})
+	}
+	f.unfriend(alice, bob)
+	_, err := f.s.Admit(f.ctx, bob, unfriended.ID, "model-a", priced(1))
+	wantErr(t, err, ErrShareRevoked)
+
+	if f.shareStatus(pastEnd.ID) != StatusExpired {
+		t.Fatal("admitting past ends_at did not expire the share")
+	}
+	if _, _, used := f.reservation(usdCapped.ID); used != 0 {
+		t.Fatalf("rejected admissions counted %d requests", used)
+	}
+}
+
+func TestAdmitReservesAndSettles(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.provider(alice, VisibilityFriends)
+	terms := f.terms("model-a", "model-b")
+	terms.USDLimit = usd("1")
+	terms.MaxOutputTokens = intp(1000)
+	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+
+	var asked int
+	var askedKind string
+	req := AdmitRequest{MaxOutputTokens: 5000, Estimate: func(_ context.Context, _ storage.Querier, kind string, max int) (accounting.Money, bool) {
+		askedKind, asked = kind, max
+		return accounting.FromNanos(300_000_000), true
+	}}
+	a, err := f.s.Admit(f.ctx, bob, sh.ID, "model-b", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.ShareID != sh.ID || a.ProviderID != p.ID || a.LenderID != alice || a.ProviderKind != KindAnthropic ||
+		a.Model != "model-b" || a.MaxOutputTokens != 1000 || asked != 1000 || askedKind != KindAnthropic || a.ReservedNano != 300_000_000 ||
+		string(a.Credential) != "synthetic-credential" {
+		t.Fatalf("admission = %+v (estimate asked for %d)", a, asked)
+	}
+	if reserved, _, used := f.reservation(sh.ID); reserved != 300_000_000 || used != 1 {
+		t.Fatalf("after admit reserved=%d used=%d", reserved, used)
+	}
+
+	second, err := f.s.Admit(f.ctx, bob, sh.ID, "model-a", priced(600_000_000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.s.Admit(f.ctx, bob, sh.ID, "model-a", priced(200_000_000))
+	wantErr(t, err, ErrLimitExhausted)
+
+	if err := f.s.Release(f.ctx, sh.ID, second.ReservedNano); err != nil {
+		t.Fatal(err)
+	}
+	if exhausted := f.settle(sh.ID, a.ReservedNano, usd("0.25")); exhausted {
+		t.Fatal("exhausted at 25%")
+	}
+	if reserved, spent, used := f.reservation(sh.ID); reserved != 0 || spent != 250_000_000 || used != 2 {
+		t.Fatalf("after settle reserved=%d spent=%d used=%d", reserved, spent, used)
+	}
+	if f.settle(sh.ID, 0, nil) {
+		t.Fatal("unresolved cost exhausted the share")
+	}
+	for user := range map[string]bool{alice: true, bob: true} {
+		if n := f.notifications(user, "share_limit_near") + f.notifications(user, "share_limit_reached"); n != 0 {
+			t.Fatalf("limit notification below 80%%: %d", n)
+		}
+	}
+
+	f.settle(sh.ID, 0, usd("0.6"))
+	f.settle(sh.ID, 0, usd("0.01"))
+	for _, user := range []string{alice, bob} {
+		if f.notifications(user, "share_limit_near") != 1 || f.notifications(user, "share_limit_reached") != 0 {
+			t.Fatalf("near notifications for %s after crossing 80%% twice", user)
+		}
+	}
+	if !f.settle(sh.ID, 0, usd("0.2")) || f.shareStatus(sh.ID) != StatusExhausted {
+		t.Fatal("share not exhausted at 106%")
+	}
+	f.settle(sh.ID, 0, usd("0.1"))
+	for _, user := range []string{alice, bob} {
+		if f.notifications(user, "share_limit_reached") != 1 {
+			t.Fatalf("reached notifications for %s = %d, want 1", user, f.notifications(user, "share_limit_reached"))
+		}
+	}
+	_, err = f.s.Admit(f.ctx, bob, sh.ID, "model-a", priced(1))
+	wantErr(t, err, ErrLimitExhausted)
+
+	f.exec(`UPDATE shares SET reserved_nano = 7 WHERE id = $1`, sh.ID)
+	if err := ResetReservations(f.ctx, f.pool); err != nil {
+		t.Fatal(err)
+	}
+	if reserved, _, _ := f.reservation(sh.ID); reserved != 0 {
+		t.Fatalf("reserved after reset = %d", reserved)
+	}
+}
+
+func TestAdmitRequestLimitAndDefaults(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.provider(alice, VisibilityFriends)
+	terms := f.terms()
+	terms.RequestLimit = intp(5)
+	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+
+	for i := 1; i <= 5; i++ {
+		a, err := f.s.Admit(f.ctx, bob, sh.ID, "model-a", AdmitRequest{})
+		if err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		if a.MaxOutputTokens != DefaultMaxOutputTokens || a.ReservedNano != 0 {
+			t.Fatalf("uncapped admission = %+v", a)
+		}
+		near, reached := f.notifications(bob, "share_limit_near"), f.notifications(bob, "share_limit_reached")
+		if want := map[int][2]int{1: {0, 0}, 3: {0, 0}, 4: {1, 0}, 5: {1, 1}}[i]; i != 2 && [2]int{near, reached} != want {
+			t.Fatalf("after request %d near=%d reached=%d, want %v", i, near, reached, want)
+		}
+	}
+	if f.shareStatus(sh.ID) != StatusExhausted {
+		t.Fatal("share not exhausted at its request limit")
+	}
+	_, err := f.s.Admit(f.ctx, bob, sh.ID, "model-a", AdmitRequest{})
+	wantErr(t, err, ErrLimitExhausted)
+
+	own, err := f.s.Admit(f.ctx, alice, p.ID, "model-b", AdmitRequest{MaxOutputTokens: 8000})
+	if err != nil || own.ShareID != "" || own.LenderID != alice || own.ReservedNano != 0 || own.MaxOutputTokens != 8000 ||
+		string(own.Credential) != "synthetic-credential" {
+		t.Fatalf("own-provider admission = %+v, %v", own, err)
+	}
+}
+
+func TestConcurrentAdmitsNeverOverReserve(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.provider(alice, VisibilityFriends)
+	terms := f.terms()
+	terms.USDLimit = usd("1")
+	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+	f.exec(`UPDATE shares SET spent_nano = 650000000 WHERE id = $1`, sh.ID)
+
+	const each = 100_000_000 // room for exactly 3
+	admitted := admitConcurrently(t, f.withPool(4), 20, bob, sh.ID, priced(each))
+	reserved, spent, used := f.reservation(sh.ID)
+	if admitted != 3 || reserved != 3*each || used != 3 || spent+reserved > 1_000_000_000 {
+		t.Fatalf("admitted=%d reserved=%d spent=%d used=%d", admitted, reserved, spent, used)
+	}
+}
+
+func TestSweeperAndUsableModels(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
+	f.befriend(alice, bob)
+	g := f.group("g", alice, carol)
+	p := f.provider(alice, VisibilityFriends)
+
+	later := f.terms("model-b")
+	start := f.now.Add(time.Hour)
+	later.StartsAt = &start
+	scheduled := f.share(alice, p.ID, toUser(bob), ApprovalAuto, later)
+	short := f.terms()
+	short.EndsAt = f.now.Add(30 * time.Minute)
+	ending := f.share(alice, p.ID, toGroup(g), ApprovalAuto, short)
+	paused := f.share(alice, p.ID, toUser(bob), ApprovalAuto, short)
+	f.exec(`UPDATE shares SET status = 'paused' WHERE id = $1`, paused.ID)
+	f.share(alice, p.ID, toUser(bob), ApprovalAsk, f.terms())
+
+	ids := func(user string) string {
+		models, err := f.s.UsableModels(f.ctx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, m := range models {
+			out = append(out, m.ID)
+		}
+		return fmt.Sprint(out)
+	}
+	if got, want := ids(carol), fmt.Sprint([]string{ending.ID + "/model-a"}); got != want {
+		t.Fatalf("carol models = %s, want %s", got, want)
+	}
+	if got, want := ids(bob), "[]"; got != want {
+		t.Fatalf("bob models before start = %s, want none", got)
+	}
+	if got := ids(alice); got != fmt.Sprint([]string{p.ID + "/model-a", p.ID + "/model-b"}) {
+		t.Fatalf("alice own models = %s", got)
+	}
+
+	if err := f.s.sweep(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.stoppedCalls()) != 0 || f.shareStatus(scheduled.ID) != StatusScheduled {
+		t.Fatal("sweep changed shares before their time")
+	}
+
+	f.now = f.now.Add(time.Hour)
+	if got, want := ids(bob), fmt.Sprint([]string{scheduled.ID + "/model-b"}); got != want {
+		t.Fatalf("bob models after start, before sweep = %s, want %s", got, want)
+	}
+	if err := f.s.sweep(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.shareStatus(scheduled.ID) != StatusActive || f.shareStatus(ending.ID) != StatusExpired || f.shareStatus(paused.ID) != StatusExpired {
+		t.Fatal("sweep did not start and expire shares")
+	}
+	calls := f.stoppedCalls()
+	if len(calls) != 1 || len(calls[0]) != 2 {
+		t.Fatalf("OnSharesStopped calls = %v, want one call with two expired shares", calls)
+	}
+	for user, want := range map[string]int{alice: 2, bob: 1, carol: 1} {
+		if got := f.notifications(user, "share_expired"); got != want {
+			t.Errorf("share_expired for %s = %d, want %d", user, got, want)
+		}
+	}
+	if err := f.s.sweep(f.ctx); err != nil || len(f.stoppedCalls()) != 1 || f.notifications(alice, "share_expired") != 2 {
+		t.Fatal("a second sweep repeated expiries")
+	}
+	if got := ids(carol); got != "[]" {
+		t.Fatalf("carol models after expiry = %s", got)
+	}
+}
+
+// admitConcurrently runs n Admit calls at once and returns how many were admitted; any
+// error other than ErrLimitExhausted fails the test.
+func admitConcurrently(t *testing.T, s *Service, n int, user, id string, req AdmitRequest) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		admitted int
+		other    []error
+	)
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := s.Admit(ctx, user, id, "model-a", req)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				admitted++
+			case !errors.Is(err, ErrLimitExhausted):
+				other = append(other, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if len(other) > 0 {
+		t.Fatalf("unexpected errors: %v", other)
+	}
+	return admitted
+}
+
+func TestConcurrentAdmitsRespectRequestLimit(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.provider(alice, VisibilityFriends)
+	const n = 5
+	terms := f.terms()
+	terms.RequestLimit = intp(n)
+	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+
+	admitted := admitConcurrently(t, f.withPool(4), 2*n, bob, sh.ID, AdmitRequest{})
+	if _, _, used := f.reservation(sh.ID); admitted != n || used != n || f.shareStatus(sh.ID) != StatusExhausted {
+		t.Fatalf("admitted=%d requests_used=%d status=%s; want %d, %d, exhausted", admitted, used, f.shareStatus(sh.ID), n, n)
+	}
+}
+
+func TestConcurrentAdmitsOnSingleConnectionPool(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.provider(alice, VisibilityFriends)
+	terms := f.terms()
+	terms.USDLimit = usd("100")
+	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+
+	estimateQueriesTx := AdmitRequest{Estimate: func(ctx context.Context, q storage.Querier, _ string, _ int) (accounting.Money, bool) {
+		var nanos int64
+		if err := q.QueryRow(ctx, `SELECT $1::bigint`, int64(1000)).Scan(&nanos); err != nil {
+			return accounting.Money{}, false
+		}
+		return accounting.FromNanos(nanos), true
+	}}
+	if admitted := admitConcurrently(t, f.withPool(1), 20, bob, sh.ID, estimateQueriesTx); admitted != 20 {
+		t.Fatalf("admitted %d of 20", admitted)
+	}
+	if reserved, _, used := f.reservation(sh.ID); reserved != 20*1000 || used != 20 {
+		t.Fatalf("reserved=%d used=%d", reserved, used)
+	}
+}
+
+// The proxy records usage (whose FK takes a KEY SHARE lock on the share row) and settles in one
+// transaction while other requests are admitted and the lender edits the share.
+func TestConcurrentAdmitAndSettleDoNotDeadlock(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.provider(alice, VisibilityFriends)
+	terms := f.terms()
+	terms.USDLimit = usd("100")
+	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+	s := f.withPool(8)
+
+	const n, cost = 40, 1000
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if i%10 == 0 {
+				if _, err := s.UpdateShare(f.ctx, alice, sh.ID, ShareUpdate{SetMaxOutputTokens: true, MaxOutputTokens: intp(100 + i)}); err != nil {
+					errs <- err
+					return
+				}
+			}
+			a, err := s.Admit(f.ctx, bob, sh.ID, "model-a", priced(2*cost))
+			if err != nil {
+				errs <- err
+				return
+			}
+			errs <- storage.WithTx(f.ctx, s.pool, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(f.ctx, `INSERT INTO usage_events (request_id, share_id, provider_id, model,
+						borrower_id, lender_id, resolution, own_resource, outcome)
+					VALUES ($1, $2, $3, 'model-a', $4, $5, 'unresolved_usage', false, 'completed')`,
+					fmt.Sprint("settle-", i), sh.ID, p.ID, bob, alice); err != nil {
+					return err
+				}
+				c := accounting.FromNanos(cost)
+				_, err := Settle(f.ctx, tx, sh.ID, a.ReservedNano, &c)
+				return err
+			})
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reserved, spent, used := f.reservation(sh.ID); reserved != 0 || spent != n*cost || used != n {
+		t.Fatalf("reserved=%d spent=%d used=%d", reserved, spent, used)
+	}
+}
+
+func TestStoppedShares(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.provider(alice, VisibilityFriends)
+	q := f.provider(alice, VisibilityFriends)
+	newShare := func(providerID string) string {
+		return f.share(alice, providerID, toUser(bob), ApprovalAuto, f.terms()).ID
+	}
+
+	active, paused, revoked, expired, pastEnd := newShare(p.ID), newShare(p.ID), newShare(p.ID), newShare(p.ID), newShare(p.ID)
+	f.exec(`UPDATE shares SET status = 'paused' WHERE id = $1`, paused)
+	f.exec(`UPDATE shares SET status = 'revoked' WHERE id = $1`, revoked)
+	f.exec(`UPDATE shares SET status = 'expired' WHERE id = $1`, expired)
+	f.exec(`UPDATE shares SET starts_at = $2, ends_at = $3 WHERE id = $1`, pastEnd, f.now.Add(-time.Hour), f.now)
+
+	usdSpent, requestsUsed := newShare(p.ID), newShare(p.ID)
+	f.exec(`UPDATE shares SET usd_limit_nano = 10, spent_nano = 10, status = 'exhausted' WHERE id = $1`, usdSpent)
+	f.exec(`UPDATE shares SET request_limit = 1, requests_used = 1, status = 'exhausted' WHERE id = $1`, requestsUsed)
+
+	ofDeleted := newShare(q.ID)
+	f.exec(`UPDATE providers SET deleted_at = now() WHERE id = $1`, q.ID)
+
+	got, err := f.s.StoppedShares(f.ctx, []string{active, paused, revoked, expired, pastEnd, usdSpent, requestsUsed, ofDeleted, "nope"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{revoked, expired, pastEnd, usdSpent, ofDeleted}
+	slices.Sort(want)
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("StoppedShares = %v, want %v", got, want)
+	}
+}
+
+func TestSettleStopsInFlightOnlyAtTheUSDCap(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.provider(alice, VisibilityFriends)
+	terms := f.terms()
+	terms.RequestLimit = intp(1)
+	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+	if _, err := f.s.Admit(f.ctx, bob, sh.ID, "model-a", AdmitRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if f.shareStatus(sh.ID) != StatusExhausted {
+		t.Fatal("request limit reached but share not exhausted")
+	}
+	if f.settle(sh.ID, 0, usd("1")) {
+		t.Fatal("settling on a request-limited share without a USD cap asked to stop in-flight requests")
+	}
+}
