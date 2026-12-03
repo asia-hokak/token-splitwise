@@ -18,18 +18,17 @@ const DAY_MS = 86_400_000;
 
 describe.skipIf(!process.env.TS_E2E_BASE_URL)("/borrow against the server", () => {
   let pair: Pair;
-  let share: Json;
   let shared: Json;
   let unshared: Json;
 
   beforeAll(async () => {
     pair = await friendsPair();
-    ({ share, provider: shared } = await lend(pair, [PRICED_MODEL], { models: [PRICED_MODEL] }));
+    ({ provider: shared } = await lend(pair, [PRICED_MODEL], { models: [PRICED_MODEL] }));
     ({ provider: unshared } = await createMockProvider(pair.lender, [ASK_MODEL]));
   });
 
   test(
-    "lists the shared provider as ready with its model id, and the unshared one as Ask",
+    "lists the shared provider as ready with its model named as /models shows it, and the unshared one as Ask",
     async () => {
       const tui = await slash(pair.borrower, "borrow", [shared.display_name]);
 
@@ -38,7 +37,7 @@ describe.skipIf(!process.env.TS_E2E_BASE_URL)("/borrow against the server", () =
       const ready = tui.shown.at(-1);
       expect(ready?.kind).toBe("alert");
       expect(ready?.title).toBe(`${shared.display_name} is ready to use`);
-      expect(ready?.message).toContain(`  token-splitwise/${share.id}/${PRICED_MODEL}\n`);
+      expect(ready?.message).toContain(`Pick it in /models:\n  ${PRICED_MODEL} · ${pair.lender.handle}'s ${shared.display_name}\n`);
     },
     TEST_TIMEOUT_MS,
   );
