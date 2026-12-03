@@ -51,7 +51,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &ce):
 		api.Error(w, http.StatusConflict, "conflict", ce.message)
 	case errors.Is(err, ErrConflict):
-		api.Error(w, http.StatusConflict, "conflict", "This conflicts with the current state; reload and try again.")
+		api.Error(w, http.StatusConflict, "conflict", api.ConflictMessage)
 	default:
 		api.Internal(w, r, err)
 	}

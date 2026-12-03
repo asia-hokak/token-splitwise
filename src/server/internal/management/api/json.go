@@ -57,6 +57,10 @@ func NotFound(w http.ResponseWriter) {
 // count a hang-up as a server error.
 const statusClientClosed = 499
 
+// ConflictMessage is the 409 message when no more specific reason is known. Clients show it
+// verbatim, in a browser or a terminal.
+const ConflictMessage = "This changed in the meantime; check it and try again."
+
 // ProxyInternalMessage is the 500 message on /v1, whose clients show it to people.
 const ProxyInternalMessage = "The server hit an unexpected error; try again."
 

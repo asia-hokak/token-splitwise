@@ -567,7 +567,7 @@ func TestBareConflictIsStill409(t *testing.T) {
 			Error struct{ Code, Message string }
 		}
 		if jerr := json.Unmarshal(rec.Body.Bytes(), &out); jerr != nil || rec.Code != http.StatusConflict ||
-			out.Error.Code != "conflict" || out.Error.Message != "This conflicts with the current state; reload and try again." {
+			out.Error.Code != "conflict" || out.Error.Message != "This changed in the meantime; check it and try again." {
 			t.Errorf("%v: %d %s", err, rec.Code, rec.Body)
 		}
 	}

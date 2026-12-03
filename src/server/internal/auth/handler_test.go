@@ -682,8 +682,8 @@ func TestConflictMessages(t *testing.T) {
 
 func TestBareConflictIsStill409(t *testing.T) {
 	for err, msg := range map[error]string{
-		ErrConflict: "This conflicts with the current state; reload and try again.",
-		fmt.Errorf("auth: wrapped: %w", ErrConflict): "This conflicts with the current state; reload and try again.",
+		ErrConflict: "This changed in the meantime; check it and try again.",
+		fmt.Errorf("auth: wrapped: %w", ErrConflict): "This changed in the meantime; check it and try again.",
 		errTooManyAPIKeys: "you already have 25 active API keys; revoke one first",
 	} {
 		rec := httptest.NewRecorder()
