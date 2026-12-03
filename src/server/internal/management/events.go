@@ -235,7 +235,8 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
 	h.setDeadline(rc)
-	if err := rc.Flush(); err != nil {
+	// EventSource stays CONNECTING until the first body byte, and a drop then is never retried.
+	if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil || rc.Flush() != nil {
 		return
 	}
 

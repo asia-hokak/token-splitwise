@@ -144,6 +144,34 @@ func waitListening(t *testing.T, pool *pgxpool.Pool) {
 	t.Fatal("hub never started listening")
 }
 
+func TestEventsSendAByteAtOnce(t *testing.T) {
+	pool, _, srv := newEventServer(t)
+	alice := newUserID(t, pool, "alice")
+	req, _ := http.NewRequestWithContext(t.Context(), "GET", srv.URL+"/api/events", nil)
+	req.Header.Set("Authorization", "Bearer "+alice)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	const want = ": connected\n\n"
+	got := make(chan string, 1)
+	go func() {
+		b := make([]byte, len(want))
+		n, _ := io.ReadFull(resp.Body, b)
+		got <- string(b[:n])
+	}()
+	select {
+	case g := <-got:
+		if g != want {
+			t.Fatalf("first body bytes %q, want %q", g, want)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no body byte within 1s of opening the stream")
+	}
+}
+
 func TestEventsReplayAfterLastEventID(t *testing.T) {
 	pool, _, srv := newEventServer(t)
 	alice := newUserID(t, pool, "alice")
