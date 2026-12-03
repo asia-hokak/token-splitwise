@@ -393,7 +393,7 @@ func (s *Service) deleteProvider(ctx context.Context, ownerID, id string) error 
 			return ErrNotFound
 		}
 		stopped, err = s.revokeShares(ctx, tx, `provider_id = $1`, []any{id},
-			"The provider behind this share was deleted.")
+			"%s deleted %s, so your share of it ended.")
 		if err != nil {
 			return err
 		}

@@ -3,8 +3,11 @@ package resource
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
@@ -427,4 +430,82 @@ func (f *fixture) waitForLockWaiter() {
 		}
 	}
 	f.t.Fatal("no transaction started waiting for the provider lock")
+}
+
+func TestShareChangedBodies(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
+	f.exec(`UPDATE users SET display_name = initcap(handle) WHERE id IN ($1, $2, $3)`, alice, bob, carol)
+	f.befriend(alice, bob)
+	g := f.group("Night Shift", alice, bob, carol)
+	p, q := f.provider(alice, visibilityFriends), f.provider(alice, visibilityFriends)
+	f.exec(`UPDATE providers SET display_name = 'Mock OpenAI' WHERE id = $1`, p.ID)
+	f.exec(`UPDATE providers SET display_name = 'Mock Claude' WHERE id = $1`, q.ID)
+
+	must := func(_ share, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	inTx := func(revoke func(tx pgx.Tx) error) {
+		t.Helper()
+		tx, err := f.pool.Begin(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := revoke(tx); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	notices := func(user, shareID string, want ...string) {
+		t.Helper()
+		var got string
+		if err := f.pool.QueryRow(f.ctx, `SELECT COALESCE(string_agg(title || ': ' || body, ' | ' ORDER BY created_at, id), '')
+			FROM notifications WHERE user_id = $1 AND subject_id = $2 AND kind = 'share_changed'`, user, shareID).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if w := strings.Join(want, " | "); got != w {
+			t.Fatalf("notices = %q, want %q", got, w)
+		}
+	}
+	const inGroup = ` The share is with the group "Night Shift".`
+
+	direct := f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms())
+	must(f.s.changeShareState(f.ctx, alice, direct.ID, actionPause))
+	must(f.s.changeShareState(f.ctx, alice, direct.ID, actionResume))
+	must(f.s.updateShare(f.ctx, alice, direct.ID, shareUpdate{SetRequestLimit: true, RequestLimit: intp(5)}))
+	must(f.s.changeShareState(f.ctx, alice, direct.ID, actionRevoke))
+	notices(bob, direct.ID,
+		"Share paused: Alice paused your share of Mock OpenAI.",
+		"Share resumed: Alice resumed your share of Mock OpenAI.",
+		"Share updated: Alice changed the terms of your share of Mock OpenAI.",
+		"Share revoked: Alice revoked your share of Mock OpenAI.")
+
+	direct = f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms())
+	group := f.share(alice, p.ID, toGroup(g), approvalAuto, f.terms())
+	must(f.s.changeShareState(f.ctx, alice, group.ID, actionPause))
+	if err := f.s.deleteProvider(f.ctx, alice, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	notices(bob, direct.ID, "Share revoked: Alice deleted Mock OpenAI, so your share of it ended.")
+	for _, u := range []string{bob, carol} {
+		notices(u, group.ID,
+			"Share paused: Alice paused your share of Mock OpenAI."+inGroup,
+			"Share revoked: Alice deleted Mock OpenAI, so your share of it ended."+inGroup)
+	}
+	notices(alice, group.ID)
+
+	direct = f.share(alice, q.ID, toUser(bob), approvalAuto, f.terms())
+	inTx(func(tx pgx.Tx) error { return f.s.RevokeDirectShares(f.ctx, tx, bob, alice) })
+	notices(bob, direct.ID, "Share revoked: You and Alice are no longer friends, so your share of Mock Claude ended.")
+
+	group = f.share(alice, q.ID, toGroup(g), approvalAuto, f.terms())
+	inTx(func(tx pgx.Tx) error { return f.s.RevokeGroupShares(f.ctx, tx, g, alice) })
+	for _, u := range []string{bob, carol} {
+		notices(u, group.ID, "Share revoked: Alice is no longer in the group, so your share of Mock Claude ended."+inGroup)
+	}
 }

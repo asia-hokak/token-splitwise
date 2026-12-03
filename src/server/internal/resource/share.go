@@ -399,7 +399,7 @@ func lockLenderShare(ctx context.Context, tx pgx.Tx, lenderID, id string) (share
 func partiesOf(sh share) shareParties {
 	p := shareParties{id: sh.ID, lender: sh.Lender.ID}
 	if sh.Grantee.Type == GranteeGroup {
-		p.group = sh.Grantee.ID
+		p.group, p.groupName = sh.Grantee.ID, sh.Grantee.DisplayName
 	} else {
 		p.user = sh.Grantee.ID
 	}
@@ -479,7 +479,7 @@ func (s *Service) updateShare(ctx context.Context, lenderID, id string, in share
 			}
 		}
 		return notifyGrantees(ctx, tx, partiesOf(cur), "share_changed", "Share updated",
-			"The terms of a share with you changed.")
+			fmt.Sprintf("%s changed the terms of your share of %s.", cur.Lender.DisplayName, cur.Provider.DisplayName))
 	})
 	if err != nil {
 		return share{}, err
@@ -501,15 +501,15 @@ func (s *Service) changeShareState(ctx context.Context, lenderID, id, action str
 			return err
 		}
 		now := s.clock()
-		var status, title string
+		var status, title, did string
 		switch {
 		case action == actionPause && cur.Status == statusActive:
-			status, title = statusPaused, "Share paused"
+			status, title, did = statusPaused, "Share paused", "paused"
 		case action == actionResume && cur.Status == statusPaused:
 			used := limitsUsedUp(cur.Terms.USDLimit, cur.Terms.RequestLimit, cur.Spent.Nanos(), cur.RequestsUsed)
-			status, title = statusFor(statusActive, *cur.Terms.StartsAt, cur.Terms.EndsAt, used, now), "Share resumed"
+			status, title, did = statusFor(statusActive, *cur.Terms.StartsAt, cur.Terms.EndsAt, used, now), "Share resumed", "resumed"
 		case action == actionRevoke && !isTerminal(cur.Status):
-			status, title = statusRevoked, "Share revoked"
+			status, title, did = statusRevoked, "Share revoked", "revoked"
 		case action != actionPause && action != actionResume && action != actionRevoke:
 			return ErrNotFound
 		case isTerminal(cur.Status):
@@ -524,7 +524,8 @@ func (s *Service) changeShareState(ctx context.Context, lenderID, id, action str
 		if _, err := tx.Exec(ctx, `UPDATE shares SET status = $2, updated_at = $3 WHERE id = $1`, id, status, now); err != nil {
 			return fmt.Errorf("resource: change share state: %w", err)
 		}
-		return notifyGrantees(ctx, tx, partiesOf(cur), "share_changed", title, "A share with you changed state.")
+		return notifyGrantees(ctx, tx, partiesOf(cur), "share_changed", title,
+			fmt.Sprintf("%s %s your share of %s.", cur.Lender.DisplayName, did, cur.Provider.DisplayName))
 	})
 	if err != nil {
 		return share{}, err
@@ -539,6 +540,7 @@ type shareParties struct {
 	id, lender string
 	user       string
 	group      string
+	groupName  string // when set, notifyGrantees names the group in the body
 }
 
 func granteeUsers(ctx context.Context, q storage.Querier, p shareParties) ([]string, error) {
@@ -573,31 +575,43 @@ func notifyGrantees(ctx context.Context, q storage.Querier, p shareParties, kind
 	if err != nil {
 		return err
 	}
+	if p.groupName != "" {
+		body += fmt.Sprintf(" The share is with the group %q.", p.groupName)
+	}
 	return notifyUsers(ctx, q, users, p.id, kind, title, body)
 }
 
-// where is a fixed SQL fragment over shares s, never user input.
-func (s *Service) revokeShares(ctx context.Context, tx pgx.Tx, where string, args []any, body string) ([]string, error) {
+// where is a fixed SQL fragment over shares s, never user input. bodyFormat takes the display names
+// of the share's lender and provider, in that order.
+func (s *Service) revokeShares(ctx context.Context, tx pgx.Tx, where string, args []any, bodyFormat string) ([]string, error) {
 	rows, err := tx.Query(ctx, `UPDATE shares s SET status = 'revoked', updated_at = now()
 		WHERE s.status NOT IN ('revoked', 'expired') AND (`+where+`)
-		RETURNING s.id::text, s.lender_id::text, COALESCE(s.grantee_user_id::text, ''), COALESCE(s.grantee_group_id::text, '')`,
+		RETURNING s.id::text, s.lender_id::text, COALESCE(s.grantee_user_id::text, ''), COALESCE(s.grantee_group_id::text, ''),
+			COALESCE((SELECT g.name FROM groups g WHERE g.id = s.grantee_group_id), ''),
+			(SELECT u.display_name FROM users u WHERE u.id = s.lender_id),
+			(SELECT p.display_name FROM providers p WHERE p.id = s.provider_id)`,
 		args...)
 	if err != nil {
 		return nil, fmt.Errorf("resource: revoke shares: %w", err)
 	}
-	revoked, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (shareParties, error) {
-		var p shareParties
-		return p, r.Scan(&p.id, &p.lender, &p.user, &p.group)
+	type revokedShare struct {
+		shareParties
+		lenderName, providerName string
+	}
+	revoked, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (revokedShare, error) {
+		var v revokedShare
+		return v, r.Scan(&v.id, &v.lender, &v.user, &v.group, &v.groupName, &v.lenderName, &v.providerName)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("resource: revoke shares: %w", err)
 	}
 	ids := make([]string, 0, len(revoked))
-	for _, p := range revoked {
-		if err := notifyGrantees(ctx, tx, p, "share_changed", "Share revoked", body); err != nil {
+	for _, v := range revoked {
+		body := fmt.Sprintf(bodyFormat, v.lenderName, v.providerName)
+		if err := notifyGrantees(ctx, tx, v.shareParties, "share_changed", "Share revoked", body); err != nil {
 			return nil, err
 		}
-		ids = append(ids, p.id)
+		ids = append(ids, v.id)
 	}
 	return ids, nil
 }
@@ -605,7 +619,7 @@ func (s *Service) revokeShares(ctx context.Context, tx pgx.Tx, where string, arg
 func (s *Service) RevokeDirectShares(ctx context.Context, tx pgx.Tx, a, b string) error {
 	_, err := s.revokeShares(ctx, tx,
 		`(s.lender_id = $1 AND s.grantee_user_id = $2) OR (s.lender_id = $2 AND s.grantee_user_id = $1)`,
-		[]any{a, b}, "A share ended because the friendship ended.")
+		[]any{a, b}, "You and %s are no longer friends, so your share of %s ended.")
 	return err
 }
 
@@ -616,6 +630,6 @@ func (s *Service) RevokeGroupShares(ctx context.Context, tx pgx.Tx, groupID, len
 		return fmt.Errorf("resource: hide providers from group: %w", err)
 	}
 	_, err := s.revokeShares(ctx, tx, `s.grantee_group_id = $1 AND s.lender_id = $2`,
-		[]any{groupID, lenderID}, "A group share ended because its lender left the group.")
+		[]any{groupID, lenderID}, "%s is no longer in the group, so your share of %s ended.")
 	return err
 }
