@@ -17,36 +17,53 @@ import {
   usageIds,
   within,
   type Json,
+  type Lent,
 } from "./helpers";
 
-// The contract names no upstream timeout; this is the test's own ceiling for "does not hang forever".
-const GIVE_UP_WITHIN_MS = 120_000;
+// Unset outside tests/scripts/e2e-env.sh, where the server runs the contract defaults.
+const HEADER_TIMEOUT_MS = timeoutSetting("TS_E2E_UPSTREAM_HEADER_TIMEOUT_S", 300);
+const IDLE_TIMEOUT_MS = timeoutSetting("TS_E2E_UPSTREAM_IDLE_TIMEOUT_S", 120);
+// Slack for timer resolution on a loaded machine; not a contract value.
+const MARGIN_MS = 5_000;
 const RESPONSE_WITHIN_MS = 15_000;
-
+const MAX_RETRY_AFTER_S = 3600;
 const UPSTREAM_MESSAGE = "Incorrect API key provided";
 
 const M = (slug: string) => `e2e-uperr-${slug}`;
 const STATUS_CASES: [string, number, "json" | "html" | "huge", boolean][] = [
   ["400", 400, "json", false],
   ["401", 401, "json", false],
-  ["429", 429, "json", false],
   ["500", 500, "json", false],
   ["503 to a stream request", 503, "json", true],
   ["502 with a non-JSON HTML body", 502, "html", false],
   ["500 with an 8 MiB body", 500, "huge", false],
 ];
 const STATUS_MODELS = STATUS_CASES.map((_, i) => M(`status-${i}`));
+const RATE_LIMIT_CASES: [number, string][] = [
+  [7, "7"],
+  [99_999, String(MAX_RETRY_AFTER_S)],
+];
+const RATE_LIMIT_MODELS = RATE_LIMIT_CASES.map((_, i) => M(`rate-limit-${i}`));
 const [M_HANG, M_SLOW] = [M("hang"), M("slow")];
 const STREAM_FAULTS: [string, Scenario][] = [
   ["a non-JSON data frame", { malformedFrameAfterChunks: 1 }],
   ["a clean end of body and no terminator", { endAfterChunks: 1 }],
   ["a dropped connection", { endAfterChunks: 1, endAbruptly: true }],
+  ["a stall past the idle timeout", { stallAfterChunks: 1 }],
 ];
 const STREAM_MODELS = STREAM_FAULTS.map((_, i) => M(`stream-fault-${i}`));
 
-type Proxied = { status: number; headers: Headers; text: string };
+function timeoutSetting(name: string, contractDefaultS: number): number {
+  const raw = process.env[name];
+  if (raw === undefined) return contractDefaultS * 1000;
+  if (!/^[1-9][0-9]*$/.test(raw)) throw new Error(`${name} must be a positive integer of seconds, got ${JSON.stringify(raw)}`);
+  return Number(raw) * 1000;
+}
+
+type Proxied = { status: number; headers: Headers; text: string; ms: number };
 
 async function proxy(key: string, model: string, stream: boolean, withinMs = RESPONSE_WITHIN_MS): Promise<Proxied> {
+  const started = performance.now();
   try {
     const res = await fetch(url("/v1/chat/completions"), {
       method: "POST",
@@ -54,7 +71,8 @@ async function proxy(key: string, model: string, stream: boolean, withinMs = RES
       body: JSON.stringify({ model, stream, messages: [{ role: "user", content: "e2e ping" }] }),
       signal: AbortSignal.timeout(withinMs),
     });
-    return { status: res.status, headers: res.headers, text: await res.text() };
+    const text = await res.text();
+    return { status: res.status, headers: res.headers, text, ms: performance.now() - started };
   } catch (err) {
     if (err instanceof DOMException && err.name === "TimeoutError") {
       throw new Error(`POST /v1/chat/completions for ${model} (stream ${stream}): no complete response within ${withinMs} ms`);
@@ -63,9 +81,9 @@ async function proxy(key: string, model: string, stream: boolean, withinMs = RES
   }
 }
 
-function expectUpstreamError(res: Proxied, what: string, statuses = [502]): void {
-  if (!statuses.includes(res.status)) {
-    throw new Error(`${what}: expected HTTP ${statuses.join(" or ")}, got ${res.status}: ${res.text.slice(0, 300)}`);
+function expectError(res: Omit<Proxied, "ms">, what: string, status = 502, code = "upstream_error"): void {
+  if (res.status !== status) {
+    throw new Error(`${what}: expected HTTP ${status}, got ${res.status}: ${res.text.slice(0, 300)}`);
   }
   expect(res.headers.get("content-type") ?? "").toContain("application/json");
   let body: Json;
@@ -75,7 +93,14 @@ function expectUpstreamError(res: Proxied, what: string, statuses = [502]): void
     throw new Error(`${what}: HTTP ${res.status} body is not JSON: ${res.text.slice(0, 300)}`);
   }
   expect(validate({ $ref: "#/components/schemas/Error" }, body)).toEqual([]);
-  if (res.status === 502) expect(body.error.code).toBe("upstream_error");
+  expect(body.error.code).toBe(code);
+}
+
+function expectNothingFromUpstream(res: Proxied, lent: Lent, mock: MockUpstream): void {
+  const whole = `${JSON.stringify([...res.headers])}\n${res.text}`;
+  expect(whole).not.toContain(lent.credential);
+  expect(whole).not.toContain(new URL(mock.url).host);
+  expect(res.text).not.toContain(UPSTREAM_MESSAGE);
 }
 
 function upstreamBody(kind: "json" | "html" | "huge", credential: string, mockUrl: string): string {
@@ -93,7 +118,7 @@ function modelCalls(mock: MockUpstream, model: string): number {
 describe.skipIf(!BASE)("upstream failures through the proxy", () => {
   const setup = once(async () => {
     const pair = await friendsPair();
-    const models = [...STATUS_MODELS, M_HANG, M_SLOW];
+    const models = [...STATUS_MODELS, ...RATE_LIMIT_MODELS, M_HANG, M_SLOW];
     const lent = await lend(pair, models, { models });
     return { pair, lent, mock: await mockUpstream() };
   });
@@ -103,40 +128,54 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
     "upstream %s: 502 upstream_error without the upstream message, credential or URL",
     async (_name, status, kind, stream, model) => {
       const { pair, lent, mock } = await setup();
-      const body = upstreamBody(kind, lent.credential, mock.url);
-      mock.setScenario(model, { status, errorBody: body });
+      mock.setScenario(model, { status, errorBody: upstreamBody(kind, lent.credential, mock.url) });
       const calls = modelCalls(mock, model);
 
       const res = await proxy(pair.borrower.key, await shareModel(model), stream);
 
       expect(modelCalls(mock, model)).toBeGreaterThan(calls);
-      // The contract lists 429 TooManyRequests without saying whose rate limit it reports.
-      expectUpstreamError(res, `upstream ${status}`, status === 429 ? [429, 502] : [502]);
-      const whole = `${JSON.stringify([...res.headers])}\n${res.text}`;
-      expect(whole).not.toContain(lent.credential);
-      expect(whole).not.toContain(new URL(mock.url).host);
-      expect(res.text).not.toContain(UPSTREAM_MESSAGE);
+      expectError(res, `upstream ${status}`);
+      expectNothingFromUpstream(res, lent, mock);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each(RATE_LIMIT_CASES.map((c, i) => [...c, RATE_LIMIT_MODELS[i]] as const))(
+    "upstream 429 with Retry-After %d: 429 upstream_rate_limited with Retry-After %s",
+    async (retryAfter, expected, model) => {
+      const { pair, lent, mock } = await setup();
+      mock.setScenario(model, { status: 429, retryAfter, errorBody: upstreamBody("json", lent.credential, mock.url) });
+
+      const res = await proxy(pair.borrower.key, await shareModel(model), false);
+
+      expectError(res, "upstream 429", 429, "upstream_rate_limited");
+      expect(res.headers.get("retry-after")).toBe(expected);
+      expectNothingFromUpstream(res, lent, mock);
     },
     TEST_TIMEOUT_MS,
   );
 
   test(
-    "an upstream that never sends headers gets 502 upstream_error in bounded time, streamed or not",
+    `an upstream that never sends headers gets 502 upstream_error after the ${HEADER_TIMEOUT_MS} ms header timeout, streamed or not`,
     async () => {
       const { pair, mock } = await setup();
-      mock.setScenario(M_HANG, { headerDelayMs: 10 * GIVE_UP_WITHIN_MS });
+      const bound = HEADER_TIMEOUT_MS + MARGIN_MS;
+      mock.setScenario(M_HANG, { headerDelayMs: 2 * bound });
       const model = await shareModel(M_HANG);
-      const results = await Promise.all([false, true].map((stream) => proxy(pair.borrower.key, model, stream, GIVE_UP_WITHIN_MS)));
-      for (const res of results) expectUpstreamError(res, "silent upstream");
+      const results = await Promise.all([false, true].map((stream) => proxy(pair.borrower.key, model, stream, bound)));
+      for (const res of results) {
+        expectError(res, "silent upstream");
+        expect(res.ms).toBeGreaterThanOrEqual(HEADER_TIMEOUT_MS);
+      }
     },
-    GIVE_UP_WITHIN_MS + TEST_TIMEOUT_MS,
+    HEADER_TIMEOUT_MS + MARGIN_MS + TEST_TIMEOUT_MS,
   );
 
   test(
-    "an upstream that sends headers after 2 s still succeeds",
+    "an upstream that sends headers well within the header timeout still succeeds",
     async () => {
       const { pair, mock } = await setup();
-      mock.setScenario(M_SLOW, { headerDelayMs: 2_000 });
+      mock.setScenario(M_SLOW, { headerDelayMs: Math.min(2_000, HEADER_TIMEOUT_MS / 2) });
       const res = await proxy(pair.borrower.key, await shareModel(M_SLOW), false);
       expect(res.status).toBe(200);
       expect(JSON.parse(res.text).choices[0].message.content).toBe(DEFAULT_CONTENT);
@@ -162,9 +201,10 @@ describe.skipIf(!BASE)("broken upstream streams through the proxy", () => {
       try {
         const res = await openStream(pair.borrower.key, `${lent.share.id}/${model}`, controller.signal);
         if (res.status === 200) {
-          await within(readSSE(res), RESPONSE_WITHIN_MS, "the client stream ending");
+          // Any silence on a started stream is bounded by the idle timeout.
+          await within(readSSE(res), IDLE_TIMEOUT_MS + MARGIN_MS, "the client stream ending");
         } else {
-          expectUpstreamError({ status: res.status, headers: res.headers, text: await res.text() }, "broken stream");
+          expectError({ status: res.status, headers: res.headers, text: await res.text() }, "broken stream");
         }
       } finally {
         controller.abort();
@@ -181,6 +221,6 @@ describe.skipIf(!BASE)("broken upstream streams through the proxy", () => {
       }
       await expectNotCountedAsZero(pair.borrower, ev, before);
     },
-    TEST_TIMEOUT_MS,
+    IDLE_TIMEOUT_MS + MARGIN_MS + TEST_TIMEOUT_MS,
   );
 });

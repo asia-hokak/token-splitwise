@@ -11,6 +11,8 @@ readonly PG_READY_TIMEOUT=60
 readonly SERVER_READY_TIMEOUT=30
 readonly FIXTURE=tests/fixtures/rate-card.sql
 readonly RATE_LIMIT_CMD=(bun test tests/security/rate-limit.test.ts)
+readonly DEFAULT_HEADER_TIMEOUT=5s
+readonly DEFAULT_IDLE_TIMEOUT=30s
 
 usage() {
   cat <<EOF
@@ -52,12 +54,17 @@ Exported to the command:
                           tell the SPA fallback from a JSON 404. Unset with --no-dashboard.
   TS_E2E_NO_DASHBOARD     1 with --no-dashboard or --dns-stub, else unset
   TS_E2E_DNS_STUB_URL     with --dns-stub, http://<ip>:8053 of the stub's stats endpoint
+  TS_E2E_UPSTREAM_HEADER_TIMEOUT_S, TS_E2E_UPSTREAM_IDLE_TIMEOUT_S
+                          the server's TS_UPSTREAM_HEADER_TIMEOUT and TS_UPSTREAM_IDLE_TIMEOUT
+                          in whole seconds
 
 Server environment: only PATH, HOME, the TS_* settings generated here (a fresh random
 credential key, loopback ports, debug logging, request bodies not persisted, no TLS, the
 synthetic dashboard unless --no-dashboard, the mock upstream allowed over plain http unless
---dns-stub) and any other TS_* variable already in your environment that this script does
-not set itself, so a test-only server flag can be added without editing this script.
+--dns-stub, short upstream timeouts TS_UPSTREAM_HEADER_TIMEOUT=$DEFAULT_HEADER_TIMEOUT and
+TS_UPSTREAM_IDLE_TIMEOUT=$DEFAULT_IDLE_TIMEOUT unless set in your environment) and any other
+TS_* variable already in your environment that this script does not set itself, so a
+test-only server flag can be added without editing this script.
 TS_E2E_* is never passed to the server. With --dns-stub the container gets only the TS_*
 variables, plus the environment of the $PG_IMAGE image.
 The key and the database password are never printed or written to disk.
@@ -65,6 +72,9 @@ The key and the database password are never printed or written to disk.
 Environment knobs:
   TS_E2E_SKIP_FIXTURES=1  do not apply $FIXTURE (for a server that does not
                           create the schema on start)
+  TS_UPSTREAM_HEADER_TIMEOUT, TS_UPSTREAM_IDLE_TIMEOUT
+                          override the short test defaults above; a Go duration of one
+                          positive integer and unit (s, m or h), e.g. 300s
   GOCACHE, GOMODCACHE     default to \$ROOT/tmp/cache/go-build and \$ROOT/tmp/cache/go-mod
 
 Files: the server log is kept at \$ROOT/tmp/logs/e2e-<id>-server.log (path printed at exit);
@@ -125,6 +135,23 @@ while (($#)); do
   esac
 done
 [[ -n $worktree ]] || usage_error "missing <server-worktree>"
+
+duration_s() { # <Go duration>: a positive integer and one unit, s, m or h
+  [[ $1 =~ ^([0-9]{1,6})(s|m|h)$ ]] || return 1
+  local n=$((10#${BASH_REMATCH[1]}))
+  ((n > 0)) || return 1
+  case ${BASH_REMATCH[2]} in
+    s) echo "$n" ;;
+    m) echo $((n * 60)) ;;
+    h) echo $((n * 3600)) ;;
+  esac
+}
+upstream_header_timeout=${TS_UPSTREAM_HEADER_TIMEOUT:-$DEFAULT_HEADER_TIMEOUT}
+upstream_idle_timeout=${TS_UPSTREAM_IDLE_TIMEOUT:-$DEFAULT_IDLE_TIMEOUT}
+header_timeout_s=$(duration_s "$upstream_header_timeout") ||
+  usage_error "TS_UPSTREAM_HEADER_TIMEOUT must be a positive integer and one unit (s, m, h), got '$upstream_header_timeout'"
+idle_timeout_s=$(duration_s "$upstream_idle_timeout") ||
+  usage_error "TS_UPSTREAM_IDLE_TIMEOUT must be a positive integer and one unit (s, m, h), got '$upstream_idle_timeout'"
 ((${#cmd[@]})) || cmd=(bun test tests/e2e tests/security)
 [[ -f $worktree/src/server/go.mod ]] || usage_error "not a server worktree (no src/server/go.mod): $worktree"
 worktree=$(cd -- "$worktree" && pwd -P)
@@ -308,7 +335,9 @@ log "starting server on $base_url${mock_port:+ (mock upstream port $mock_port)}"
     TS_TLS_CERT_FILE= \
     TS_TLS_KEY_FILE= \
     TS_DASHBOARD_DIR=$dashboard_dir \
-    TS_UPSTREAM_ALLOW_INSECURE_HOSTS=${mock_port:+127.0.0.1:$mock_port}
+    TS_UPSTREAM_ALLOW_INSECURE_HOSTS=${mock_port:+127.0.0.1:$mock_port} \
+    TS_UPSTREAM_HEADER_TIMEOUT=$upstream_header_timeout \
+    TS_UPSTREAM_IDLE_TIMEOUT=$upstream_idle_timeout
   if ((dns_stub)); then
     env_args=()
     while IFS= read -r name; do env_args+=(-e "$name"); done < <(compgen -e -X '!TS_*')
@@ -345,7 +374,8 @@ else
 fi
 
 unset TS_E2E_MOCK_PORT TS_E2E_DASHBOARD_MARKER TS_E2E_NO_DASHBOARD TS_E2E_DNS_STUB_URL
-export TS_E2E_BASE_URL=$base_url TS_E2E_ALLOWED_ORIGIN=$ALLOWED_ORIGIN
+export TS_E2E_BASE_URL=$base_url TS_E2E_ALLOWED_ORIGIN=$ALLOWED_ORIGIN \
+  TS_E2E_UPSTREAM_HEADER_TIMEOUT_S=$header_timeout_s TS_E2E_UPSTREAM_IDLE_TIMEOUT_S=$idle_timeout_s
 if ((dns_stub)); then
   export TS_E2E_DNS_STUB_URL=http://$stub_ip:8053
 else

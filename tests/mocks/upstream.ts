@@ -16,6 +16,7 @@ export type Scenario = {
   headerDelayMs?: number; // before any response; a client disconnect ends the wait
   status?: number;
   errorBody?: string; // with status: sent verbatim as application/json, parseable or not
+  retryAfter?: number; // with status: sent as the Retry-After header, in seconds
   content?: string;
 };
 
@@ -116,9 +117,11 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
     if (s.headerDelayMs) await delay(s.headerDelayMs, req.signal);
     if (s.status !== undefined) {
       finished = true;
-      return s.errorBody === undefined
-        ? Response.json(errorBody(api, "mock upstream error"), { status: s.status })
-        : new Response(s.errorBody, { status: s.status, headers: { "content-type": "application/json" } });
+      const init = {
+        status: s.status,
+        headers: { "content-type": "application/json", ...(s.retryAfter === undefined ? {} : { "retry-after": String(s.retryAfter) }) },
+      };
+      return new Response(s.errorBody ?? JSON.stringify(errorBody(api, "mock upstream error")), init);
     }
 
     const usage = s.usage === undefined ? DEFAULT_USAGE : s.usage;
@@ -286,7 +289,7 @@ function checkScenario(s: Scenario): Scenario {
   if (s.status !== undefined && !(Number.isInteger(s.status) && s.status >= 400 && s.status <= 599)) {
     fail(`status must be an integer 400-599, got ${s.status}`);
   }
-  for (const k of ["stallAfterChunks", "endAfterChunks", "malformedFrameAfterChunks", "headerDelayMs"] as const) {
+  for (const k of ["stallAfterChunks", "endAfterChunks", "malformedFrameAfterChunks", "headerDelayMs", "retryAfter"] as const) {
     if (s[k] !== undefined && !isCount(s[k])) fail(`${k} must be a non-negative integer, got ${s[k]}`);
   }
   const streamFaults = (["stallAfterChunks", "endAfterChunks", "malformedFrameAfterChunks"] as const).filter(
@@ -295,6 +298,7 @@ function checkScenario(s: Scenario): Scenario {
   if (streamFaults.length > 1) fail(`at most one of ${streamFaults.join(", ")} may be set`);
   if (s.endAbruptly !== undefined && s.endAfterChunks === undefined) fail("endAbruptly needs endAfterChunks");
   if (s.errorBody !== undefined && s.status === undefined) fail("errorBody needs status");
+  if (s.retryAfter !== undefined && s.status === undefined) fail("retryAfter needs status");
   const u = s.usage;
   if (u) {
     for (const k of ["prompt_tokens", "completion_tokens", "cached_tokens", "cache_write_tokens", "reasoning_tokens"] as const) {

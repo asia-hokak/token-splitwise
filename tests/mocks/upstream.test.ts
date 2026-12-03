@@ -172,6 +172,14 @@ test("errorBody is sent verbatim with the forced status", async () => {
   expect(await res.text()).toBe("<html>bad gateway</html>");
 });
 
+test("retryAfter is sent as the Retry-After header with the forced status", async () => {
+  mock.setScenario("m", { status: 429, retryAfter: 7 });
+  const res = await post("/v1/chat/completions", { model: "m", messages: [] });
+  expect(res.status).toBe(429);
+  expect(res.headers.get("retry-after")).toBe("7");
+  expect(typeof (await res.json()).error.message).toBe("string");
+});
+
 test("headerDelayMs holds the response headers for that long", async () => {
   mock.setScenario("m", { headerDelayMs: 300 });
   const started = performance.now();
@@ -253,6 +261,8 @@ test.each<[Scenario, string]>([
   [{ endAfterChunks: 0, malformedFrameAfterChunks: 0 }, "at most one of endAfterChunks, malformedFrameAfterChunks"],
   [{ endAbruptly: true }, "endAbruptly needs endAfterChunks"],
   [{ errorBody: "x" }, "errorBody needs status"],
+  [{ retryAfter: 7 }, "retryAfter needs status"],
+  [{ status: 429, retryAfter: -1 }, "retryAfter must be a non-negative integer"],
 ])("setScenario rejects %j", (scenario, message) => {
   expect(() => mock.setScenario("m", scenario)).toThrow(message);
 });
