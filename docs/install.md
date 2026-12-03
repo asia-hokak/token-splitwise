@@ -24,10 +24,11 @@ bun run test
 bun run build
 ```
 
-The workspaces are `src/dashboard` and `src/sdk`. Each root script runs the script of the same
-name in every workspace that defines it: `lint` and `build` run only in the dashboard
-(`build` writes `src/dashboard/dist/`), `typecheck` and `test` run in both. Use `bun run test`,
-not a bare `bun test`: the dashboard's DOM preload applies only through its own script.
+The workspaces are `src/dashboard`, `src/opencode-plugin` and `src/sdk`. Each root script runs
+the script of the same name in every workspace that defines it: `lint` and `build` run only in
+the dashboard (`build` writes `src/dashboard/dist/`), `typecheck` and `test` run in all three.
+Use `bun run test`, not a bare `bun test`: the dashboard's DOM preload applies only through its
+own script.
 
 ## Go server
 
