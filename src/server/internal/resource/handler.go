@@ -142,13 +142,14 @@ type providerJSON struct {
 	Models          []modelJSON `json:"models"`
 	Visibility      string      `json:"visibility"`
 	VisibleGroupIDs []string    `json:"visible_group_ids,omitempty"`
+	Subscription    bool        `json:"subscription"`
 	CredentialSet   bool        `json:"credential_set"`
 	CreatedAt       time.Time   `json:"created_at"`
 }
 
 func providerOf(p provider) providerJSON {
 	return providerJSON{p.ID, p.Kind, p.DisplayName, p.BaseURL, modelsOf(p.Models), p.Visibility,
-		p.VisibleGroupIDs, p.CredentialSet, p.CreatedAt.UTC()}
+		p.VisibleGroupIDs, p.Subscription, p.CredentialSet, p.CreatedAt.UTC()}
 }
 
 type providerRefJSON struct {
@@ -296,6 +297,7 @@ func (h *handler) createProvider(w http.ResponseWriter, r *http.Request) {
 		Models          []string `json:"models"`
 		Visibility      string   `json:"visibility"`
 		VisibleGroupIDs []string `json:"visible_group_ids"`
+		Subscription    bool     `json:"subscription"`
 	}
 	if !api.Decode(w, r, &b) {
 		return
@@ -303,6 +305,7 @@ func (h *handler) createProvider(w http.ResponseWriter, r *http.Request) {
 	pr, err := h.svc.createProvider(r.Context(), api.UserID(r.Context()), providerCreate{
 		Kind: b.Kind, DisplayName: b.DisplayName, BaseURL: b.BaseURL, Credential: b.Credential,
 		Models: b.Models, Visibility: b.Visibility, VisibleGroupIDs: normIDs(b.VisibleGroupIDs),
+		Subscription: b.Subscription,
 	})
 	if err != nil {
 		writeError(w, r, err)
@@ -335,13 +338,14 @@ func (h *handler) updateProvider(w http.ResponseWriter, r *http.Request) {
 		Models          []string `json:"models"`
 		Visibility      *string  `json:"visibility"`
 		VisibleGroupIDs []string `json:"visible_group_ids"`
+		Subscription    *bool    `json:"subscription"`
 	}
 	if !api.Decode(w, r, &b) {
 		return
 	}
 	pr, err := h.svc.updateProvider(r.Context(), api.UserID(r.Context()), id, providerUpdate{
 		DisplayName: b.DisplayName, Credential: b.Credential, Models: b.Models,
-		Visibility: b.Visibility, VisibleGroupIDs: normIDs(b.VisibleGroupIDs),
+		Visibility: b.Visibility, VisibleGroupIDs: normIDs(b.VisibleGroupIDs), Subscription: b.Subscription,
 	})
 	if err != nil {
 		writeError(w, r, err)

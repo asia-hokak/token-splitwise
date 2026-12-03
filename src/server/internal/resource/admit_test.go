@@ -237,6 +237,28 @@ func TestAdmitRequestLimitAndDefaults(t *testing.T) {
 	}
 }
 
+func TestAdmitReadsSubscriptionAtAdmission(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.provider(alice, visibilityFriends)
+	sh := f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms())
+
+	for _, want := range []bool{true, false} {
+		if _, err := f.s.updateProvider(f.ctx, alice, p.ID, providerUpdate{Subscription: &want}); err != nil {
+			t.Fatal(err)
+		}
+		shared, err := f.s.Admit(f.ctx, bob, sh.ID, "model-a", AdmitRequest{})
+		if err != nil || shared.Subscription != want {
+			t.Fatalf("share admission subscription = %v, %v; want %v", shared.Subscription, err, want)
+		}
+		own, err := f.s.Admit(f.ctx, alice, p.ID, "model-a", AdmitRequest{})
+		if err != nil || own.Subscription != want {
+			t.Fatalf("own admission subscription = %v, %v; want %v", own.Subscription, err, want)
+		}
+	}
+}
+
 func TestConcurrentAdmitsNeverOverReserve(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")

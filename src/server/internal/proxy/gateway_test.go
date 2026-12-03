@@ -266,6 +266,9 @@ func (f *fakeResources) Admit(ctx context.Context, userID, id, model string, req
 	}
 	a := resource.Admission{ProviderID: g.provider, ProviderKind: f.kind, BaseURL: f.baseURL,
 		LenderID: g.lender, Credential: []byte(fakeCredential), MaxOutputTokens: 16}
+	if err := g.pool.QueryRow(ctx, `SELECT subscription FROM providers WHERE id = $1`, g.provider).Scan(&a.Subscription); err != nil {
+		return resource.Admission{}, err
+	}
 	switch {
 	case id == g.shareID && (userID == g.borrower || userID == g.member):
 		reserve, priced := req.Estimate(ctx, g.pool, f.kind, a.MaxOutputTokens)
@@ -335,21 +338,21 @@ func (g *gateway) chat(target, model string, stream bool) *httptest.ResponseReco
 type event struct {
 	outcome, resolution, model string
 	share                      *string
-	own                        bool
+	own, subscription          bool
 	input, output              *int64
 	cost                       *int64
 }
 
 func (g *gateway) events() []event {
 	g.t.Helper()
-	rows, err := g.pool.Query(g.ctx, `SELECT outcome, resolution, model, share_id::text, own_resource, input_tokens, output_tokens, cost_nano
-		FROM usage_events ORDER BY occurred_at`)
+	rows, err := g.pool.Query(g.ctx, `SELECT outcome, resolution, model, share_id::text, own_resource, subscription_equivalent,
+		input_tokens, output_tokens, cost_nano FROM usage_events ORDER BY occurred_at`)
 	if err != nil {
 		g.t.Fatal(err)
 	}
 	evs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (event, error) {
 		var e event
-		return e, r.Scan(&e.outcome, &e.resolution, &e.model, &e.share, &e.own, &e.input, &e.output, &e.cost)
+		return e, r.Scan(&e.outcome, &e.resolution, &e.model, &e.share, &e.own, &e.subscription, &e.input, &e.output, &e.cost)
 	})
 	if err != nil {
 		g.t.Fatal(err)
@@ -812,17 +815,52 @@ func TestGatewayInconsistentUsageIsUnresolved(t *testing.T) {
 }
 
 func TestGatewayOwnProviderIsOwnResourceWithoutDebt(t *testing.T) {
+	for _, subscription := range []bool{false, true} {
+		t.Run(fmt.Sprintf("subscription=%v", subscription), func(t *testing.T) {
+			g := newGateway(t)
+			g.exec(`UPDATE providers SET subscription = $2 WHERE id = $1`, g.provider, subscription)
+			rec := g.chatAs(g.ctx, g.lender, fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}]}`, g.provider+"/"+modelPriced))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d", rec.Code)
+			}
+			evs := g.events()
+			if len(evs) != 1 || !evs[0].own || evs[0].share != nil || evs[0].resolution != "resolved" || evs[0].subscription != subscription {
+				t.Fatalf("events = %+v", evs)
+			}
+			if g.ledgerRows() != 0 || len(g.settles) != 0 {
+				t.Fatalf("own use posted %d ledger rows and %d settlements", g.ledgerRows(), len(g.settles))
+			}
+		})
+	}
+}
+
+func TestGatewaySubscriptionIsFixedAtAdmission(t *testing.T) {
 	g := newGateway(t)
-	rec := g.chatAs(g.ctx, g.lender, fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}]}`, g.provider+"/"+modelPriced))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d", rec.Code)
+	for _, subscription := range []bool{true, false} {
+		g.exec(`UPDATE providers SET subscription = $2 WHERE id = $1`, g.provider, subscription)
+		if rec := g.chat(g.shareID, modelPriced, false); rec.Code != http.StatusOK {
+			t.Fatalf("status %d", rec.Code)
+		}
 	}
 	evs := g.events()
-	if len(evs) != 1 || !evs[0].own || evs[0].share != nil || evs[0].resolution != "resolved" {
-		t.Fatalf("events = %+v", evs)
+	if len(evs) != 2 || !evs[0].subscription || evs[1].subscription {
+		t.Fatalf("events = %+v, want subscription_equivalent true then false", evs)
 	}
-	if g.ledgerRows() != 0 || len(g.settles) != 0 {
-		t.Fatalf("own use posted %d ledger rows and %d settlements", g.ledgerRows(), len(g.settles))
+	for _, e := range evs {
+		if e.resolution != "resolved" || e.cost == nil || *e.cost != pricedCostNano {
+			t.Fatalf("event = %+v, want the unflagged price %d", e, pricedCostNano)
+		}
+	}
+	var debts int
+	if err := g.pool.QueryRow(g.ctx, `SELECT count(*) FROM ledger_entries WHERE kind = 'usage'
+		AND debtor_id = $1 AND creditor_id = $2 AND amount_nano = $3`, g.borrower, g.lender, pricedCostNano).Scan(&debts); err != nil {
+		t.Fatal(err)
+	}
+	if debts != 2 || g.ledgerRows() != 2 {
+		t.Fatalf("usage debts = %d of %d ledger rows, want 2 of 2", debts, g.ledgerRows())
+	}
+	if spent, reserved := g.spentReserved(); spent != 2*pricedCostNano || reserved != 0 {
+		t.Fatalf("share spent %d reserved %d", spent, reserved)
 	}
 }
 

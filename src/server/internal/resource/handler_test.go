@@ -119,7 +119,7 @@ func TestProviderRoutes(t *testing.T) {
 
 	created := f.want(http.StatusCreated, alice, "POST", "/providers", providerBody(credential, ""))
 	onlyKeys(t, created, "id", "kind", "display_name", "base_url", "models", "visibility", "visible_group_ids",
-		"credential_set", "created_at")
+		"credential_set", "subscription", "created_at")
 	if created["credential_set"] != true || fmt.Sprint(created["models"]) != "[map[id:model-a] map[id:model-b]]" {
 		t.Fatalf("created = %v", created)
 	}
@@ -167,6 +167,50 @@ func TestProviderRoutes(t *testing.T) {
 
 	f.want(http.StatusNoContent, alice, "DELETE", "/providers/"+id, "")
 	f.want(http.StatusNotFound, alice, "GET", "/providers/"+id, "")
+}
+
+func TestProviderSubscriptionFlag(t *testing.T) {
+	f := newFixture(t)
+	alice := f.user("alice")
+	sub := func(o obj) any { return o["subscription"] }
+
+	created := f.want(http.StatusCreated, alice, "POST", "/providers", providerBody("c", `,"subscription":true`))
+	id := created["id"].(string)
+	plain := f.want(http.StatusCreated, alice, "POST", "/providers", providerBody("c", ""))
+	if sub(created) != true || sub(plain) != false {
+		t.Fatalf("created subscription = %v and %v, want true and false", sub(created), sub(plain))
+	}
+	if got := sub(f.want(http.StatusOK, alice, "GET", "/providers/"+id, "")); got != true {
+		t.Fatalf("GET subscription = %v", got)
+	}
+	for _, it := range itemsOf(f.want(http.StatusOK, alice, "GET", "/providers", "")) {
+		if sub(it) != (it["id"] == id) {
+			t.Fatalf("listed %v with subscription %v", it["id"], sub(it))
+		}
+	}
+
+	for _, c := range []struct {
+		body string
+		want bool
+	}{
+		{`{"subscription":false}`, false},
+		{`{"display_name":"Renamed"}`, false},
+		{`{"subscription":true}`, true},
+		{`{"models":["model-a","model-b"]}`, true},
+	} {
+		if got := sub(f.want(http.StatusOK, alice, "PATCH", "/providers/"+id, c.body)); got != c.want {
+			t.Fatalf("PATCH %s subscription = %v, want %v", c.body, got, c.want)
+		}
+	}
+	for _, c := range []struct{ method, target, body string }{
+		{"POST", "/providers", providerBody("c", `,"subscription":1`)},
+		{"PATCH", "/providers/" + id, `{"subscription":"yes"}`},
+	} {
+		e, _ := f.want(http.StatusBadRequest, alice, c.method, c.target, c.body)["error"].(obj)
+		if fields, _ := e["fields"].(obj); e["code"] != "validation_failed" || fields["subscription"] != "has the wrong type" {
+			t.Fatalf("%s non-boolean subscription = %v", c.method, e)
+		}
+	}
 }
 
 func TestShareRoutes(t *testing.T) {

@@ -389,7 +389,7 @@ func (h *handler) record(reqCtx context.Context, userID, model string, start tim
 	in := ledger.UsageInput{
 		RequestID: "req_" + rand.Text(), OccurredAt: start,
 		ShareID: adm.ShareID, ProviderID: adm.ProviderID, ProviderKind: adm.ProviderKind, Model: model,
-		BorrowerID: userID, LenderID: adm.LenderID, GroupID: adm.GroupID,
+		BorrowerID: userID, LenderID: adm.LenderID, GroupID: adm.GroupID, SubscriptionEquivalent: adm.Subscription,
 		Usage: usage, UnmodelledPricing: res.UnmodelledPricing, Outcome: res.Outcome,
 	}
 	stop, err := h.book(ctx, in, adm.ReservedNano)

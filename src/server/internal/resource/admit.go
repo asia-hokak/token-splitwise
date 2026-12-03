@@ -30,6 +30,7 @@ type Admission struct {
 	BaseURL         string
 	LenderID        string
 	GroupID         string
+	Subscription    bool
 	Credential      []byte // decrypted: never log or persist it
 	MaxOutputTokens int
 	ReservedNano    int64 // pass to Settle or Release
@@ -97,18 +98,19 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 		spent, reserved          int64
 		requestsUsed             int
 		deleted, modelAllowed    bool
+		subscription             bool
 		cred                     credentialRow
 	)
 	err := tx.QueryRow(ctx, `SELECT s.provider_id::text, s.lender_id::text, COALESCE(s.grantee_user_id::text, ''),
 			COALESCE(s.grantee_group_id::text, ''), s.status, s.approval_mode, s.starts_at, s.ends_at,
 			s.usd_limit_nano, s.request_limit, s.max_output_tokens, s.spent_nano, s.reserved_nano, s.requests_used,
-			p.kind, COALESCE(p.base_url, ''), p.deleted_at IS NOT NULL,
+			p.kind, COALESCE(p.base_url, ''), p.deleted_at IS NOT NULL, p.subscription,
 			p.credential_ciphertext, p.credential_nonce, p.credential_key_version,
 			EXISTS (SELECT 1 FROM share_models sm WHERE sm.share_id = s.id AND sm.model = $2)
 		FROM shares s JOIN providers p ON p.id = s.provider_id WHERE s.id = $1 FOR NO KEY UPDATE OF s`, id, model).Scan(
 		&providerID, &p.lender, &p.user, &p.group, &status, &mode, &startsAt, &endsAt,
 		&usdLimit, &requestLimit, &maxOutput, &spent, &reserved, &requestsUsed,
-		&kind, &baseURL, &deleted, &cred.ciphertext, &cred.nonce, &cred.version, &modelAllowed)
+		&kind, &baseURL, &deleted, &subscription, &cred.ciphertext, &cred.nonce, &cred.version, &modelAllowed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Admission{}, errNotAShare
 	}
@@ -156,7 +158,8 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 	}
 
 	a := Admission{ShareID: id, ProviderID: providerID, ProviderKind: kind, BaseURL: baseURL,
-		LenderID: p.lender, GroupID: p.group, MaxOutputTokens: effectiveMaxOutput(req.MaxOutputTokens, maxOutput)}
+		LenderID: p.lender, GroupID: p.group, Subscription: subscription,
+		MaxOutputTokens: effectiveMaxOutput(req.MaxOutputTokens, maxOutput)}
 	if usdLimit != nil {
 		var reserve accounting.Money
 		priced := false
@@ -207,10 +210,10 @@ func (s *Service) admitOwn(ctx context.Context, tx pgx.Tx, userID, id, model str
 		cred         credentialRow
 		modelAllowed bool
 	)
-	err := tx.QueryRow(ctx, `SELECT p.kind, COALESCE(p.base_url, ''), p.credential_ciphertext, p.credential_nonce,
+	err := tx.QueryRow(ctx, `SELECT p.kind, COALESCE(p.base_url, ''), p.subscription, p.credential_ciphertext, p.credential_nonce,
 			p.credential_key_version, EXISTS (SELECT 1 FROM provider_models m WHERE m.provider_id = p.id AND m.model = $3)
 		FROM providers p WHERE p.id = $1 AND p.owner_id = $2 AND p.deleted_at IS NULL`, id, userID, model).Scan(
-		&a.ProviderKind, &a.BaseURL, &cred.ciphertext, &cred.nonce, &cred.version, &modelAllowed)
+		&a.ProviderKind, &a.BaseURL, &a.Subscription, &cred.ciphertext, &cred.nonce, &cred.version, &modelAllowed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Admission{}, ErrNotFound
 	}

@@ -25,8 +25,9 @@ type UsageInput struct {
 	GroupID      string
 	Usage        *accounting.TokenUsage // nil: unresolved_usage, never zero
 	// Batch, non-standard tier, regional or fast-mode pricing: unresolved, not mispriced.
-	UnmodelledPricing bool
-	Outcome           string // completed | cancelled | upstream_error
+	UnmodelledPricing      bool
+	Outcome                string // completed | cancelled | upstream_error
+	SubscriptionEquivalent bool
 }
 
 // RecordUsage is idempotent by RequestID: a replay posts nothing and returns the stored id
@@ -70,15 +71,15 @@ func (*Service) RecordUsage(ctx context.Context, tx pgx.Tx, in UsageInput) (even
 	err = tx.QueryRow(ctx, `INSERT INTO usage_events (request_id, occurred_at, share_id, provider_id, model,
 			borrower_id, lender_id, group_id, input_tokens, output_tokens, cache_read_tokens,
 			cache_write_tokens, reasoning_tokens, other_tokens, cost_nano, rate_card_id, resolution,
-			own_resource, outcome)
+			own_resource, subscription_equivalent, outcome)
 		VALUES ($1, $2, NULLIF($3::text, '')::uuid, $4, $5, $6, $7, NULLIF($8::text, '')::uuid,
-			$9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+			$9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 		ON CONFLICT (request_id) DO NOTHING
 		RETURNING id`,
 		in.RequestID, in.OccurredAt, in.ShareID, in.ProviderID, in.Model,
 		in.BorrowerID, in.LenderID, in.GroupID, tokens[0], tokens[1], tokens[2],
 		tokens[3], tokens[4], other, costNano, rateCardID, string(v.Resolution),
-		own, in.Outcome).Scan(&eventID)
+		own, in.SubscriptionEquivalent, in.Outcome).Scan(&eventID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var stored *int64
 		if err := tx.QueryRow(ctx, `SELECT id, cost_nano FROM usage_events WHERE request_id = $1`,

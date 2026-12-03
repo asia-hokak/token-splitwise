@@ -41,6 +41,7 @@ type provider struct {
 	Models          []string
 	Visibility      string
 	VisibleGroupIDs []string
+	Subscription    bool
 	CredentialSet   bool
 	CreatedAt       time.Time
 }
@@ -53,6 +54,7 @@ type providerCreate struct {
 	Models          []string
 	Visibility      string
 	VisibleGroupIDs []string
+	Subscription    bool
 }
 
 type providerUpdate struct {
@@ -61,17 +63,18 @@ type providerUpdate struct {
 	Models          []string // nil = unchanged
 	Visibility      *string
 	VisibleGroupIDs []string // nil = unchanged
+	Subscription    *bool
 }
 
 const providerColumns = `p.id, p.owner_id, p.kind, p.display_name, COALESCE(p.base_url, ''), p.visibility,
-	octet_length(p.credential_ciphertext) > 0, p.created_at,
+	p.subscription, octet_length(p.credential_ciphertext) > 0, p.created_at,
 	ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id ORDER BY m.model),
 	ARRAY(SELECT v.group_id::text FROM provider_visible_groups v WHERE v.provider_id = p.id ORDER BY v.group_id)`
 
 func (s *Service) scanProvider(row pgx.Row) (provider, error) {
 	var p provider
 	err := row.Scan(&p.ID, &p.OwnerID, &p.Kind, &p.DisplayName, &p.BaseURL, &p.Visibility,
-		&p.CredentialSet, &p.CreatedAt, &p.Models, &p.VisibleGroupIDs)
+		&p.Subscription, &p.CredentialSet, &p.CreatedAt, &p.Models, &p.VisibleGroupIDs)
 	p.CredentialSet = p.CredentialSet && !s.isUnreadable(p.ID)
 	return p, err
 }
@@ -207,9 +210,9 @@ func (s *Service) createProvider(ctx context.Context, ownerID string, in provide
 		}
 		now := s.clock()
 		if _, err := tx.Exec(ctx, `INSERT INTO providers (id, owner_id, kind, display_name, base_url,
-				credential_ciphertext, credential_nonce, credential_key_version, visibility, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $10)`,
-			id, ownerID, in.Kind, in.DisplayName, baseURL, ct, nonce, version, in.Visibility, now); err != nil {
+				credential_ciphertext, credential_nonce, credential_key_version, visibility, subscription, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $11, $11)`,
+			id, ownerID, in.Kind, in.DisplayName, baseURL, ct, nonce, version, in.Visibility, in.Subscription, now); err != nil {
 			return fmt.Errorf("resource: insert provider: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO provider_models (provider_id, model) SELECT $1, unnest($2::text[])`,
@@ -327,12 +330,15 @@ func (s *Service) updateProvider(ctx context.Context, ownerID, id string, in pro
 				return fmt.Errorf("resource: update credential: %w", err)
 			}
 		}
-		displayName := cur.DisplayName
+		displayName, subscription := cur.DisplayName, cur.Subscription
 		if in.DisplayName != nil {
 			displayName = *in.DisplayName
 		}
-		if _, err := tx.Exec(ctx, `UPDATE providers SET display_name = $2, visibility = $3, updated_at = $4
-			WHERE id = $1`, id, displayName, visibility, s.clock()); err != nil {
+		if in.Subscription != nil {
+			subscription = *in.Subscription
+		}
+		if _, err := tx.Exec(ctx, `UPDATE providers SET display_name = $2, visibility = $3, subscription = $4, updated_at = $5
+			WHERE id = $1`, id, displayName, visibility, subscription, s.clock()); err != nil {
 			return fmt.Errorf("resource: update provider: %w", err)
 		}
 		return setVisibleGroups(ctx, tx, id, groups)
