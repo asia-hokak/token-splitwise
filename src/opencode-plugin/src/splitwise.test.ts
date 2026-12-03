@@ -1,5 +1,6 @@
 import type { components } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
+import { selectWide } from './format'
 import {
   AWAITING_YOU,
   LIST_LIMIT,
@@ -267,8 +268,37 @@ describe('usageChoice', () => {
     )
     expect(own.category).toBe('Your own providers')
     expect(own.description).toMatch(
-      /^your own provider, no debt · .* · API-equivalent value of a subscription · upstream error$/
+      /^API-equivalent, not spend · your own provider, no debt · .* · upstream error$/
     )
+  })
+
+  test('marks subscription-equivalent usage before the other details', () => {
+    expect(
+      usageChoice(usage({ subscription_equivalent: true }), ME).description
+    ).toBe(
+      'API-equivalent, not spend · borrowed from Bob · priced from anthropic.com/pricing 2026-11-01 · input 1,200, output 300, cache read 4,000, reasoning 50'
+    )
+  })
+
+  test('keeps the subscription marker when a long row is cut', async () => {
+    const { ctx, shown } = fakeContext([undefined])
+    const lender = { ...bob, display_name: LONGEST_NAME }
+    const options = [
+      usage({ model: 'ts-mock-priced', cost: usd('0.002368') }),
+      usage({
+        model: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+        cost: usd('123456.123456789'),
+      }),
+    ].map((event) =>
+      usageChoice({ ...event, lender, subscription_equivalent: true }, ME)
+    )
+
+    await selectWide(ctx.ui, { title: 'Recent expenses', options }, 'xlarge')
+
+    expect(shown[0]?.options?.map((o) => o.description)).toEqual([
+      'API-equivalent, not spend',
+      'API-equivalent, not spend',
+    ])
   })
 })
 

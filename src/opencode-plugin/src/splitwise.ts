@@ -295,8 +295,9 @@ export function usageChoice(
       ? ['You borrowed', `borrowed from ${person(event.lender)}`]
       : ['You lent', `lent to ${person(event.borrower)}`]
   const details = [party, pricingStatus(event), tokenSummary(event.tokens)]
+  // First and short: a row too wide for the dialog loses its last details.
   if (event.subscription_equivalent) {
-    details.push('API-equivalent value of a subscription')
+    details.unshift('API-equivalent, not spend')
   }
   if (event.outcome !== undefined && event.outcome !== 'completed') {
     details.push(event.outcome.replace('_', ' '))
