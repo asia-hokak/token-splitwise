@@ -96,7 +96,7 @@ describe.skipIf(!ENABLED)(`a proxied request running past TS_UPSTREAM_MAX_DURATI
       expect(performance.now() - started).toBeGreaterThanOrEqual(MAX_DURATION_MS);
       if (res.status !== 502) throw new Error(`expected HTTP 502, got ${res.status}: ${text.slice(0, 300)}`);
       expect(JSON.parse(text).error.code).toBe("upstream_error");
-      expect(res.headers.get("x-should-retry")).toBeNull();
+      expect(res.headers.get("x-should-retry")).toBe("false");
       await expectUnresolvedUsage(pair.borrower, seen, before);
     },
     BOUND_MS + TEST_TIMEOUT_MS,

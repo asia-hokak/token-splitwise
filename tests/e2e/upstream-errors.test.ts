@@ -83,6 +83,8 @@ const STREAM_FAULTS: [string, Scenario][] = [
 const STREAM_MODELS = STREAM_FAULTS.map((_, i) => M(`stream-fault-${i}`));
 
 type Proxied = { status: number; headers: Headers; text: string; ms: number };
+const FINAL = "false";
+const RETRYABLE = null;
 
 async function proxy(key: string, model: string, stream: boolean, withinMs = RESPONSE_WITHIN_MS): Promise<Proxied> {
   const started = performance.now();
@@ -103,7 +105,7 @@ async function proxy(key: string, model: string, stream: boolean, withinMs = RES
   }
 }
 
-function expectError(res: Omit<Proxied, "ms">, what: string, status = 502, code = "upstream_error"): void {
+function expectError(res: Omit<Proxied, "ms">, what: string, retry: typeof FINAL | typeof RETRYABLE, status = 502, code = "upstream_error"): void {
   if (res.status !== status) {
     throw new Error(`${what}: expected HTTP ${status}, got ${res.status}: ${res.text.slice(0, 300)}`);
   }
@@ -116,7 +118,7 @@ function expectError(res: Omit<Proxied, "ms">, what: string, status = 502, code 
   }
   expect(validate({ $ref: "#/components/schemas/Error" }, body)).toEqual([]);
   expect(body.error.code).toBe(code);
-  expect(res.headers.get("x-should-retry")).toBeNull();
+  expect(res.headers.get("x-should-retry")).toBe(retry);
 }
 
 function expectNothingFromUpstream(res: Omit<Proxied, "ms">, lent: Lent, mock: MockUpstream): void {
@@ -158,7 +160,7 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
       const res = await proxy(pair.borrower.key, await shareModel(model), stream);
 
       expect(modelCalls(mock, lent, model)).toBe(calls + 1);
-      expectError(res, `upstream ${status}`);
+      expectError(res, `upstream ${status}`, RETRYABLE);
       expectNothingFromUpstream(res, lent, mock);
     },
     TEST_TIMEOUT_MS,
@@ -174,7 +176,7 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
       const res = await proxy(pair.borrower.key, await shareModel(M_RESET), stream);
 
       expect(modelCalls(mock, lent, M_RESET)).toBe(calls + 1);
-      expectError(res, "upstream connection reset");
+      expectError(res, "upstream connection reset", FINAL);
       expectNothingFromUpstream(res, lent, mock);
     },
     TEST_TIMEOUT_MS,
@@ -186,7 +188,7 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
       const { pair, limited, mock } = await setup();
       mock.setScenario(PRICED_MODEL, { status, errorBody: upstreamBody(kind, limited.credential, mock.url) });
 
-      expectError(await proxy(pair.borrower.key, `${limited.share.id}/${PRICED_MODEL}`, stream), `upstream ${status}`);
+      expectError(await proxy(pair.borrower.key, `${limited.share.id}/${PRICED_MODEL}`, stream), `upstream ${status}`, RETRYABLE);
 
       await poll(
         "the share's spent to be zero",
@@ -237,7 +239,7 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
 
       const res = await proxy(pair.borrower.key, await shareModel(model), false);
 
-      expectError(res, "upstream 429", 429, "upstream_rate_limited");
+      expectError(res, "upstream 429", RETRYABLE, 429, "upstream_rate_limited");
       expect(res.headers.get("retry-after")).toBe(expected);
       expectNothingFromUpstream(res, lent, mock);
     },
@@ -253,7 +255,7 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
       const model = await shareModel(M_HANG);
       const results = await Promise.all([false, true].map((stream) => proxy(pair.borrower.key, model, stream, bound)));
       for (const res of results) {
-        expectError(res, "silent upstream");
+        expectError(res, "silent upstream", FINAL);
         expect(res.ms).toBeGreaterThanOrEqual(HEADER_TIMEOUT_MS);
       }
     },
@@ -281,7 +283,7 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
 
       const res = await proxy(pair.borrower.key, await shareModel(model), stream);
 
-      expectError(res, "oversized upstream headers");
+      expectError(res, "oversized upstream headers", FINAL);
       const ev = await newUsageEvent(pair.borrower, seen);
       expect(ev).toMatchObject({ resolution: "unresolved_usage" });
       expect(ev.tokens).toBeUndefined();
@@ -331,7 +333,7 @@ describe.skipIf(!BASE)("broken upstream streams through the proxy", () => {
             expectNothingFromUpstream({ status: res.status, headers: res.headers, text: stream.data.join("\n") }, lent, mock);
           }
         } else {
-          expectError({ status: res.status, headers: res.headers, text: await res.text() }, "broken stream");
+          expectError({ status: res.status, headers: res.headers, text: await res.text() }, "broken stream", FINAL);
         }
       } finally {
         controller.abort();
