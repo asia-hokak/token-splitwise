@@ -11,6 +11,8 @@ const shareQueries = ['shares', 'borrow']
 
 const affectedQueries: Record<NotificationKind, string[]> = {
   friend_request: ['friend-requests', 'friends'],
+  friend_request_accepted: ['friends', 'borrow'],
+  password_changed: [],
   share_request: ['share-requests'],
   share_request_decided: ['share-requests', ...shareQueries],
   share_created: shareQueries,

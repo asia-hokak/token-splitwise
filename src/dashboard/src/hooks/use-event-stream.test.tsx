@@ -83,17 +83,26 @@ describe('deduplicating at-least-once delivery', () => {
       invalidate.mock.calls.filter(
         ([filters]) => filters?.queryKey?.[0] === key
       ).length
-    return { invalidations, unmount }
+    const invalidatedKeys = () =>
+      invalidate.mock.calls
+        .map(([filters]) => String(filters?.queryKey?.[0]))
+        .sort()
+        .join(',')
+    return { invalidations, invalidatedKeys, unmount }
   }
 
-  const emit = (stream: FakeEventSource | undefined, id: string) =>
+  const emit = (
+    stream: FakeEventSource | undefined,
+    id: string,
+    kind = 'settlement_decided'
+  ) =>
     act(() =>
       stream?.onmessage?.({
         data: JSON.stringify({
           type: 'notification',
           notification: {
             id,
-            kind: 'settlement_decided',
+            kind,
             title: `Payment ${id} confirmed`,
             created_at: '2026-12-01T10:00:00Z',
           },
@@ -173,6 +182,32 @@ describe('deduplicating at-least-once delivery', () => {
 
     emit(stream, 'n_0')
     expect(invalidations('notifications')).toBe(processed + 1)
+    unmount()
+  })
+
+  test('an accepted friend request refreshes friends and borrow, once', async () => {
+    const { invalidatedKeys, unmount } = renderStream()
+    const [stream] = FakeEventSource.instances
+
+    emit(stream, 'n_1', 'friend_request_accepted')
+
+    await waitFor(() => expect(toastCount('n_1')).toBe(1))
+    await settle()
+    expect(toastCount('n_1')).toBe(1)
+    expect(invalidatedKeys()).toBe('borrow,friends,notifications')
+    unmount()
+  })
+
+  test('a password change refreshes only notifications, once', async () => {
+    const { invalidatedKeys, unmount } = renderStream()
+    const [stream] = FakeEventSource.instances
+
+    emit(stream, 'n_1', 'password_changed')
+
+    await waitFor(() => expect(toastCount('n_1')).toBe(1))
+    await settle()
+    expect(toastCount('n_1')).toBe(1)
+    expect(invalidatedKeys()).toBe('notifications')
     unmount()
   })
 })
