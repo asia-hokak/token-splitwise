@@ -3,6 +3,8 @@ package management
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/auth"
@@ -30,5 +32,24 @@ func TestUnwiredRevokerKeepsFriendship(t *testing.T) {
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM friendships`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("friendship rows = %d, %v", n, err)
+	}
+}
+
+func TestWiredRoutesAreServed(t *testing.T) {
+	pool := storagetest.NewDB(t)
+	deps := testDeps()
+	deps.pool = pool
+	routes, _, err := wire(context.Background(), pool, deps, unwiredRevoker{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := newHandler(deps, routes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/me", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /api/me = %d, want 401 from a registered session route", rec.Code)
 	}
 }

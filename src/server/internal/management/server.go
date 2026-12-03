@@ -87,6 +87,7 @@ func wire(ctx context.Context, pool *pgxpool.Pool, deps *handlerDeps, revoker au
 	hub := newEventHub(pool)
 	routes := []api.Route{healthRoute, hub.route()}
 	routes = append(routes, notificationRoutes(pool)...)
+	routes = append(routes, auth.Routes(authService)...)
 	return routes, hub, nil
 }
 
