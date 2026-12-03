@@ -15,6 +15,15 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Dashboard:** in browsers without a native date picker, a typed date that does not exist,
   such as `2026-02-30`, in the Ask, Share or Counter dialog is now an error on Starts on or
   Ends on. Before, it was sent as the next real date (2 March) or the dialog failed.
+- **Server, proxy:** `/v1` requests still running when the server is stopped are cancelled 5
+  seconds into the shutdown and booked before it exits, instead of being lost when the
+  process ends mid-request. Each is recorded as unresolved usage and its whole reservation
+  counts against the share's USD limit, as for any request cut short. Before, nothing was
+  recorded and the reservation was cleared at the next start.
+- **Server:** a `TS_PUBLIC_URL` with its scheme's default port, such as `https://host:443`,
+  no longer makes every dashboard request that changes something, sign-in included, fail
+  with 403. Browsers leave the default port out of `Origin`, so `:443` on `https` and `:80`
+  on `http` are now dropped from `TS_PUBLIC_URL` and `TS_ALLOWED_ORIGINS`.
 
 ## [0.1.0] - 2026-12-04
 
