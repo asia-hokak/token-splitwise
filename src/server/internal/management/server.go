@@ -51,7 +51,7 @@ func Run(ctx context.Context) error {
 
 	deps := &handlerDeps{
 		allowedOrigins: map[string]bool{},
-		tls:            cfg.tls(),
+		hsts:           cfg.hsts(),
 		pool:           pool,
 		limiters:       defaultLimiters(),
 		trustedProxies: cfg.TrustedProxies,

@@ -105,7 +105,7 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 
 func TestHealthzAndSecurityHeaders(t *testing.T) {
 	d := testDeps()
-	d.tls = true
+	d.hsts = true
 	rec := do(newTestHandler(t, d, testRoutes()), "GET", "/healthz")
 	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"status":"ok"}` {
 		t.Fatalf("healthz = %d %s", rec.Code, rec.Body)

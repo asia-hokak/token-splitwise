@@ -39,7 +39,7 @@ type proxyKeyAuthenticator func(ctx context.Context, key string) (userID string,
 
 type handlerDeps struct {
 	allowedOrigins map[string]bool
-	tls            bool
+	hsts           bool
 	dashboard      fs.FS
 	sessionAuth    sessionAuthenticator
 	proxyKeyAuth   proxyKeyAuthenticator
@@ -64,7 +64,7 @@ func (d *handlerDeps) base(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Content-Security-Policy", apiCSP)
 		h.Set("Cache-Control", "no-store")
-		if d.tls {
+		if d.hsts {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
 

@@ -38,6 +38,12 @@ type config struct {
 
 func (c config) tls() bool { return c.TLSCertFile != "" }
 
+// A TLS-terminating proxy serves the https public URL; browsers ignore HSTS over plain http.
+func (c config) hsts() bool {
+	u, err := url.Parse(c.PublicURL)
+	return c.tls() || err == nil && u.Scheme == "https"
+}
+
 // loadConfig reports every problem, each naming its variable and never its value.
 func loadConfig(getenv func(string) string) (config, error) {
 	var errs []error

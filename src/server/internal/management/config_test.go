@@ -187,3 +187,31 @@ func TestLoadConfigDropsDefaultPortsFromOrigins(t *testing.T) {
 		t.Errorf("origins = %v, want %v", c.AllowedOrigins, want)
 	}
 }
+
+// Behind a TLS-terminating proxy the server sees plain HTTP, but the public URL says https.
+func TestHSTSFollowsTLSOrPublicURL(t *testing.T) {
+	tests := []struct {
+		publicURL string
+		tls       bool
+		want      bool
+	}{
+		{"https://splitwise.example.org", false, true},
+		{"HTTPS://splitwise.example.org/base/", false, true},
+		{"http://splitwise.example.org", false, false},
+		{"http://localhost:8080", true, true},
+	}
+	for _, tt := range tests {
+		env := validEnv()
+		env["TS_PUBLIC_URL"] = tt.publicURL
+		if tt.tls {
+			env["TS_TLS_CERT_FILE"], env["TS_TLS_KEY_FILE"] = "/c.pem", "/k.pem"
+		}
+		c, err := loadConfig(getenvFrom(env))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.hsts(); got != tt.want {
+			t.Errorf("%s tls=%v: hsts = %v, want %v", tt.publicURL, tt.tls, got, tt.want)
+		}
+	}
+}
