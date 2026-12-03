@@ -8,43 +8,42 @@ tmp/
 .claude/
 .opencode/
 .reference/
-.env
-.env.*
-!.env.example
-*.pem
-*.key
-secrets/
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.key
+**/secrets/
 
 # ---- Dependencies and build output (rebuilt inside the image) ----
-node_modules/
-dist/
-build/
-src/dashboard/dist/
-vendor/
+**/node_modules/
+**/dist/
+**/build/
+**/vendor/
 src/server/cmd/server/server
 src/server/server
 
 # ---- Tests and docs: not needed in a runtime image ----
 tests/
 docs/
-coverage/
-*.out
-test-results/
-playwright-report/
+**/coverage/
+**/*.out
+**/test-results/
+**/playwright-report/
 
 # ---- Logs, caches, data ----
-*.log
-logs/
-.cache/
-.vite/
-.turbo/
-pgdata/
-*.db
-*.sqlite*
-*.dump
+**/*.log
+**/logs/
+**/.cache/
+**/.vite/
+**/.turbo/
+**/pgdata/
+**/*.db
+**/*.sqlite*
+**/*.dump
 
 # ---- Editor and OS ----
-.DS_Store
-*.swp
-.idea/
-.vscode/
+**/.DS_Store
+**/*.swp
+**/.idea/
+**/.vscode/
