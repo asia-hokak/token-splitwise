@@ -76,13 +76,14 @@ Exported to the command:
                           the before run to hand state to the after run; else unset
 
 Server environment: only PATH, HOME, the TS_* settings generated here (a fresh random
-credential key, loopback ports, debug logging, request bodies not persisted, no TLS, the
-synthetic dashboard unless --no-dashboard, the mock upstream allowed over plain http unless
---dns-stub, short upstream timeouts TS_UPSTREAM_HEADER_TIMEOUT=$DEFAULT_HEADER_TIMEOUT and
+credential key, loopback ports, debug logging, no TLS, the synthetic dashboard unless
+--no-dashboard, the mock upstream allowed over plain http unless --dns-stub, short upstream
+timeouts TS_UPSTREAM_HEADER_TIMEOUT=$DEFAULT_HEADER_TIMEOUT and
 TS_UPSTREAM_IDLE_TIMEOUT=$DEFAULT_IDLE_TIMEOUT unless set in your environment) and any other
 TS_* variable already in your environment that this script does not set itself, so a
 test-only server flag can be added without editing this script.
-TS_E2E_* is never passed to the server. With --dns-stub the container gets only the TS_*
+TS_E2E_* and TS_PERSIST_REQUEST_BODIES are never passed to the server, so request-body
+persistence stays at the server's default. With --dns-stub the container gets only the TS_*
 variables, plus the environment of the $PG_IMAGE image.
 The key and the database password are never printed or written to disk.
 
@@ -362,7 +363,7 @@ start_server() {
       case $name in
         PATH | HOME) ;;
         DOCKER_*) ((dns_stub)) || unset "$name" 2>/dev/null || true ;;
-        TS_E2E_*) unset "$name" 2>/dev/null || true ;;
+        TS_E2E_* | TS_PERSIST_REQUEST_BODIES) unset "$name" 2>/dev/null || true ;;
         TS_*) ;;
         *) unset "$name" 2>/dev/null || true ;;
       esac
@@ -373,7 +374,6 @@ start_server() {
       TS_DATABASE_URL="postgres://ts:$pg_password@$pg_addr/ts?sslmode=disable" \
       TS_CREDENTIAL_ENCRYPTION_KEY=$credential_key \
       TS_LOG_LEVEL=debug \
-      TS_PERSIST_REQUEST_BODIES=false \
       TS_TLS_CERT_FILE= \
       TS_TLS_KEY_FILE= \
       TS_DASHBOARD_DIR=$dashboard_dir \
