@@ -1341,7 +1341,12 @@ components:
         usd_limit: { $ref: "#/components/schemas/PositiveMoney", description: Absent means no USD cap. }
         request_limit: { type: integer, minimum: 1, maximum: 1000000000 }
         max_output_tokens: { type: integer, minimum: 1, maximum: 1000000, description: Per-request output cap; reduces limit overshoot. }
-        models: { type: array, minItems: 1, maxItems: 100, items: { type: string, minLength: 1, maxLength: 128 } }
+        models:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 128 }
+          description: Must be models the provider lists; any other model is 400 `validation_failed`.
     ApprovalMode:
       type: string
       description: "`auto`: grantees may use it immediately. `ask`: each grantee must request access first."
@@ -1365,7 +1370,12 @@ components:
         usd_limit: { oneOf: [{ $ref: "#/components/schemas/PositiveMoney" }, { type: "null" }] }
         request_limit: { type: [integer, "null"], minimum: 1, maximum: 1000000000 }
         max_output_tokens: { type: [integer, "null"], minimum: 1, maximum: 1000000 }
-        models: { type: array, minItems: 1, maxItems: 100, items: { type: string, minLength: 1, maxLength: 128 } }
+        models:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 128 }
+          description: Must be models the provider lists; any other model is 400 `validation_failed`.
         approval_mode: { $ref: "#/components/schemas/ApprovalMode" }
     Share:
       type: object

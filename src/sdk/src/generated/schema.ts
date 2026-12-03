@@ -824,6 +824,7 @@ export interface components {
             request_limit?: number;
             /** @description Per-request output cap; reduces limit overshoot. */
             max_output_tokens?: number;
+            /** @description Must be models the provider lists; any other model is 400 `validation_failed`. */
             models: string[];
         };
         /**
@@ -843,6 +844,7 @@ export interface components {
             usd_limit?: components["schemas"]["PositiveMoney"] | null;
             request_limit?: number | null;
             max_output_tokens?: number | null;
+            /** @description Must be models the provider lists; any other model is 400 `validation_failed`. */
             models?: string[];
             approval_mode?: components["schemas"]["ApprovalMode"];
         };
