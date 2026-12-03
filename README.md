@@ -7,8 +7,8 @@ request in USD.
 
 OpenCode is the primary client. A responsive dashboard covers desktop and mobile.
 
-> **Status: early.** The v0 API contract, the SDK, the deployment files and CI exist; the
-> server is still a skeleton. See [Current state](#current-state).
+> **Status: early.** The server, dashboard, OpenCode plugin, SDK, deployment files and CI are
+> on `main`. See [Current state](#current-state).
 
 ## Architecture
 
@@ -89,14 +89,12 @@ tmp/                     scratch space — git-ignored, never committed
 | Repository hygiene, env template, layout | done |
 | `contracts/openapi.yaml` v0 | in use; the SDK is generated from it |
 | SDK (`src/sdk`) | typed client, event stream reader, money helpers, with tests |
-| Deployment (`deploy/`) | done; server-side TLS and a server health check pending |
-| CI (`.github/workflows/ci.yml`) | Go, Bun, image build and secret scan |
-| Server | skeleton: reads `TS_HTTP_ADDR`, serves `GET /healthz` |
-| Storage and accounting | initial schema, migration runner and USD arithmetic exist as packages, not yet wired into the server |
-| Proxy, resources, auth, management API | in progress, not on `main` |
-| Dashboard (`src/dashboard`) | shell on `main`: layout, sidebar, theming, data table and state components, with tests; every page is a placeholder |
-| `tests/` | black-box e2e and security suites on `main`, run against a server via `tests/scripts/e2e-env.sh` |
-| OpenCode plugin (`src/opencode-plugin`) | provider on `main`: adds the proxy's `/v1` models to OpenCode, with tests; slash commands and notifications planned |
+| Deployment (`deploy/`) | done; `compose.yaml` health-checks the server with `/app/server healthcheck` and caps its memory and pids; `deploy/compose.tls.yaml` adds optional server-side TLS |
+| CI (`.github/workflows/ci.yml`) | Go, Bun, image build, Compose smoke test and secret scan |
+| Server (`src/server`) | proxy (`/v1`), management API and event stream (`/api`), auth, resources, accounting. Applies migrations and loads rate cards on startup, serves the dashboard from `TS_DASHBOARD_DIR`, and serves HTTPS when `TS_TLS_CERT_FILE` and `TS_TLS_KEY_FILE` are set |
+| Dashboard (`src/dashboard`) | sign-in, sign-up, Borrow, Lend, Splitwise, Notifications and Settings pages, with tests |
+| `tests/` | black-box e2e, integration, security and performance suites. `tests/scripts/gate.sh <server-worktree>` runs every test file, each live one against a fresh server; it needs Docker, Go, Bun, `curl` and `timeout`. `tests/scripts/e2e-env.sh` runs one command against a single server |
+| OpenCode plugin (`src/opencode-plugin`) | provider for the proxy's `/v1` models, `/borrow`, `/lend` and `/splitwise` commands, and notification toasts from `/api/events`, with tests |
 
 ## Security
 
