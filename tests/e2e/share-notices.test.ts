@@ -50,10 +50,48 @@ async function groupWithLendingMember(slug: string) {
   const { provider } = await createMockProvider(lender, [model]);
   const share = await createShare(lender, provider.id, { groupId: group.id }, { models: [model] });
   const body = `${await displayName(lender)} is no longer in the group, so your share of ${provider.display_name} ended.`;
-  return { owner, lender, member, group, share, provider: provider.display_name as string, noLongerInGroup: { title: REVOKED, body: `${body} The share is with the group "${group.name}".` } };
+  const suffix = ` The share is with the group "${group.name}".`;
+  return { owner, lender, member, group, share, suffix, provider: provider.display_name as string, noLongerInGroup: { title: REVOKED, body: body + suffix } };
+}
+
+const LENDER_ACTIONS = [
+  { method: "PATCH", path: "", body: { request_limit: 10 }, title: "Share updated", did: "changed the terms of" },
+  { method: "POST", path: "/pause", title: "Share paused", did: "paused" },
+  { method: "POST", path: "/resume", title: "Share resumed", did: "resumed" },
+  { method: "POST", path: "/revoke", title: REVOKED, did: "revoked" },
+];
+
+async function expectEachLenderActionTold(lender: User, share: Json, grantees: User[], suffix = ""): Promise<void> {
+  const name = await displayName(lender);
+  const told: Json[] = [];
+  for (const { method, path, body, title, did } of LENDER_ACTIONS) {
+    must(await call(method, `/shares/${share.id}${path}`, { session: lender.session, body }), 200, title);
+    told.unshift({ title, body: `${name} ${did} your share of ${share.provider.display_name}.${suffix}` });
+    await expectTold(share.id, [...grantees.map((user): [User, Json[]] => [user, told]), [lender, []]]);
+  }
 }
 
 describe.skipIf(!BASE)("share_changed notices", () => {
+  test(
+    "a lender updating, pausing, resuming and revoking a direct share tells the borrower each time, and the lender gets nothing",
+    async () => {
+      const p = await friendsPair();
+      const model = "e2e-notice-lender-actions";
+      const { share } = await lend(p, [model], { models: [model] });
+      await expectEachLenderActionTold(p.lender, share, [p.borrower]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a lender updating, pausing, resuming and revoking a group share tells every other member each time, and the lender gets nothing",
+    async () => {
+      const g = await groupWithLendingMember("lender-actions");
+      await expectEachLenderActionTold(g.lender, g.share, [g.owner, g.member], g.suffix);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   test(
     "a lender ending the friendship tells the borrower their share ended, and the lender gets nothing",
     async () => {
