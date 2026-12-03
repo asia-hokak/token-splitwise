@@ -77,7 +77,7 @@ func wire(ctx context.Context, pool *pgxpool.Pool, deps *handlerDeps, revoker au
 	if revoker == nil {
 		return nil, nil, errors.New("wire: share revoker is required")
 	}
-	if _, err := ledger.LoadRateCards(ctx, pool, accounting.AnthropicRateCards()); err != nil {
+	if err := ledger.LoadRateCards(ctx, pool, accounting.AnthropicRateCards()); err != nil {
 		return nil, nil, err
 	}
 	authService := auth.New(pool, revoker)
