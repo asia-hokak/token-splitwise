@@ -1,3 +1,4 @@
+import { type ReactNode, useId } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Link, getRouteApi } from '@tanstack/react-router'
 import { unwrap } from '@token-splitwise/sdk'
@@ -13,6 +14,7 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
+  useFormField,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { AuthLayout } from '@/components/layout/auth-layout'
@@ -56,7 +58,10 @@ export function SignIn() {
       await finishSignIn(session.user, redirect)
     } catch (error) {
       if (isUnauthorized(error)) {
-        form.setError('root', { message: 'Handle or password is incorrect.' })
+        form.setError('root', {
+          type: 'credentials',
+          message: 'Handle or password is incorrect.',
+        })
       } else if (!setServerFieldErrors(form, error, ['handle', 'password'])) {
         form.setError('root', { message: authErrorMessage(error) })
       }
@@ -64,6 +69,9 @@ export function SignIn() {
   }
 
   const rootError = form.formState.errors.root?.message
+  const alertId = useId()
+  const credentialsAlertId =
+    form.formState.errors.root?.type === 'credentials' ? alertId : undefined
 
   return (
     <AuthLayout>
@@ -86,14 +94,14 @@ export function SignIn() {
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Handle</FormLabel>
-                  <FormControl>
+                  <CredentialControl alertId={credentialsAlertId}>
                     <Input
                       autoComplete='username'
                       autoCapitalize='none'
                       spellCheck={false}
                       {...field}
                     />
-                  </FormControl>
+                  </CredentialControl>
                   <FormMessage />
                 </FormItem>
               )}
@@ -104,19 +112,19 @@ export function SignIn() {
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Password</FormLabel>
-                  <FormControl>
+                  <CredentialControl alertId={credentialsAlertId}>
                     <Input
                       type='password'
                       autoComplete='current-password'
                       {...field}
                     />
-                  </FormControl>
+                  </CredentialControl>
                   <FormMessage />
                 </FormItem>
               )}
             />
             {rootError && (
-              <p role='alert' className='text-sm text-destructive'>
+              <p id={alertId} role='alert' className='text-sm text-destructive'>
                 {rootError}
               </p>
             )}
@@ -140,5 +148,26 @@ export function SignIn() {
         </p>
       </div>
     </AuthLayout>
+  )
+}
+
+// Wrong credentials belong to both fields, so both point at the one alert.
+function CredentialControl({
+  alertId,
+  children,
+}: {
+  alertId: string | undefined
+  children: ReactNode
+}) {
+  const { error, formMessageId } = useFormField()
+  const describedBy = [error && formMessageId, alertId].filter(Boolean)
+
+  return (
+    <FormControl
+      aria-invalid={!!error || !!alertId}
+      aria-describedby={describedBy.join(' ') || undefined}
+    >
+      {children}
+    </FormControl>
   )
 }

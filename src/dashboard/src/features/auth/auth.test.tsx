@@ -1,3 +1,4 @@
+import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
 import { renderApp, testUser } from '@/test/render-app'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
@@ -110,6 +111,38 @@ describe('sign in', () => {
       'Handle or password is incorrect.'
     )
     expect(router.state.location.pathname).toBe('/sign-in')
+  })
+
+  test('a wrong password marks both fields invalid until the next submit', async () => {
+    let attempts = 0
+    routes({
+      'GET /api/me': unauthorized,
+      'POST /api/auth/login': () =>
+        ++attempts === 1
+          ? unauthorized()
+          : Response.json(
+              { error: { code: 'rate_limited', message: 'Slow down.' } },
+              { status: 429 }
+            ),
+    })
+    await signInPage()
+    const fields = () => [
+      screen.getByLabelText('Handle'),
+      screen.getByLabelText('Password'),
+    ]
+
+    fillSignIn('alice', 'wrong-password')
+    await screen.findByText('Handle or password is incorrect.')
+    for (const field of fields()) {
+      expect(field.getAttribute('aria-invalid')).toBe('true')
+      expect(describedText(field)).toBe('Handle or password is incorrect.')
+    }
+
+    fillSignIn('alice', 'another-password')
+    await screen.findByText('Too many attempts. Wait a moment and try again.')
+    for (const field of fields()) {
+      expect(field.getAttribute('aria-invalid')).toBe('false')
+    }
   })
 
   test('rate limiting tells the user how long to wait', async () => {
