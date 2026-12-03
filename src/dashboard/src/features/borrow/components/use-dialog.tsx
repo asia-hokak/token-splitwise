@@ -80,7 +80,7 @@ export function UseDialog({ borrowable, open, onOpenChange }: UseDialogProps) {
             <Link
               to='/settings'
               search={{ tab: 'api-keys' }}
-              className='font-medium text-primary underline-offset-4 hover:underline'
+              className='font-medium text-foreground underline underline-offset-4'
             >
               Connect OpenCode in Settings
             </Link>
