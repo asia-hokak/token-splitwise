@@ -1,4 +1,5 @@
-// Package storage has no repository layer by design: each component writes its own queries.
+// Package storage has no repository layer by design: each component writes its own queries,
+// apart from small shared helpers such as InsertNotification.
 package storage
 
 import (
