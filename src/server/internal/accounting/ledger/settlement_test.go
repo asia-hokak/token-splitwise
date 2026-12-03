@@ -179,6 +179,87 @@ func TestCreateSettlementRequiresARelationship(t *testing.T) {
 	}
 }
 
+func (f *fixture) settleAndConfirm(t *testing.T, from, to, groupID string, nanos int64) {
+	t.Helper()
+	st, err := f.svc.CreateSettlement(f.ctx, from, to, groupID, usd(nanos), "")
+	if err != nil {
+		t.Fatalf("create settlement: %v", err)
+	}
+	confirmed, err := f.svc.RespondSettlement(f.ctx, to, st.ID, true)
+	if err != nil || confirmed.Status != ledger.SettlementConfirmed {
+		t.Fatalf("confirm settlement = %+v, %v", confirmed, err)
+	}
+}
+
+func TestSettleARemainingBalanceWithAFormerParty(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol, dave, erin := f.user("alice"), f.user("bob"), f.user("carol"), f.user("dave"), f.user("erin")
+	const debt = 1_000 * opusInputNano
+
+	f.friends(alice, bob)
+	direct := f.provider(bob, "anthropic")
+	f.record(f.usage(direct, f.share(direct, bob, alice, ""), alice, bob, "", 1_000))
+	group := f.group("trip", bob, alice, carol)
+	pooled := f.provider(bob, "anthropic")
+	groupShare := f.share(pooled, bob, "", group)
+	f.record(f.usage(pooled, groupShare, alice, bob, group, 1_000))
+	f.record(f.usage(pooled, groupShare, carol, bob, group, 1_000))
+
+	f.friends(alice, erin)
+	f.settleAndConfirm(t, alice, erin, "", 5)
+	f.settleAndConfirm(t, erin, alice, "", 5)
+
+	if _, err := f.pool.Exec(f.ctx, `DELETE FROM friendships`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(f.ctx, `DELETE FROM group_members WHERE user_id IN ($1, $2)`, alice, carol); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("refused without a balance in that scope", func(t *testing.T) {
+		for _, c := range []struct{ name, from, to, group string }{
+			{"stranger", alice, dave, ""},
+			{"former friend at zero", alice, erin, ""},
+			{"former friend at zero, other way", erin, alice, ""},
+			{"group balance is not direct", carol, bob, ""},
+			{"stranger in the group", dave, bob, group},
+		} {
+			_, err := f.svc.CreateSettlement(f.ctx, c.from, c.to, c.group, usd(1), "")
+			if !errors.Is(err, ledger.ErrNotFound) {
+				t.Errorf("%s: err = %v, want %v", c.name, err, ledger.ErrNotFound)
+			}
+		}
+	})
+
+	t.Run("after a leave", func(t *testing.T) {
+		f.settleAndConfirm(t, alice, bob, group, debt)
+		if got := net(f.balances(alice), group); got != 0 {
+			t.Fatalf("alice's group net = %d, want 0", got)
+		}
+		_, err := f.svc.CreateSettlement(f.ctx, alice, bob, group, usd(1), "")
+		wantErr(t, err, ledger.ErrNotFound)
+	})
+
+	t.Run("after an unfriend", func(t *testing.T) {
+		f.settleAndConfirm(t, alice, bob, "", debt)
+		if got := net(f.balances(alice), bob); got != 0 {
+			t.Fatalf("alice's direct net with bob = %d, want 0", got)
+		}
+		_, err := f.svc.CreateSettlement(f.ctx, alice, bob, "", usd(1), "")
+		wantErr(t, err, ledger.ErrNotFound)
+	})
+
+	t.Run("after a removal, either side proposes", func(t *testing.T) {
+		f.settleAndConfirm(t, bob, carol, group, 1)
+		f.settleAndConfirm(t, carol, bob, group, debt+1)
+		if got := net(f.balances(carol), group); got != 0 {
+			t.Fatalf("carol's group net = %d, want 0", got)
+		}
+		_, err := f.svc.CreateSettlement(f.ctx, carol, bob, group, usd(1), "")
+		wantErr(t, err, ledger.ErrNotFound)
+	})
+}
+
 func TestCreateSettlementValidation(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")

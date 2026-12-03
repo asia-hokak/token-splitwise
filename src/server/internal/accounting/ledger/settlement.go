@@ -34,8 +34,9 @@ type Settlement struct {
 	ResolvedAt *time.Time
 }
 
-// CreateSettlement needs the parties to be friends, or both members of groupID when set;
-// otherwise ErrNotFound, so strangers and foreign groups cannot be probed.
+// CreateSettlement needs the parties to be friends, or both members of groupID when set, or
+// to still have a non-zero balance in that scope; otherwise ErrNotFound, so strangers and
+// foreign groups cannot be probed.
 func (s *Service) CreateSettlement(ctx context.Context, fromID, toID, groupID string, amount accounting.Money, note string) (Settlement, error) {
 	fields := map[string]string{}
 	switch {
@@ -88,16 +89,19 @@ func (s *Service) CreateSettlement(ctx context.Context, fromID, toID, groupID st
 }
 
 func partiesRelated(ctx context.Context, tx pgx.Tx, a, b, groupID string) (bool, error) {
-	var ok bool
-	var err error
-	if groupID == "" {
-		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM friendships
-			WHERE user_a = least($1::uuid, $2::uuid) AND user_b = greatest($1::uuid, $2::uuid))`,
-			a, b).Scan(&ok)
-	} else {
-		err = tx.QueryRow(ctx, `SELECT count(*) = 2 FROM group_members
-			WHERE group_id = $1 AND user_id IN ($2, $3)`, groupID, a, b).Scan(&ok)
+	related := `EXISTS (SELECT 1 FROM friendships
+		WHERE user_a = least($1::uuid, $2::uuid) AND user_b = greatest($1::uuid, $2::uuid))`
+	if groupID != "" {
+		related = `(SELECT count(*) = 2 FROM group_members
+			WHERE group_id = NULLIF($3::text, '')::uuid AND user_id IN ($1, $2))`
 	}
+	var ok bool
+	err := tx.QueryRow(ctx, `SELECT `+related+` OR COALESCE((
+			SELECT sum(CASE WHEN creditor_id = $1 THEN amount_nano ELSE -amount_nano END)
+			FROM ledger_entries
+			WHERE group_id IS NOT DISTINCT FROM NULLIF($3::text, '')::uuid
+				AND ((debtor_id = $1 AND creditor_id = $2) OR (debtor_id = $2 AND creditor_id = $1))
+		), 0) <> 0`, a, b, groupID).Scan(&ok)
 	if err != nil {
 		return false, fmt.Errorf("ledger: check settlement parties: %w", err)
 	}
