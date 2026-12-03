@@ -45,7 +45,15 @@ jobs:
             echo "::error::gofmt needed on:"; echo "$unformatted"; exit 1
           fi
       - run: go vet ./...
-      - run: go test -race ./...
+      # A skipped test is a failure: the DB tests skip silently if TS_TEST_DATABASE_URL is lost.
+      - name: Run go test -race ./...
+        run: |
+          set -o pipefail
+          log="$(mktemp)"
+          go test -race -v ./... 2>&1 | tee "$log"
+          if grep -- '--- SKIP:' "$log"; then
+            echo "::error::go test skipped the tests above"; exit 1
+          fi
       - run: CGO_ENABLED=0 go build -trimpath -o /dev/null ./...
 
   bun:
