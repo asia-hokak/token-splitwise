@@ -14,13 +14,15 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Dashboard, OpenCode plugin:** a borrower now sees which group their own share requests
   were made for: in Borrow's requests table, and in `/borrow` for pending and countered
   requests. Accepting a group counter-offer in the dashboard says the whole group gets access.
+- **Server, auth:** `POST /api/auth/logout-all` revokes every session, or every other one with
+  `keep_current`, and `POST /api/me/password` revokes the other sessions and shares login's
+  rate limit. A user keeps at most 50 sessions, a new one evicting the oldest, and 25 active
+  API keys, with 409 `conflict` on the 26th.
 
 ### Changed
 
 - **Dashboard:** form dialogs and inline forms load only when opened or shown, so Borrow,
   Lend, Splitwise and Settings each load about 40 kB (gzip) less on first visit.
-- **Contract:** defines `POST /api/auth/logout-all`, `POST /api/me/password`, and caps of 50
-  sessions and 25 API keys per user. The server does not implement them yet.
 
 ### Fixed
 
