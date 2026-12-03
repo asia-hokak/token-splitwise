@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_USAGE } from "../mocks/upstream";
 import {
   BASE,
   chat,
@@ -9,7 +10,10 @@ import {
   lendPriced,
   nano,
   once,
+  openStream,
+  PER_USER_IN_FLIGHT,
   poll,
+  PRICED_MODEL,
   shareUsage,
   tally,
   TEST_TIMEOUT_MS,
@@ -17,30 +21,31 @@ import {
   usd,
 } from "./helpers";
 
-const CONCURRENT = 20;
+const CONCURRENT = PER_USER_IN_FLIGHT;
+const REQUEST_LIMIT = 5;
 
 describe.skipIf(!BASE)("share limits under concurrent requests", () => {
   const pair = once(friendsPair);
 
   test(
-    "20 concurrent requests on a 5-request share: exactly 5 forwarded and billed, 15 rejected limit_exhausted",
+    `${CONCURRENT} concurrent requests on a ${REQUEST_LIMIT}-request share: exactly ${REQUEST_LIMIT} forwarded and billed, ${CONCURRENT - REQUEST_LIMIT} rejected limit_exhausted`,
     async () => {
-      const s = await lendPriced(await pair(), { request_limit: 5 });
+      const s = await lendPriced(await pair(), { request_limit: REQUEST_LIMIT });
       const results = await Promise.all(Array.from({ length: CONCURRENT }, () => chat(s.borrower.key, s.model)));
 
-      expect(tally(results)).toEqual({ 200: 5, 402: 15 });
-      expect(errorCodes(results, 402)).toEqual(Array(15).fill("limit_exhausted"));
-      expect(upstreamCalls(s.mock, s.credential)).toHaveLength(5);
+      expect(tally(results)).toEqual({ 200: REQUEST_LIMIT, 402: CONCURRENT - REQUEST_LIMIT });
+      expect(errorCodes(results, 402)).toEqual(Array(CONCURRENT - REQUEST_LIMIT).fill("limit_exhausted"));
+      expect(upstreamCalls(s.mock, s.credential)).toHaveLength(REQUEST_LIMIT);
       const share = await getShare(s.lender, s.share.id);
-      expect(share.requests_used).toBe(5);
+      expect(share.requests_used).toBe(REQUEST_LIMIT);
       expect(share.status).toBe("exhausted");
-      expect(await shareUsage(s.borrower, s.share.id, 5)).toHaveLength(5);
+      expect(await shareUsage(s.borrower, s.share.id, REQUEST_LIMIT)).toHaveLength(REQUEST_LIMIT);
     },
     TEST_TIMEOUT_MS,
   );
 
   test(
-    "20 concurrent requests on a USD-capped share never spend past the cap",
+    `${CONCURRENT} concurrent requests on a USD-capped share never spend past the cap`,
     async () => {
       const limit = 5n * COST_PER_REQUEST;
       const s = await lendPriced(await pair(), { usd_limit: usd(limit), max_output_tokens: 5 });
@@ -63,6 +68,32 @@ describe.skipIf(!BASE)("share limits under concurrent requests", () => {
       );
       await poll("share spent to equal the billed events", () => getShare(s.lender, s.share.id), (sh) => nano(sh.spent) === spent);
       expect(spent).toBeLessThanOrEqual(limit);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    `a user's stream past ${PER_USER_IN_FLIGHT} in flight is 429 rate_limited with Retry-After, and the slots free once they close`,
+    async () => {
+      const s = await lendPriced(await pair());
+      const hold = new AbortController();
+      s.mock.setScenario(PRICED_MODEL, { stallAfterChunks: 1 });
+      try {
+        const held = await Promise.all(
+          Array.from({ length: PER_USER_IN_FLIGHT }, () => openStream(s.borrower.key, s.model, hold.signal)),
+        );
+        expect(tally(held)).toEqual({ 200: PER_USER_IN_FLIGHT });
+        for (const _ of held) await s.mock.waitForStall(PRICED_MODEL);
+
+        const extra = await openStream(s.borrower.key, s.model, hold.signal);
+        expect(extra.status).toBe(429);
+        expect((await extra.json()).error?.code).toBe("rate_limited");
+        expect(extra.headers.get("retry-after")).toMatch(/^[1-9][0-9]*$/);
+      } finally {
+        hold.abort();
+        s.mock.setScenario(PRICED_MODEL, { usage: DEFAULT_USAGE });
+      }
+      await poll("a request once the held streams close", () => chat(s.borrower.key, s.model), (r) => r.status === 200);
     },
     TEST_TIMEOUT_MS,
   );

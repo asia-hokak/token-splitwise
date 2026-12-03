@@ -6,6 +6,7 @@ import {
   lendPriced,
   must,
   once,
+  PER_USER_IN_FLIGHT,
   PRICED_MODEL,
   streamChat,
   tally,
@@ -16,6 +17,7 @@ import {
 const SAMPLES = 50;
 const WARMUP = 3;
 const CONCURRENT_STREAMS = 50;
+const BORROWERS = Math.ceil(CONCURRENT_STREAMS / PER_USER_IN_FLIGHT);
 const STREAMS_BUDGET_MS = 30_000;
 const MAX_P95_OVERHEAD_MS = maxOverheadMs(process.env.TS_PERF_MAX_P95_OVERHEAD_MS);
 
@@ -83,13 +85,18 @@ describe.skipIf(!BASE)("proxy latency and stability", () => {
   );
 
   test(
-    `${CONCURRENT_STREAMS} concurrent streams all complete with [DONE] within ${STREAMS_BUDGET_MS} ms`,
+    `${CONCURRENT_STREAMS} concurrent streams over ${BORROWERS} borrowers all complete with [DONE] within ${STREAMS_BUDGET_MS} ms`,
     async () => {
-      const s = await lendPriced(await pair());
+      const lent = await Promise.all(Array.from({ length: BORROWERS }, async () => lendPriced(await friendsPair())));
       const { DEFAULT_CONTENT } = await import("../mocks/upstream");
       const start = performance.now();
       const streams = await within(
-        Promise.all(Array.from({ length: CONCURRENT_STREAMS }, () => streamChat(s.borrower.key, s.model))),
+        Promise.all(
+          Array.from({ length: CONCURRENT_STREAMS }, (_, i) => {
+            const s = lent[i % BORROWERS];
+            return streamChat(s.borrower.key, s.model);
+          }),
+        ),
         STREAMS_BUDGET_MS,
         `${CONCURRENT_STREAMS} concurrent streams`,
       );

@@ -8,6 +8,7 @@ import {
   lendPriced,
   nano,
   netWith,
+  PER_USER_IN_FLIGHT,
   poll,
   shareUsage,
   streamChat,
@@ -15,11 +16,11 @@ import {
   upstreamCalls,
 } from "./helpers";
 
-const CONCURRENT = 30;
+const CONCURRENT = PER_USER_IN_FLIGHT;
 
 describe.skipIf(!BASE)("accounting under concurrent requests", () => {
   test(
-    "30 concurrent stream and non-stream requests record 30 distinct resolved events that sum into spent and balances",
+    `${CONCURRENT} concurrent stream and non-stream requests record ${CONCURRENT} distinct resolved events that sum into spent and balances`,
     async () => {
       const s = await lendPriced(await friendsPair());
       const borrowerBefore = await netWith(s.borrower, s.lender.id);

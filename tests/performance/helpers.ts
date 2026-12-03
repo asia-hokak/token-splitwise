@@ -4,7 +4,7 @@ export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "") || undefine
 
 if (!BASE) {
   console.warn(
-    "tests/performance skipped: TS_E2E_BASE_URL is unset; run tests/scripts/e2e-env.sh <server-worktree> -- bun test tests/performance",
+    "tests/performance skipped: TS_E2E_BASE_URL is unset; run tests/scripts/e2e-env.sh <server-worktree> -- bun test ./tests/performance/<file>.test.ts",
   );
 }
 
@@ -16,6 +16,7 @@ const POLL_TIMEOUT_MS = 20_000;
 export const PRICED_MODEL = "ts-mock-priced";
 // Mock DEFAULT_USAGE on the card: 10 input × 1000 + 5 output × 2000 nano-USD.
 export const COST_PER_REQUEST = 20_000n;
+export const PER_USER_IN_FLIGHT = 16;
 
 // Untyped JSON: each test asserts the fields it relies on.
 export type Json = any;
@@ -214,13 +215,17 @@ export function chat(key: string, model: string, extra: Record<string, unknown> 
   return call("POST", "/v1/chat/completions", { bearer: key, body: chatBody(model, false, extra) });
 }
 
-export async function streamChat(key: string, model: string): Promise<StreamResult> {
-  const res = await fetch(url("/v1/chat/completions"), {
+export function openStream(key: string, model: string, signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)): Promise<Response> {
+  return fetch(url("/v1/chat/completions"), {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json", accept: "text/event-stream" },
     body: JSON.stringify(chatBody(model, true, {})),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal,
   });
+}
+
+export async function streamChat(key: string, model: string): Promise<StreamResult> {
+  const res = await openStream(key, model);
   if (!res.headers.get("content-type")?.startsWith("text/event-stream")) {
     const text = await res.text();
     fail5xx("stream chat", res.status, text);
