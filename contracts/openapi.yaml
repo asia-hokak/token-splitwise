@@ -6,6 +6,11 @@ info:
     Management API, event stream and LLM proxy for Token Splitwise.
 
     Conventions:
+    - URL layout on one origin: the management API (every path below except `/healthz` and
+      `/v1/*`) is served under the `/api` prefix, which is the default server URL here, so
+      `/auth/login` is `GET|POST /api/auth/login`. `/v1/*` (the OpenAI-compatible proxy) and
+      `/healthz` sit at the root (their own `servers` override says so). Every other path
+      belongs to the dashboard, which the server serves with an index.html fallback.
     - Money is never a JSON number. `Money.amount` is an exact decimal string in USD
       (up to 9 fractional digits); the server stores integer nano-USD.
     - Missing upstream usage or missing official pricing is `unresolved`, never zero.
@@ -16,7 +21,7 @@ info:
       key (`tsk_...`). A session is never accepted on the proxy, nor a proxy key on management.
     - Upstream provider credentials are write-only: accepted on create/update, never returned.
 servers:
-  - url: http://localhost:8080
+  - url: http://localhost:8080/api
 security:
   - session: []
   - sessionCookie: []
@@ -34,6 +39,7 @@ tags:
 
 paths:
   /healthz:
+    servers: [{ url: "http://localhost:8080" }]
     get:
       tags: [system]
       operationId: getHealth
@@ -900,6 +906,7 @@ paths:
 
   # ---------------------------------------------------------------- proxy
   /v1/models:
+    servers: [{ url: "http://localhost:8080" }]
     get:
       tags: [proxy]
       operationId: proxyListModels
@@ -929,6 +936,7 @@ paths:
                         owned_by: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /v1/chat/completions:
+    servers: [{ url: "http://localhost:8080" }]
     post:
       tags: [proxy]
       operationId: proxyChatCompletions
