@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
 
 type Querier interface {
@@ -68,4 +70,13 @@ func WithTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) (err
 func IsUniqueViolation(err error, constraint string) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint
+}
+
+// NumericOverflow maps PostgreSQL's numeric_value_out_of_range to accounting.ErrOverflow and
+// returns any other err unchanged.
+func NumericOverflow(err error) error {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "22003" {
+		return accounting.ErrOverflow
+	}
+	return err
 }

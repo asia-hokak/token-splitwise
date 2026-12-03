@@ -2,14 +2,12 @@ package ledger
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
+	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
 type Counterparty struct {
@@ -92,10 +90,7 @@ func (s *Service) Balances(ctx context.Context, userID string) (BalanceSummary, 
 }
 
 func balanceErr(err error) error {
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "22003" {
-		return fmt.Errorf("ledger: balances: %w", accounting.ErrOverflow)
-	}
-	return fmt.Errorf("ledger: balances: %w", err)
+	return fmt.Errorf("ledger: balances: %w", storage.NumericOverflow(err))
 }
 
 // Expense is one ledger entry: Debtor owes Creditor Amount.
