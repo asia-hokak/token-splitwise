@@ -1034,8 +1034,10 @@ paths:
         `<share_id>/<model>` (borrowed) or `<provider_id>/<model>` (own provider).
         Rejections: another user's share or provider, or an unknown id → 404; your share is
         paused, revoked or expired, or the model is not allowed → 403 with code
-        `share_paused`, `share_revoked`, `share_expired` or `model_not_allowed`; the share's
-        limit cannot cover the reservation → 402 `limit_exhausted`.
+        `share_paused`, `share_revoked`, `share_expired` or `model_not_allowed`; a share with a
+        `usd_limit` and a model with no known price, so no USD can be reserved → 403
+        `pricing_unavailable`; the share's limit cannot cover the reservation → 402
+        `limit_exhausted`.
         429: `rate_limited` is this server's per-user limit, shared by all of a user's keys; `upstream_rate_limited` passes on
         the provider's own 429, with its Retry-After capped at 3600, or 1 when it sends none.
         Timeouts: no response headers within `TS_UPSTREAM_HEADER_TIMEOUT` (default 300s), or a
@@ -1518,7 +1520,10 @@ components:
         share: { $ref: "#/components/schemas/Share" }
         remaining: { $ref: "#/components/schemas/Money", description: USD left on the share after `spent` and the reservations of requests in flight; never negative; absent when uncapped or not shared. }
         pending_request_id: { $ref: "#/components/schemas/Id" }
-    ShareRequestStatus: { type: string, enum: [pending, countered, accepted, declined, withdrawn] }
+    ShareRequestStatus:
+      type: string
+      enum: [pending, countered, accepted, declined, withdrawn]
+      description: "`withdrawn` is reserved: no endpoint sets it yet, so no request has it."
     ShareRequestCreate:
       type: object
       required: [provider_id, terms]
