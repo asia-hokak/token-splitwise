@@ -5,6 +5,22 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-04
+
+### Security
+
+- **Server:** a `/v1/chat/completions` body is now read in one pass and capped at 10000
+  messages, 1000 content parts in a message and 20000 in all, with 400
+  `validation_failed` past any cap. A 10 MiB body of empty messages previously cost about
+  3.8 s of CPU and 2.6 GB of memory before it was rejected; it is now refused in under
+  100 ms using about 12 MB.
+- **Server:** one proxied request now ends after `TS_UPSTREAM_MAX_DURATION` (default `60m`),
+  as a 502 or an SSE `upstream_error` event, even when the upstream keeps sending
+  keep-alives. Such a stream previously held its in-flight slot forever. A value without a
+  unit, or one that is not positive, stops the server at startup.
+- **Server:** an upstream response whose headers total more than 64 KiB is refused with 502
+  `upstream_error`.
+
 ## [0.1.2] - 2026-12-04
 
 ### Fixed
