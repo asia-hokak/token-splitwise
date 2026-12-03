@@ -1,0 +1,88 @@
+import { render, screen } from '@testing-library/react'
+import { describe, expect, test } from 'bun:test'
+import { Money, formatUsd } from './money'
+
+describe('formatUsd', () => {
+  test.each([
+    ['0', '$0.00'],
+    ['0.0', '$0.00'],
+    ['-0', '$0.00'],
+    ['-0.000000000', '$0.00'],
+    ['1', '$1.00'],
+    ['1.1', '$1.10'],
+    ['-0.5', '-$0.50'],
+    ['-12.50', '-$12.50'],
+    ['1234.5', '$1,234.50'],
+    ['12.500000000', '$12.50'],
+    ['100.10', '$100.10'],
+    ['0.004125', '$0.004125'],
+    ['0.000000001', '$0.000000001'],
+    ['1000', '$1,000.00'],
+    ['999999999.999999999', '$999,999,999.999999999'],
+    ['-999999999.999999999', '-$999,999,999.999999999'],
+  ])('%p -> %p', (amount, expected) => {
+    expect(formatUsd(amount)).toBe(expected)
+  })
+
+  test.each([
+    [''],
+    ['-'],
+    ['.5'],
+    ['1.'],
+    ['01'],
+    ['-01'],
+    ['+1'],
+    ['--1'],
+    ['1e3'],
+    ['1,000'],
+    [' 1'],
+    ['1 '],
+    ['1\n'],
+    ['NaN'],
+    ['Infinity'],
+    ['1234567890'],
+    ['1.0000000001'],
+    ['$1.00'],
+    ['１'],
+  ])('rejects %p', (amount) => {
+    expect(formatUsd(amount)).toBeNull()
+  })
+})
+
+describe('Money', () => {
+  test('renders a contract Money object with tabular figures', () => {
+    render(<Money value={{ amount: '1234.5', currency: 'USD' }} />)
+    const el = screen.getByText('$1,234.50')
+    expect(el.className).toContain('tabular-nums')
+  })
+
+  test('renders a visible, labelled fallback for an invalid amount', () => {
+    render(<Money value='12.3.4' />)
+    const fallback = screen.getByRole('img', { name: 'Amount unavailable' })
+    expect(fallback.textContent).toBe('—')
+  })
+
+  test('signed: positive gets "+" and the success token', () => {
+    render(<Money value='5' signed />)
+    const el = screen.getByText('+$5.00')
+    expect(el.className).toContain('text-success')
+  })
+
+  test('signed: negative keeps "-" and gets the destructive token', () => {
+    render(<Money value='-0.004125' signed />)
+    const el = screen.getByText('-$0.004125')
+    expect(el.className).toContain('text-destructive')
+  })
+
+  test('signed: zero has no sign and no tone', () => {
+    render(<Money value='-0.00' signed />)
+    const el = screen.getByText('$0.00')
+    expect(el.className).not.toContain('text-success')
+    expect(el.className).not.toContain('text-destructive')
+  })
+
+  test('unsigned: no "+" and no tone', () => {
+    render(<Money value='5' />)
+    expect(screen.getByText('$5.00').className).not.toContain('text-success')
+  })
+})
