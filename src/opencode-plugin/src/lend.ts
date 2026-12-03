@@ -1,7 +1,7 @@
 import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
-import { PAGE_LIMIT, askTerms } from './borrow'
+import { PAGE_LIMIT, askTerms, fitsModelId } from './borrow'
 import { CommandError } from './errors'
-import { day, plain, usd } from './format'
+import { count, day, modelSummary, plain, selectWide, usd } from './format'
 import type { SelectOption, Ui } from './tui'
 
 type Provider = components['schemas']['Provider']
@@ -31,9 +31,7 @@ const ACTION_LABELS: Record<ShareAction, string> = {
   revoke: 'Revoke',
 }
 const SHARE_DAYS = [1, 7, 30] as const
-const MODELS_SHOWN = 3
 const MAX_TERMS_MODELS = 100
-const MAX_MODEL_ID_LENGTH = 128
 
 interface Page<Item> {
   readonly items: readonly Item[]
@@ -215,7 +213,7 @@ async function pickTerms(
 ): Promise<ShareTerms | undefined> {
   // ShareTerms.models bounds: a server list outside them would only earn a 400.
   const usable = available.filter(
-    (model) => model.id !== '' && [...model.id].length <= MAX_MODEL_ID_LENGTH
+    (model) => model.id !== '' && fitsModelId(model.id)
   )
   if (usable.length === 0) {
     throw new CommandError('This provider lists no models that can be shared.')
@@ -422,14 +420,6 @@ export function termsSummary(terms: ShareTerms): string {
   ].join(' · ')
 }
 
-function modelSummary(models: readonly Model[]): string {
-  const names = models.map((model) => label(model.display_name, model.id))
-  if (names.length === 0) return 'no models listed'
-  const hidden = names.length - MODELS_SHOWN
-  const shown = names.slice(0, MODELS_SHOWN).join(', ')
-  return hidden > 0 ? `${shown} +${hidden} more` : shown
-}
-
 function label(text: string | undefined, fallback: string): string {
   return plain(text, plain(fallback))
 }
@@ -443,20 +433,6 @@ function granteeName(grantee: Grantee): string {
   return grantee.type === 'group' ? `group ${name}` : name
 }
 
-async function selectWide<Value>(
-  ui: Ui,
-  options: {
-    readonly title: string
-    readonly placeholder?: string
-    readonly options: readonly SelectOption<Value>[]
-  }
-): Promise<Value | undefined> {
-  const picked = ui.dialog.select(options)
-  // select opens its dialog synchronously; the default size cuts off the terms.
-  ui.dialog.set({ size: 'large' })
-  return picked
-}
-
 function firstPage(
   title: string,
   page: Pick<Page<unknown>, 'next_cursor'>
@@ -464,10 +440,6 @@ function firstPage(
   return typeof page.next_cursor === 'string'
     ? `${title} (first ${PAGE_LIMIT})`
     : title
-}
-
-function count(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? '' : 's'}`
 }
 
 function info(ui: Ui, title: string, message: string): void {

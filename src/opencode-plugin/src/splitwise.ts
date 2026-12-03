@@ -7,7 +7,7 @@ import {
   unwrap,
 } from '@token-splitwise/sdk'
 import { CommandError } from './errors'
-import { day, parseUsd, plain, usd } from './format'
+import { day, parseUsd, plain, selectWide, usd } from './format'
 import type { SelectOption, Ui } from './tui'
 
 type BalanceSummary = components['schemas']['BalanceSummary']
@@ -76,14 +76,15 @@ async function showExpenses(ui: Ui, client: ApiClient): Promise<void> {
     })
     return
   }
-  const picked = ui.dialog.select({
-    title: listTitle('Recent expenses', page.next_cursor),
-    placeholder: 'Search by model or person',
-    options: page.items.map((event) => usageChoice(event, me.id)),
-  })
-  // select opens its dialog synchronously; the default size truncates descriptions.
-  ui.dialog.set({ size: 'xlarge' })
-  const details = await picked
+  const details = await selectWide(
+    ui,
+    {
+      title: listTitle('Recent expenses', page.next_cursor),
+      placeholder: 'Search by model or person',
+      options: page.items.map((event) => usageChoice(event, me.id)),
+    },
+    'xlarge'
+  )
   if (details !== undefined) {
     await ui.dialog.alert({ title: 'Expense', message: details })
   }
@@ -155,12 +156,10 @@ async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
     })
     return
   }
-  const opened = ui.dialog.select({
+  const picked = await selectWide(ui, {
     title: listTitle('Settlements', page.next_cursor),
     options: settlementChoices(page.items, me.id),
   })
-  ui.dialog.set({ size: 'large' })
-  const picked = await opened
   if (picked === undefined || !awaitsMe(picked, me.id)) return
   const from = person(picked.from)
   const amount = usd(picked.amount)
@@ -246,7 +245,12 @@ export function balanceMessage(summary: BalanceSummary): string {
     if (type === 'group') lines.push('Settle group balances on the dashboard.')
   }
   if (summary.entries.length === 0) {
-    lines.push('', 'No balances with friends or groups yet.')
+    lines.push(
+      '',
+      nanoOf(summary.total) === 0n
+        ? 'You are all settled up.'
+        : 'No balances with friends or groups yet.'
+    )
   }
   return lines.join('\n')
 }

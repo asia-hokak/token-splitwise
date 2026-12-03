@@ -1,6 +1,14 @@
 import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
 import { CommandError } from './errors'
-import { day, parseUsd, plain, usd } from './format'
+import {
+  count,
+  day,
+  modelSummary,
+  parseUsd,
+  plain,
+  selectWide,
+  usd,
+} from './format'
 import { PROVIDER_ID } from './server'
 import type { SelectOption, Ui } from './tui'
 
@@ -11,7 +19,6 @@ type ShareTerms = components['schemas']['ShareTerms']
 export const PAGE_LIMIT = 100
 const ASK_DAYS = [1, 7, 30] as const
 const DAY_MS = 86_400_000
-const MODELS_SHOWN = 3
 const MAX_ASK_MODELS = 100
 const MAX_MODEL_ID_LENGTH = 128
 
@@ -28,7 +35,7 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
     })
     return
   }
-  const picked = ui.dialog.select({
+  const item = await selectWide(ui, {
     title:
       typeof page.next_cursor === 'string'
         ? `Shared with you (first ${PAGE_LIMIT})`
@@ -36,9 +43,6 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
     placeholder: 'Search providers',
     options: page.items.map(toOption),
   })
-  // select opens its dialog synchronously; the default size truncates the limits column.
-  ui.dialog.set({ size: 'large' })
-  const item = await picked
   if (item === undefined) return
   if (item.usable && item.share !== undefined) {
     await ui.dialog.alert(readyNotice(item, item.share))
@@ -58,7 +62,7 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
 export function toOption(item: Borrowable): SelectOption<Borrowable> {
   const details = [
     `from ${ownerName(item)}`,
-    modelSummary(item),
+    modelSummary(item.provider.models),
     ...(item.share ? limits(item, item.share) : []),
   ]
   return {
@@ -92,6 +96,11 @@ function readyNotice(
   }
 }
 
+// JSON Schema maxLength counts code points, not UTF-16 units.
+export function fitsModelId(id: string): boolean {
+  return [...id].length <= MAX_MODEL_ID_LENGTH
+}
+
 export function askTerms(
   models: readonly string[],
   days: number,
@@ -102,8 +111,7 @@ export function askTerms(
     throw new CommandError(
       `Ask for at most ${MAX_ASK_MODELS} models at once; pick one model instead.`
     )
-  // JSON Schema maxLength counts code points, not UTF-16 units.
-  if (models.some((model) => [...model].length > MAX_MODEL_ID_LENGTH))
+  if (!models.every(fitsModelId))
     throw new CommandError(
       `A model id is longer than ${MAX_MODEL_ID_LENGTH} characters, so the server would reject it.`
     )
@@ -131,7 +139,7 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
       {
         title: 'All models',
         value: available,
-        description: `${available.length} models`,
+        description: count(available.length, 'model'),
       },
       ...item.provider.models.map((model) => ({
         title: plain(model.display_name, plain(model.id)),
@@ -197,16 +205,6 @@ function accessLabel(item: Borrowable): string {
   if (item.share && item.share.status !== 'active')
     return `${item.share.status}, Ask`
   return 'Ask'
-}
-
-function modelSummary(item: Borrowable): string {
-  const names = item.provider.models.map((model) =>
-    plain(model.display_name, plain(model.id))
-  )
-  if (names.length === 0) return 'no models listed'
-  const hidden = names.length - MODELS_SHOWN
-  const shown = names.slice(0, MODELS_SHOWN).join(', ')
-  return hidden > 0 ? `${shown} +${hidden} more` : shown
 }
 
 function providerName(item: Borrowable): string {

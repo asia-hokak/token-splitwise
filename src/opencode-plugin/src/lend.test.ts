@@ -249,7 +249,7 @@ describe('lend: share a provider', () => {
     await runCommand(ctx, ENV, fetchImpl, lend)
 
     expect(toasts.map((toast) => toast.message)).toEqual([
-      'The server rejected the request: ends_at  is in the past',
+      'The server rejected the request: ends_at is in the past',
     ])
   })
 })
@@ -438,7 +438,7 @@ describe('lend: requests for access', () => {
     const hostile = { id: 'g-1', name: `${ESC}[31mHack${RLO}ers` }
     const { ctx, shown } = fakeContext([
       'Requests for access',
-      'Bob asks for Work Claude for group [31mHack ers',
+      'Bob asks for Work Claude for group [31mHackers',
       'Accept',
       false,
     ])
@@ -450,7 +450,7 @@ describe('lend: requests for access', () => {
 
     const texts = [shown[1]?.options?.[0]?.title, shown.at(-1)?.message]
     for (const text of texts) {
-      expect(text).toContain('Hack ers')
+      expect(text).toContain('Hackers')
       expect(text).not.toContain(ESC)
       expect(text).not.toContain(RLO)
     }

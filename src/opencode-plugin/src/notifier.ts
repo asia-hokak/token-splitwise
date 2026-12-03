@@ -8,6 +8,7 @@ import {
   unwrap,
 } from '@token-splitwise/sdk'
 import { type Config, createApiClient } from './config'
+import { plain } from './format'
 
 export interface Toast {
   readonly title: string
@@ -32,7 +33,6 @@ const BURST_WINDOW_MS = 500
 const UNREAD_LIMIT = 100
 const SUMMARY_TIMEOUT_MS = 10_000
 const TITLE_CHARS = 80
-const MESSAGE_CHARS = 200
 const APP = 'Token Splitwise'
 const WINDOW_CLOSED = Symbol('window closed')
 
@@ -176,25 +176,11 @@ async function present(
 }
 
 function notificationToast(notification: Notification): Toast {
-  const title = plainText(notification.title, TITLE_CHARS) || 'New notification'
-  const body = plainText(notification.body ?? '', MESSAGE_CHARS)
+  const title = plain(notification.title, 'New notification', TITLE_CHARS)
+  const body = plain(notification.body)
   return body === ''
     ? { title: APP, message: title, variant: 'info' }
     : { title, message: body, variant: 'info' }
-}
-
-// Server text reaches the terminal: drop control, format (bidi, zero-width) and lone surrogate
-// characters so it cannot move the cursor, restyle or reorder what is shown.
-function plainText(text: string, maxChars: number): string {
-  const chars = Array.from(
-    text
-      .replace(/[\p{Cf}\p{Cs}]/gu, '')
-      .replace(/[\p{Cc}\s]+/gu, ' ')
-      .trim()
-  )
-  return chars.length <= maxChars
-    ? chars.join('')
-    : `${chars.slice(0, maxChars - 1).join('')}…`
 }
 
 // The origin is safe to show: loadConfig refuses URLs with credentials, a path or a query.

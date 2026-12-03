@@ -151,7 +151,7 @@ describe('balanceMessage', () => {
     )
   })
 
-  test('an empty ledger is settled up, not an error', () => {
+  test('an empty settled ledger says so', () => {
     const empty = {
       total: usd('0'),
       you_owe: usd('0'),
@@ -160,7 +160,14 @@ describe('balanceMessage', () => {
       entries: [],
     }
     expect(balanceMessage(empty)).toBe(
-      'Total balance: settled up\nYou owe: $0.00\nYou are owed: $0.00\n\nNo balances with friends or groups yet.'
+      'Total balance: settled up\nYou owe: $0.00\nYou are owed: $0.00\n\nYou are all settled up.'
+    )
+  })
+
+  test('no entries with a non-zero total keeps the no-balances line', () => {
+    const pending = { ...summary, entries: [] }
+    expect(balanceMessage(pending).split('\n').at(-1)).toBe(
+      'No balances with friends or groups yet.'
     )
   })
 
