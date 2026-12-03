@@ -17,7 +17,7 @@ readonly DEFAULT_IDLE_TIMEOUT=30s
 usage() {
   cat <<EOF
 Usage: tests/scripts/e2e-env.sh [--with-rate-limit] [--no-dashboard | --dns-stub] [--restart-with-new-key]
-                               <server-worktree> -- <command...>
+                               [--https-public-url] <server-worktree> -- <command...>
 
 Builds <server-worktree>/src/server (go build ./cmd/server), starts a throwaway $PG_IMAGE
 container and the server on 127.0.0.1, applies $FIXTURE, runs the command, and
@@ -53,6 +53,9 @@ Command and working directory:
                       the same database and port with a fresh random credential key; the
                       fixture is not reapplied. The second run is skipped if the first fails.
                       Not with --dns-stub. Run only tests/e2e/credential-key.test.ts this way.
+  --https-public-url  set the server's TS_PUBLIC_URL to the base URL with https in place of
+                      http, as behind a TLS-terminating proxy; the server still serves plain
+                      http and TS_E2E_BASE_URL stays http. TS_E2E_HTTPS_PUBLIC_URL=1 exported
 
 Exported to the command:
   TS_E2E_BASE_URL         http://127.0.0.1:<port> of the server (http://<ip>:8080 with --dns-stub)
@@ -71,6 +74,7 @@ Exported to the command:
   TS_E2E_UPSTREAM_HEADER_TIMEOUT_S, TS_E2E_UPSTREAM_IDLE_TIMEOUT_S
                           the server's TS_UPSTREAM_HEADER_TIMEOUT and TS_UPSTREAM_IDLE_TIMEOUT
                           in whole seconds
+  TS_E2E_HTTPS_PUBLIC_URL 1 with --https-public-url, else unset
   TS_E2E_KEY_PHASE        with --restart-with-new-key, before or after; else unset
   TS_E2E_STATE_FILE       with --restart-with-new-key, a path in the runtime dir (not created) for
                           the before run to hand state to the after run; else unset
@@ -122,6 +126,7 @@ with_rate_limit=0
 no_dashboard=0
 dns_stub=0
 new_key=0
+https_public_url=0
 worktree=""
 cmd=()
 while (($#)); do
@@ -145,6 +150,10 @@ while (($#)); do
       ;;
     --restart-with-new-key)
       new_key=1
+      shift
+      ;;
+    --https-public-url)
+      https_public_url=1
       shift
       ;;
     --)
@@ -332,6 +341,8 @@ else
 fi
 
 credential_key=$(rand_b64 32)
+public_url=$base_url
+((!https_public_url)) || public_url=https://${base_url#http://}
 
 dashboard_dir=""
 dashboard_marker=""
@@ -369,7 +380,7 @@ start_server() {
       esac
     done < <(compgen -e)
     export TS_HTTP_ADDR=$http_addr \
-      TS_PUBLIC_URL=$base_url \
+      TS_PUBLIC_URL=$public_url \
       TS_ALLOWED_ORIGINS=$ALLOWED_ORIGIN \
       TS_DATABASE_URL="postgres://ts:$pg_password@$pg_addr/ts?sslmode=disable" \
       TS_CREDENTIAL_ENCRYPTION_KEY=$credential_key \
@@ -421,6 +432,7 @@ if ((dns_stub)); then
 else
   export TS_E2E_MOCK_PORT=$mock_port
 fi
+if ((https_public_url)); then export TS_E2E_HTTPS_PUBLIC_URL=1; else unset TS_E2E_HTTPS_PUBLIC_URL; fi
 if ((no_dashboard)); then
   export TS_E2E_NO_DASHBOARD=1
 else

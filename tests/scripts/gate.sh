@@ -18,6 +18,8 @@ Release gate: runs every tests/**/*.test.ts, one run per file and mode, from $RO
   live          every other file: e2e-env.sh <server-worktree> -- bun test ./<file>, a fresh
                 server per file, so the server's per-IP registration limit is never reached
   no-dashboard  tests/security/routing.test.ts again, with e2e-env.sh --no-dashboard
+  https-public-url
+                tests/security/hsts.test.ts again, with e2e-env.sh --https-public-url
   rate-limit    tests/security/rate-limit.test.ts only this way: TS_E2E_RATE_LIMIT=1, the
                 separate-session form of e2e-env.sh --with-rate-limit
   dns-stub      tests/security/rebinding.test.ts only this way: e2e-env.sh --dns-stub
@@ -126,6 +128,9 @@ for file in tests/**/*.test.ts; do
       run "$file" live "$E2E" "$worktree" -- bun test "./$file"
       if [[ $file == tests/security/routing.test.ts ]]; then
         run "$file" no-dashboard "$E2E" --no-dashboard "$worktree" -- bun test "./$file"
+      fi
+      if [[ $file == tests/security/hsts.test.ts ]]; then
+        run "$file" https-public-url "$E2E" --https-public-url "$worktree" -- bun test "./$file"
       fi
       ;;
   esac

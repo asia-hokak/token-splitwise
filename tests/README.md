@@ -37,3 +37,6 @@ a file, or a helper it imports, does both.
   proxy's Go tests (`src/server/internal/proxy`) cover them against an `httptest` upstream.
 - The `current_password` minLength on changePassword, which no response can be attributed
   to. It is on the skip list in `tests/e2e/contract-bounds.test.ts`.
+- `Strict-Transport-Security` when the server terminates TLS itself (`TS_TLS_CERT_FILE` and
+  `TS_TLS_KEY_FILE`): the harness never serves TLS. `tests/security/hsts.test.ts` covers the
+  other trigger, an https `TS_PUBLIC_URL`, in gate mode https-public-url.
