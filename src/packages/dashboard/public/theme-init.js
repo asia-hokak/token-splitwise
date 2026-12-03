@@ -1,6 +1,11 @@
 // External so CSP needs no 'unsafe-inline'; theme-init.test.tsx guards the key.
 ;(function () {
-  var stored = localStorage.getItem('token-splitwise-theme')
+  var stored
+  try {
+    stored = localStorage.getItem('token-splitwise-theme')
+  } catch (blockedStorage) {
+    stored = null
+  }
   var dark =
     stored === 'dark' ||
     (stored !== 'light' &&

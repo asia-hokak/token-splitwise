@@ -1,6 +1,7 @@
-import { render } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { THEME_STORAGE_KEY, ThemeProvider } from './theme-provider'
+import { ThemeSwitch } from './theme-switch'
 
 const initScript = await Bun.file(
   new URL('../../public/theme-init.js', import.meta.url)
@@ -37,6 +38,19 @@ afterEach(() => {
   resetHtml()
 })
 
+function blockStorage() {
+  const real = Object.getOwnPropertyDescriptor(window, 'localStorage')
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('Storage is blocked', 'SecurityError')
+    },
+  })
+  return () => {
+    if (real) Object.defineProperty(window, 'localStorage', real)
+  }
+}
+
 const storedValues = ['light', 'dark', 'system', 'evil<script>', null]
 
 describe('theme-init.js', () => {
@@ -57,4 +71,30 @@ describe('theme-init.js', () => {
       })
     }
   }
+})
+
+describe('with storage blocked', () => {
+  test('the script and ThemeProvider follow the OS and switching still works', () => {
+    setSystemDark(true)
+    const restoreStorage = blockStorage()
+    try {
+      new Function(initScript)()
+      expect(htmlTheme().dark).toBe(true)
+
+      resetHtml()
+      render(
+        <ThemeProvider>
+          <ThemeSwitch />
+        </ThemeProvider>
+      )
+      expect(htmlTheme().dark).toBe(true)
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Switch to light theme' })
+      )
+      expect(htmlTheme().dark).toBe(false)
+    } finally {
+      restoreStorage()
+    }
+  })
 })

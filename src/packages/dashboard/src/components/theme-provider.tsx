@@ -14,9 +14,18 @@ type ThemeContextValue = {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)
 
+// Throws when the browser blocks storage; the theme then lasts one page view.
+function storage(): Storage | null {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
 // localStorage is user-controlled: accept only a known value.
 function readStoredTheme(): Theme {
-  const stored = localStorage.getItem(THEME_STORAGE_KEY)
+  const stored = storage()?.getItem(THEME_STORAGE_KEY)
   return themes.find((theme) => theme === stored) ?? 'system'
 }
 
@@ -44,7 +53,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [resolvedTheme])
 
   const setTheme = (next: Theme) => {
-    localStorage.setItem(THEME_STORAGE_KEY, next)
+    storage()?.setItem(THEME_STORAGE_KEY, next)
     setThemeState(next)
   }
 
