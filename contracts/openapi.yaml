@@ -1160,7 +1160,7 @@ components:
       properties:
         id: { $ref: "#/components/schemas/Id" }
         name: { type: string }
-        prefix: { type: string, description: First characters of the key, for recognition. }
+        prefix: { type: string, description: "First characters of the key, for recognition." }
         created_at: { $ref: "#/components/schemas/Timestamp" }
         last_used_at: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
     ApiKeyCreated:
@@ -1425,7 +1425,7 @@ components:
             source: { type: string, description: "Where the rate came from, e.g. the provider's official pricing page. `openai_compatible` usage is priced only from an explicitly loaded rate card for that model; otherwise it stays unresolved_pricing." }
             version: { type: string, description: Effective version of the rate card used. }
         resolution: { $ref: "#/components/schemas/UsageResolution" }
-        own_resource: { type: boolean, description: Borrower is the lender; tracked, creates no debt. }
+        own_resource: { type: boolean, description: "Borrower is the lender; tracked, creates no debt." }
         subscription_equivalent:
           type: boolean
           description: Cost is API-equivalent value of a subscription resource, not actual spend.

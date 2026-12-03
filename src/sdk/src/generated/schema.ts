@@ -694,7 +694,7 @@ export interface components {
         ApiKey: {
             id: components["schemas"]["Id"];
             name: string;
-            /** @description First characters of the key */
+            /** @description First characters of the key, for recognition. */
             prefix: string;
             created_at: components["schemas"]["Timestamp"];
             last_used_at?: components["schemas"]["Timestamp"] | null;
@@ -920,7 +920,7 @@ export interface components {
                 version: string;
             };
             resolution: components["schemas"]["UsageResolution"];
-            /** @description Borrower is the lender; tracked */
+            /** @description Borrower is the lender; tracked, creates no debt. */
             own_resource: boolean;
             /** @description Cost is API-equivalent value of a subscription resource, not actual spend. */
             subscription_equivalent?: boolean;
