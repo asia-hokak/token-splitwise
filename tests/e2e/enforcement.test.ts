@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   BASE,
   PRICED_MODEL,
+  PROBE_TERMS,
   TEST_TIMEOUT_MS,
   balances,
   befriend,
@@ -17,13 +18,16 @@ import {
   newUsageEvent,
   newUser,
   once,
+  openProbeStream,
   openStream,
   poll,
+  probeReservation,
   randomHex,
   readSSE,
   stalledStream,
   upstreamCalls,
   usageIds,
+  usd,
   within,
   type HttpResult,
   type Json,
@@ -147,6 +151,45 @@ describe.skipIf(!BASE)("share enforcement", () => {
       );
       expectStreamError(r.stream, "share_expired");
       expect(r.aborted).toBe(r.upstream);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "another request's priced usage reaching the USD limit ends a started stream with limit_exhausted and cancels its upstream request",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const { spent: reservation } = await probeReservation(p);
+      // Fits both requests' reservations, so only the second request's priced usage can reach it.
+      const limit = 2n * reservation;
+      const r = await stopMidStream(p, PRICED_MODEL, { ...PROBE_TERMS, usd_limit: usd(limit) }, async (lent) => {
+        // The rate card prices an input token at 1000 nano-USD.
+        mock.setScenario(PRICED_MODEL, { usage: { prompt_tokens: Number(limit / 1_000n) + 1, completion_tokens: 0 } });
+        const res = await openProbeStream(p.borrower.key, lent.share.id, AbortSignal.timeout(15_000));
+        expect(res.status).toBe(200);
+        expect((await readSSE(res)).done).toBe(true);
+      });
+      expectStreamError(r.stream, "limit_exhausted");
+      expect(r.aborted).toBe(r.upstream);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a request-count limit never stops a started stream",
+    async () => {
+      const p = await pair();
+      const model = "e2e-enforce-stream-request-limit";
+      const lent = await lend(p, [model], { models: [model], request_limit: 1 });
+      const controller = new AbortController();
+      try {
+        const s = await stalledStream(p.borrower, lent.share.id, model, controller);
+        await Bun.sleep(STOP_WITHIN_MS);
+        expect(s.ended()).toBe(false);
+      } finally {
+        controller.abort();
+      }
     },
     TEST_TIMEOUT_MS,
   );
