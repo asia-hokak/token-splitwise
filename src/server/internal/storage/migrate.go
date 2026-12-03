@@ -15,23 +15,19 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/migrations"
 )
 
-// migrationLockID is the pg_advisory_xact_lock key that serialises migration runs across
-// processes. Any fixed value works; this one is "tsmigrat" in ASCII.
+// "tsmigrat" in ASCII; any fixed key works if every runner uses the same one.
 const migrationLockID int64 = 0x74736d6967726174
 
-// ErrChecksumMismatch means an already-applied migration file has been edited. Merged
-// migrations are immutable: fix forward with a new file instead.
+// ErrChecksumMismatch means an applied migration file was edited; fix forward with a new file.
 var ErrChecksumMismatch = errors.New("storage: applied migration has changed")
 
 type migration struct {
-	version  string // file name without ".sql", e.g. "0001_init"
+	version  string
 	sql      string
 	checksum [sha256.Size]byte
 }
 
-// Migrate applies the embedded src/server/migrations/*.sql files that have not been applied yet,
-// in filename order, each in its own transaction. It is safe to call on every start and
-// from several processes at once.
+// Migrate is safe to call on every start and from several processes at once.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	return migrate(ctx, pool, migrations.FS)
 }
@@ -49,7 +45,7 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
 	return nil
 }
 
-// loadMigrations returns the *.sql files of fsys in filename order (fs.ReadDir sorts).
+// fs.ReadDir sorts by name, which is the apply order.
 func loadMigrations(fsys fs.FS) ([]migration, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
@@ -74,9 +70,8 @@ func loadMigrations(fsys fs.FS) ([]migration, error) {
 	return out, nil
 }
 
-// applyMigration runs one migration unless it is already recorded. The advisory lock is
-// taken first so concurrent runners queue here, and the bookkeeping table is created under
-// the same lock so its creation cannot race either.
+// The lock comes first so concurrent runners queue, and schema_migrations is created under
+// it so that cannot race either.
 func applyMigration(ctx context.Context, tx pgx.Tx, m migration) error {
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", migrationLockID); err != nil {
 		return fmt.Errorf("lock: %w", err)

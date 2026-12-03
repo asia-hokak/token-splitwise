@@ -1,7 +1,5 @@
-// Package storagetest gives each test its own throwaway PostgreSQL database.
-//
-// Tests that call it are skipped unless TS_TEST_DATABASE_URL names a server, as a
-// postgres:// URL whose role may CREATE DATABASE.
+// Package storagetest needs TS_TEST_DATABASE_URL, a postgres:// URL whose role may CREATE
+// DATABASE; without it the calling test is skipped.
 package storagetest
 
 import (
@@ -18,7 +16,7 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
-// NewDB returns a pool on a new, fully migrated database that is dropped when the test ends.
+// NewDB returns a migrated database that is dropped when the test ends.
 func NewDB(t testing.TB) *pgxpool.Pool {
 	t.Helper()
 	pool := NewEmptyDB(t)
@@ -28,7 +26,7 @@ func NewDB(t testing.TB) *pgxpool.Pool {
 	return pool
 }
 
-// NewEmptyDB is NewDB without migrations, for tests of the migrations themselves.
+// NewEmptyDB is NewDB without migrations.
 func NewEmptyDB(t testing.TB) *pgxpool.Pool {
 	t.Helper()
 	base := os.Getenv("TS_TEST_DATABASE_URL")

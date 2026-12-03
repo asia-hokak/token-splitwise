@@ -69,7 +69,7 @@ func TestInsertNotification(t *testing.T) {
 	})
 }
 
-// nextNotification waits up to d for a notification on conn; nil, nil means none arrived.
+// nextNotification returns nil, nil when nothing arrives within d.
 func nextNotification(conn *pgxpool.Conn, d time.Duration) (*pgconn.Notification, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
@@ -116,8 +116,7 @@ func TestNotificationSignalsListenersOnlyOnCommit(t *testing.T) {
 			if err := storage.InsertNotification(ctx, tx, n); err != nil {
 				return err
 			}
-			// Return instead of t.Fatal here: Goexit would leave the tx's connection checked
-			// out and block the pool's Close in cleanup.
+			// Not t.Fatal: Goexit would leave the tx's connection checked out and hang pool.Close.
 			if got, err := nextNotification(listener, 300*time.Millisecond); err != nil || got != nil {
 				return fmt.Errorf("before commit got %+v, %v; want nothing", got, err)
 			}

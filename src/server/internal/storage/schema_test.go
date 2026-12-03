@@ -20,9 +20,7 @@ const (
 	restrictViolation   = "23001"
 )
 
-// requireViolation asserts err is a PostgreSQL error with the given SQLSTATE and, when
-// constraint is non-empty, raised by that named constraint, so each test fails for the
-// reason it claims to test.
+// requireViolation checks the constraint name too, so a test cannot pass on the wrong violation.
 func requireViolation(t *testing.T, err error, code, constraint string) {
 	t.Helper()
 	var pgErr *pgconn.PgError
@@ -34,7 +32,7 @@ func requireViolation(t *testing.T, err error, code, constraint string) {
 	}
 }
 
-// schemaFixture is a lender (bob) sharing his provider directly with a borrower (alice).
+// bob lends his provider directly to alice.
 type schemaFixture struct {
 	pool                                *pgxpool.Pool
 	alice, bob, provider, share, rateID string
@@ -82,7 +80,6 @@ const insertUsage = `INSERT INTO usage_events
 	 cost_nano, rate_card_id, resolution, own_resource, outcome)
 	VALUES ($1, $2, $3, 'm', $4, $5, 10, 20, 0, 0, 0, $6, $7, $8, false, 'completed')`
 
-// resolvedUsage records alice using bob's share at the given cost and returns the event id.
 func (f schemaFixture) resolvedUsage(t *testing.T, requestID string, costNano int64) string {
 	t.Helper()
 	return f.id(t, insertUsage+" RETURNING id",
@@ -95,8 +92,6 @@ const insertUsageLedger = `INSERT INTO ledger_entries
 func TestSchemaConstraints(t *testing.T) {
 	f := newSchemaFixture(t)
 
-	// ---- identity
-
 	t.Run("duplicate handle is rejected", func(t *testing.T) {
 		requireViolation(t, f.exec(insertUser, "alice"), uniqueViolation, "users_handle_key")
 	})
@@ -104,8 +99,6 @@ func TestSchemaConstraints(t *testing.T) {
 	t.Run("upper-case handle is rejected", func(t *testing.T) {
 		requireViolation(t, f.exec(insertUser, "Carol"), checkViolation, "users_handle_format")
 	})
-
-	// ---- social
 
 	t.Run("self friend request is rejected", func(t *testing.T) {
 		err := f.exec("INSERT INTO friend_requests (from_user, to_user) VALUES ($1, $1)", f.alice)
@@ -129,8 +122,6 @@ func TestSchemaConstraints(t *testing.T) {
 		err := f.exec("INSERT INTO friendships (user_a, user_b) VALUES ($1, $2)", hi, lo)
 		requireViolation(t, err, checkViolation, "friendships_ordered_pair")
 	})
-
-	// ---- sharing
 
 	t.Run("share with both a user and a group grantee is rejected", func(t *testing.T) {
 		group := f.id(t, "INSERT INTO groups (name) VALUES ('g') RETURNING id")
@@ -170,8 +161,6 @@ func TestSchemaConstraints(t *testing.T) {
 		}
 	})
 
-	// ---- usage
-
 	t.Run("resolved usage without a cost is rejected", func(t *testing.T) {
 		err := f.exec(insertUsage, "req-no-cost", f.share, f.provider, f.alice, f.bob, nil, nil, "resolved")
 		requireViolation(t, err, checkViolation, "usage_events_resolved_iff_costed")
@@ -192,8 +181,6 @@ func TestSchemaConstraints(t *testing.T) {
 		err := f.exec(insertUsage, "req-dup", f.share, f.provider, f.alice, f.bob, int64(100), f.rateID, "resolved")
 		requireViolation(t, err, uniqueViolation, "usage_events_request_id_key")
 	})
-
-	// ---- ledger
 
 	t.Run("ledger entry with debtor equal to creditor is rejected", func(t *testing.T) {
 		event := f.resolvedUsage(t, "req-self-ledger", 100)
@@ -256,8 +243,6 @@ func TestSchemaConstraints(t *testing.T) {
 		}
 	})
 
-	// ---- pricing
-
 	t.Run("other unit rates accept an object of non-negative bigint integers", func(t *testing.T) {
 		for _, rates := range []string{
 			`{}`,
@@ -273,17 +258,17 @@ func TestSchemaConstraints(t *testing.T) {
 
 	t.Run("other unit rates reject anything else", func(t *testing.T) {
 		for _, rates := range []string{
-			`{"u": -1}`,                            // negative
-			`{"u": 1.5}`,                           // fractional
-			`{"u": 1.0}`,                           // integral value, but would not decode into an int64
-			`{"u": 9223372036854775808}`,           // overflows bigint
-			`{"u": "5"}`,                           // string
-			`{"u": null}`,                          // null value
-			`{"u": true}`,                          // boolean
-			`{"u": {"v": 1}}`,                      // nested object
-			`{"": 1}`,                              // empty unit name
-			`{"ok": 1, "u": -1}`,                   // one bad entry among good ones
-			`[]`, `[{"u": 1}]`, `5`, `"u"`, `null`, // not an object
+			`{"u": -1}`,
+			`{"u": 1.5}`,
+			`{"u": 1.0}`,                 // integral value, but would not decode into an int64
+			`{"u": 9223372036854775808}`, // overflows bigint
+			`{"u": "5"}`,
+			`{"u": null}`,
+			`{"u": true}`,
+			`{"u": {"v": 1}}`,
+			`{"": 1}`,
+			`{"ok": 1, "u": -1}`,
+			`[]`, `[{"u": 1}]`, `5`, `"u"`, `null`,
 		} {
 			t.Run(rates, func(t *testing.T) {
 				err := f.exec("UPDATE rate_cards SET other_nano_per_mtok = $1 WHERE id = $2", rates, f.rateID)
@@ -291,8 +276,6 @@ func TestSchemaConstraints(t *testing.T) {
 			})
 		}
 	})
-
-	// ---- negative money
 
 	t.Run("negative money is rejected", func(t *testing.T) {
 		requireViolation(t, f.exec("UPDATE shares SET spent_nano = -1 WHERE id = $1", f.share),

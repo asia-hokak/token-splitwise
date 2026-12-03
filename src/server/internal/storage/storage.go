@@ -1,6 +1,4 @@
-// Package storage opens the PostgreSQL pool, applies schema migrations and provides a
-// transaction helper. It deliberately has no repository layer: each component writes its
-// own parameterised queries against the pool.
+// Package storage has no repository layer by design: each component writes its own queries.
 package storage
 
 import (
@@ -13,8 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Querier is the part of pgx shared by *pgxpool.Pool and pgx.Tx, so a helper that takes it
-// runs either on its own or inside the caller's transaction.
 type Querier interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
@@ -26,9 +22,7 @@ var (
 	_ Querier = pgx.Tx(nil)
 )
 
-// Open creates a connection pool for databaseURL and verifies it with a ping.
-//
-// Errors never include databaseURL, which usually carries a password.
+// Open never puts databaseURL in an error: it usually carries a password.
 func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
@@ -45,8 +39,7 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-// WithTx runs fn inside a transaction. It commits when fn returns nil and rolls back when fn
-// returns an error or panics; a panic is re-raised after the rollback.
+// WithTx commits when fn returns nil and rolls back on an error or panic, re-raising the panic.
 func WithTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) (err error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
