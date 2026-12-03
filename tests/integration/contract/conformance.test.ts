@@ -173,7 +173,7 @@ async function befriend(from: User, to: User): Promise<void> {
 }
 
 async function friendsPair(): Promise<{ lender: User; borrower: User }> {
-  const [lender, borrower] = await Promise.all([newUser(), newUser()]);
+  const [lender, borrower] = [await newUser(), await newUser()];
   await befriend(borrower, lender);
   return { lender, borrower };
 }
@@ -237,7 +237,7 @@ describe.skipIf(!BASE)("contract conformance", () => {
   test(
     "friends",
     async () => {
-      const [a, b, c] = await Promise.all([newUser(), newUser(), newUser()]);
+      const [a, b, c] = [await newUser(), await newUser(), await newUser()];
       await checked("POST", "/friend-requests", 400, { token: a.token, body: { handle: "Not A Handle" } });
       await checked("POST", "/friend-requests", 404, { token: a.token, body: { handle: handle() } });
       const request = await checked("POST", "/friend-requests", 201, { token: a.token, body: { handle: b.handle } });
@@ -393,7 +393,7 @@ describe.skipIf(!BASE)("contract conformance", () => {
   test(
     "notifications and the event stream",
     async () => {
-      const [target, ...senders] = await Promise.all([newUser(), newUser(), newUser()]);
+      const [target, ...senders] = [await newUser(), await newUser(), await newUser()];
       for (const sender of senders) {
         await checked("POST", "/friend-requests", 201, { token: sender.token, body: { handle: target.handle } });
       }

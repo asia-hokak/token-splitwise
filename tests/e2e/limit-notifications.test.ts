@@ -126,7 +126,7 @@ describe.skipIf(!BASE)("share limit notifications", () => {
   test(
     "a group share notifies the lender and every member, and no one outside the group",
     async () => {
-      const [lender, member, other, outsider] = await Promise.all([newUser(), newUser(), newUser(), newUser()]);
+      const [lender, member, other, outsider] = [await newUser(), await newUser(), await newUser(), await newUser()];
       await Promise.all([member, other, outsider].map((u) => befriend(u, lender)));
       const group = must(await call("POST", "/groups", { session: lender.session, body: { name: "e2e limit notes" } }), 201, "create group");
       for (const u of [member, other]) {

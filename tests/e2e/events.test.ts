@@ -58,7 +58,7 @@ async function sendFriendRequest(from: User, to: User) {
 
 const lookBack = once(async () => {
   const target = await newUser();
-  const senders = await Promise.all([newUser(), newUser(), newUser()]);
+  const senders = [await newUser(), await newUser(), await newUser()];
   await sendFriendRequest(senders[0], target);
   await sendFriendRequest(senders[1], target);
   await Bun.sleep(WINDOW_MS + 2 * MARGIN_MS);
@@ -179,7 +179,7 @@ describe.skipIf(!BASE)("event stream", () => {
   test(
     "without Last-Event-ID nothing is replayed",
     async () => {
-      const [target, sender] = await Promise.all([newUser(), newUser()]);
+      const [target, sender] = [await newUser(), await newUser()];
       await sendFriendRequest(sender, target);
       expect(await notifications(target)).toHaveLength(1);
 
@@ -197,7 +197,7 @@ describe.skipIf(!BASE)("event stream", () => {
   test(
     "a notification created while connected is delivered live",
     async () => {
-      const [target, sender] = await Promise.all([newUser(), newUser()]);
+      const [target, sender] = [await newUser(), await newUser()];
       const events = await connectEvents(target);
       try {
         await sendFriendRequest(sender, target);
@@ -220,7 +220,7 @@ describe.skipIf(!BASE)("friend request notifications", () => {
   test(
     "accepting notifies the requester with friend_request_accepted about that request; declining notifies no one",
     async () => {
-      const [requester, decliner, accepter] = await Promise.all([newUser(), newUser(), newUser()]);
+      const [requester, decliner, accepter] = [await newUser(), await newUser(), await newUser()];
       const declined = must(
         await call("POST", "/friend-requests", { session: requester.session, body: { handle: decliner.handle } }),
         201,

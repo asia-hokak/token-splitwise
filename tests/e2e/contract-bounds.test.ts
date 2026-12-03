@@ -549,7 +549,8 @@ describe("contract bounds: the case table matches the contract", () => {
 
 describe.skipIf(!BASE)("contract bounds against the server", () => {
   beforeAll(async () => {
-    [A, ...requesters] = await Promise.all(Array.from({ length: 5 }, () => newUser()));
+    A = await newUser();
+    for (let i = 0; i < 4; i++) requesters.push(await newUser());
     B = requesters[0];
     for (const user of requesters) await befriend(user, A);
   }, TEST_TIMEOUT_MS);

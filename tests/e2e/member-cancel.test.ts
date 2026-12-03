@@ -27,7 +27,7 @@ type GroupShare = Awaited<ReturnType<typeof groupShare>>;
 
 // A third user lends: removing a member also revokes the group shares they lend, which would end B's stream too.
 async function groupShare(slug: string) {
-  const [owner, a, b] = await Promise.all([newUser(), newUser(), newUser()]);
+  const [owner, a, b] = [await newUser(), await newUser(), await newUser()];
   await Promise.all([befriend(a, owner), befriend(b, owner)]);
   const group = must(await call("POST", "/groups", { session: owner.session, body: { name: `e2e ${slug}` } }), 201, "create group");
   for (const member of [a, b]) {

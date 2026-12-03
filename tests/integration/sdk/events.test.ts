@@ -37,7 +37,7 @@ describe.skipIf(!BASE)("streamEvents against the server", () => {
   test(
     "after a dropped connection the SDK resumes with Last-Event-ID: every offline notification arrives",
     async () => {
-      const [target, a, b, c, d] = await Promise.all([register(), register(), register(), register(), register()]);
+      const [target, a, b, c, d] = [await register(), await register(), await register(), await register(), await register()];
       const link = wire();
       const listener = listen(target, link);
       try {
@@ -62,7 +62,7 @@ describe.skipIf(!BASE)("streamEvents against the server", () => {
   test(
     "a new stream given the last seen id replays what was missed while closed, then streams live",
     async () => {
-      const [target, a, b, c, d] = await Promise.all([register(), register(), register(), register(), register()]);
+      const [target, a, b, c, d] = [await register(), await register(), await register(), await register(), await register()];
       const first = listen(target, wire());
       let resumeFrom: string | undefined;
       try {

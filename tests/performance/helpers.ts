@@ -140,7 +140,7 @@ async function newUser(): Promise<User> {
 export type Pair = { lender: User; borrower: User };
 
 export async function friendsPair(): Promise<Pair> {
-  const [lender, borrower] = await Promise.all([newUser(), newUser()]);
+  const [lender, borrower] = [await newUser(), await newUser()];
   const request = must(
     await call("POST", "/friend-requests", { bearer: borrower.bearer, body: { handle: lender.handle } }),
     201,

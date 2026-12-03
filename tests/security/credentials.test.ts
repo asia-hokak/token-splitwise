@@ -27,7 +27,7 @@ describe.skipIf(!BASE)("provider credentials are never disclosed", () => {
   }
 
   beforeAll(async () => {
-    [A, C] = await Promise.all([registerUser(), registerUser()]);
+    [A, C] = [await registerUser(), await registerUser()];
     await befriend(A, C);
     issued.push(syntheticCredential());
     created = await call("POST", "/providers", {

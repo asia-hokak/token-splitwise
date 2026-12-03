@@ -28,7 +28,7 @@ describe.skipIf(!BASE)("object authorization between users", () => {
   let aNotificationIds: string[];
 
   beforeAll(async () => {
-    [A, B, C] = await Promise.all([registerUser(), registerUser(), registerUser()]);
+    [A, B, C] = [await registerUser(), await registerUser(), await registerUser()];
     // B and C send the requests so that A receives notifications.
     await befriend(B, A);
     await befriend(C, A);
@@ -190,7 +190,7 @@ describe.skipIf(!BASE)("proxy API keys are per user", () => {
   let key: { id: string; secret: string };
 
   beforeAll(async () => {
-    [owner, intruder] = await Promise.all([registerUser(), registerUser()]);
+    [owner, intruder] = [await registerUser(), await registerUser()];
     key = await createApiKey(owner);
   });
 

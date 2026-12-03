@@ -23,7 +23,7 @@ describe.skipIf(!BASE)("group isolation", () => {
   let g2OnlyProviderId: string;
 
   beforeAll(async () => {
-    [A, B, C, D] = await Promise.all([registerUser(), registerUser(), registerUser(), registerUser()]);
+    [A, B, C, D] = [await registerUser(), await registerUser(), await registerUser(), await registerUser()];
     await befriend(A, B);
     await befriend(C, D);
     g1 = await createGroup(A, [B]);

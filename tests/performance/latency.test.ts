@@ -6,6 +6,7 @@ import {
   lendPriced,
   must,
   once,
+  type Pair,
   PER_USER_IN_FLIGHT,
   PRICED_MODEL,
   streamChat,
@@ -87,7 +88,9 @@ describe.skipIf(!BASE)("proxy latency and stability", () => {
   test(
     `${CONCURRENT_STREAMS} concurrent streams over ${BORROWERS} borrowers all complete with [DONE] within ${STREAMS_BUDGET_MS} ms`,
     async () => {
-      const lent = await Promise.all(Array.from({ length: BORROWERS }, async () => lendPriced(await friendsPair())));
+      const pairs: Pair[] = [];
+      for (let i = 0; i < BORROWERS; i++) pairs.push(await friendsPair());
+      const lent = await Promise.all(pairs.map((pair) => lendPriced(pair)));
       const { DEFAULT_CONTENT } = await import("../mocks/upstream");
       const start = performance.now();
       const streams = await within(

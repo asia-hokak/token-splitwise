@@ -130,8 +130,10 @@ async function acceptedStreams(user: User, cursor: string, timeoutMs = 5_000): P
   }
 }
 
-function users(count: number): Promise<User[]> {
-  return Promise.all(Array.from({ length: count }, () => newUser()));
+async function users(count: number): Promise<User[]> {
+  const created: User[] = [];
+  for (let i = 0; i < count; i++) created.push(await newUser());
+  return created;
 }
 
 describe.skipIf(!BASE)("event stream replay under reconnects", () => {

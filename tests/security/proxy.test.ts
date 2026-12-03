@@ -55,7 +55,7 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
       return;
     }
     mock.setScenario(M_FAIL, { status: 500 });
-    [A, B, C] = await Promise.all([registerUser(), registerUser(), registerUser()]);
+    [A, B, C] = [await registerUser(), await registerUser(), await registerUser()];
     await befriend(B, A);
     await befriend(C, A);
     const provider = await call("POST", "/providers", {
