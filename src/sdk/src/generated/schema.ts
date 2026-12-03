@@ -721,10 +721,11 @@ export interface paths {
          *     otherwise (`upstream_error`).
          *     Errors that a retry cannot fix (400, 402, 403, 404, and 502 `credential_unavailable` or
          *     `upstream_blocked`)
-         *     carry `x-should-retry: false`. So does `upstream_error` once the request may have
-         *     reached the upstream (it timed out or failed after being sent), because a retry could
-         *     be billed twice. `upstream_error` before the request was sent, `upstream_rate_limited`
-         *     and `rate_limited` do not.
+         *     carry `x-should-retry: false`. So does `upstream_error` once the upstream may have
+         *     accepted the request (a timeout, reset or broken response after it was sent, or the
+         *     maximum duration), because a retry could be billed twice. `upstream_error` for an
+         *     upstream error status, or before the request was sent, `upstream_rate_limited` and
+         *     `rate_limited` do not.
          *     The server sends each request to the upstream at most once: it never retries an upstream
          *     5xx, timeout or connection failure.
          *     Prompt and response bodies are not persisted, and the server never logs request or
