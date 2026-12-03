@@ -14,6 +14,9 @@ export type ConfigResult =
 
 export type Env = Readonly<Record<string, string | undefined>>
 
+export const SESSION_TOKEN_SOURCE =
+  'Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md)'
+
 const SUPPORTED_OPTIONS = ['serverUrl', 'dashboardUrl']
 const VISIBLE_ASCII = /^[\x21-\x7e]+$/
 const MAX_SECRET_LENGTH = 1024
@@ -64,7 +67,7 @@ export function loadConfig(
     }
     if (sessionToken.startsWith('tsk_')) {
       return notConfigured(
-        'TOKEN_SPLITWISE_SESSION_TOKEN holds a proxy API key; put it in TOKEN_SPLITWISE_API_KEY and set a session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md) instead'
+        `TOKEN_SPLITWISE_SESSION_TOKEN holds a proxy API key; put it in TOKEN_SPLITWISE_API_KEY and set a session token from ${SESSION_TOKEN_SOURCE} instead`
       )
     }
   }

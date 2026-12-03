@@ -8,7 +8,15 @@ import {
   unwrap,
 } from '@token-splitwise/sdk'
 import { CommandError } from './errors'
-import { day, parseUsd, plain, selectWide, usd } from './format'
+import {
+  UNKNOWN_AMOUNT,
+  day,
+  label,
+  parseUsd,
+  plain,
+  selectWide,
+  usd,
+} from './format'
 import type { SelectOption, Ui } from './tui'
 
 type BalanceSummary = components['schemas']['BalanceSummary']
@@ -28,7 +36,6 @@ interface Debt {
 export const LIST_LIMIT = 50
 export const AWAITING_YOU = 'Waiting for your confirmation'
 const TITLE = 'Splitwise'
-const UNKNOWN_AMOUNT = 'an unknown amount'
 
 export async function splitwise(ui: Ui, client: ApiClient): Promise<void> {
   const view = await ui.dialog.select<View>({
@@ -251,7 +258,7 @@ export function balanceMessage(summary: BalanceSummary): string {
     if (entries.length === 0) continue
     lines.push('', heading)
     for (const { counterparty, net: balance } of entries) {
-      const name = plain(counterparty.display_name, plain(counterparty.id))
+      const name = label(counterparty.display_name, counterparty.id)
       lines.push(`  ${name}: ${net(balance)}`)
     }
     if (type === 'group') lines.push('Settle group balances on the dashboard.')
@@ -273,7 +280,7 @@ function debts(summary: BalanceSummary): Debt[] {
     if (counterparty.type !== 'user' || nano === undefined || nano >= 0n) {
       return []
     }
-    const name = plain(counterparty.display_name, plain(counterparty.id))
+    const name = label(counterparty.display_name, counterparty.id)
     return [{ userId: counterparty.id, name, owed: -nano }]
   })
 }

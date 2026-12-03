@@ -1,4 +1,5 @@
 import { ApiError } from '@token-splitwise/sdk'
+import { SESSION_TOKEN_SOURCE } from './config'
 import { plain } from './format'
 
 /** A failure whose message is already safe to show and tells the user what to do. */
@@ -15,7 +16,7 @@ export function failureMessage(error: unknown): string {
 function apiErrorMessage(error: ApiError): string {
   const { status } = error
   if (status === 401) {
-    return 'Your Token Splitwise session is invalid or has expired. Get a new session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md) and update TOKEN_SPLITWISE_SESSION_TOKEN, then restart OpenCode.'
+    return `Your Token Splitwise session is invalid or has expired. Get a new session token from ${SESSION_TOKEN_SOURCE} and update TOKEN_SPLITWISE_SESSION_TOKEN, then restart OpenCode.`
   }
   if (status === 403 || status === 404)
     return 'That item does not exist or is not visible to you.'

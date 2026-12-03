@@ -15,6 +15,7 @@ const MODELS_SHOWN = 3
 const ROW_WIDTH = { large: 80, xlarge: 108 } as const
 const TITLE_WIDTH = 61
 const DETAIL_SEPARATOR = ' · '
+export const UNKNOWN_AMOUNT = 'an unknown amount'
 
 // Names and messages are written by other users: control, format (bidi, zero-width) and lone
 // surrogate characters could move the cursor, restyle or reorder the text around them.
@@ -87,10 +88,7 @@ function fitDescription<Value>(
   return { ...option, description }
 }
 
-export function wholeWordsThatFit(
-  text: string,
-  room: number
-): string | undefined {
+function wholeWordsThatFit(text: string, room: number): string | undefined {
   const words = text.split(' ')
   for (let kept = words.length - 1; kept > 0; kept--) {
     const shortened = `${words.slice(0, kept).join(' ')}…`
@@ -99,8 +97,24 @@ export function wholeWordsThatFit(
   return undefined
 }
 
-function width(text: string | undefined): number {
+export function shortName(name: string, room: number): string {
+  if (width(name) <= room) return name
+  const words = wholeWordsThatFit(name, room)
+  if (words !== undefined) return words
+  let kept = ''
+  for (const char of name) {
+    if (width(`${kept}${char}…`) > room) break
+    kept += char
+  }
+  return `${kept}…`
+}
+
+export function width(text: string | undefined): number {
   return text === undefined ? 0 : Bun.stringWidth(text)
+}
+
+export function label(text: string | undefined, fallback: string): string {
+  return plain(text, plain(fallback))
 }
 
 // Usage costs are often fractions of a cent: rounding to cents would show real debts as $0.00.
@@ -108,7 +122,7 @@ export function usd(value: Money | bigint): string {
   try {
     return formatUsd(value, { fractionDigits: 'exact' })
   } catch {
-    return 'an unknown amount'
+    return UNKNOWN_AMOUNT
   }
 }
 

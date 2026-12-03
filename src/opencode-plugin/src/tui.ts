@@ -1,6 +1,11 @@
 import type { ApiClient } from '@token-splitwise/sdk'
 import { borrow } from './borrow'
-import { type Env, createApiClient, loadConfig } from './config'
+import {
+  type Env,
+  SESSION_TOKEN_SOURCE,
+  createApiClient,
+  loadConfig,
+} from './config'
 import { CommandError, failureMessage } from './errors'
 import { lend } from './lend'
 import { startNotifier } from './notifier'
@@ -83,8 +88,7 @@ interface Saved {
 
 export type Command = (ui: Ui, client: ApiClient) => Promise<void>
 
-const MISSING_SESSION_MESSAGE =
-  'Set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md), then restart OpenCode.'
+const MISSING_SESSION_MESSAGE = `Set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from ${SESSION_TOKEN_SOURCE}, then restart OpenCode.`
 const REQUEST_TIMEOUT_MS = 10_000
 
 export default {

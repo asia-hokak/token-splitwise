@@ -3,6 +3,7 @@ import { CommandError } from './errors'
 import {
   count,
   day,
+  label,
   modelSummary,
   parseUsd,
   plain,
@@ -18,9 +19,9 @@ type ShareRequest = components['schemas']['ShareRequest']
 type ShareTerms = components['schemas']['ShareTerms']
 
 export const PAGE_LIMIT = 100
-const ASK_DAYS = [1, 7, 30] as const
+export const TERMS_DAYS = [1, 7, 30] as const
 const DAY_MS = 86_400_000
-const MAX_ASK_MODELS = 100
+export const MAX_TERMS_MODELS = 100
 const MAX_MODEL_ID_LENGTH = 128
 // The statuses that set Borrowable.pending_request_id.
 const OPEN_REQUEST_STATUSES = ['pending', 'countered'] as const
@@ -47,10 +48,7 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
   const item = await selectWide(
     ui,
     {
-      title:
-        typeof page.next_cursor === 'string'
-          ? `Shared with you (first ${PAGE_LIMIT})`
-          : 'Shared with you',
+      title: firstPage('Shared with you', page),
       placeholder: 'Search providers',
       options: page.items.map((item) => toOption(item, groupOf(item))),
     },
@@ -130,9 +128,9 @@ export function askTerms(
   usdLimit: string,
   now = Date.now()
 ): ShareTerms {
-  if (models.length > MAX_ASK_MODELS)
+  if (models.length > MAX_TERMS_MODELS)
     throw new CommandError(
-      `Ask for at most ${MAX_ASK_MODELS} models at once; pick one model instead.`
+      `Ask for at most ${MAX_TERMS_MODELS} models at once; pick one model instead.`
     )
   if (!models.every(fitsModelId))
     throw new CommandError(
@@ -183,9 +181,9 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
   if (models === undefined) return
   const days = await ui.dialog.select({
     title: 'For how long?',
-    options: ASK_DAYS.map((count) => ({
-      title: count === 1 ? '1 day' : `${count} days`,
-      value: count,
+    options: TERMS_DAYS.map((days) => ({
+      title: count(days, 'day'),
+      value: days,
     })),
   })
   if (days === undefined) return
@@ -258,14 +256,23 @@ async function openRequests(
       {
         status: request.status,
         ...(request.group && {
-          group: plain(request.group.name, plain(request.group.id)),
+          group: label(request.group.name, request.group.id),
         }),
       },
     ])
   )
 }
 
-function forGroup(name: string | undefined): string {
+export function firstPage(
+  title: string,
+  page: { readonly next_cursor?: string | null }
+): string {
+  return typeof page.next_cursor === 'string'
+    ? `${title} (first ${PAGE_LIMIT})`
+    : title
+}
+
+export function forGroup(name: string | undefined): string {
   return name === undefined ? '' : ` for group ${name}`
 }
 

@@ -7,7 +7,7 @@ import {
   streamEvents,
   unwrap,
 } from '@token-splitwise/sdk'
-import { type Config, createApiClient } from './config'
+import { type Config, SESSION_TOKEN_SOURCE, createApiClient } from './config'
 import { plain } from './format'
 
 export interface Toast {
@@ -52,7 +52,7 @@ export async function startNotifier(options: NotifierOptions): Promise<void> {
   if (config.sessionToken === undefined) {
     reportProblem(
       options,
-      'Token Splitwise notifications are off: set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md).'
+      `Token Splitwise notifications are off: set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from ${SESSION_TOKEN_SOURCE}.`
     )
     return
   }
@@ -233,7 +233,7 @@ function problemFor(error: unknown, config: Config): string {
     return 'Token Splitwise notifications stopped after an unexpected error. Restart OpenCode to retry.'
   }
   if (error.status === 401 || error.status === 403) {
-    return 'Token Splitwise notifications stopped: the session token is invalid or expired. Get a new one from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md), set TOKEN_SPLITWISE_SESSION_TOKEN to it and restart OpenCode.'
+    return `Token Splitwise notifications stopped: the session token is invalid or expired. Get a new one from ${SESSION_TOKEN_SOURCE}, set TOKEN_SPLITWISE_SESSION_TOKEN to it and restart OpenCode.`
   }
   if (error.status === 404 || error.status === 405) {
     return `Token Splitwise notifications stopped: no event stream at ${new URL(config.apiBaseUrl).origin}. Check TOKEN_SPLITWISE_URL.`
