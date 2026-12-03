@@ -103,7 +103,7 @@ without the value.
 | `TS_LOG_LEVEL` | no, default `info` | planned | `debug`, `info`, `warn` or `error` |
 | `TS_PERSIST_REQUEST_BODIES` | no, default `false` | planned | Stores prompt and response bodies; local debugging only |
 | `VITE_API_BASE_URL` | dashboard build | planned | Management API base URL, compiled into the dashboard |
-| `TS_TEST_DATABASE_URL` | tests only | Go tests | PostgreSQL server for integration tests (above); not in `.env.example` |
+| `TS_TEST_DATABASE_URL` | tests only | Go tests | PostgreSQL server for integration tests (above) |
 
 Every `VITE_*` variable is compiled into the browser bundle and is therefore public. Never
 put a provider key, signing key, admin token or any other secret behind that prefix.
