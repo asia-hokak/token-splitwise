@@ -42,7 +42,7 @@ describe.skipIf(!BASE)("input validation at the boundary", () => {
   let limitedShare: Record<string, any>;
 
   beforeAll(async () => {
-    [V, W] = await Promise.all([registerUser(), registerUser()]);
+    [V, W] = [await registerUser(), await registerUser()];
     await befriend(V, W);
     vProviderId = (await createProvider(V)).id;
     wProviderId = (await createProvider(W)).id;

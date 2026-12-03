@@ -57,7 +57,7 @@ describe.skipIf(!BASE)("money through the SDK", () => {
       const mock = await sharedMockUpstream();
       // Other suites share this mock and change the priced model's scenario.
       mock.setScenario(PRICED_MODEL, { usage: DEFAULT_USAGE });
-      const [lender, borrower] = await Promise.all([register(), register()]);
+      const [lender, borrower] = [await register(), await register()];
       await befriend(borrower, lender);
       const provider = await step(
         "create provider at the mock",

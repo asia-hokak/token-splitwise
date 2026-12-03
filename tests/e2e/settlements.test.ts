@@ -226,7 +226,7 @@ describe.skipIf(!BASE)("settlement state machine", () => {
   test(
     "an Idempotency-Key is scoped to the caller: another user's same key creates their own settlement",
     async () => {
-      const [first, second] = await Promise.all([friends(), friends()]);
+      const [first, second] = [await friends(), await friends()];
       const key = `e2e-settle-${randomHex(8)}`;
       const original = must(await propose(first.payer, first.recipient, "6", key), 201, "propose settlement");
 

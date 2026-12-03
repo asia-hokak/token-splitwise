@@ -199,7 +199,7 @@ export async function createShare(lender: User, providerId: string, grantee: Use
 export type Pair = { lender: User; borrower: User };
 
 export async function friendsPair(): Promise<Pair> {
-  const [lender, borrower] = await Promise.all([newUser(), newUser()]);
+  const [lender, borrower] = [await newUser(), await newUser()];
   await befriend(borrower, lender);
   return { lender, borrower };
 }

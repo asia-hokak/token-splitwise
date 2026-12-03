@@ -54,7 +54,7 @@ describe.skipIf(!BASE)("event stream", () => {
     "Last-Event-ID replays only the later notifications, oldest first, then nothing older",
     async () => {
       const target = await newUser();
-      for (const sender of await Promise.all([newUser(), newUser(), newUser()])) {
+      for (const sender of [await newUser(), await newUser(), await newUser()]) {
         await sendFriendRequest(sender, target);
       }
       const newestFirst = await notifications(target);
@@ -82,7 +82,7 @@ describe.skipIf(!BASE)("event stream", () => {
   test(
     "without Last-Event-ID nothing is replayed",
     async () => {
-      const [target, sender] = await Promise.all([newUser(), newUser()]);
+      const [target, sender] = [await newUser(), await newUser()];
       await sendFriendRequest(sender, target);
       expect(await notifications(target)).toHaveLength(1);
 
@@ -100,7 +100,7 @@ describe.skipIf(!BASE)("event stream", () => {
   test(
     "a notification created while connected is delivered live",
     async () => {
-      const [target, sender] = await Promise.all([newUser(), newUser()]);
+      const [target, sender] = [await newUser(), await newUser()];
       const events = await connectEvents(target);
       try {
         await sendFriendRequest(sender, target);
