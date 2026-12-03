@@ -7,7 +7,7 @@ func TestShareRequestDecidedBodies(t *testing.T) {
 	alice, bob := f.user("alice"), f.user("bob")
 	f.exec(`UPDATE users SET display_name = initcap(handle) WHERE id IN ($1, $2)`, alice, bob)
 	f.befriend(alice, bob)
-	g := f.group("Night Shift", alice, bob)
+	g := f.group(`Team "A" \ B`, alice, bob)
 	p := f.provider(alice, visibilityGroups, g)
 	f.exec(`UPDATE providers SET display_name = 'Mock OpenAI' WHERE id = $1`, p.ID)
 
@@ -55,8 +55,17 @@ func TestShareRequestDecidedBodies(t *testing.T) {
 	body(alice, id, "Bob declined your counter-proposal for Mock OpenAI.")
 
 	id = ask(g)
+	var created string
+	if err := f.pool.QueryRow(f.ctx, `SELECT body FROM notifications
+		WHERE user_id = $1 AND subject_id = $2 AND kind = 'share_request'`, alice, id).Scan(&created); err != nil {
+		t.Fatal(err)
+	}
+	if want := `Someone asked to use one of your providers for the group "Team "A" \ B". ` +
+		"Accepting shares it with every member of that group."; created != want {
+		t.Fatalf("created body = %q, want %q", created, want)
+	}
 	must(f.s.acceptShareRequest(f.ctx, alice, id))
-	body(bob, id, `Alice accepted your request for Mock OpenAI. The request is for the group "Night Shift".`)
+	body(bob, id, `Alice accepted your request for Mock OpenAI. The request is for the group "Team "A" \ B".`)
 }
 
 func TestShareRequestDeclinedByProviderDelete(t *testing.T) {

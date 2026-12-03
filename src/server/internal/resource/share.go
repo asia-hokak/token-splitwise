@@ -575,7 +575,7 @@ func notifyGrantees(ctx context.Context, q storage.Querier, p shareParties, kind
 		return err
 	}
 	if p.groupName != "" {
-		body += fmt.Sprintf(" The share is with the group %q.", p.groupName)
+		body += fmt.Sprintf(" The share is with the group \"%s\".", p.groupName)
 	}
 	return notifyUsers(ctx, q, users, p.id, kind, title, body)
 }

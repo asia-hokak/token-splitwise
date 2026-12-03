@@ -437,7 +437,7 @@ func TestShareChangedBodies(t *testing.T) {
 	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
 	f.exec(`UPDATE users SET display_name = initcap(handle) WHERE id IN ($1, $2, $3)`, alice, bob, carol)
 	f.befriend(alice, bob)
-	g := f.group("Night Shift", alice, bob, carol)
+	g := f.group(`Team "A" \ B`, alice, bob, carol)
 	p, q := f.provider(alice, visibilityFriends), f.provider(alice, visibilityFriends)
 	f.exec(`UPDATE providers SET display_name = 'Mock OpenAI' WHERE id = $1`, p.ID)
 	f.exec(`UPDATE providers SET display_name = 'Mock Claude' WHERE id = $1`, q.ID)
@@ -472,7 +472,7 @@ func TestShareChangedBodies(t *testing.T) {
 			t.Fatalf("notices = %q, want %q", got, w)
 		}
 	}
-	const inGroup = ` The share is with the group "Night Shift".`
+	const inGroup = ` The share is with the group "Team "A" \ B".`
 
 	direct := f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms())
 	must(f.s.changeShareState(f.ctx, alice, direct.ID, actionPause))

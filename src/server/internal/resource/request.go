@@ -200,7 +200,7 @@ func (s *Service) createShareRequest(ctx context.Context, requesterID string, in
 		}
 		body := "Someone asked to use one of your providers."
 		if created.GroupID != "" {
-			body = fmt.Sprintf("Someone asked to use one of your providers for the group %q. "+
+			body = fmt.Sprintf("Someone asked to use one of your providers for the group \"%s\". "+
 				"Accepting shares it with every member of that group.", created.GroupName)
 		}
 		return storage.InsertNotification(ctx, tx, storage.Notification{
@@ -215,7 +215,7 @@ func (s *Service) createShareRequest(ctx context.Context, requesterID string, in
 }
 
 func requestGroupSentence(groupName string) string {
-	return fmt.Sprintf(" The request is for the group %q.", groupName)
+	return fmt.Sprintf(" The request is for the group \"%s\".", groupName)
 }
 
 // notifyRequestParty tells userID that actor did something to r; did reads "accepted your request".
