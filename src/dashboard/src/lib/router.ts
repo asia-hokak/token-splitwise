@@ -1,6 +1,7 @@
 import { routeTree } from '@/routeTree.gen'
 import type { QueryClient } from '@tanstack/react-query'
 import { type RouterHistory, createRouter } from '@tanstack/react-router'
+import { PageError } from '@/features/errors/page-error'
 
 export function createAppRouter({
   queryClient,
@@ -9,7 +10,12 @@ export function createAppRouter({
   queryClient: QueryClient
   history?: RouterHistory
 }) {
-  return createRouter({ routeTree, history, context: { queryClient } })
+  return createRouter({
+    routeTree,
+    history,
+    context: { queryClient },
+    defaultErrorComponent: PageError,
+  })
 }
 
 declare module '@tanstack/react-router' {
