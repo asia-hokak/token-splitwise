@@ -151,12 +151,27 @@ func TestLookupRateCardMatchesKindAndModelExactly(t *testing.T) {
 	}
 
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	if err := ledger.LoadRateCards(f.ctx, f.pool, []accounting.RateCard{testCard("m", "v1", t0), testCard("m", "v2", t0.AddDate(0, 6, 0))}); err != nil {
+	change := t0.AddDate(0, 6, 0)
+	v2 := testCard("m", "v2", change)
+	v2.RatesPerMillion[accounting.CategoryInput] = 3_000_000_000
+	v2.RatesPerMillion[accounting.CategoryOutput] = 5_000_000_000
+	if err := ledger.LoadRateCards(f.ctx, f.pool, []accounting.RateCard{testCard("m", "v1", t0), v2}); err != nil {
 		t.Fatal(err)
 	}
-	for at, want := range map[time.Time]string{t0: "v1", t0.AddDate(0, 6, 0).Add(-time.Microsecond): "v1", t0.AddDate(0, 6, 0): "v2"} {
-		if card, ok := lookup("openai_compatible", "m", at); !ok || card.Version != want {
-			t.Errorf("at %s: card %+v, want %s", at, card, want)
+	usage := &accounting.TokenUsage{Input: 1000, Output: 500}
+	type want struct {
+		version string
+		nanos   int64
+	}
+	v1Want, v2Want := want{"v1", 2_000_000}, want{"v2", 5_500_000}
+	for at, w := range map[time.Time]want{t0: v1Want, change.Add(-time.Microsecond): v1Want, change: v2Want} {
+		card, ok := lookup("openai_compatible", "m", at)
+		if !ok || card.Version != w.version {
+			t.Errorf("at %s: card %+v, want %s", at, card, w.version)
+			continue
+		}
+		if v := accounting.Price(usage, card); v.Cost == nil || v.Cost.Nanos() != w.nanos {
+			t.Errorf("at %s: cost %+v, want %d nano-USD", at, v, w.nanos)
 		}
 	}
 }
