@@ -551,8 +551,11 @@ export interface paths {
         };
         /**
          * @description Server-Sent Events. Each `data:` line is one `Event` JSON object; the SSE `id` is the
-         *     notification id. Reconnect with `Last-Event-ID` to receive what was missed. Browsers
-         *     authenticate with the session cookie (EventSource cannot send headers).
+         *     notification id. With `Last-Event-ID` the server first replays the caller's
+         *     notifications with a later id, oldest first (ids are time-ordered), then streams live
+         *     ones; an id the caller never received still orders correctly, and a malformed id is a
+         *     400. Without it, only live events are sent. Browsers authenticate with the session
+         *     cookie (EventSource cannot send headers).
          */
         get: operations["streamEvents"];
         put?: never;
@@ -632,8 +635,8 @@ export interface components {
             /** @constant */
             currency: "USD";
         };
-        /** @description Money that cannot be negative. Used for limits and payments. */
-        NonNegativeMoney: components["schemas"]["Money"] & {
+        /** @description Money strictly greater than zero. Used for limits and payments. */
+        PositiveMoney: components["schemas"]["Money"] & {
             amount?: unknown;
         };
         Error: {
@@ -793,8 +796,8 @@ export interface components {
         ShareTermsFields: {
             starts_at?: components["schemas"]["Timestamp"];
             ends_at: components["schemas"]["Timestamp"];
-            /** @description Greater than zero. Absent means no USD cap. */
-            usd_limit?: components["schemas"]["NonNegativeMoney"];
+            /** @description Absent means no USD cap. */
+            usd_limit?: components["schemas"]["PositiveMoney"];
             request_limit?: number;
             /** @description Per-request output cap; reduces limit overshoot. */
             max_output_tokens?: number;
@@ -814,7 +817,7 @@ export interface components {
         };
         ShareUpdate: {
             ends_at?: components["schemas"]["Timestamp"];
-            usd_limit?: components["schemas"]["NonNegativeMoney"] | null;
+            usd_limit?: components["schemas"]["PositiveMoney"] | null;
             request_limit?: number | null;
             max_output_tokens?: number | null;
             models?: string[];
@@ -952,8 +955,7 @@ export interface components {
         SettlementCreate: {
             to_user_id: components["schemas"]["Id"];
             group_id?: components["schemas"]["Id"];
-            /** @description Must be greater than zero. */
-            amount: components["schemas"]["NonNegativeMoney"];
+            amount: components["schemas"]["PositiveMoney"];
             note?: string;
         };
         Settlement: {
@@ -2267,7 +2269,9 @@ export interface operations {
                     "text/event-stream": components["schemas"]["Event"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     proxyListModels: {

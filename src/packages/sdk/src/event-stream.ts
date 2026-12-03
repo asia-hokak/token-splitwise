@@ -40,7 +40,12 @@ const MAX_DELAY_MS = 30_000
  *   with `Last-Event-ID` set to the last id seen, after 1 s doubling to at most 30 s. The delay
  *   resets once an event arrives.
  * - 429: wait `Retry-After` seconds when it is valid, else the backoff above.
- * - 401 or 403: throws `ApiError`; the credential will not start working on its own.
+ * - 400, 401 or 403: throws `ApiError`. A 400 means the server rejected the request or its
+ *   `Last-Event-ID`, and resending the same header would loop; a credential will not start
+ *   working on its own.
+ *
+ * With `Last-Event-ID` the server first replays the caller's notifications with a later id,
+ * oldest first, then streams live ones.
  */
 export async function* streamEvents(
   options: StreamEventsOptions
@@ -90,7 +95,7 @@ export async function* streamEvents(
         yield { id: lastEventId === '' ? undefined : lastEventId, event }
       }
     } else if (response) {
-      if (response.status === 401 || response.status === 403) {
+      if (response.status === 400 || response.status === 401 || response.status === 403) {
         throw ApiError.fromResponse(response, await readJsonBody(response))
       }
       void response.body?.cancel().catch(ignoreCancelFailure)

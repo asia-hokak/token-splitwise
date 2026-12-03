@@ -300,6 +300,25 @@ describe('resuming', () => {
     await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 1)
     expect(sleep.delays).toEqual([7000, 2000])
   })
+
+  test('a 400 for a rejected Last-Event-ID stops with ApiError and does not reconnect', async () => {
+    const mock = mockFetch([
+      new Response(
+        JSON.stringify({ error: { code: 'validation_failed', message: 'Bad Last-Event-ID.' } }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } }
+      ),
+    ])
+    const sleep = fakeSleep()
+    const failure = await take(
+      streamEvents(options(mock.fetch, { lastEventId: 'n_7', sleep: sleep.sleep })),
+      1
+    ).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(ApiError)
+    expect(failure).toMatchObject({ status: 400, code: 'validation_failed' })
+    expect(mock.requests).toHaveLength(1)
+    expect(mock.requests[0]?.headers.get('Last-Event-ID')).toBe('n_7')
+    expect(sleep.delays).toEqual([])
+  })
 })
 
 describe('auth', () => {
