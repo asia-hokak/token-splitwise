@@ -23,7 +23,7 @@ function RequestActions({ request }: { request: Row }) {
   if (request.status !== 'pending') return null
   const about = `request from ${request.requester.display_name} for ${request.providerName}`
   return (
-    <div className='flex justify-end gap-2'>
+    <div className='flex flex-wrap justify-end gap-2'>
       <Button
         size='sm'
         aria-label={`Accept ${about}`}
