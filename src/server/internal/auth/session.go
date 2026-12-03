@@ -57,7 +57,7 @@ type session struct {
 	ExpiresAt time.Time
 }
 
-func (s *Service) register(ctx context.Context, handle, displayName, password string) (user, session, error) {
+func (s *Service) register(ctx context.Context, clientIP, handle, displayName, password string) (user, session, error) {
 	if err := checkHandle(handle); err != nil {
 		return user{}, session{}, err
 	}
@@ -67,7 +67,7 @@ func (s *Service) register(ctx context.Context, handle, displayName, password st
 	if err := checkNewPassword("password", password); err != nil {
 		return user{}, session{}, err
 	}
-	hash, err := s.hashPassword(ctx, password)
+	hash, err := s.hashPassword(ctx, clientIP, password)
 	if err != nil {
 		return user{}, session{}, err
 	}
@@ -93,7 +93,7 @@ func (s *Service) register(ctx context.Context, handle, displayName, password st
 	return u, sess, nil
 }
 
-func (s *Service) login(ctx context.Context, handle, password string) (user, session, error) {
+func (s *Service) login(ctx context.Context, clientIP, handle, password string) (user, session, error) {
 	if err := checkHandle(handle); err != nil {
 		return user{}, session{}, err
 	}
@@ -112,7 +112,7 @@ func (s *Service) login(ctx context.Context, handle, password string) (user, ses
 	} else if err != nil {
 		return user{}, session{}, fmt.Errorf("auth: find user: %w", err)
 	}
-	ok, err := s.verifyPassword(ctx, hash, password)
+	ok, err := s.verifyPassword(ctx, clientIP, hash, password)
 	if err != nil {
 		return user{}, session{}, err
 	}

@@ -34,7 +34,7 @@ const (
 // gives up. The contract has no 503 for login or register; 429 with Retry-After fits both.
 var kdfWait = 2 * time.Second
 
-var errKDFBusy = errors.New("auth: every password hashing slot is busy")
+var errKDFBusy = errors.New("auth: no password hashing slot free")
 
 func hashPassword(password string) (string, error) {
 	salt := make([]byte, argonSaltLen)
@@ -91,34 +91,81 @@ var dummyHash = sync.OnceValue(func() string {
 	return h
 })
 
-func (s *Service) acquireKDF(ctx context.Context) error {
+// kdfIP queues one client IP's hashes, so that IP holds at most one global slot.
+type kdfIP struct {
+	turn chan struct{} // capacity 1
+	refs int           // holders and waiters; the entry is deleted at 0
+}
+
+// clientIP is api.ClientIP of the request. One kdfWait covers both the wait for this IP's
+// turn and the wait for a global slot.
+func (s *Service) acquireKDF(ctx context.Context, clientIP string) error {
+	s.kdfMu.Lock()
+	ip := s.kdfByIP[clientIP]
+	if ip == nil {
+		ip = &kdfIP{turn: make(chan struct{}, 1)}
+		s.kdfByIP[clientIP] = ip
+	}
+	ip.refs++
+	s.kdfMu.Unlock()
+
 	wait := time.NewTimer(kdfWait)
 	defer wait.Stop()
+	var err error
+	select {
+	case ip.turn <- struct{}{}:
+	case <-wait.C:
+		err = errKDFBusy
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	if err != nil {
+		s.leaveKDF(clientIP, false)
+		return err
+	}
 	select {
 	case s.kdfSlots <- struct{}{}:
 		return nil
 	case <-wait.C:
-		return errKDFBusy
+		err = errKDFBusy
 	case <-ctx.Done():
-		return ctx.Err()
+		err = ctx.Err()
+	}
+	s.leaveKDF(clientIP, true)
+	return err
+}
+
+func (s *Service) releaseKDF(clientIP string) {
+	<-s.kdfSlots
+	s.leaveKDF(clientIP, true)
+}
+
+func (s *Service) leaveKDF(clientIP string, hadTurn bool) {
+	s.kdfMu.Lock()
+	defer s.kdfMu.Unlock()
+	ip := s.kdfByIP[clientIP]
+	if hadTurn {
+		<-ip.turn
+	}
+	ip.refs--
+	if ip.refs == 0 {
+		delete(s.kdfByIP, clientIP)
 	}
 }
 
-func (s *Service) releaseKDF() { <-s.kdfSlots }
-
-func (s *Service) hashPassword(ctx context.Context, password string) (string, error) {
-	if err := s.acquireKDF(ctx); err != nil {
+func (s *Service) hashPassword(ctx context.Context, clientIP, password string) (string, error) {
+	if err := s.acquireKDF(ctx, clientIP); err != nil {
 		return "", err
 	}
-	defer s.releaseKDF()
+	defer s.releaseKDF(clientIP)
 	return hashPassword(password)
 }
 
-func (s *Service) verifyPassword(ctx context.Context, encoded, password string) (bool, error) {
-	if err := s.acquireKDF(ctx); err != nil {
+func (s *Service) verifyPassword(ctx context.Context, clientIP, encoded, password string) (bool, error) {
+	if err := s.acquireKDF(ctx, clientIP); err != nil {
 		return false, err
 	}
-	defer s.releaseKDF()
+	defer s.releaseKDF(clientIP)
 	return verifyPassword(encoded, password), nil
 }
 
@@ -131,7 +178,7 @@ func checkNewPassword(field, password string) error {
 
 // changePassword keeps sessionID and revokes the user's other sessions. A wrong current
 // password is a validation error, never errUnauthenticated: the session itself is valid.
-func (s *Service) changePassword(ctx context.Context, userID, sessionID, current, next string) error {
+func (s *Service) changePassword(ctx context.Context, clientIP, userID, sessionID, current, next string) error {
 	if n := utf8.RuneCountInString(current); n < 1 || n > 256 {
 		return invalid("current_password", "must be 1-256 characters")
 	}
@@ -147,14 +194,14 @@ func (s *Service) changePassword(ctx context.Context, userID, sessionID, current
 		return fmt.Errorf("auth: find user: %w", err)
 	}
 	wrong := invalid("current_password", "is incorrect")
-	ok, err := s.verifyPassword(ctx, hash, current)
+	ok, err := s.verifyPassword(ctx, clientIP, hash, current)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return wrong
 	}
-	newHash, err := s.hashPassword(ctx, next)
+	newHash, err := s.hashPassword(ctx, clientIP, next)
 	if err != nil {
 		return err
 	}

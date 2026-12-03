@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -278,7 +279,7 @@ func TestLogoutAllHTTP(t *testing.T) {
 	alice, bob := h.signUp("alice"), h.signUp("bob")
 	login := func() string {
 		t.Helper()
-		_, s, err := h.svc.login(h.ctx, "alice", testPassword)
+		_, s, err := h.svc.login(h.ctx, testIP, "alice", testPassword)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -633,6 +634,73 @@ func TestPasswordRoutesRefuseWhenKDFBusy(t *testing.T) {
 		`{"handle":"bob","display_name":"Bob","password":"`+testPassword+`"}`), 429, "rate_limited")
 	wantError(t, h.do(p, "POST", "/me/password",
 		`{"current_password":"`+testPassword+`","new_password":"another-password-456"}`), 429, "rate_limited")
+}
+
+func TestPasswordRoutesAllowOneKDFPerClientIP(t *testing.T) {
+	h := newHTTPFixture(t)
+	p := h.signUp("alice")
+	call := func(ip string, p principal, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = ip + ":1234"
+		req = req.WithContext(api.WithPrincipal(req.Context(), p.userID, p.sessionID))
+		rec := httptest.NewRecorder()
+		h.mux.ServeHTTP(rec, req)
+		return rec
+	}
+	loginBody := `{"handle":"alice","password":"` + testPassword + `"}`
+	if err := h.svc.acquireKDF(h.ctx, "192.0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+	waiting := make(chan *httptest.ResponseRecorder, 1)
+	go func() { waiting <- call("192.0.2.1", principal{}, "/auth/login", loginBody) }()
+	want(t, call("192.0.2.2", principal{}, "/auth/login", loginBody), http.StatusOK)
+	select {
+	case rec := <-waiting:
+		t.Fatalf("login from an IP already hashing = %d, want it to wait", rec.Code)
+	default:
+	}
+	h.svc.releaseKDF("192.0.2.1")
+	want(t, <-waiting, http.StatusOK)
+
+	shortKDFWait(t)
+	if err := h.svc.acquireKDF(h.ctx, "192.0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path, body string
+		as         principal
+	}{
+		{"/auth/login", loginBody, principal{}},
+		{"/auth/register", `{"handle":"bob","display_name":"Bob","password":"` + testPassword + `"}`, principal{}},
+		{"/me/password", `{"current_password":"` + testPassword + `","new_password":"another-password-456"}`, p},
+	} {
+		rec := call("192.0.2.1", tc.as, tc.path, tc.body)
+		wantError(t, rec, 429, "rate_limited")
+		if rec.Header().Get("Retry-After") == "" {
+			t.Fatalf("%s: 429 without Retry-After", tc.path)
+		}
+	}
+	h.svc.releaseKDF("192.0.2.1")
+	if len(h.svc.kdfByIP) != 0 {
+		t.Fatalf("%d IPs still hold a slot", len(h.svc.kdfByIP))
+	}
+}
+
+func TestConcurrentRegistersFromOneIP(t *testing.T) {
+	h := newHTTPFixture(t)
+	recs := make([]*httptest.ResponseRecorder, 5)
+	var wg sync.WaitGroup
+	for i := range recs {
+		wg.Go(func() {
+			recs[i] = h.do(principal{}, "POST", "/auth/register",
+				fmt.Sprintf(`{"handle":"user_%d","display_name":"U","password":"%s"}`, i, testPassword))
+		})
+	}
+	wg.Wait()
+	for _, rec := range recs {
+		want(t, rec, http.StatusCreated)
+	}
 }
 
 func TestConflictMessages(t *testing.T) {

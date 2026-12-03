@@ -175,7 +175,7 @@ func (h *handler) register(w http.ResponseWriter, r *http.Request) {
 	if !validSessionMode(w, b.SessionMode) {
 		return
 	}
-	u, sess, err := h.svc.register(r.Context(), b.Handle, b.DisplayName, b.Password)
+	u, sess, err := h.svc.register(r.Context(), api.ClientIP(r), b.Handle, b.DisplayName, b.Password)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -204,7 +204,7 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		api.RateLimited(w, retryAfter)
 		return
 	}
-	u, sess, err := h.svc.login(r.Context(), b.Handle, b.Password)
+	u, sess, err := h.svc.login(r.Context(), api.ClientIP(r), b.Handle, b.Password)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -307,7 +307,7 @@ func (h *handler) changePassword(w http.ResponseWriter, r *http.Request) {
 		api.RateLimited(w, retryAfter)
 		return
 	}
-	if err := h.svc.changePassword(ctx, u.ID, api.SessionID(ctx), b.CurrentPassword, b.NewPassword); err != nil {
+	if err := h.svc.changePassword(ctx, api.ClientIP(r), u.ID, api.SessionID(ctx), b.CurrentPassword, b.NewPassword); err != nil {
 		writeError(w, r, err)
 		return
 	}

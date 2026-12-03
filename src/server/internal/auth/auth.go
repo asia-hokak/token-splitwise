@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -61,6 +62,9 @@ type Service struct {
 	revoker ShareRevoker
 	// Each argon2id run holds 64 MiB; unbounded concurrent logins could exhaust memory.
 	kdfSlots chan struct{}
+	// One slot per client IP, so a few addresses cannot hold every slot and lock out sign-in.
+	kdfMu   sync.Mutex
+	kdfByIP map[string]*kdfIP
 	// OnSessionsRevoked, if set before serving, runs after a revocation or eviction commits,
 	// so open streams of those sessions end at once. It must not block.
 	OnSessionsRevoked func(userID string, sessionIDs []string)
@@ -77,7 +81,7 @@ func New(pool *pgxpool.Pool, revoker ShareRevoker) *Service {
 		panic("auth.New: pool and revoker are required")
 	}
 	dummyHash() // so the first unknown-handle login is not measurably slower
-	return &Service{pool: pool, revoker: revoker, kdfSlots: make(chan struct{}, maxConcurrentKDF)}
+	return &Service{pool: pool, revoker: revoker, kdfSlots: make(chan struct{}, maxConcurrentKDF), kdfByIP: map[string]*kdfIP{}}
 }
 
 type user struct {

@@ -62,22 +62,71 @@ func shortKDFWait(t *testing.T) {
 	t.Cleanup(func() { kdfWait = old })
 }
 
+func kdfService(slots int) *Service {
+	return &Service{kdfSlots: make(chan struct{}, slots), kdfByIP: map[string]*kdfIP{}}
+}
+
 func TestKDFWaitIsBounded(t *testing.T) {
 	shortKDFWait(t)
-	s := &Service{kdfSlots: make(chan struct{}, 1)}
-	if err := s.acquireKDF(context.Background()); err != nil {
+	s := kdfService(1)
+	if err := s.acquireKDF(context.Background(), "192.0.2.1"); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	if err := s.acquireKDF(context.Background()); !errors.Is(err, errKDFBusy) {
+	if err := s.acquireKDF(context.Background(), "192.0.2.2"); !errors.Is(err, errKDFBusy) {
 		t.Fatalf("acquire with every slot held = %v, want errKDFBusy", err)
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("waited %v for a slot", elapsed)
 	}
-	s.releaseKDF()
-	if err := s.acquireKDF(context.Background()); err != nil {
+	s.releaseKDF("192.0.2.1")
+	if err := s.acquireKDF(context.Background(), "192.0.2.2"); err != nil {
 		t.Fatalf("acquire after release = %v", err)
+	}
+}
+
+func TestKDFOneSlotPerClientIP(t *testing.T) {
+	s := kdfService(maxConcurrentKDF)
+	ctx := context.Background()
+	if err := s.acquireKDF(ctx, "192.0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+	second := make(chan error, 1)
+	go func() { second <- s.acquireKDF(ctx, "192.0.2.1") }()
+	select {
+	case err := <-second:
+		t.Fatalf("second acquire from the same IP returned %v while the first held its slot", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := s.acquireKDF(ctx, "192.0.2.2"); err != nil {
+		t.Fatalf("acquire from another IP = %v", err)
+	}
+	if n := len(s.kdfSlots); n != 2 {
+		t.Fatalf("%d global slots held, want 2: one per IP", n)
+	}
+	s.releaseKDF("192.0.2.1")
+	if err := <-second; err != nil {
+		t.Fatalf("waiting acquire after release = %v", err)
+	}
+	s.releaseKDF("192.0.2.1")
+	s.releaseKDF("192.0.2.2")
+
+	shortKDFWait(t)
+	if err := s.acquireKDF(ctx, "192.0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := s.acquireKDF(ctx, "192.0.2.1"); !errors.Is(err, errKDFBusy) || time.Since(start) < kdfWait {
+		t.Fatalf("acquire while the same IP never releases = %v after %v, want errKDFBusy after %v", err, time.Since(start), kdfWait)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.acquireKDF(cancelled, "192.0.2.1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled acquire = %v", err)
+	}
+	s.releaseKDF("192.0.2.1")
+	if len(s.kdfByIP) != 0 || len(s.kdfSlots) != 0 {
+		t.Fatalf("after every release: %d IPs, %d slots held", len(s.kdfByIP), len(s.kdfSlots))
 	}
 }
 
@@ -91,15 +140,15 @@ func BenchmarkHashPassword(b *testing.B) {
 
 func TestChangePassword(t *testing.T) {
 	f := newFixture(t)
-	alice, sess, err := f.svc.register(f.ctx, "alice", "Alice", testPassword)
+	alice, sess, err := f.svc.register(f.ctx, testIP, "alice", "Alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, other, err := f.svc.login(f.ctx, "alice", testPassword)
+	_, other, err := f.svc.login(f.ctx, testIP, "alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, bobSess, err := f.svc.register(f.ctx, "bob", "Bob", testPassword)
+	_, bobSess, err := f.svc.register(f.ctx, testIP, "bob", "Bob", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,10 +161,10 @@ func TestChangePassword(t *testing.T) {
 		{testPassword, strings.Repeat("p", 257), "new_password"},
 		{"not-the-password", newPassword, "current_password"},
 	} {
-		wantFieldError(t, f.svc.changePassword(f.ctx, alice.ID, sess.ID, tc.current, tc.next), tc.field)
+		wantFieldError(t, f.svc.changePassword(f.ctx, testIP, alice.ID, sess.ID, tc.current, tc.next), tc.field)
 	}
 
-	if err := f.svc.changePassword(f.ctx, alice.ID, sess.ID, testPassword, newPassword); err != nil {
+	if err := f.svc.changePassword(f.ctx, testIP, alice.ID, sess.ID, testPassword, newPassword); err != nil {
 		t.Fatal(err)
 	}
 	var hash string
@@ -125,9 +174,9 @@ func TestChangePassword(t *testing.T) {
 	if !strings.HasPrefix(hash, "$argon2id$") {
 		t.Fatalf("stored hash header = %q", hash[:min(len(hash), 12)])
 	}
-	_, _, err = f.svc.login(f.ctx, "alice", testPassword)
+	_, _, err = f.svc.login(f.ctx, testIP, "alice", testPassword)
 	wantErr(t, err, errUnauthenticated)
-	if _, _, err := f.svc.login(f.ctx, "alice", newPassword); err != nil {
+	if _, _, err := f.svc.login(f.ctx, testIP, "alice", newPassword); err != nil {
 		t.Fatalf("login with the new password: %v", err)
 	}
 	for _, tc := range []struct {
@@ -138,28 +187,28 @@ func TestChangePassword(t *testing.T) {
 			t.Errorf("session alive = %v, want %v", err == nil, tc.alive)
 		}
 	}
-	wantFieldError(t, f.svc.changePassword(f.ctx, alice.ID, sess.ID, testPassword, newPassword), "current_password")
+	wantFieldError(t, f.svc.changePassword(f.ctx, testIP, alice.ID, sess.ID, testPassword, newPassword), "current_password")
 }
 
 func TestPasswordChangedNotification(t *testing.T) {
 	f := newFixture(t)
-	alice, sess, err := f.svc.register(f.ctx, "alice", "Alice", testPassword)
+	alice, sess, err := f.svc.register(f.ctx, testIP, "alice", "Alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.svc.login(f.ctx, "alice", testPassword); err != nil {
+	if _, _, err := f.svc.login(f.ctx, testIP, "alice", testPassword); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.svc.logoutAll(f.ctx, alice.ID, sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	wantFieldError(t, f.svc.changePassword(f.ctx, alice.ID, sess.ID, "not-the-password", "another-password-456"),
+	wantFieldError(t, f.svc.changePassword(f.ctx, testIP, alice.ID, sess.ID, "not-the-password", "another-password-456"),
 		"current_password")
 	if got := f.notifications(alice.ID); len(got) != 0 {
 		t.Fatalf("register, login, logout-all or a failed change notified: %+v", got)
 	}
 
-	if err := f.svc.changePassword(f.ctx, alice.ID, sess.ID, testPassword, "another-password-456"); err != nil {
+	if err := f.svc.changePassword(f.ctx, testIP, alice.ID, sess.ID, testPassword, "another-password-456"); err != nil {
 		t.Fatal(err)
 	}
 	want := notificationRow{Kind: "password_changed", Title: "Your password was changed",

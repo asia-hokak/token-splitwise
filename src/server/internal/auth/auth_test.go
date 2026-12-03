@@ -83,9 +83,11 @@ func newFixture(t *testing.T) *fixture {
 
 const testPassword = "test-password-123"
 
+const testIP = "192.0.2.1"
+
 func (f *fixture) register(handle string) user {
 	f.t.Helper()
-	u, _, err := f.svc.register(f.ctx, handle, strings.ToUpper(handle), testPassword)
+	u, _, err := f.svc.register(f.ctx, testIP, handle, strings.ToUpper(handle), testPassword)
 	if err != nil {
 		f.t.Fatalf("register %s: %v", handle, err)
 	}
@@ -140,7 +142,7 @@ func wantFieldError(t *testing.T, err error, field string) {
 func TestRegisterAndLogin(t *testing.T) {
 	f := newFixture(t)
 
-	u, sess, err := f.svc.register(f.ctx, "alice", "Alice", testPassword)
+	u, sess, err := f.svc.register(f.ctx, testIP, "alice", "Alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +160,7 @@ func TestRegisterAndLogin(t *testing.T) {
 		t.Fatalf("AuthenticateSession = %q, %q, %v", uid, sid, err)
 	}
 
-	lu, lsess, err := f.svc.login(f.ctx, "alice", testPassword)
+	lu, lsess, err := f.svc.login(f.ctx, testIP, "alice", testPassword)
 	if err != nil || lu != u {
 		t.Fatalf("Login = %+v, %v", lu, err)
 	}
@@ -169,7 +171,7 @@ func TestRegisterAndLogin(t *testing.T) {
 		t.Fatalf("User = %+v, %v", got, err)
 	}
 
-	_, _, err = f.svc.register(f.ctx, "alice", "Other", testPassword)
+	_, _, err = f.svc.register(f.ctx, testIP, "alice", "Other", testPassword)
 	wantErr(t, err, errConflict)
 }
 
@@ -184,10 +186,10 @@ func TestRegisterValidation(t *testing.T) {
 		{"alice", "A", "short", "password"},
 		{"alice", "A", strings.Repeat("p", 257), "password"},
 	} {
-		_, _, err := f.svc.register(f.ctx, tc.handle, tc.name, tc.password)
+		_, _, err := f.svc.register(f.ctx, testIP, tc.handle, tc.name, tc.password)
 		wantFieldError(t, err, tc.field)
 	}
-	if _, _, err := f.svc.register(f.ctx, "bob", strings.Repeat("é", 64), "123456789012"); err != nil {
+	if _, _, err := f.svc.register(f.ctx, testIP, "bob", strings.Repeat("é", 64), "123456789012"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -197,10 +199,10 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 	f.register("alice")
 
 	start := time.Now()
-	_, _, wrongErr := f.svc.login(f.ctx, "alice", "not-the-password")
+	_, _, wrongErr := f.svc.login(f.ctx, testIP, "alice", "not-the-password")
 	wrongTook := time.Since(start)
 	start = time.Now()
-	_, _, unknownErr := f.svc.login(f.ctx, "nobody", "not-the-password")
+	_, _, unknownErr := f.svc.login(f.ctx, testIP, "nobody", "not-the-password")
 	unknownTook := time.Since(start)
 
 	if wrongErr != errUnauthenticated || unknownErr != errUnauthenticated {
@@ -210,7 +212,7 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 	if unknownTook < wrongTook/3 {
 		t.Errorf("unknown handle took %v, wrong password %v: dummy hash not verified?", unknownTook, wrongTook)
 	}
-	_, _, err := f.svc.login(f.ctx, "alice", "")
+	_, _, err := f.svc.login(f.ctx, testIP, "alice", "")
 	wantFieldError(t, err, "password")
 }
 
@@ -218,17 +220,17 @@ func TestLoginRejectsCorruptStoredHash(t *testing.T) {
 	f := newFixture(t)
 	f.register("alice")
 	f.exec(`UPDATE users SET password_hash = 'garbage' WHERE handle = 'alice'`)
-	_, _, err := f.svc.login(f.ctx, "alice", testPassword)
+	_, _, err := f.svc.login(f.ctx, testIP, "alice", testPassword)
 	wantErr(t, err, errUnauthenticated)
 }
 
 func TestSessionExpiryAndRevocation(t *testing.T) {
 	f := newFixture(t)
-	u, sess, err := f.svc.register(f.ctx, "alice", "Alice", testPassword)
+	u, sess, err := f.svc.register(f.ctx, testIP, "alice", "Alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, other, err := f.svc.login(f.ctx, "alice", testPassword)
+	_, other, err := f.svc.login(f.ctx, testIP, "alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +289,7 @@ func (f *fixture) sessionExists(id string) bool {
 
 func TestSessionCapEvictsOldest(t *testing.T) {
 	f := newFixture(t)
-	alice, first, err := f.svc.register(f.ctx, "alice", "Alice", testPassword)
+	alice, first, err := f.svc.register(f.ctx, testIP, "alice", "Alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +314,7 @@ func TestSessionCapEvictsOldest(t *testing.T) {
 	if err := f.svc.logout(f.ctx, alice.ID, second); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.svc.login(f.ctx, "alice", testPassword); err != nil {
+	if _, _, err := f.svc.login(f.ctx, testIP, "alice", testPassword); err != nil {
 		t.Fatal(err)
 	}
 	if rows, live := f.countSessions(alice.ID); rows != maxSessions || live != maxSessions {
@@ -322,7 +324,7 @@ func TestSessionCapEvictsOldest(t *testing.T) {
 		t.Fatal("the revoked session should go before any live one")
 	}
 
-	_, newest, err := f.svc.login(f.ctx, "alice", testPassword)
+	_, newest, err := f.svc.login(f.ctx, testIP, "alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +356,7 @@ func TestConcurrentLoginsRespectSessionCap(t *testing.T) {
 	errs := make([]error, n)
 	var wg sync.WaitGroup
 	for i := range n {
-		wg.Go(func() { _, _, errs[i] = f.svc.login(f.ctx, "alice", testPassword) })
+		wg.Go(func() { _, _, errs[i] = f.svc.login(f.ctx, fmt.Sprint("192.0.2.", i), "alice", testPassword) })
 	}
 	wg.Wait()
 	for _, err := range errs {
@@ -369,7 +371,7 @@ func TestConcurrentLoginsRespectSessionCap(t *testing.T) {
 
 func TestSecretsAreStoredOnlyAsHashes(t *testing.T) {
 	f := newFixture(t)
-	u, sess, err := f.svc.register(f.ctx, "alice", "Alice", testPassword)
+	u, sess, err := f.svc.register(f.ctx, testIP, "alice", "Alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +486,7 @@ func TestAPIKeys(t *testing.T) {
 		t.Fatalf("list after revoke = %+v", page)
 	}
 
-	_, sess, err := f.svc.login(f.ctx, "alice", testPassword)
+	_, sess, err := f.svc.login(f.ctx, testIP, "alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
