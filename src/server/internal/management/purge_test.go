@@ -19,13 +19,11 @@ func TestPurgeDeletesOnlyExpiredRows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, s := range []struct{ name, age string }{
-		{"expired-1", "-2 hours"}, {"expired-2", "-1 minute"}, {"expired-3", "-30 days"}, {"live", "+1 hour"},
-	} {
+	for _, age := range []string{"-2 hours", "-1 minute", "-30 days", "+1 hour"} {
 		hash := make([]byte, 32)
 		rand.Read(hash)
 		exec(`INSERT INTO sessions (user_id, token_hash, created_at, expires_at)
-			VALUES ($1, $2, now() - interval '60 days', now() + $3::interval)`, user, hash, s.age)
+			VALUES ($1, $2, now() - interval '60 days', now() + $3::interval)`, user, hash, age)
 	}
 	for _, k := range []struct{ key, age string }{
 		{"old-key-1", "25 hours"}, {"old-key-2", "48 hours"}, {"old-key-3", "24 hours 1 minute"}, {"recent-key", "23 hours"},

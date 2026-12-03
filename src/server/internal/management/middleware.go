@@ -22,10 +22,9 @@ const maxProxyBodyBytes = 10 << 20
 
 // The server has no ReadTimeout (it would cut off streaming), so a body still arriving after
 // this long is cut off instead of holding a connection open.
-var (
-	bodyReadTimeout      = 30 * time.Second
-	proxyBodyReadTimeout = 2 * time.Minute // up to 10 MiB
-)
+var bodyReadTimeout = 30 * time.Second
+
+const proxyBodyReadTimeout = 2 * time.Minute // up to 10 MiB
 
 const (
 	apiCSP       = "default-src 'none'; frame-ancestors 'none'"

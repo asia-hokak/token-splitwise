@@ -13,8 +13,9 @@ const (
 	purgeBatch    = 10_000
 )
 
-// Nothing else removes these rows. Batches by ctid keep each statement's locks short, and a
-// row updated meanwhile (a stale claim taken over) gets a new ctid, so it is not deleted.
+// The backstop for expired rows nothing else deletes. Batches by ctid keep each statement's
+// locks short, and a row updated meanwhile (a stale claim taken over) gets a new ctid, so it
+// is not deleted.
 var purgeStatements = []string{
 	`DELETE FROM sessions WHERE ctid IN (
 		SELECT ctid FROM sessions WHERE expires_at < now() LIMIT $1)`,

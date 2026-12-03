@@ -1,5 +1,5 @@
-// Package management assembles the server and applies every cross-cutting policy from the
-// domains' api.Route fields.
+// Package management assembles the server and applies the cross-cutting policy declared in
+// the domains' api.Route fields.
 package management
 
 import (

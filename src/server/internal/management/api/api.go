@@ -1,5 +1,6 @@
-// Package api is the HTTP kit shared by handlers. Package management applies all
-// cross-cutting policy from Route fields; handlers never do.
+// Package api is the HTTP kit shared by handlers. Package management applies the
+// cross-cutting policy declared in Route fields; a handler adds only limits no Route field
+// expresses.
 package api
 
 import (

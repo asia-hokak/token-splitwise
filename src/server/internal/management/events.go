@@ -41,7 +41,7 @@ type eventHub struct {
 	pool *pgxpool.Pool
 	done chan struct{}
 	// sessionAuth re-checks a stream's session at most once per recheck, before a send and on
-	// a timer, so logout or expiry ends the stream. Unset, every stream ends at its first recheck.
+	// a timer, so logout or expiry ends the stream. Unset, every stream gets 401 before it opens.
 	sessionAuth sessionAuthenticator
 	recheck     time.Duration
 	maxStreams  int
