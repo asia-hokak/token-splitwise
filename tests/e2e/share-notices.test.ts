@@ -50,7 +50,7 @@ async function groupWithLendingMember(slug: string) {
   const { provider } = await createMockProvider(lender, [model]);
   const share = await createShare(lender, provider.id, { groupId: group.id }, { models: [model] });
   const body = `${await displayName(lender)} is no longer in the group, so your share of ${provider.display_name} ended.`;
-  return { owner, lender, member, group, share, noLongerInGroup: { title: REVOKED, body: `${body} The share is with the group "${group.name}".` } };
+  return { owner, lender, member, group, share, provider: provider.display_name as string, noLongerInGroup: { title: REVOKED, body: `${body} The share is with the group "${group.name}".` } };
 }
 
 describe.skipIf(!BASE)("share_changed notices", () => {
@@ -111,6 +111,33 @@ describe.skipIf(!BASE)("share_changed notices", () => {
 
       await expectTold(g.share.id, [
         [g.member, [g.noLongerInGroup]],
+        [g.owner, []],
+      ]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a member an owner removes is told once for each group share they could use, and the owner gets nothing",
+    async () => {
+      const g = await groupWithLendingMember("removed");
+      const model = "e2e-notice-removed-owner";
+      const { provider } = await createMockProvider(g.owner, [model]);
+      const ownerShare = await createShare(g.owner, provider.id, { groupId: g.group.id }, { models: [model] });
+      must(await call("DELETE", `/groups/${g.group.id}/members/${g.member.id}`, { session: g.owner.session }), 204, "owner removes the member");
+
+      // Contract: every group-share body ends with the group suffix "except "Removed from group", which already names the group".
+      const removed = async (lender: User, providerName: string) => ({
+        title: "Removed from group",
+        body: `You were removed from the group "${g.group.name}", so you can no longer use ${await displayName(lender)}'s share of ${providerName}.`,
+      });
+      await expectTold(g.share.id, [
+        [g.member, [await removed(g.lender, g.provider)]],
+        [g.owner, []],
+        [g.lender, []],
+      ]);
+      await expectTold(ownerShare.id, [
+        [g.member, [await removed(g.owner, provider.display_name)]],
         [g.owner, []],
       ]);
     },
