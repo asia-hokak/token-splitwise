@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
@@ -23,8 +24,8 @@ const MaxNoteLength = 200
 
 type Settlement struct {
 	ID         string
-	From       UserRef
-	To         UserRef
+	From       api.UserRef
+	To         api.UserRef
 	GroupID    string
 	Amount     accounting.Money
 	Note       string
@@ -38,12 +39,12 @@ type Settlement struct {
 func (s *Service) CreateSettlement(ctx context.Context, fromID, toID, groupID string, amount accounting.Money, note string) (Settlement, error) {
 	fields := map[string]string{}
 	switch {
-	case !validID(toID):
+	case !isID(toID):
 		fields["to_user_id"] = "must be a valid id"
 	case toID == fromID:
 		fields["to_user_id"] = "cannot be yourself"
 	}
-	if groupID != "" && !validID(groupID) {
+	if groupID != "" && !isID(groupID) {
 		fields["group_id"] = "must be a valid id"
 	}
 	if amount.Nanos() <= 0 {
@@ -106,7 +107,7 @@ func partiesRelated(ctx context.Context, tx pgx.Tx, a, b, groupID string) (bool,
 // RespondSettlement lets only the recipient decide: the proposer gets ErrForbidden, others
 // ErrNotFound. Only confirming posts to the ledger.
 func (s *Service) RespondSettlement(ctx context.Context, actorID, settlementID string, confirm bool) (Settlement, error) {
-	if !validID(settlementID) {
+	if !isID(settlementID) {
 		return Settlement{}, ErrNotFound
 	}
 	status, verb := SettlementRejected, "rejected"
@@ -160,8 +161,8 @@ func (s *Service) RespondSettlement(ctx context.Context, actorID, settlementID s
 	return out, err
 }
 
-func (s *Service) Settlements(ctx context.Context, userID string, p Page) ([]Settlement, error) {
-	if err := p.validate(); err != nil {
+func (s *Service) Settlements(ctx context.Context, userID string, p api.PageParams) ([]Settlement, error) {
+	if err := checkPage(p); err != nil {
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, settlementSelect+`

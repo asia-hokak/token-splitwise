@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 )
 
 var (
@@ -34,29 +36,16 @@ func invalid(field, message string) error {
 	return &ValidationError{Fields: map[string]string{field: message}}
 }
 
-const MaxPageLimit = 100
-
-// Page is a newest-first page; Cursor is the last id of the previous page. List methods
-// return up to Limit+1 items: the extra one only signals a next page (see api.NewPage).
-type Page struct {
-	Limit  int
-	Cursor string
-}
-
-func (p Page) validate() error {
-	if p.Limit < 1 || p.Limit > MaxPageLimit {
-		return invalid("limit", "must be between 1 and 100")
+// List methods return up to p.Limit+1 rows for api.NewPage, which turns the extra row into
+// next_cursor.
+func checkPage(p api.PageParams) error {
+	if p.Limit < 1 || p.Limit > 100 {
+		return invalid("limit", "must be an integer from 1 to 100")
 	}
-	if p.Cursor != "" && !validID(p.Cursor) {
-		return invalid("cursor", "is not a valid cursor")
+	if p.Cursor != "" && !isID(p.Cursor) {
+		return invalid("cursor", "invalid cursor")
 	}
 	return nil
-}
-
-type UserRef struct {
-	ID          string
-	Handle      string
-	DisplayName string
 }
 
 type Service struct {
@@ -65,28 +54,13 @@ type Service struct {
 
 func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
 
-func validID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch i {
-		case 8, 13, 18, 23:
-			if c != '-' {
-				return false
-			}
-		default:
-			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-				return false
-			}
-		}
-	}
-	return true
+func isID(s string) bool {
+	_, ok := api.ParseID(s)
+	return ok
 }
 
 func optionalID(field, id string) error {
-	if id != "" && !validID(id) {
+	if id != "" && !isID(id) {
 		return invalid(field, "must be a valid id")
 	}
 	return nil

@@ -24,7 +24,6 @@ type fixture struct {
 	t    *testing.T
 	ctx  context.Context
 	pool *pgxpool.Pool
-	rc   *ledger.RateCards
 	svc  *ledger.Service
 	seq  int
 }
@@ -33,11 +32,10 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	pool := storagetest.NewDB(t)
 	ctx := context.Background()
-	rc, err := ledger.LoadRateCards(ctx, pool, accounting.AnthropicRateCards())
-	if err != nil {
+	if err := ledger.LoadRateCards(ctx, pool, accounting.AnthropicRateCards()); err != nil {
 		t.Fatalf("load rate cards: %v", err)
 	}
-	return &fixture{t: t, ctx: ctx, pool: pool, rc: rc, svc: ledger.New(pool)}
+	return &fixture{t: t, ctx: ctx, pool: pool, svc: ledger.New(pool)}
 }
 
 func (f *fixture) id(sql string, args ...any) string {
@@ -135,7 +133,7 @@ func (f *fixture) record(in ledger.UsageInput) recorded {
 	var r recorded
 	err := storage.WithTx(f.ctx, f.pool, func(tx pgx.Tx) error {
 		var err error
-		r.id, r.cost, r.created, err = f.rc.RecordUsage(f.ctx, tx, in)
+		r.id, r.cost, r.created, err = ledger.RecordUsage(f.ctx, tx, in)
 		return err
 	})
 	if err != nil {

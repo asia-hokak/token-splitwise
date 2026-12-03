@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 )
 
 type UsageInput struct {
@@ -31,7 +32,7 @@ type UsageInput struct {
 // RecordUsage is idempotent by RequestID: a replay posts nothing and returns the stored id
 // and cost with created == false. Only resolved, non-own-resource usage with a positive
 // cost posts a ledger entry (borrower owes lender), in the caller's transaction.
-func (rc *RateCards) RecordUsage(ctx context.Context, tx pgx.Tx, in UsageInput) (eventID string, cost *accounting.Money, created bool, err error) {
+func RecordUsage(ctx context.Context, tx pgx.Tx, in UsageInput) (eventID string, cost *accounting.Money, created bool, err error) {
 	own := in.BorrowerID == in.LenderID
 	switch {
 	case in.OccurredAt.IsZero():
@@ -40,7 +41,10 @@ func (rc *RateCards) RecordUsage(ctx context.Context, tx pgx.Tx, in UsageInput) 
 		return "", nil, false, errors.New("ledger: record usage: own-resource use cannot have a share")
 	}
 
-	card, cardID, _ := rc.Select(in.ProviderKind, in.Model, in.OccurredAt)
+	card, cardID, _, err := LookupRateCard(ctx, tx, in.ProviderKind, in.Model, in.OccurredAt)
+	if err != nil {
+		return "", nil, false, err
+	}
 	v := accounting.Price(in.Usage, card)
 	if in.UnmodelledPricing && v.Resolution == accounting.Resolved {
 		v = accounting.Valuation{Resolution: accounting.UnresolvedPricing}
@@ -111,8 +115,8 @@ type UsageEvent struct {
 	ShareID                string
 	ProviderID             string
 	Model                  string
-	Borrower               UserRef
-	Lender                 UserRef
+	Borrower               api.UserRef
+	Lender                 api.UserRef
 	GroupID                string
 	Tokens                 *accounting.TokenUsage
 	Cost                   *accounting.Money // nil unless resolved; never zero for unresolved
@@ -135,8 +139,8 @@ type UsageFilter struct {
 	Until   time.Time // exclusive
 }
 
-func (s *Service) Usage(ctx context.Context, userID string, f UsageFilter, p Page) ([]UsageEvent, error) {
-	if err := p.validate(); err != nil {
+func (s *Service) Usage(ctx context.Context, userID string, f UsageFilter, p api.PageParams) ([]UsageEvent, error) {
+	if err := checkPage(p); err != nil {
 		return nil, err
 	}
 	role := f.Role

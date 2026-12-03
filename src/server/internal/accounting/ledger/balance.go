@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 )
 
 type Counterparty struct {
@@ -102,8 +103,8 @@ type Expense struct {
 	ID           string
 	Kind         string // usage | settlement
 	OccurredAt   time.Time
-	Debtor       UserRef
-	Creditor     UserRef
+	Debtor       api.UserRef
+	Creditor     api.UserRef
 	GroupID      string
 	Amount       accounting.Money
 	UsageEventID string
@@ -111,8 +112,8 @@ type Expense struct {
 }
 
 // Expenses filters by counterpartyID across direct and group entries alike.
-func (s *Service) Expenses(ctx context.Context, userID, counterpartyID, groupID string, p Page) ([]Expense, error) {
-	if err := p.validate(); err != nil {
+func (s *Service) Expenses(ctx context.Context, userID, counterpartyID, groupID string, p api.PageParams) ([]Expense, error) {
+	if err := checkPage(p); err != nil {
 		return nil, err
 	}
 	if err := optionalID("counterparty_id", counterpartyID); err != nil {

@@ -2,13 +2,13 @@ package ledger_test
 
 import (
 	"context"
-	"maps"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting/ledger"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
 )
 
@@ -48,12 +48,9 @@ func TestLoadRateCardsRejectsInvalidInputAndStoresNothing(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rc, err := ledger.LoadRateCards(ctx, pool, tt.cards)
+			err := ledger.LoadRateCards(ctx, pool, tt.cards)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want it to mention %q", err, tt.want)
-			}
-			if rc != nil {
-				t.Fatal("got rate cards with an error")
 			}
 		})
 	}
@@ -66,18 +63,14 @@ func TestLoadRateCardsRejectsInvalidInputAndStoresNothing(t *testing.T) {
 	}
 }
 
-func TestLoadRateCardsReloadIsNoOpAndRowsReproducePrices(t *testing.T) {
+func TestLoadRateCardsReloadIsNoOpAndStoredCardsPriceLikeTheSeed(t *testing.T) {
 	pool := storagetest.NewDB(t)
 	ctx := context.Background()
 	cards := accounting.AnthropicRateCards()
-
-	first, err := ledger.LoadRateCards(ctx, pool, cards)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := ledger.LoadRateCards(ctx, pool, accounting.AnthropicRateCards())
-	if err != nil {
-		t.Fatalf("reload identical cards: %v", err)
+	for range 2 {
+		if err := ledger.LoadRateCards(ctx, pool, accounting.AnthropicRateCards()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM rate_cards`).Scan(&n); err != nil {
@@ -87,27 +80,17 @@ func TestLoadRateCardsReloadIsNoOpAndRowsReproducePrices(t *testing.T) {
 		t.Fatalf("rate_cards rows = %d, want %d", n, len(cards))
 	}
 
+	usage := &accounting.TokenUsage{Input: 7, Output: 11, CacheRead: 13, CacheWrite: 17, Reasoning: 19,
+		Other: map[string]int64{accounting.OtherCacheWrite1h: 23, accounting.OtherWebSearchRequests: 2}}
 	for _, c := range cards {
-		_, id1, ok1 := first.Select("anthropic", c.Model, afterSeed)
-		_, id2, ok2 := second.Select("anthropic", c.Model, afterSeed)
-		if !ok1 || !ok2 || id1 == "" || id1 != id2 {
-			t.Fatalf("%s: ids %q (%v) and %q (%v), want the same stored id", c.Model, id1, ok1, id2, ok2)
+		stored, id, ok, err := ledger.LookupRateCard(ctx, pool, "anthropic", c.Model, afterSeed)
+		if err != nil || !ok || id == "" {
+			t.Fatalf("%s: lookup = %v, %q, %v", c.Model, ok, id, err)
 		}
-
-		var input, output int64
-		var cacheRead, cacheWrite, reasoning *int64
-		var other map[string]int64
-		err := pool.QueryRow(ctx, `SELECT input_nano_per_mtok, output_nano_per_mtok, cache_read_nano_per_mtok,
-				cache_write_nano_per_mtok, reasoning_nano_per_mtok, other_nano_per_mtok
-			FROM rate_cards WHERE id = $1`, id1).Scan(&input, &output, &cacheRead, &cacheWrite, &reasoning, &other)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r := c.RatesPerMillion
-		if input != r[accounting.CategoryInput] || output != r[accounting.CategoryOutput] ||
-			*cacheRead != r[accounting.CategoryCacheRead] || *cacheWrite != r[accounting.CategoryCacheWrite] ||
-			reasoning == nil || *reasoning != output || !maps.Equal(other, c.OtherRatesPerMillion) {
-			t.Fatalf("%s: stored row does not match the card", c.Model)
+		want, got := accounting.Price(usage, &c), accounting.Price(usage, stored)
+		if want.Cost == nil || got.Cost == nil || *got.Cost != *want.Cost ||
+			got.Source != c.Source || got.Version != c.Version {
+			t.Fatalf("%s: stored card prices %+v, seed card %+v", c.Model, got, want)
 		}
 	}
 }
@@ -116,7 +99,7 @@ func TestLoadRateCardsRejectsChangedRatesUnderAStoredVersion(t *testing.T) {
 	pool := storagetest.NewDB(t)
 	ctx := context.Background()
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	if _, err := ledger.LoadRateCards(ctx, pool, []accounting.RateCard{testCard("m", "v1", t0)}); err != nil {
+	if err := ledger.LoadRateCards(ctx, pool, []accounting.RateCard{testCard("m", "v1", t0)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -126,7 +109,7 @@ func TestLoadRateCardsRejectsChangedRatesUnderAStoredVersion(t *testing.T) {
 	changedOther.OtherRatesPerMillion = map[string]int64{"web_search_requests": 1}
 	for name, card := range map[string]accounting.RateCard{"category rate": changed, "other rate": changedOther} {
 		t.Run(name, func(t *testing.T) {
-			_, err := ledger.LoadRateCards(ctx, pool, []accounting.RateCard{testCard("n", "v1", t0), card})
+			err := ledger.LoadRateCards(ctx, pool, []accounting.RateCard{testCard("n", "v1", t0), card})
 			if err == nil || !strings.Contains(err.Error(), "immutable") {
 				t.Fatalf("err = %v, want a published-version error", err)
 			}
@@ -141,9 +124,17 @@ func TestLoadRateCardsRejectsChangedRatesUnderAStoredVersion(t *testing.T) {
 	}
 }
 
-func TestSelectMatchesKindAndModelExactly(t *testing.T) {
+func TestLookupRateCardMatchesKindAndModelExactly(t *testing.T) {
 	f := newFixture(t)
-	if _, _, ok := f.rc.Select("anthropic", "claude-opus-5-5", afterSeed); !ok {
+	lookup := func(kind, model string, at time.Time) (*accounting.RateCard, bool) {
+		t.Helper()
+		card, _, ok, err := ledger.LookupRateCard(f.ctx, f.pool, kind, model, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return card, ok
+	}
+	if _, ok := lookup("anthropic", "claude-opus-5-5", afterSeed); !ok {
 		t.Fatal("no card for anthropic claude-opus-5-5")
 	}
 	for _, tc := range []struct{ kind, model string }{
@@ -151,11 +142,61 @@ func TestSelectMatchesKindAndModelExactly(t *testing.T) {
 		{"anthropic", "claude-opus-5-5-latest"},
 		{"anthropic", "Claude-Opus-5-5"},
 	} {
-		if card, id, ok := f.rc.Select(tc.kind, tc.model, afterSeed); ok || card != nil || id != "" {
-			t.Errorf("Select(%q, %q) found a card", tc.kind, tc.model)
+		if card, ok := lookup(tc.kind, tc.model, afterSeed); ok || card != nil {
+			t.Errorf("lookup(%q, %q) found a card", tc.kind, tc.model)
 		}
 	}
-	if _, _, ok := f.rc.Select("anthropic", "claude-opus-5-5", afterSeed.AddDate(0, 0, -30)); ok {
+	if _, ok := lookup("anthropic", "claude-opus-5-5", afterSeed.AddDate(0, 0, -30)); ok {
 		t.Error("found a card before its effective time")
+	}
+
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := ledger.LoadRateCards(f.ctx, f.pool, []accounting.RateCard{testCard("m", "v1", t0), testCard("m", "v2", t0.AddDate(0, 6, 0))}); err != nil {
+		t.Fatal(err)
+	}
+	for at, want := range map[time.Time]string{t0: "v1", t0.AddDate(0, 6, 0).Add(-time.Microsecond): "v1", t0.AddDate(0, 6, 0): "v2"} {
+		if card, ok := lookup("openai_compatible", "m", at); !ok || card.Version != want {
+			t.Errorf("at %s: card %+v, want %s", at, card, want)
+		}
+	}
+}
+
+// The e2e harness inserts this synthetic card straight into rate_cards after startup.
+const syntheticCardSQL = `INSERT INTO rate_cards (
+	provider_kind, model, version, source, effective_from,
+	input_nano_per_mtok, output_nano_per_mtok,
+	cache_read_nano_per_mtok, cache_write_nano_per_mtok, reasoning_nano_per_mtok
+) VALUES (
+	'openai_compatible', 'ts-mock-priced', 'synthetic-v1', 'synthetic-test-fixture', '2000-01-01T00:00:00Z',
+	1000000000, 2000000000,
+	500000000, 1250000000, 2000000000
+)`
+
+func TestRecordUsagePricesWithACardInsertedAfterStartup(t *testing.T) {
+	f := newFixture(t)
+	borrower, lender := f.user("borrower"), f.user("lender")
+	provider := f.provider(lender, "openai_compatible")
+	share := f.share(provider, lender, borrower, "")
+	in := f.usage(provider, share, borrower, lender, "", 0)
+	in.ProviderKind, in.Model = "openai_compatible", "ts-mock-priced"
+	in.Usage = &accounting.TokenUsage{Input: 800, CacheRead: 200, Output: 400, Reasoning: 100}
+
+	before := f.record(in)
+	if before.cost != nil {
+		t.Fatalf("priced before the card existed: %v", before.cost)
+	}
+	if _, err := f.pool.Exec(f.ctx, syntheticCardSQL); err != nil {
+		t.Fatal(err)
+	}
+	in.RequestID += "-after"
+	after := f.record(in)
+	// 800×1000 + 200×500 + 400×2000 + 100×2000 nano-USD
+	if after.cost == nil || after.cost.Nanos() != 1_900_000 {
+		t.Fatalf("cost = %v, want 1900000 nano-USD", after.cost)
+	}
+	events, err := f.svc.Usage(f.ctx, borrower, ledger.UsageFilter{}, api.PageParams{Limit: 1})
+	if err != nil || len(events) == 0 || events[0].Pricing == nil ||
+		*events[0].Pricing != (ledger.Pricing{Source: "synthetic-test-fixture", Version: "synthetic-v1"}) {
+		t.Fatalf("newest event = %+v, %v", events, err)
 	}
 }

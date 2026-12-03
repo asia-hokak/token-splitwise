@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting/ledger"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 )
 
 type entry struct {
@@ -75,7 +76,7 @@ func TestBalancesPerUserAndPerGroup(t *testing.T) {
 	t.Run("expenses", func(t *testing.T) {
 		list := func(counterparty, group string) []ledger.Expense {
 			t.Helper()
-			out, err := f.svc.Expenses(f.ctx, alice, counterparty, group, ledger.Page{Limit: 10})
+			out, err := f.svc.Expenses(f.ctx, alice, counterparty, group, api.PageParams{Limit: 10})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -103,22 +104,22 @@ func TestBalancesPerUserAndPerGroup(t *testing.T) {
 		if got := list(carol, ""); len(got) != 0 {
 			t.Fatalf("expenses with carol = %d, want 0", len(got))
 		}
-		_, err := f.svc.Expenses(f.ctx, alice, "bob", "", ledger.Page{Limit: 10})
+		_, err := f.svc.Expenses(f.ctx, alice, "bob", "", api.PageParams{Limit: 10})
 		wantValidation(t, err, "counterparty_id")
-		_, err = f.svc.Expenses(f.ctx, alice, "", "trip", ledger.Page{Limit: 10})
+		_, err = f.svc.Expenses(f.ctx, alice, "", "trip", api.PageParams{Limit: 10})
 		wantValidation(t, err, "group_id")
-		if got, err := f.svc.Expenses(f.ctx, carol, alice, "", ledger.Page{Limit: 10}); err != nil || len(got) != 0 {
+		if got, err := f.svc.Expenses(f.ctx, carol, alice, "", api.PageParams{Limit: 10}); err != nil || len(got) != 0 {
 			t.Fatalf("carol filtered by alice sees %v, %v", got, err)
 		}
 	})
 }
 
-func walk[T any](t *testing.T, limit int, list func(ledger.Page) ([]T, error), id func(T) string) [][]string {
+func walk[T any](t *testing.T, limit int, list func(api.PageParams) ([]T, error), id func(T) string) [][]string {
 	t.Helper()
 	var pages [][]string
 	cursor := ""
 	for {
-		rows, err := list(ledger.Page{Limit: limit, Cursor: cursor})
+		rows, err := list(api.PageParams{Limit: limit, Cursor: cursor})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -159,8 +160,8 @@ func TestPagination(t *testing.T) {
 	newestFirst := slices.Clone(created)
 	slices.Reverse(newestFirst)
 
-	settlements := func(p ledger.Page) ([]ledger.Settlement, error) { return f.svc.Settlements(f.ctx, alice, p) }
-	expenses := func(p ledger.Page) ([]ledger.Expense, error) { return f.svc.Expenses(f.ctx, bob, "", "", p) }
+	settlements := func(p api.PageParams) ([]ledger.Settlement, error) { return f.svc.Settlements(f.ctx, alice, p) }
+	expenses := func(p api.PageParams) ([]ledger.Expense, error) { return f.svc.Expenses(f.ctx, bob, "", "", p) }
 
 	for _, tt := range []struct {
 		limit int
@@ -183,13 +184,13 @@ func TestPagination(t *testing.T) {
 		}
 	}
 
-	if got, err := f.svc.Settlements(f.ctx, alice, ledger.Page{Limit: 10, Cursor: created[0]}); err != nil || len(got) != 0 {
+	if got, err := f.svc.Settlements(f.ctx, alice, api.PageParams{Limit: 10, Cursor: created[0]}); err != nil || len(got) != 0 {
 		t.Fatalf("page after the oldest = %v, %v", got, err)
 	}
-	for _, p := range []ledger.Page{{Limit: 0}, {Limit: ledger.MaxPageLimit + 1}} {
+	for _, p := range []api.PageParams{{Limit: 0}, {Limit: 101}} {
 		_, err := f.svc.Settlements(f.ctx, alice, p)
 		wantValidation(t, err, "limit")
 	}
-	_, err := f.svc.Settlements(f.ctx, alice, ledger.Page{Limit: 10, Cursor: "abc"})
+	_, err := f.svc.Settlements(f.ctx, alice, api.PageParams{Limit: 10, Cursor: "abc"})
 	wantValidation(t, err, "cursor")
 }

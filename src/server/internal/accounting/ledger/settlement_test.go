@@ -9,6 +9,7 @@ import (
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting/ledger"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 )
 
 func usd(nanos int64) accounting.Money { return accounting.FromNanos(nanos) }
@@ -114,12 +115,12 @@ func TestSettlementLifecycle(t *testing.T) {
 
 	t.Run("listed for both parties only", func(t *testing.T) {
 		for _, u := range []string{alice, bob} {
-			list, err := f.svc.Settlements(f.ctx, u, ledger.Page{Limit: 10})
+			list, err := f.svc.Settlements(f.ctx, u, api.PageParams{Limit: 10})
 			if err != nil || len(list) != 2 {
 				t.Fatalf("settlements = %v, %v", list, err)
 			}
 		}
-		list, err := f.svc.Settlements(f.ctx, carol, ledger.Page{Limit: 10})
+		list, err := f.svc.Settlements(f.ctx, carol, api.PageParams{Limit: 10})
 		if err != nil || len(list) != 0 {
 			t.Fatalf("carol sees %v, %v", list, err)
 		}
@@ -183,6 +184,39 @@ func TestCreateSettlementValidation(t *testing.T) {
 	}
 }
 
+// confirmTogether runs n responders on one settlement while its row is held, so all n are
+// in flight before any can finish; without the hold they may simply run in turn.
+func (f *fixture) confirmTogether(settlementID string, n int, respond func(i int)) {
+	f.t.Helper()
+	if limit := int(f.pool.Config().MaxConns); n >= limit {
+		f.t.Fatalf("%d responders need more connections than the pool's %d", n, limit)
+	}
+	hold, err := f.pool.Begin(f.ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer hold.Rollback(f.ctx)
+	if _, err := hold.Exec(f.ctx, `SELECT 1 FROM settlements WHERE id = $1 FOR UPDATE`, settlementID); err != nil {
+		f.t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { respond(i) })
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for f.count(`SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'`) < n {
+		if time.Now().After(deadline) {
+			f.t.Fatal("responders never blocked on the settlement row")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := hold.Rollback(f.ctx); err != nil {
+		f.t.Fatal(err)
+	}
+	wg.Wait()
+}
+
 func TestConcurrentConfirmPostsOnce(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
@@ -192,35 +226,9 @@ func TestConcurrentConfirmPostsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Holding the row makes the responders overlap; without it they may just run in turn.
-	// n stays below the pool size so the holder keeps a connection.
-	hold, err := f.pool.Begin(f.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer hold.Rollback(f.ctx)
-	if _, err := hold.Exec(f.ctx, `SELECT 1 FROM settlements WHERE id = $1 FOR UPDATE`, st.ID); err != nil {
-		t.Fatal(err)
-	}
-
-	const n = 3
+	const n = 5
 	errs := make([]error, n)
-	var wg sync.WaitGroup
-	for i := range n {
-		wg.Go(func() { _, errs[i] = f.svc.RespondSettlement(f.ctx, bob, st.ID, true) })
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for f.count(`SELECT count(*) FROM pg_stat_activity
-		WHERE datname = current_database() AND wait_event_type = 'Lock'`) < n {
-		if time.Now().After(deadline) {
-			t.Fatal("responders never blocked on the settlement row")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if err := hold.Rollback(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	wg.Wait()
+	f.confirmTogether(st.ID, n, func(i int) { _, errs[i] = f.svc.RespondSettlement(f.ctx, bob, st.ID, true) })
 
 	var ok, conflict int
 	for _, err := range errs {

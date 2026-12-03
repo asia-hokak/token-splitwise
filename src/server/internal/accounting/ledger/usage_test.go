@@ -3,6 +3,7 @@ package ledger_test
 import (
 	"maps"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting/ledger"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
@@ -60,12 +62,12 @@ func TestRecordUsagePricesAnthropicExactlyAndPostsTheCost(t *testing.T) {
 	})
 
 	t.Run("listed with tokens, cost and pricing", func(t *testing.T) {
-		events, err := f.svc.Usage(f.ctx, borrower, ledger.UsageFilter{}, ledger.Page{Limit: 10})
+		events, err := f.svc.Usage(f.ctx, borrower, ledger.UsageFilter{}, api.PageParams{Limit: 10})
 		if err != nil || len(events) != 1 {
 			t.Fatalf("usage = %v, %v", events, err)
 		}
 		e := events[0]
-		card, _, _ := f.rc.Select("anthropic", "claude-opus-5-5", afterSeed)
+		card := accounting.AnthropicRateCards()[0]
 		if e.ID != got.id || e.Resolution != accounting.Resolved || e.Cost == nil || e.Cost.Nanos() != want ||
 			e.Pricing == nil || e.Pricing.Source != card.Source || e.Pricing.Version != card.Version ||
 			e.Tokens == nil || e.Tokens.Input != 1234 || e.Tokens.CacheWrite != 2345 ||
@@ -100,7 +102,7 @@ func TestRecordUsageOwnResourceCreatesNoDebt(t *testing.T) {
 
 	withShare := f.usage(provider, f.share(provider, owner, f.user("other"), ""), owner, owner, "", 1)
 	err := storage.WithTx(f.ctx, f.pool, func(tx pgx.Tx) error {
-		_, _, _, err := f.rc.RecordUsage(f.ctx, tx, withShare)
+		_, _, _, err := ledger.RecordUsage(f.ctx, tx, withShare)
 		return err
 	})
 	if err == nil {
@@ -176,7 +178,7 @@ func TestRecordUsageUnresolvedIsNeverZero(t *testing.T) {
 		}
 	}
 
-	events, err := f.svc.Usage(f.ctx, borrower, ledger.UsageFilter{}, ledger.Page{Limit: 100})
+	events, err := f.svc.Usage(f.ctx, borrower, ledger.UsageFilter{}, api.PageParams{Limit: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +219,7 @@ func TestUsageFilters(t *testing.T) {
 
 	list := func(filter ledger.UsageFilter) []string {
 		t.Helper()
-		events, err := f.svc.Usage(f.ctx, a, filter, ledger.Page{Limit: 10})
+		events, err := f.svc.Usage(f.ctx, a, filter, api.PageParams{Limit: 10})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -252,15 +254,95 @@ func TestUsageFilters(t *testing.T) {
 	}
 
 	c := f.user("carol")
-	events, err := f.svc.Usage(f.ctx, c, ledger.UsageFilter{ShareID: aToB}, ledger.Page{Limit: 10})
+	events, err := f.svc.Usage(f.ctx, c, ledger.UsageFilter{ShareID: aToB}, api.PageParams{Limit: 10})
 	if err != nil || len(events) != 0 {
 		t.Fatalf("carol sees %v, %v", events, err)
 	}
 
-	_, err = f.svc.Usage(f.ctx, a, ledger.UsageFilter{Role: "owner"}, ledger.Page{Limit: 10})
+	_, err = f.svc.Usage(f.ctx, a, ledger.UsageFilter{Role: "owner"}, api.PageParams{Limit: 10})
 	wantValidation(t, err, "role")
-	_, err = f.svc.Usage(f.ctx, a, ledger.UsageFilter{ShareID: "not-an-id"}, ledger.Page{Limit: 10})
+	_, err = f.svc.Usage(f.ctx, a, ledger.UsageFilter{ShareID: "not-an-id"}, api.PageParams{Limit: 10})
 	wantValidation(t, err, "share_id")
-	_, err = f.svc.Usage(f.ctx, a, ledger.UsageFilter{Since: afterSeed, Until: afterSeed}, ledger.Page{Limit: 10})
+	_, err = f.svc.Usage(f.ctx, a, ledger.UsageFilter{Since: afterSeed, Until: afterSeed}, api.PageParams{Limit: 10})
 	wantValidation(t, err, "until")
+}
+
+func TestRecordUsageWithoutUsagePersistsUnresolvedAndIsNeverZero(t *testing.T) {
+	f := newFixture(t)
+	borrower, lender := f.user("borrower"), f.user("lender")
+	provider := f.provider(lender, "anthropic")
+	share := f.share(provider, lender, borrower, "")
+	f.record(f.usage(provider, share, borrower, lender, "", 1000))
+	before := f.balances(borrower)
+
+	in := f.usage(provider, share, borrower, lender, "", 0)
+	in.Usage = nil
+	got := f.record(in)
+	if !got.created || got.cost != nil {
+		t.Fatalf("record = %+v, want created without cost", got)
+	}
+	var resolution string
+	var set int
+	if err := f.pool.QueryRow(f.ctx, `SELECT resolution, num_nonnulls(input_tokens, output_tokens,
+			cache_read_tokens, cache_write_tokens, reasoning_tokens, other_tokens, cost_nano, rate_card_id)
+		FROM usage_events WHERE id = $1`, got.id).Scan(&resolution, &set); err != nil {
+		t.Fatal(err)
+	}
+	if resolution != "unresolved_usage" || set != 0 {
+		t.Fatalf("stored %s with %d token/cost/card columns set, want unresolved_usage with none", resolution, set)
+	}
+	if n := f.count(`SELECT count(*) FROM ledger_entries WHERE usage_event_id = $1`, got.id); n != 0 {
+		t.Fatalf("ledger entries for the event = %d, want 0", n)
+	}
+
+	after := f.balances(borrower)
+	if after.UnresolvedCount != before.UnresolvedCount+1 {
+		t.Fatalf("unresolved_count %d -> %d, want +1", before.UnresolvedCount, after.UnresolvedCount)
+	}
+	if !slices.Equal(entries(after), entries(before)) || after.Total != before.Total ||
+		after.YouOwe != before.YouOwe || after.YouAreOwed != before.YouAreOwed {
+		t.Fatalf("balances moved: %+v -> %+v", before, after)
+	}
+}
+
+func TestRecordUsageConcurrentlyOnOneShare(t *testing.T) {
+	f := newFixture(t)
+	borrower, lender := f.user("borrower"), f.user("lender")
+	provider := f.provider(lender, "anthropic")
+	share := f.share(provider, lender, borrower, "")
+
+	const n = 30
+	inputs := make([]ledger.UsageInput, n)
+	var wantDebt int64
+	for i := range inputs {
+		inputs[i] = f.usage(provider, share, borrower, lender, "", int64(100+i))
+		wantDebt += int64(100+i) * opusInputNano
+	}
+	ids := make([]string, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			errs[i] = storage.WithTx(f.ctx, f.pool, func(tx pgx.Tx) error {
+				var err error
+				ids[i], _, _, err = ledger.RecordUsage(f.ctx, tx, inputs[i])
+				return err
+			})
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if distinct := len(slices.Compact(slices.Sorted(slices.Values(ids)))); distinct != n {
+		t.Fatalf("%d distinct events, want %d", distinct, n)
+	}
+	if got := f.count(`SELECT count(*) FROM ledger_entries WHERE kind = 'usage'`); got != n {
+		t.Fatalf("ledger entries = %d, want %d", got, n)
+	}
+	if got := net(f.balances(borrower), lender); got != -wantDebt {
+		t.Fatalf("borrower's net = %d, want %d", got, -wantDebt)
+	}
 }
