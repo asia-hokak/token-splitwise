@@ -19,13 +19,14 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting/ledger"
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
+	"github.com/asia-hokak/token-splitwise/server/internal/resource"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
 type Resources interface {
-	Admit(ctx context.Context, userID, id, model string, req AdmitRequest) (Admission, error)
+	Admit(ctx context.Context, userID, id, model string, req resource.AdmitRequest) (resource.Admission, error)
 	Release(ctx context.Context, shareID string, reservedNano int64) error
-	UsableModels(ctx context.Context, userID string) ([]UsableModel, error)
+	UsableModels(ctx context.Context, userID string) ([]resource.UsableModel, error)
 }
 
 type UsageRecorder interface {
@@ -35,22 +36,25 @@ type UsageRecorder interface {
 type Deps struct {
 	Pool      *pgxpool.Pool
 	Resources Resources
-	Settle    func(ctx context.Context, tx pgx.Tx, shareID string, reservedNano int64, cost *accounting.Money) (exhausted bool, err error)
-	Usage     UsageRecorder
+	Settle    func(ctx context.Context, tx pgx.Tx, shareID string, reservedNano int64, cost *accounting.Money) (stopInFlight bool, err error)
+	// StoppedShares returns the subset of shareIDs whose in-flight requests must be cancelled.
+	StoppedShares func(ctx context.Context, shareIDs []string) ([]string, error)
+	Usage         UsageRecorder
 	// RateCard returns nil, nil when the model has no card at that time.
 	RateCard      func(ctx context.Context, q storage.Querier, kind, model string, at time.Time) (*accounting.RateCard, error)
 	Dial          func(ctx context.Context, network, addr string) (net.Conn, error)
 	WatchdogEvery time.Duration // 0 means one second
 }
 
-// Routes serves /v1 and, until ctx ends, cancels in-flight requests of stopped shares.
-func Routes(ctx context.Context, d Deps) []api.Route {
+// Routes serves /v1 and, until ctx ends, polls StoppedShares to cancel in-flight requests.
+// cancelShares cancels them at once, for a revoke that should not wait for the next poll.
+func Routes(ctx context.Context, d Deps) (routes []api.Route, cancelShares func(shareIDs []string)) {
 	if d.WatchdogEvery <= 0 {
 		d.WatchdogEvery = time.Second
 	}
 	h := newHandler(d)
 	go h.runWatchdog(ctx)
-	return h.routes()
+	return h.routes(), h.registry.CancelShares
 }
 
 type handler struct {
@@ -71,7 +75,7 @@ func (h *handler) routes() []api.Route {
 }
 
 func (h *handler) runWatchdog(ctx context.Context) {
-	Watchdog{Registry: h.registry, Every: h.d.WatchdogEvery, Check: h.stoppedShares}.Run(ctx)
+	Watchdog{Registry: h.registry, Every: h.d.WatchdogEvery, Check: h.d.StoppedShares}.Run(ctx)
 }
 
 type modelEntry struct {
@@ -127,7 +131,7 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := api.UserID(r.Context())
-	adm, err := h.d.Resources.Admit(r.Context(), userID, id, model, AdmitRequest{
+	adm, err := h.d.Resources.Admit(r.Context(), userID, id, model, resource.AdmitRequest{
 		MaxOutputTokens: req.MaxTokens,
 		Estimate:        h.estimator(model, promptTokenBound(req.Fields), start),
 	})
@@ -165,16 +169,16 @@ func writeAdmitError(w http.ResponseWriter, r *http.Request, err error) {
 		status       int
 		code, reason string
 	}{
-		{ErrSharePaused, http.StatusForbidden, "share_paused", "the share is paused"},
-		{ErrShareRevoked, http.StatusForbidden, "share_revoked", "the share is revoked"},
-		{ErrShareExpired, http.StatusForbidden, "share_expired", "the share has expired"},
-		{ErrShareScheduled, http.StatusForbidden, "share_scheduled", "the share has not started"},
-		{ErrShareRequiresApproval, http.StatusForbidden, "share_requires_approval", "the share must be requested first"},
-		{ErrModelNotAllowed, http.StatusForbidden, "model_not_allowed", "the model is not allowed"},
-		{ErrPricingUnavailable, http.StatusForbidden, "pricing_unavailable", "the model has no price for this share's USD limit"},
-		{ErrLimitExhausted, http.StatusPaymentRequired, "limit_exhausted", "the share's limit cannot cover this request"},
+		{resource.ErrSharePaused, http.StatusForbidden, "share_paused", "the share is paused"},
+		{resource.ErrShareRevoked, http.StatusForbidden, "share_revoked", "the share is revoked"},
+		{resource.ErrShareExpired, http.StatusForbidden, "share_expired", "the share has expired"},
+		{resource.ErrShareScheduled, http.StatusForbidden, "share_scheduled", "the share has not started"},
+		{resource.ErrShareRequiresApproval, http.StatusForbidden, "share_requires_approval", "the share must be requested first"},
+		{resource.ErrModelNotAllowed, http.StatusForbidden, "model_not_allowed", "the model is not allowed"},
+		{resource.ErrPricingUnavailable, http.StatusForbidden, "pricing_unavailable", "the model has no price for this share's USD limit"},
+		{resource.ErrLimitExhausted, http.StatusPaymentRequired, "limit_exhausted", "the share's limit cannot cover this request"},
 	}
-	if errors.Is(err, ErrNotFound) {
+	if errors.Is(err, resource.ErrNotFound) {
 		api.NotFound(w)
 		return
 	}
@@ -300,7 +304,7 @@ func detached(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 }
 
-func (h *handler) release(reqCtx context.Context, adm Admission) {
+func (h *handler) release(reqCtx context.Context, adm resource.Admission) {
 	if adm.ShareID == "" {
 		return
 	}
@@ -311,7 +315,7 @@ func (h *handler) release(reqCtx context.Context, adm Admission) {
 	}
 }
 
-func (h *handler) record(reqCtx context.Context, userID, model string, start time.Time, adm Admission, res Result) {
+func (h *handler) record(reqCtx context.Context, userID, model string, start time.Time, adm resource.Admission, res Result) {
 	ctx, cancel := detached(reqCtx)
 	defer cancel()
 	usage := res.Usage
@@ -327,21 +331,21 @@ func (h *handler) record(reqCtx context.Context, userID, model string, start tim
 		BorrowerID: userID, LenderID: adm.LenderID, GroupID: adm.GroupID,
 		Usage: usage, UnmodelledPricing: res.UnmodelledPricing, Outcome: res.Outcome,
 	}
-	exhausted, err := h.book(ctx, in, adm.ReservedNano)
+	stop, err := h.book(ctx, in, adm.ReservedNano)
 	if err != nil {
 		// The reservation stays held: the upstream may have billed, and releasing it unbooked
 		// would let new admissions spend past the USD limit.
 		slog.ErrorContext(ctx, "proxy: record usage failed", "request_id", api.RequestID(ctx), "error", err)
 		return
 	}
-	if exhausted {
-		h.cancelIfStopped(ctx, adm.ShareID)
+	if stop {
+		h.registry.CancelShares([]string{adm.ShareID})
 	}
 }
 
 // book records the usage and settles the reservation in one transaction. A replayed
 // request id settles with no cost: the reservation is released, the spend not repeated.
-func (h *handler) book(ctx context.Context, in ledger.UsageInput, reservedNano int64) (exhausted bool, err error) {
+func (h *handler) book(ctx context.Context, in ledger.UsageInput, reservedNano int64) (stopInFlight bool, err error) {
 	err = storage.WithTx(ctx, h.d.Pool, func(tx pgx.Tx) error {
 		_, cost, created, err := h.d.Usage.RecordUsage(ctx, tx, in)
 		if err != nil || in.ShareID == "" {
@@ -350,29 +354,8 @@ func (h *handler) book(ctx context.Context, in ledger.UsageInput, reservedNano i
 		if !created {
 			cost = nil
 		}
-		exhausted, err = h.d.Settle(ctx, tx, in.ShareID, reservedNano, cost)
+		stopInFlight, err = h.d.Settle(ctx, tx, in.ShareID, reservedNano, cost)
 		return err
 	})
-	return exhausted, err
-}
-
-// Settle also reports a share exhausted by its request count, which must not cancel
-// requests already admitted; only the watchdog's stop rules may.
-func (h *handler) cancelIfStopped(ctx context.Context, shareID string) {
-	stop, err := h.stoppedShares(ctx, []string{shareID})
-	if err != nil {
-		slog.ErrorContext(ctx, "proxy: share stop check failed", "error", err)
-		return
-	}
-	h.registry.CancelShares(stop)
-}
-
-func (h *handler) stoppedShares(ctx context.Context, shareIDs []string) ([]string, error) {
-	rows, err := h.d.Pool.Query(ctx, `SELECT s.id::text FROM shares s JOIN providers p ON p.id = s.provider_id
-		WHERE s.id = ANY($1::uuid[]) AND (s.status IN ('revoked', 'expired') OR s.ends_at <= now()
-			OR (s.usd_limit_nano IS NOT NULL AND s.spent_nano >= s.usd_limit_nano) OR p.deleted_at IS NOT NULL)`, shareIDs)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	return stopInFlight, err
 }

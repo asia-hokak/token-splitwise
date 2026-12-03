@@ -20,6 +20,7 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting/ledger"
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
+	"github.com/asia-hokak/token-splitwise/server/internal/resource"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
 )
@@ -134,7 +135,14 @@ func newGateway(t *testing.T) *gateway {
 		Pool:      pool,
 		Resources: &fakeResources{g: g, baseURL: upstream.URL, kind: KindOpenAICompatible},
 		Settle:    g.settle,
-		Usage:     ledger.New(pool),
+		StoppedShares: func(ctx context.Context, ids []string) ([]string, error) {
+			rows, err := pool.Query(ctx, `SELECT id::text FROM shares WHERE id = ANY($1::uuid[]) AND status IN ('revoked', 'expired')`, ids)
+			if err != nil {
+				return nil, err
+			}
+			return pgx.CollectRows(rows, pgx.RowTo[string])
+		},
+		Usage: ledger.New(pool),
 		RateCard: func(ctx context.Context, q storage.Querier, kind, model string, at time.Time) (*accounting.RateCard, error) {
 			card, _, _, err := ledger.LookupRateCard(ctx, q, kind, model, at)
 			return card, err
@@ -169,10 +177,10 @@ func (g *gateway) settle(ctx context.Context, tx pgx.Tx, shareID string, reserve
 	if cost != nil {
 		add = cost.Nanos()
 	}
-	var exhausted bool
+	var stop bool
 	err := tx.QueryRow(ctx, `UPDATE shares SET spent_nano = spent_nano + $2, reserved_nano = GREATEST(reserved_nano - $3, 0)
-		WHERE id = $1 RETURNING usd_limit_nano IS NOT NULL AND spent_nano >= usd_limit_nano`, shareID, add, reserved).Scan(&exhausted)
-	return exhausted, err
+		WHERE id = $1 RETURNING usd_limit_nano IS NOT NULL AND spent_nano >= usd_limit_nano`, shareID, add, reserved).Scan(&stop)
+	return stop, err
 }
 
 type fakeResources struct {
@@ -181,21 +189,21 @@ type fakeResources struct {
 	kind    string
 }
 
-func (f *fakeResources) Admit(ctx context.Context, userID, id, model string, req AdmitRequest) (Admission, error) {
+func (f *fakeResources) Admit(ctx context.Context, userID, id, model string, req resource.AdmitRequest) (resource.Admission, error) {
 	g := f.g
 	g.mu.Lock()
 	err := g.admitErr
 	g.mu.Unlock()
 	if err != nil {
-		return Admission{}, err
+		return resource.Admission{}, err
 	}
-	a := Admission{ProviderID: g.provider, ProviderKind: f.kind, BaseURL: f.baseURL, Model: model,
+	a := resource.Admission{ProviderID: g.provider, ProviderKind: f.kind, BaseURL: f.baseURL, Model: model,
 		LenderID: g.lender, Credential: []byte(fakeCredential), MaxOutputTokens: 16}
 	switch {
 	case id == g.shareID && userID == g.borrower:
 		reserve, priced := req.Estimate(ctx, g.pool, KindOpenAICompatible, a.MaxOutputTokens)
 		if !priced {
-			return Admission{}, ErrPricingUnavailable
+			return resource.Admission{}, resource.ErrPricingUnavailable
 		}
 		a.ShareID, a.ReservedNano = g.shareID, reserve.Nanos()
 		_, err := g.pool.Exec(ctx, `UPDATE shares SET reserved_nano = reserved_nano + $2, requests_used = requests_used + 1
@@ -204,7 +212,7 @@ func (f *fakeResources) Admit(ctx context.Context, userID, id, model string, req
 	case id == g.provider && userID == g.lender:
 		return a, nil
 	}
-	return Admission{}, ErrNotFound
+	return resource.Admission{}, resource.ErrNotFound
 }
 
 func (f *fakeResources) Release(ctx context.Context, shareID string, reserved int64) error {
@@ -215,11 +223,11 @@ func (f *fakeResources) Release(ctx context.Context, shareID string, reserved in
 	return err
 }
 
-func (f *fakeResources) UsableModels(_ context.Context, userID string) ([]UsableModel, error) {
+func (f *fakeResources) UsableModels(_ context.Context, userID string) ([]resource.UsableModel, error) {
 	if userID != f.g.borrower {
 		return nil, nil
 	}
-	return []UsableModel{{ID: f.g.shareID + "/" + modelPriced, ShareID: f.g.shareID, ProviderID: f.g.provider, Model: modelPriced, OwnedBy: "lender"}}, nil
+	return []resource.UsableModel{{ID: f.g.shareID + "/" + modelPriced, ShareID: f.g.shareID, ProviderID: f.g.provider, Model: modelPriced, OwnedBy: "lender"}}, nil
 }
 
 func (g *gateway) route(pattern string) http.HandlerFunc {
@@ -375,6 +383,29 @@ func TestGatewayStoppedShareCancelsStreamWithinWatchdogInterval(t *testing.T) {
 	}
 }
 
+func TestGatewaySpentCapCancelsInFlightWithoutWatchdog(t *testing.T) {
+	g := newGateway(t)
+	done := make(chan *httptest.ResponseRecorder)
+	go func() { done <- g.chat(g.shareID, modelStall, true) }()
+	select {
+	case <-g.stalled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream never reached the upstream")
+	}
+	g.exec(`UPDATE shares SET usd_limit_nano = 1 WHERE id = $1`, g.shareID)
+	if rec := g.chat(g.shareID, modelPriced, false); rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	select {
+	case rec := <-done:
+		if !strings.Contains(rec.Body.String(), "request_cancelled") {
+			t.Errorf("stream did not end with a cancellation event: %q", rec.Body.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("settling past the USD cap did not cancel the in-flight stream")
+	}
+}
+
 func TestGatewayRejections(t *testing.T) {
 	g := newGateway(t)
 	for _, tc := range []struct {
@@ -382,15 +413,15 @@ func TestGatewayRejections(t *testing.T) {
 		status int
 		code   string
 	}{
-		{ErrNotFound, 404, "not_found"},
-		{ErrSharePaused, 403, "share_paused"},
-		{ErrShareRevoked, 403, "share_revoked"},
-		{ErrShareExpired, 403, "share_expired"},
-		{ErrShareScheduled, 403, "share_scheduled"},
-		{ErrShareRequiresApproval, 403, "share_requires_approval"},
-		{ErrModelNotAllowed, 403, "model_not_allowed"},
-		{ErrLimitExhausted, 402, "limit_exhausted"},
-		{ErrPricingUnavailable, 403, "pricing_unavailable"},
+		{resource.ErrNotFound, 404, "not_found"},
+		{resource.ErrSharePaused, 403, "share_paused"},
+		{resource.ErrShareRevoked, 403, "share_revoked"},
+		{resource.ErrShareExpired, 403, "share_expired"},
+		{resource.ErrShareScheduled, 403, "share_scheduled"},
+		{resource.ErrShareRequiresApproval, 403, "share_requires_approval"},
+		{resource.ErrModelNotAllowed, 403, "model_not_allowed"},
+		{resource.ErrLimitExhausted, 402, "limit_exhausted"},
+		{resource.ErrPricingUnavailable, 403, "pricing_unavailable"},
 	} {
 		g.mu.Lock()
 		g.admitErr = tc.err
@@ -523,38 +554,6 @@ func TestGatewayModels(t *testing.T) {
 	want := fmt.Sprintf(`{"object":"list","data":[{"id":"%s/%s","object":"model","created":0,"owned_by":"lender"}]}`, g.shareID, modelPriced)
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestGatewayWatchdogQuery(t *testing.T) {
-	g := newGateway(t)
-	live := g.shareID
-	mk := func(set string) string {
-		id := g.id(`INSERT INTO shares (provider_id, lender_id, grantee_user_id, approval_mode, status, ends_at, usd_limit_nano)
-			VALUES ($1, $2, $3, 'auto', 'active', now() + interval '1 day', 1000) RETURNING id`, g.provider, g.lender, g.borrower)
-		g.exec(`UPDATE shares SET `+set+` WHERE id = $1`, id)
-		return id
-	}
-	revoked, expired, ended, spent := mk(`status = 'revoked'`), mk(`status = 'expired'`),
-		mk(`starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour'`), mk(`spent_nano = 1000`)
-	paused, countOut := mk(`status = 'paused'`), mk(`status = 'exhausted', request_limit = 1, requests_used = 1`)
-
-	stop, err := g.h.stoppedShares(g.ctx, []string{live, revoked, expired, ended, spent, paused, countOut})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]bool{}
-	for _, id := range stop {
-		got[id] = true
-	}
-	want := map[string]bool{revoked: true, expired: true, ended: true, spent: true}
-	if len(got) != len(want) {
-		t.Fatalf("stopped %v, want revoked, expired, ended and USD-spent only", stop)
-	}
-	for id := range want {
-		if !got[id] {
-			t.Fatalf("stopped %v, missing %s", stop, id)
-		}
 	}
 }
 
