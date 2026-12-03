@@ -118,6 +118,7 @@ func TestHealthzAndSecurityHeaders(t *testing.T) {
 		"Content-Security-Policy":   "default-src 'none'; frame-ancestors 'none'",
 		"Cache-Control":             "no-store",
 		"Strict-Transport-Security": "max-age=31536000",
+		"Permissions-Policy":        "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
 	}
 	for k, v := range want {
 		if got := rec.Header().Get(k); got != v {
@@ -129,6 +130,14 @@ func TestHealthzAndSecurityHeaders(t *testing.T) {
 	}
 	if rec := do(newTestHandler(t, testDeps(), testRoutes()), "GET", "/healthz"); rec.Header().Get("Strict-Transport-Security") != "" {
 		t.Error("HSTS sent over plain HTTP")
+	}
+	dash := newTestHandler(t, newDashboard(t), testRoutes())
+	for _, tt := range []struct{ method, path string }{
+		{"GET", "/"}, {"GET", "/api/me"}, {"POST", "/v1/chat/completions"}, {"GET", "/api/nope"}, {"GET", "/panic"},
+	} {
+		if got := do(dash, tt.method, tt.path).Header().Get("Permissions-Policy"); got != want["Permissions-Policy"] {
+			t.Errorf("%s %s Permissions-Policy = %q", tt.method, tt.path, got)
+		}
 	}
 }
 
