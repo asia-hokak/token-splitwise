@@ -1,0 +1,277 @@
+package management
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
+)
+
+const maxProxyBodyBytes = 10 << 20
+
+const (
+	apiCSP       = "default-src 'none'; frame-ancestors 'none'"
+	dashboardCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+		"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+
+type SessionAuthenticator func(ctx context.Context, token string) (userID, sessionID string, err error)
+
+type ProxyKeyAuthenticator func(ctx context.Context, key string) (userID string, err error)
+
+type handlerDeps struct {
+	allowedOrigins map[string]bool
+	tls            bool
+	dashboard      fs.FS
+	sessionAuth    SessionAuthenticator
+	proxyKeyAuth   ProxyKeyAuthenticator
+	pool           *pgxpool.Pool
+	limiters       map[api.RateLimit]*limiter
+}
+
+func (d *handlerDeps) base(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		reqID := newRequestID()
+		r = r.WithContext(api.WithRequestID(r.Context(), reqID))
+		sw := &statusWriter{ResponseWriter: w}
+
+		h := sw.Header()
+		h.Set("X-Request-Id", reqID)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", apiCSP)
+		h.Set("Cache-Control", "no-store")
+		if d.tls {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+
+		defer func() {
+			p := recover()
+			// A partly sent response is aborted so it cannot pass for a complete one.
+			abort := p == http.ErrAbortHandler || (p != nil && sw.wroteHeader)
+			if p != nil && p != http.ErrAbortHandler {
+				slog.ErrorContext(r.Context(), "panic", "request_id", reqID, "route", r.Pattern,
+					"panic", p, "stack", string(debug.Stack()))
+			}
+			if p != nil && !abort {
+				api.Error(sw, http.StatusInternalServerError, "internal", "internal server error")
+			}
+			// Allow-listed fields only: never query strings, headers, cookies or bodies.
+			slog.LogAttrs(r.Context(), slog.LevelInfo, "request",
+				slog.String("method", r.Method),
+				slog.String("route", r.Pattern), // ServeMux sets it on this same *Request
+				slog.Int("status", sw.statusCode()),
+				slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
+				slog.String("request_id", reqID))
+			if abort {
+				panic(http.ErrAbortHandler)
+			}
+		}()
+
+		if d.cors(sw, r) {
+			return
+		}
+		next.ServeHTTP(sw, r)
+	})
+}
+
+// cors never reflects an unlisted Origin and never sends "*".
+func (d *handlerDeps) cors(w http.ResponseWriter, r *http.Request) (handled bool) {
+	h := w.Header()
+	h.Add("Vary", "Origin")
+	origin := r.Header.Get("Origin")
+	preflight := r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != ""
+	if origin != "" && d.allowedOrigins[origin] {
+		h.Set("Access-Control-Allow-Origin", origin)
+		h.Set("Access-Control-Allow-Credentials", "true")
+		h.Set("Access-Control-Expose-Headers", "Retry-After, X-Request-Id, Idempotent-Replayed")
+		if preflight {
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
+			h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, Last-Event-ID")
+			h.Set("Access-Control-Max-Age", "600")
+		}
+	}
+	if preflight {
+		w.WriteHeader(http.StatusNoContent)
+		return true
+	}
+	return false
+}
+
+func (d *handlerDeps) route(rt api.Route) http.Handler {
+	var next http.Handler = rt.Handler
+	if rt.Idempotent {
+		next = withIdempotency(d.pool, next)
+	}
+	bodyLimit := int64(api.MaxBodyBytes)
+	if rt.Auth == api.ProxyKey {
+		bodyLimit = maxProxyBodyBytes
+	}
+	lim := d.limiters[rt.RateLimit]
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
+		r, ok := d.authenticate(w, r, rt.Auth)
+		if !ok {
+			return
+		}
+		if lim != nil {
+			key := api.UserID(r.Context())
+			if rt.RateLimit == api.AuthLimit {
+				key = clientIP(r)
+			}
+			if allowed, retryAfter := lim.allow(key); !allowed {
+				writeRateLimited(w, retryAfter)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (d *handlerDeps) authenticate(w http.ResponseWriter, r *http.Request, mode api.Auth) (*http.Request, bool) {
+	bearer, hasBearer := bearerToken(r)
+	origin := r.Header.Get("Origin")
+
+	switch mode {
+	case api.Public:
+		// Login CSRF: a cross-site form must not reach it. Non-browser clients send no Origin.
+		if stateChanging(r.Method) && origin != "" && !d.allowedOrigins[origin] {
+			forbidden(w)
+			return r, false
+		}
+		return r, true
+
+	case api.ProxyKey:
+		// Cookies are ignored so a browser page can never spend a user's quota.
+		if !hasBearer || !strings.HasPrefix(bearer, api.ProxyKeyPrefix) {
+			unauthorized(w)
+			return r, false
+		}
+		userID, err := d.proxyKeyAuth(r.Context(), bearer)
+		if !d.authOK(w, r, userID, err) {
+			return r, false
+		}
+		return r.WithContext(api.WithPrincipal(r.Context(), userID, "")), true
+
+	case api.Session:
+		token, viaCookie := bearer, false
+		if !hasBearer {
+			if c, err := r.Cookie(api.SessionCookie); err == nil && c.Value != "" {
+				token, viaCookie = c.Value, true
+			}
+		}
+		if token == "" || strings.HasPrefix(token, api.ProxyKeyPrefix) {
+			unauthorized(w)
+			return r, false
+		}
+		// CSRF. Bearer requests are exempt: Authorization forces a preflight unlisted origins fail.
+		if viaCookie && stateChanging(r.Method) && !d.allowedOrigins[origin] {
+			forbidden(w)
+			return r, false
+		}
+		userID, sessionID, err := d.sessionAuth(r.Context(), token)
+		if !d.authOK(w, r, userID, err) {
+			return r, false
+		}
+		return r.WithContext(api.WithPrincipal(r.Context(), userID, sessionID)), true
+	}
+	api.Internal(w, r, errors.New("route has an unknown auth mode"))
+	return r, false
+}
+
+func (d *handlerDeps) authOK(w http.ResponseWriter, r *http.Request, userID string, err error) bool {
+	switch {
+	case errors.Is(err, api.ErrUnauthenticated):
+		unauthorized(w)
+		return false
+	case err != nil:
+		api.Internal(w, r, err)
+		return false
+	case userID == "":
+		api.Internal(w, r, errors.New("authenticator returned no user"))
+		return false
+	}
+	return true
+}
+
+// present is true for any Authorization header, so a malformed one never falls back to the
+// cookie.
+func bearerToken(r *http.Request) (token string, present bool) {
+	v := r.Header.Get("Authorization")
+	if v == "" {
+		return "", false
+	}
+	scheme, tok, ok := strings.Cut(v, " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") || tok == "" || strings.ContainsAny(tok, " \t") {
+		return "", true
+	}
+	return tok, true
+}
+
+func stateChanging(method string) bool {
+	return method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
+}
+
+func unauthorized(w http.ResponseWriter) {
+	api.Error(w, http.StatusUnauthorized, "unauthorized", "missing or invalid credentials")
+}
+
+func forbidden(w http.ResponseWriter) {
+	api.Error(w, http.StatusForbidden, "forbidden", "request origin is not allowed")
+}
+
+func newRequestID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b) // never fails
+	return hex.EncodeToString(b)
+}
+
+// Unwrap and Flush keep streaming (SSE, proxy) working through statusWriter.
+type statusWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (s *statusWriter) WriteHeader(code int) {
+	if !s.wroteHeader && code >= 200 {
+		s.status, s.wroteHeader = code, true
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusWriter) Write(p []byte) (int, error) {
+	if !s.wroteHeader {
+		s.status, s.wroteHeader = http.StatusOK, true
+	}
+	return s.ResponseWriter.Write(p)
+}
+
+func (s *statusWriter) Flush() {
+	if !s.wroteHeader {
+		s.status, s.wroteHeader = http.StatusOK, true
+	}
+	_ = http.NewResponseController(s.ResponseWriter).Flush()
+}
+
+func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+func (s *statusWriter) statusCode() int {
+	if !s.wroteHeader {
+		return http.StatusOK
+	}
+	return s.status
+}

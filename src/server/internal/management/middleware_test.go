@@ -1,0 +1,337 @@
+package management
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
+)
+
+const (
+	listedOrigin   = "https://app.example"
+	unlistedOrigin = "https://evil.example"
+	sessionToken   = "tss_valid-session"
+	proxyKey       = "tsk_valid-key"
+	testUser       = "0190c4b2-7a3e-7cde-8f00-000000000001"
+	testSession    = "0190c4b2-7a3e-7cde-8f00-0000000000aa"
+)
+
+func testDeps() *handlerDeps {
+	d := &handlerDeps{
+		allowedOrigins: map[string]bool{listedOrigin: true},
+		limiters:       map[api.RateLimit]*limiter{},
+		sessionAuth: func(_ context.Context, token string) (string, string, error) {
+			switch token {
+			case sessionToken:
+				return testUser, testSession, nil
+			case "tss_db-down":
+				return "", "", errors.New("connection refused")
+			}
+			return "", "", api.ErrUnauthenticated
+		},
+		proxyKeyAuth: func(_ context.Context, key string) (string, error) {
+			if key == proxyKey {
+				return testUser, nil
+			}
+			return "", api.ErrUnauthenticated
+		},
+	}
+	for kind, p := range defaultLimits {
+		d.limiters[kind] = newLimiter(p, time.Now)
+	}
+	return d
+}
+
+func whoami(w http.ResponseWriter, r *http.Request) {
+	api.WriteJSON(w, http.StatusOK, map[string]string{
+		"user": api.UserID(r.Context()), "session": api.SessionID(r.Context()),
+	})
+}
+
+func testRoutes() []api.Route {
+	return []api.Route{
+		healthRoute,
+		{Pattern: "GET /me", Auth: api.Session, Handler: whoami},
+		{Pattern: "POST /groups", Auth: api.Session, Handler: whoami},
+		{Pattern: "POST /auth/login", Auth: api.Public, Handler: whoami},
+		{Pattern: "POST /v1/chat/completions", Auth: api.ProxyKey, Handler: whoami},
+		{Pattern: "GET /panic", Auth: api.Public, Handler: func(http.ResponseWriter, *http.Request) { panic("boom") }},
+	}
+}
+
+func newTestHandler(t *testing.T, d *handlerDeps, routes []api.Route) http.Handler {
+	t.Helper()
+	h, err := newHandler(d, routes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+type reqOpt func(*http.Request)
+
+func withHeader(k, v string) reqOpt { return func(r *http.Request) { r.Header.Set(k, v) } }
+func withCookie(v string) reqOpt {
+	return func(r *http.Request) { r.AddCookie(&http.Cookie{Name: api.SessionCookie, Value: v}) }
+}
+
+func do(h http.Handler, method, target string, opts ...reqOpt) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, nil)
+	for _, o := range opts {
+		o(req)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("not a JSON error envelope: %s", rec.Body)
+	}
+	return body.Error.Code
+}
+
+func TestHealthzAndSecurityHeaders(t *testing.T) {
+	d := testDeps()
+	d.tls = true
+	rec := do(newTestHandler(t, d, testRoutes()), "GET", "/healthz")
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"status":"ok"}` {
+		t.Fatalf("healthz = %d %s", rec.Code, rec.Body)
+	}
+	want := map[string]string{
+		"Content-Type":              "application/json",
+		"X-Content-Type-Options":    "nosniff",
+		"Referrer-Policy":           "strict-origin-when-cross-origin",
+		"X-Frame-Options":           "DENY",
+		"Content-Security-Policy":   "default-src 'none'; frame-ancestors 'none'",
+		"Cache-Control":             "no-store",
+		"Strict-Transport-Security": "max-age=31536000",
+	}
+	for k, v := range want {
+		if got := rec.Header().Get(k); got != v {
+			t.Errorf("%s = %q, want %q", k, got, v)
+		}
+	}
+	if len(rec.Header().Get("X-Request-Id")) != 32 {
+		t.Errorf("X-Request-Id = %q", rec.Header().Get("X-Request-Id"))
+	}
+	if rec := do(newTestHandler(t, testDeps(), testRoutes()), "GET", "/healthz"); rec.Header().Get("Strict-Transport-Security") != "" {
+		t.Error("HSTS sent over plain HTTP")
+	}
+}
+
+func TestRequestIDIsServerGenerated(t *testing.T) {
+	rec := do(newTestHandler(t, testDeps(), testRoutes()), "GET", "/healthz", withHeader("X-Request-Id", "client-chosen"))
+	if rec.Header().Get("X-Request-Id") == "client-chosen" {
+		t.Fatal("client-supplied request id was trusted")
+	}
+}
+
+func TestUnknownPathAndMethod(t *testing.T) {
+	h := newTestHandler(t, testDeps(), testRoutes())
+	tests := []struct {
+		method, path string
+		status       int
+		code, allow  string
+	}{
+		{"GET", "/api/groups/unknown", 404, "not_found", ""},
+		{"GET", "/me", 404, "not_found", ""},
+		{"GET", "/api/healthz", 404, "not_found", ""},
+		{"POST", "/api/v1/chat/completions", 404, "not_found", ""},
+		{"GET", "/nothing-here", 404, "not_found", ""},
+		{"DELETE", "/api/me", 405, "method_not_allowed", "GET, HEAD"},
+		{"GET", "/api/auth/login", 405, "method_not_allowed", "POST"},
+	}
+	for _, tt := range tests {
+		rec := do(h, tt.method, tt.path)
+		if rec.Code != tt.status || errorCode(t, rec) != tt.code || rec.Header().Get("Allow") != tt.allow {
+			t.Errorf("%s %s = %d %s Allow=%q", tt.method, tt.path, rec.Code, rec.Body, rec.Header().Get("Allow"))
+		}
+	}
+}
+
+func TestPanicIsRecovered(t *testing.T) {
+	rec := do(newTestHandler(t, testDeps(), testRoutes()), "GET", "/api/panic")
+	if rec.Code != 500 || errorCode(t, rec) != "internal" || strings.Contains(rec.Body.String(), "boom") {
+		t.Fatalf("panic response = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestCORS(t *testing.T) {
+	h := newTestHandler(t, testDeps(), testRoutes())
+
+	listed := do(h, "GET", "/healthz", withHeader("Origin", listedOrigin))
+	if listed.Header().Get("Access-Control-Allow-Origin") != listedOrigin ||
+		listed.Header().Get("Access-Control-Allow-Credentials") != "true" ||
+		listed.Header().Get("Vary") != "Origin" {
+		t.Errorf("listed origin headers = %v", listed.Header())
+	}
+
+	unlisted := do(h, "GET", "/healthz", withHeader("Origin", unlistedOrigin))
+	if unlisted.Header().Get("Access-Control-Allow-Origin") != "" || unlisted.Header().Get("Access-Control-Allow-Credentials") != "" {
+		t.Errorf("unlisted origin got CORS headers: %v", unlisted.Header())
+	}
+
+	pre := do(h, "OPTIONS", "/api/groups", withHeader("Origin", listedOrigin),
+		withHeader("Access-Control-Request-Method", "POST"),
+		withHeader("Access-Control-Request-Headers", "content-type, idempotency-key"))
+	if pre.Code != 204 || pre.Header().Get("Access-Control-Allow-Origin") != listedOrigin ||
+		!strings.Contains(pre.Header().Get("Access-Control-Allow-Methods"), "POST") ||
+		pre.Header().Get("Access-Control-Allow-Headers") != "Content-Type, Authorization, Idempotency-Key, Last-Event-ID" {
+		t.Errorf("preflight = %d %v", pre.Code, pre.Header())
+	}
+
+	badPre := do(h, "OPTIONS", "/api/groups", withHeader("Origin", unlistedOrigin), withHeader("Access-Control-Request-Method", "POST"))
+	if badPre.Header().Get("Access-Control-Allow-Origin") != "" || badPre.Header().Get("Access-Control-Allow-Methods") != "" {
+		t.Errorf("unlisted preflight allowed: %v", badPre.Header())
+	}
+
+	for _, rec := range []*httptest.ResponseRecorder{listed, unlisted, pre, badPre} {
+		if rec.Header().Get("Access-Control-Allow-Origin") == "*" {
+			t.Fatal("wildcard origin sent")
+		}
+	}
+}
+
+func TestOriginCheck(t *testing.T) {
+	h := newTestHandler(t, testDeps(), testRoutes())
+	bearer := withHeader("Authorization", "Bearer "+sessionToken)
+	tests := []struct {
+		name   string
+		method string
+		path   string
+		opts   []reqOpt
+		status int
+	}{
+		{"cookie POST without Origin", "POST", "/api/groups", []reqOpt{withCookie(sessionToken)}, 403},
+		{"cookie POST unlisted Origin", "POST", "/api/groups", []reqOpt{withCookie(sessionToken), withHeader("Origin", unlistedOrigin)}, 403},
+		{"cookie POST null Origin", "POST", "/api/groups", []reqOpt{withCookie(sessionToken), withHeader("Origin", "null")}, 403},
+		{"cookie POST listed Origin", "POST", "/api/groups", []reqOpt{withCookie(sessionToken), withHeader("Origin", listedOrigin)}, 200},
+		{"cookie GET without Origin", "GET", "/api/me", []reqOpt{withCookie(sessionToken)}, 200},
+		{"bearer POST without Origin", "POST", "/api/groups", []reqOpt{bearer}, 200},
+		{"bearer POST unlisted Origin", "POST", "/api/groups", []reqOpt{bearer, withHeader("Origin", unlistedOrigin)}, 200},
+		{"public POST unlisted Origin", "POST", "/api/auth/login", []reqOpt{withHeader("Origin", unlistedOrigin)}, 403},
+		{"public POST listed Origin", "POST", "/api/auth/login", []reqOpt{withHeader("Origin", listedOrigin)}, 200},
+		{"public POST no Origin", "POST", "/api/auth/login", nil, 200},
+	}
+	for _, tt := range tests {
+		rec := do(h, tt.method, tt.path, tt.opts...)
+		if rec.Code != tt.status {
+			t.Errorf("%s: status %d, want %d (%s)", tt.name, rec.Code, tt.status, rec.Body)
+		}
+		if tt.status == 403 && errorCode(t, rec) != "forbidden" {
+			t.Errorf("%s: code %s", tt.name, errorCode(t, rec))
+		}
+	}
+}
+
+func TestAuthDispatch(t *testing.T) {
+	h := newTestHandler(t, testDeps(), testRoutes())
+	bearer := func(tok string) reqOpt { return withHeader("Authorization", "Bearer "+tok) }
+	tests := []struct {
+		name        string
+		method      string
+		path        string
+		opts        []reqOpt
+		status      int
+		wantSession string
+	}{
+		{"session bearer", "GET", "/api/me", []reqOpt{bearer(sessionToken)}, 200, testSession},
+		{"session cookie", "GET", "/api/me", []reqOpt{withCookie(sessionToken)}, 200, testSession},
+		{"lowercase scheme", "GET", "/api/me", []reqOpt{withHeader("Authorization", "bearer "+sessionToken)}, 200, testSession},
+		{"no credentials", "GET", "/api/me", nil, 401, ""},
+		{"wrong session", "GET", "/api/me", []reqOpt{bearer("tss_wrong")}, 401, ""},
+		{"proxy key on session route", "GET", "/api/me", []reqOpt{bearer(proxyKey)}, 401, ""},
+		{"proxy key in cookie on session route", "GET", "/api/me", []reqOpt{withCookie(proxyKey)}, 401, ""},
+		{"basic auth", "GET", "/api/me", []reqOpt{withHeader("Authorization", "Basic dTpw")}, 401, ""},
+		{"malformed bearer does not fall back to cookie", "GET", "/api/me", []reqOpt{withHeader("Authorization", "Bearer"), withCookie(sessionToken)}, 401, ""},
+		{"authenticator failure is 500", "GET", "/api/me", []reqOpt{bearer("tss_db-down")}, 500, ""},
+		{"proxy key", "POST", "/v1/chat/completions", []reqOpt{bearer(proxyKey)}, 200, ""},
+		{"session on proxy route", "POST", "/v1/chat/completions", []reqOpt{bearer(sessionToken)}, 401, ""},
+		{"cookie on proxy route ignored", "POST", "/v1/chat/completions", []reqOpt{withCookie(proxyKey)}, 401, ""},
+		{"wrong proxy key", "POST", "/v1/chat/completions", []reqOpt{bearer("tsk_wrong")}, 401, ""},
+	}
+	for _, tt := range tests {
+		rec := do(h, tt.method, tt.path, tt.opts...)
+		if rec.Code != tt.status {
+			t.Errorf("%s: status %d, want %d (%s)", tt.name, rec.Code, tt.status, rec.Body)
+			continue
+		}
+		if tt.status == 401 && errorCode(t, rec) != "unauthorized" {
+			t.Errorf("%s: code %s", tt.name, errorCode(t, rec))
+		}
+		if tt.status == 500 && strings.Contains(rec.Body.String(), "refused") {
+			t.Errorf("%s: internal error leaked: %s", tt.name, rec.Body)
+		}
+		if tt.status == 200 {
+			var who map[string]string
+			_ = json.Unmarshal(rec.Body.Bytes(), &who)
+			if who["user"] != testUser || who["session"] != tt.wantSession {
+				t.Errorf("%s: principal = %v", tt.name, who)
+			}
+		}
+	}
+}
+
+func TestBodyLimitByRoute(t *testing.T) {
+	var sizes []int
+	read := func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			api.Error(w, 400, "validation_failed", "too large")
+			return
+		}
+		sizes = append(sizes, len(b))
+	}
+	h := newTestHandler(t, testDeps(), []api.Route{
+		{Pattern: "POST /groups", Auth: api.Session, Handler: read},
+		{Pattern: "POST /v1/chat/completions", Auth: api.ProxyKey, Handler: read},
+	})
+	post := func(path, auth string, n int) int {
+		req := httptest.NewRequest("POST", path, strings.NewReader(strings.Repeat("a", n)))
+		req.Header.Set("Authorization", "Bearer "+auth)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if post("/api/groups", sessionToken, 1<<20+1) != 400 || post("/api/groups", sessionToken, 1<<20) != 200 {
+		t.Error("management body limit is not 1 MiB")
+	}
+	if post("/v1/chat/completions", proxyKey, 2<<20) != 200 || post("/v1/chat/completions", proxyKey, 10<<20+1) != 400 {
+		t.Error("proxy body limit is not 10 MiB")
+	}
+}
+
+func TestRouteValidation(t *testing.T) {
+	noop := func(http.ResponseWriter, *http.Request) {}
+	bad := []api.Route{
+		{Pattern: "/groups", Auth: api.Public, Handler: noop},
+		{Pattern: "GET /", Auth: api.Public, Handler: noop},
+		{Pattern: "GET /groups", Auth: api.Public},
+		{Pattern: "POST /groups", Auth: api.Public, Idempotent: true, Handler: noop},
+		{Pattern: "POST /groups", Auth: api.Public, RateLimit: api.FriendRequestLimit, Handler: noop},
+		{Pattern: "POST /groups", Auth: api.Session, Idempotent: true, Handler: noop}, // testDeps has no pool
+	}
+	for _, rt := range bad {
+		if _, err := newHandler(testDeps(), []api.Route{rt}); err == nil {
+			t.Errorf("route %+v accepted", rt)
+		}
+	}
+	noAuth := testDeps()
+	noAuth.sessionAuth = nil
+	if _, err := newHandler(noAuth, []api.Route{{Pattern: "GET /me", Auth: api.Session, Handler: noop}}); err == nil {
+		t.Error("session route accepted without an authenticator")
+	}
+}
