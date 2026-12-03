@@ -989,7 +989,11 @@ paths:
               type: object
               required: [model, messages]
               properties:
-                model: { type: string, minLength: 1, maxLength: 128 }
+                model:
+                  type: string
+                  minLength: 1
+                  maxLength: 193
+                  description: "`<share_or_provider_id>/<model>`: an Id (≤64) plus a model name (≤128)."
                 messages: { type: array, items: { type: object } }
                 stream: { type: boolean }
                 max_tokens: { type: integer, minimum: 1, maximum: 1000000 }

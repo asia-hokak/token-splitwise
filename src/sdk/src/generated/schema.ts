@@ -2384,6 +2384,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description `<share_or_provider_id>/<model>`: an Id (≤64) plus a model name (≤128). */
                     model: string;
                     messages: Record<string, never>[];
                     stream?: boolean;
