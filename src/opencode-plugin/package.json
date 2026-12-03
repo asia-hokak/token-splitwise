@@ -1,6 +1,6 @@
 {
   "name": "@token-splitwise/opencode-plugin",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "OpenCode plugin: the Token Splitwise proxy as a provider, and its TUI commands",
   "type": "module",

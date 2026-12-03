@@ -1,6 +1,6 @@
 {
   "name": "token-splitwise",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Self-hosted LLM resource sharing and expense management platform",
   "workspaces": ["src/dashboard", "src/opencode-plugin", "src/sdk"],
