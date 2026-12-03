@@ -5,6 +5,17 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-04
+
+### Fixed
+
+- **Dashboard:** asking for a provider shared with you through a group no longer fails with
+  400 `validation_failed`. Borrow's Ask dialog now sends the group and says that, if
+  accepted, the share goes to the whole group. Asking through a friend is unchanged.
+- **Dashboard:** in browsers without a native date picker, a typed date that does not exist,
+  such as `2026-02-30`, in the Ask, Share or Counter dialog is now an error on Starts on or
+  Ends on. Before, it was sent as the next real date (2 March) or the dialog failed.
+
 ## [0.1.0] - 2026-12-04
 
 First release. Users register LLM providers, share them with friends or groups under
