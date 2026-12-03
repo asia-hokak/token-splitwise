@@ -272,10 +272,11 @@ describe('resuming', () => {
     expect(mock.requests[1]?.headers.get('Last-Event-ID')).toBe('n_5')
   })
 
-  test('backs off on network errors and 5xx, and resets after an event', async () => {
+  test('backs off on network errors, 408 and 5xx, and resets after an event', async () => {
     const mock = mockFetch([
       new TypeError('connection refused'),
       new Response('down', { status: 503 }),
+      new Response(null, { status: 408 }),
       new Response(null, { status: 500 }),
       ok(body([message('n_1')]).stream),
       new TypeError('connection reset'),
@@ -286,8 +287,8 @@ describe('resuming', () => {
     const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 2)
 
     expect(events.map((item) => item.id)).toEqual(['n_1', 'n_2'])
-    expect(sleep.delays).toEqual([1000, 2000, 4000, 1000, 2000])
-    expect(mock.requests[5]?.headers.get('Last-Event-ID')).toBe('n_1')
+    expect(sleep.delays).toEqual([1000, 2000, 4000, 8000, 1000, 2000])
+    expect(mock.requests[6]?.headers.get('Last-Event-ID')).toBe('n_1')
   })
 
   test('caps the backoff at 30 s', async () => {
@@ -325,6 +326,18 @@ describe('resuming', () => {
     expect(failure).toMatchObject({ status: 400, code: 'validation_failed' })
     expect(mock.requests).toHaveLength(1)
     expect(mock.requests[0]?.headers.get('Last-Event-ID')).toBe('n_7')
+    expect(sleep.delays).toEqual([])
+  })
+
+  test.each([404, 405])('%p stops with ApiError and does not reconnect', async (status) => {
+    const mock = mockFetch([new Response('<html>Not here</html>', { status })])
+    const sleep = fakeSleep()
+    const failure = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 1).catch(
+      (error: unknown) => error
+    )
+    expect(failure).toBeInstanceOf(ApiError)
+    expect(failure).toMatchObject({ status, code: `http_${status}` })
+    expect(mock.requests).toHaveLength(1)
     expect(sleep.delays).toEqual([])
   })
 })

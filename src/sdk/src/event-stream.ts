@@ -30,8 +30,7 @@ export const MAX_MESSAGE_CHARS = 1 << 20
 
 /**
  * Reconnects with backoff (429: `Retry-After`), resuming from the last id seen. Throws
- * `ApiError` on 400, 401 or 403, which would fail again unchanged (a rejected
- * `Last-Event-ID` would be resent forever).
+ * `ApiError` on any 4xx but 408 and 429: resending the same request would fail the same way.
  */
 export async function* streamEvents(
   options: StreamEventsOptions
@@ -81,12 +80,13 @@ export async function* streamEvents(
         yield { id: lastEventId === '' ? undefined : lastEventId, event }
       }
     } else if (response) {
-      if (response.status === 400 || response.status === 401 || response.status === 403) {
+      const { status } = response
+      if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
         throw ApiError.fromResponse(response, await readJsonBody(response))
       }
       void response.body?.cancel().catch(ignoreCancelFailure)
       const retryAfter =
-        response.status === 429 ? parseRetryAfter(response.headers.get('Retry-After')) : undefined
+        status === 429 ? parseRetryAfter(response.headers.get('Retry-After')) : undefined
       if (retryAfter !== undefined) delayMs = retryAfter * 1000
     }
 
