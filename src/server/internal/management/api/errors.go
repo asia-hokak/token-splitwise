@@ -17,9 +17,8 @@ func (e *ValidationError) Error() string {
 	return "invalid " + strings.Join(slices.Sorted(maps.Keys(e.Fields)), ", ")
 }
 
-// ConflictError is a 409 whose Message the client sees as is. Kind is the owning package's
-// conflict sentinel, which errors.Is matches. Error() omits Message, which may hold a
-// user-chosen name, so it never reaches the internal-error log.
+// ConflictError is a 409 whose Message the client sees; errors.Is matches Kind. Error() omits
+// Message, which may hold a user-chosen name, so it never reaches the internal-error log.
 type ConflictError struct {
 	Kind    error
 	Message string

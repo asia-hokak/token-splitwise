@@ -24,8 +24,7 @@ func invalid(field, message string) error {
 
 func conflict(message string) error { return &api.ConflictError{Kind: ErrConflict, Message: message} }
 
-// List methods return up to p.Limit+1 rows for api.NewPage, which turns the extra row into
-// next_cursor.
+// List methods fetch p.Limit+1 rows; api.WritePage turns the extra one into next_cursor.
 func checkPage(p api.PageParams) error {
 	if p.Limit < 1 || p.Limit > 100 {
 		return invalid("limit", "must be an integer from 1 to 100")

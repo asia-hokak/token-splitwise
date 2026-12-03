@@ -357,11 +357,9 @@ func ResetReservations(ctx context.Context, q storage.Querier) error {
 // Grant is one borrower's use of one share.
 type Grant struct{ ShareID, BorrowerID string }
 
-// StoppedGrants is the proxy watchdog's check. stopped maps each share whose in-flight
-// requests must all be cancelled to its admission error: ErrShareRevoked (revoked, or of a
-// deleted provider), ErrShareExpired (expired or past ends_at) or ErrLimitExhausted (USD
-// limit spent). Paused and request-limit-exhausted shares are not stopped. removed are the
-// grants on a group share whose borrower is no longer a member of the group.
+// StoppedGrants is the proxy watchdog's check. stopped maps each share whose in-flight requests
+// must be cancelled to ErrShareRevoked, ErrShareExpired or ErrLimitExhausted; paused and
+// request-limited shares are not stopped. removed are group grants whose borrower left the group.
 func (s *Service) StoppedGrants(ctx context.Context, grants []Grant) (stopped map[string]error, removed []Grant, err error) {
 	var shareIDs, borrowerIDs []string
 	for _, g := range grants {

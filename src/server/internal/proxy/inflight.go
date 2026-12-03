@@ -109,9 +109,7 @@ func (r *registry) grants() []resource.Grant {
 	return slices.Compact(out)
 }
 
-// watchdog cancels in-flight requests whose share must stop, or whose borrower may no
-// longer use the share. Check maps each of the grants' shares that must stop to its
-// admission error, and returns the grants whose borrower has lost access.
+// watchdog polls Check and cancels what it reports.
 type watchdog struct {
 	Registry *registry
 	Every    time.Duration

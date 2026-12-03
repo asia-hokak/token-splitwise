@@ -153,9 +153,7 @@ var (
 	halfMillion      = big.NewInt(500_000)
 )
 
-// Price returns unresolved_usage for missing or malformed usage, and unresolved_pricing for a
-// nil or invalid card, a non-zero count the card does not price, or a cost beyond int64
-// nano-USD. Zero-usage categories need no rate.
+// Zero-usage categories need no rate; anything unpriceable is unresolved, never zero.
 //
 // Σ(count × rate) is exact in math/big, divided by 1,000,000 once and rounded half up, which
 // is half away from zero because no term is negative. Rounding once per request means pricing

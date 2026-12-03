@@ -35,22 +35,15 @@ type resolver interface {
 	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
 }
 
-// Guard is the SSRF policy for openai_compatible upstreams. It is safe for
-// concurrent use.
-//
-// By default an upstream must be https and resolve only to public addresses,
-// both when its base URL is registered and again for the address actually
-// dialled. The only exceptions are the exact host:port pairs the operator lists
-// in TS_UPSTREAM_ALLOW_INSECURE_HOSTS (test-only; empty in any shared
-// deployment): those may use http and any address, and are dialled plainly.
+// Guard is the SSRF policy for openai_compatible upstreams: https and public addresses only,
+// checked at registration and again at dial time. Only TS_UPSTREAM_ALLOW_INSECURE_HOSTS pairs
+// (test-only) are exempt. Safe for concurrent use.
 type Guard struct {
 	allow    map[string]struct{} // canonical host:port, see ParseHostPort
 	resolver resolver
 }
 
-// NewGuard returns a Guard that exempts exactly the given host:port pairs.
-// Config rejects at startup any entry ParseHostPort cannot parse; one that still
-// reaches here is ignored, so a bad entry cannot widen the exemption.
+// Entries ParseHostPort rejects are ignored, so a bad one cannot widen the exemption.
 func NewGuard(allowInsecureHosts []string) *Guard {
 	g := &Guard{allow: make(map[string]struct{}), resolver: net.DefaultResolver}
 	for _, e := range allowInsecureHosts {
@@ -61,9 +54,7 @@ func NewGuard(allowInsecureHosts []string) *Guard {
 	return g
 }
 
-// ParseHostPort validates an exact "host:port" allow-list entry and returns its
-// canonical form: lowercase host, IPv6 in brackets, numeric port 1-65535. The
-// host is an IP address without zone or a DNS name; no wildcards, no CIDR.
+// ParseHostPort returns an exact host:port allow-list entry in canonical form.
 func ParseHostPort(s string) (string, error) {
 	host, port, err := net.SplitHostPort(s)
 	if err != nil {
@@ -97,15 +88,8 @@ func (g *Guard) exempt(host, port string) bool {
 	return ok
 }
 
-// validateBaseURL checks a user-supplied openai_compatible base URL, the API
-// root the proxy appends /chat/completions to, and returns it normalised:
-// lowercase host, path kept, trailing slash removed. The URL must have a host
-// and no userinfo, query or fragment. Unless its host:port is allow-listed it
-// must be https and the host must be a public IP literal or a DNS name whose
-// every A/AAAA record is public.
-//
-// This is a registration-time check only: DNS can change afterwards, so the
-// outbound client must also dial through DialContext.
+// validateBaseURL normalises a base URL at registration. DNS can change later, so the client
+// must also dial through DialContext.
 func (g *Guard) validateBaseURL(ctx context.Context, raw string) (string, error) {
 	invalid := func(reason string) (string, error) {
 		return "", fmt.Errorf("%w: %s", errInvalidBaseURL, reason)
@@ -158,8 +142,7 @@ func (g *Guard) validateBaseURL(ctx context.Context, raw string) (string, error)
 	return u.String(), nil
 }
 
-// checkPublicHost requires an IP literal to be public, or every address a DNS
-// name resolves to. host is already validated and lowercase.
+// host is already validated and lowercase.
 func (g *Guard) checkPublicHost(ctx context.Context, host string) error {
 	if addr, err := netip.ParseAddr(host); err == nil {
 		if !isPublicAddr(addr) {
@@ -207,15 +190,10 @@ func validHostname(h string) bool {
 	return strings.Trim(last, "0123456789") != "" && !strings.HasPrefix(last, "0x")
 }
 
-// DialContext dials TCP for upstream requests. addr is the unresolved host:port
-// that http.Transport passes. An allow-listed host:port is dialled plainly;
-// anything else is refused unless the address actually being dialled, after
-// DNS resolution, is public. That re-check defeats DNS rebinding between
-// validateBaseURL and the request.
-//
-// Use it as http.Transport.DialContext for upstream calls, with Proxy set to nil
-// (an HTTP proxy would make the proxy, not the upstream, the dialled address)
-// and redirects disabled on the http.Client.
+// DialContext re-checks the resolved address at connect time, which defeats DNS rebinding
+// between validateBaseURL and the request. Allow-listed host:port pairs are dialled plainly.
+// Use it with http.Transport.Proxy nil (a proxy would be the dialled address) and redirects
+// disabled on the http.Client.
 func (g *Guard) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	switch network {
 	case "tcp", "tcp4", "tcp6":

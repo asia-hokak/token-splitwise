@@ -125,7 +125,6 @@ func isMember(ctx context.Context, q storage.Querier, groupID, userID string) (b
 	return ok, nil
 }
 
-// List methods fetch limit+1 rows; the extra row only tells the caller a next page exists.
 func pageArgs(limit int, cursor string) (any, int) {
 	if limit < 1 || limit > 100 {
 		limit = 50

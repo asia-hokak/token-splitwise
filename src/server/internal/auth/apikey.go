@@ -64,7 +64,6 @@ func (s *Service) createAPIKey(ctx context.Context, userID, name string) (apiKey
 	return k, secret, nil
 }
 
-// Every List method returns up to limit+1 rows so the caller can tell whether a next page exists.
 func (s *Service) listAPIKeys(ctx context.Context, userID string, limit int, cursor string) ([]apiKey, error) {
 	after, err := cursorArg(cursor)
 	if err != nil {

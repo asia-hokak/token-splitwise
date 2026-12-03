@@ -18,8 +18,7 @@ import (
 )
 
 var (
-	// errUnauthenticated never says which credential check failed. It is api's value so
-	// management's middleware recognises it.
+	// Never says which credential check failed.
 	errUnauthenticated = api.ErrUnauthenticated
 	// errNotFound also covers objects the principal may not see.
 	errNotFound  = errors.New("auth: not found")

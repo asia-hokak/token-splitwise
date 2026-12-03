@@ -57,8 +57,7 @@ func NotFound(w http.ResponseWriter) {
 // count a hang-up as a server error.
 const statusClientClosed = 499
 
-// ConflictMessage is the 409 message when no more specific reason is known. Clients show it
-// verbatim, in a browser or a terminal.
+// Shown verbatim when no more specific reason is known.
 const ConflictMessage = "This changed in the meantime; check it and try again."
 
 // ProxyInternalMessage is the 500 message on /v1, whose clients show it to people.
@@ -91,9 +90,8 @@ func internal(w http.ResponseWriter, r *http.Request, err error, message string)
 // fieldName limits which unknown field names are echoed; nothing else from the body is.
 var fieldName = regexp.MustCompile(`^[A-Za-z0-9_.]{1,64}$`)
 
-// Decode reads exactly one JSON value into dst, rejecting a non-JSON Content-Type, bodies
-// over MaxBodyBytes, unknown fields and trailing data. On failure it writes 400 and returns
-// false.
+// Decode reads one JSON value into dst, rejecting a non-JSON Content-Type, oversize bodies,
+// unknown fields and trailing data; on failure it writes 400 and returns false.
 func Decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		Validation(w, map[string]string{"body": "Content-Type must be application/json"})

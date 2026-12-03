@@ -101,7 +101,6 @@ func warnPlainHTTPPublicURL(log *slog.Logger, publicURL string) {
 // admission already rejects it from ends_at on.
 const shareSweepInterval = 2 * time.Second
 
-// wire is the one place domains are assembled: authenticators onto deps, routes returned.
 // Background work it starts stops with ctx.
 func wire(ctx context.Context, cfg config, pool *pgxpool.Pool, deps *handlerDeps) ([]api.Route, *eventHub, error) {
 	if err := ledger.LoadRateCards(ctx, pool, accounting.AnthropicRateCards()); err != nil {

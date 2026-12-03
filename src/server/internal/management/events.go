@@ -41,8 +41,7 @@ const lateCommitWindow = 10 * time.Second
 type eventHub struct {
 	pool *pgxpool.Pool
 	done chan struct{}
-	// sessionAuth re-checks a stream's session at most once per recheck, before a send and on
-	// a timer, so logout or expiry ends the stream. Unset, every stream gets 401 before it opens.
+	// Re-checked at most every recheck so logout or expiry ends the stream; nil refuses all streams.
 	sessionAuth sessionAuthenticator
 	recheck     time.Duration
 	maxStreams  int
@@ -145,7 +144,6 @@ func (h *eventHub) wakeAll() {
 // close ends every stream so http.Server.Shutdown does not wait for them.
 func (h *eventHub) close() { h.closeOnce.Do(func() { close(h.done) }) }
 
-// listen holds one dedicated connection on LISTEN until ctx ends, reconnecting with backoff.
 func (h *eventHub) listen(ctx context.Context) {
 	backoff := listenBackoffStart
 	for ctx.Err() == nil {
@@ -216,11 +214,9 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Subscribe before taking the starting point, so nothing committed in between is lost.
-	// Replay starts lateCommitWindow before Last-Event-ID only if this server issued it, to
-	// anyone, so a row that committed late is replayed rather than lost. An id it never issued
-	// replays nothing: the stream starts after the caller's latest notification, and one
-	// snapshot marks the rows already visible as sent, so only rows committing later are live.
+	// Subscribe before reading the start point, so nothing committed in between is lost. An issued
+	// Last-Event-ID replays from lateCommitWindow before it; any other id starts after the caller's
+	// latest row, with the rows visible in one snapshot marked sent.
 	var cursor string
 	sent := map[string]struct{}{}
 	err := pgx.BeginTxFunc(ctx, h.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -314,8 +310,7 @@ func (h *eventHub) sessionValid(r *http.Request, userID string) bool {
 	return err == nil
 }
 
-// checkSession re-authenticates the stream's credentials. An error other than
-// api.ErrUnauthenticated means the session could not be verified.
+// An error other than api.ErrUnauthenticated means the session could not be verified.
 func (h *eventHub) checkSession(r *http.Request, userID string) error {
 	if h.sessionAuth == nil {
 		return api.ErrUnauthenticated
