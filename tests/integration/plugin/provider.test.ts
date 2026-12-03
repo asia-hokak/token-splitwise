@@ -73,11 +73,11 @@ describe.skipIf(!process.env.TS_E2E_BASE_URL)("the plugin's provider against the
       const { info, models } = await addedProvider(borrower.key);
       expect(info.settings.baseURL).toBe(`${BASE}/v1`);
       expect(models.map((m) => [m.id, m.name])).toEqual([
-        [`${share.id}/${PRICED_MODEL}`, `${pair.lender.handle}'s ${provider.display_name} · ${PRICED_MODEL}`],
+        [`${share.id}/${PRICED_MODEL}`, `${PRICED_MODEL} · ${pair.lender.handle}'s ${provider.display_name}`],
       ]);
       const lenders = await addedProvider(pair.lender.key);
       expect(lenders.models.map((m) => [m.id, m.name])).toEqual([
-        [`${provider.id}/${PRICED_MODEL}`, `Your ${provider.display_name} · ${PRICED_MODEL}`],
+        [`${provider.id}/${PRICED_MODEL}`, `${PRICED_MODEL} · Your ${provider.display_name}`],
       ]);
 
       const seen = await usageIds(borrower);
