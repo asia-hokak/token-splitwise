@@ -14,15 +14,15 @@ import (
 )
 
 const (
-	StatusScheduled = "scheduled"
-	StatusActive    = "active"
-	StatusPaused    = "paused"
-	StatusExpired   = "expired"
-	StatusRevoked   = "revoked"
-	StatusExhausted = "exhausted"
+	statusScheduled = "scheduled"
+	statusActive    = "active"
+	statusPaused    = "paused"
+	statusExpired   = "expired"
+	statusRevoked   = "revoked"
+	statusExhausted = "exhausted"
 
-	ApprovalAuto = "auto"
-	ApprovalAsk  = "ask"
+	approvalAuto = "auto"
+	approvalAsk  = "ask"
 
 	GranteeUser  = "user"
 	GranteeGroup = "group"
@@ -31,7 +31,7 @@ const (
 	maxOutputTokens = 1_000_000
 )
 
-type ShareTerms struct {
+type shareTerms struct {
 	StartsAt        *time.Time // nil in a request means when the share is created
 	EndsAt          time.Time
 	USDLimit        *accounting.Money
@@ -46,26 +46,26 @@ type Grantee struct {
 	DisplayName string
 }
 
-type ProviderRef struct {
+type providerRef struct {
 	ID, Kind, DisplayName string
 }
 
-type Share struct {
+type share struct {
 	ID           string
-	Provider     ProviderRef
-	Lender       UserRef
+	Provider     providerRef
+	Lender       userRef
 	Grantee      Grantee
 	Status       string
 	ApprovalMode string
-	Terms        ShareTerms
+	Terms        shareTerms
 	Spent        accounting.Money
 	Reserved     accounting.Money
 	RequestsUsed int
 	CreatedAt    time.Time
 }
 
-// Remaining is never negative; ok is false when the share has no USD cap.
-func (sh Share) Remaining() (remaining accounting.Money, ok bool) {
+// remaining is never negative; ok is false when the share has no USD cap.
+func (sh share) remaining() (remaining accounting.Money, ok bool) {
 	if sh.Terms.USDLimit == nil {
 		return accounting.Money{}, false
 	}
@@ -80,15 +80,15 @@ func (sh Share) Remaining() (remaining accounting.Money, ok bool) {
 	return left, true
 }
 
-type ShareCreate struct {
+type shareCreate struct {
 	ProviderID   string
 	Grantee      Grantee
 	ApprovalMode string
-	Terms        ShareTerms
+	Terms        shareTerms
 }
 
-// ShareUpdate: Set* with a nil value removes that limit.
-type ShareUpdate struct {
+// shareUpdate: Set* with a nil value removes that limit.
+type shareUpdate struct {
 	EndsAt             *time.Time
 	SetUSDLimit        bool
 	USDLimit           *accounting.Money
@@ -109,9 +109,9 @@ const shareColumns = `s.id::text, s.provider_id::text, p.kind, p.display_name, s
 const shareFrom = ` FROM shares s JOIN providers p ON p.id = s.provider_id JOIN users lu ON lu.id = s.lender_id
 	LEFT JOIN users gu ON gu.id = s.grantee_user_id LEFT JOIN groups g ON g.id = s.grantee_group_id `
 
-func scanShare(row pgx.Row) (Share, error) {
+func scanShare(row pgx.Row) (share, error) {
 	var (
-		sh                 Share
+		sh                 share
 		granteeUser, group string
 		startsAt           time.Time
 		usdLimit           *int64
@@ -123,7 +123,7 @@ func scanShare(row pgx.Row) (Share, error) {
 		&sh.Status, &sh.ApprovalMode, &startsAt, &sh.Terms.EndsAt, &usdLimit, &sh.Terms.RequestLimit,
 		&sh.Terms.MaxOutputTokens, &spent, &reserved, &sh.RequestsUsed, &sh.CreatedAt, &sh.Terms.Models)
 	if err != nil {
-		return Share{}, err
+		return share{}, err
 	}
 	sh.Grantee.Type, sh.Grantee.ID = GranteeUser, granteeUser
 	if group != "" {
@@ -138,10 +138,10 @@ func scanShare(row pgx.Row) (Share, error) {
 	return sh, nil
 }
 
-func isTerminal(status string) bool { return status == StatusRevoked || status == StatusExpired }
+func isTerminal(status string) bool { return status == statusRevoked || status == statusExpired }
 
 func stoppedShare(status string) error {
-	if status == StatusRevoked {
+	if status == statusRevoked {
 		return conflict("This share was revoked.")
 	}
 	return conflict("This share has expired.")
@@ -153,15 +153,15 @@ func statusFor(current string, startsAt, endsAt time.Time, limitsUsedUp bool, no
 	case isTerminal(current):
 		return current
 	case !now.Before(endsAt):
-		return StatusExpired
-	case current == StatusPaused:
-		return StatusPaused
+		return statusExpired
+	case current == statusPaused:
+		return statusPaused
 	case limitsUsedUp:
-		return StatusExhausted
+		return statusExhausted
 	case now.Before(startsAt):
-		return StatusScheduled
+		return statusScheduled
 	default:
-		return StatusActive
+		return statusActive
 	}
 }
 
@@ -169,7 +169,7 @@ func limitsUsedUp(usdLimit *accounting.Money, requestLimit *int, spent int64, re
 	return usdLimit != nil && spent >= usdLimit.Nanos() || requestLimit != nil && requestsUsed >= *requestLimit
 }
 
-func checkTerms(f fieldErrors, t ShareTerms, now time.Time) time.Time {
+func checkTerms(f fieldErrors, t shareTerms, now time.Time) time.Time {
 	starts := now
 	if t.StartsAt != nil {
 		starts = t.StartsAt.UTC().Truncate(time.Microsecond)
@@ -229,7 +229,7 @@ func nanosOrNil(m *accounting.Money) *int64 {
 }
 
 func insertShare(ctx context.Context, tx pgx.Tx, providerID, lenderID string, grantee Grantee, mode string,
-	t ShareTerms, starts, now time.Time) (string, error) {
+	t shareTerms, starts, now time.Time) (string, error) {
 	var granteeUser, granteeGroup *string
 	if grantee.Type == GranteeGroup {
 		granteeGroup = &grantee.ID
@@ -241,7 +241,7 @@ func insertShare(ctx context.Context, tx pgx.Tx, providerID, lenderID string, gr
 			approval_mode, status, starts_at, ends_at, usd_limit_nano, request_limit, max_output_tokens,
 			created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12) RETURNING id::text`,
-		providerID, lenderID, granteeUser, granteeGroup, mode, statusFor(StatusActive, starts, t.EndsAt, false, now),
+		providerID, lenderID, granteeUser, granteeGroup, mode, statusFor(statusActive, starts, t.EndsAt, false, now),
 		starts, t.EndsAt, nanosOrNil(t.USDLimit), t.RequestLimit, t.MaxOutputTokens, now).Scan(&id)
 	if err != nil {
 		return "", fmt.Errorf("resource: insert share: %w", err)
@@ -259,12 +259,12 @@ func insertShare(ctx context.Context, tx pgx.Tx, providerID, lenderID string, gr
 	return id, notifyGrantees(ctx, tx, g, "share_created", "New share", "A provider was shared with you.")
 }
 
-func (s *Service) CreateShare(ctx context.Context, lenderID string, in ShareCreate) (Share, error) {
+func (s *Service) createShare(ctx context.Context, lenderID string, in shareCreate) (share, error) {
 	if !isID(in.ProviderID) {
-		return Share{}, ErrNotFound
+		return share{}, ErrNotFound
 	}
 	f := fieldErrors{}
-	if in.ApprovalMode != ApprovalAuto && in.ApprovalMode != ApprovalAsk {
+	if in.ApprovalMode != approvalAuto && in.ApprovalMode != approvalAsk {
 		f.add("approval_mode", "must be auto or ask")
 	}
 	if in.Grantee.Type != GranteeUser && in.Grantee.Type != GranteeGroup {
@@ -275,7 +275,7 @@ func (s *Service) CreateShare(ctx context.Context, lenderID string, in ShareCrea
 	now := s.clock()
 	starts := checkTerms(f, in.Terms, now)
 	if err := f.err(); err != nil {
-		return Share{}, err
+		return share{}, err
 	}
 
 	var id string
@@ -290,7 +290,7 @@ func (s *Service) CreateShare(ctx context.Context, lenderID string, in ShareCrea
 				return err
 			}
 			if !ok {
-				return ErrForbidden // also for unknown users, so handles cannot be probed
+				return errForbidden // also for unknown users, so handles cannot be probed
 			}
 		} else {
 			ok, err := isMember(ctx, tx, in.Grantee.ID, lenderID)
@@ -309,38 +309,38 @@ func (s *Service) CreateShare(ctx context.Context, lenderID string, in ShareCrea
 		return err
 	})
 	if err != nil {
-		return Share{}, err
+		return share{}, err
 	}
-	return s.GetShare(ctx, lenderID, id)
+	return s.getShare(ctx, lenderID, id)
 }
 
-func (s *Service) GetShare(ctx context.Context, userID, id string) (Share, error) {
+func (s *Service) getShare(ctx context.Context, userID, id string) (share, error) {
 	if !isID(id) {
-		return Share{}, ErrNotFound
+		return share{}, ErrNotFound
 	}
 	sh, err := scanShare(s.pool.QueryRow(ctx, `SELECT `+shareColumns+shareFrom+`
 		WHERE s.id = $1 AND (s.lender_id = $2 OR s.grantee_user_id = $2 OR EXISTS (
 			SELECT 1 FROM group_members gm WHERE gm.group_id = s.grantee_group_id AND gm.user_id = $2))`, id, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Share{}, ErrNotFound
+		return share{}, ErrNotFound
 	}
 	if err != nil {
-		return Share{}, fmt.Errorf("resource: get share: %w", err)
+		return share{}, fmt.Errorf("resource: get share: %w", err)
 	}
 	return sh, nil
 }
 
 func validShareStatus(s string) bool {
 	switch s {
-	case StatusScheduled, StatusActive, StatusPaused, StatusExpired, StatusRevoked, StatusExhausted:
+	case statusScheduled, statusActive, statusPaused, statusExpired, statusRevoked, statusExhausted:
 		return true
 	}
 	return false
 }
 
-func (s *Service) ListShares(ctx context.Context, lenderID, status string, limit int, cursor string) ([]Share, error) {
+func (s *Service) listShares(ctx context.Context, lenderID, status string, limit int, cursor string) ([]share, error) {
 	if status != "" && !validShareStatus(status) {
-		return nil, &ValidationError{Fields: map[string]string{"status": "unknown share status"}}
+		return nil, &validationError{Fields: map[string]string{"status": "unknown share status"}}
 	}
 	after, n := pageArgs(limit, cursor)
 	rows, err := s.pool.Query(ctx, `SELECT `+shareColumns+shareFrom+`
@@ -349,14 +349,14 @@ func (s *Service) ListShares(ctx context.Context, lenderID, status string, limit
 	if err != nil {
 		return nil, fmt.Errorf("resource: list shares: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Share, error) { return scanShare(r) })
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (share, error) { return scanShare(r) })
 	if err != nil {
 		return nil, fmt.Errorf("resource: list shares: %w", err)
 	}
 	return out, nil
 }
 
-// lockShareProvider locks the provider before the share, the order DeleteProvider and UpdateProvider
+// lockShareProvider locks the provider before the share, the order deleteProvider and updateProvider
 // take them in, so the two cannot deadlock. It returns the provider's models, none if it is deleted.
 func lockShareProvider(ctx context.Context, tx pgx.Tx, lenderID, shareID string) ([]string, error) {
 	if !isID(shareID) {
@@ -381,22 +381,22 @@ func lockShareProvider(ctx context.Context, tx pgx.Tx, lenderID, shareID string)
 }
 
 // Grantees get ErrNotFound too: only the lender may change a share.
-func lockLenderShare(ctx context.Context, tx pgx.Tx, lenderID, id string) (Share, error) {
+func lockLenderShare(ctx context.Context, tx pgx.Tx, lenderID, id string) (share, error) {
 	if !isID(id) {
-		return Share{}, ErrNotFound
+		return share{}, ErrNotFound
 	}
 	sh, err := scanShare(tx.QueryRow(ctx, `SELECT `+shareColumns+shareFrom+`
 		WHERE s.id = $1 AND s.lender_id = $2 FOR NO KEY UPDATE OF s`, id, lenderID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Share{}, ErrNotFound
+		return share{}, ErrNotFound
 	}
 	if err != nil {
-		return Share{}, fmt.Errorf("resource: lock share: %w", err)
+		return share{}, fmt.Errorf("resource: lock share: %w", err)
 	}
 	return sh, nil
 }
 
-func partiesOf(sh Share) shareParties {
+func partiesOf(sh share) shareParties {
 	p := shareParties{id: sh.ID, lender: sh.Lender.ID}
 	if sh.Grantee.Type == GranteeGroup {
 		p.group = sh.Grantee.ID
@@ -406,17 +406,17 @@ func partiesOf(sh Share) shareParties {
 	return p
 }
 
-func (s *Service) UpdateShare(ctx context.Context, lenderID, id string, in ShareUpdate) (Share, error) {
+func (s *Service) updateShare(ctx context.Context, lenderID, id string, in shareUpdate) (share, error) {
 	f := fieldErrors{}
 	checkLimits(f, in.USDLimit, in.RequestLimit, in.MaxOutputTokens)
 	if in.Models != nil {
 		checkModels(f, in.Models)
 	}
-	if in.ApprovalMode != nil && *in.ApprovalMode != ApprovalAuto && *in.ApprovalMode != ApprovalAsk {
+	if in.ApprovalMode != nil && *in.ApprovalMode != approvalAuto && *in.ApprovalMode != approvalAsk {
 		f.add("approval_mode", "must be auto or ask")
 	}
 	if err := f.err(); err != nil {
-		return Share{}, err
+		return share{}, err
 	}
 
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
@@ -482,19 +482,19 @@ func (s *Service) UpdateShare(ctx context.Context, lenderID, id string, in Share
 			"The terms of a share with you changed.")
 	})
 	if err != nil {
-		return Share{}, err
+		return share{}, err
 	}
-	return s.GetShare(ctx, lenderID, id)
+	return s.getShare(ctx, lenderID, id)
 }
 
 const (
-	ActionPause  = "pause"
-	ActionResume = "resume"
-	ActionRevoke = "revoke"
+	actionPause  = "pause"
+	actionResume = "resume"
+	actionRevoke = "revoke"
 )
 
-// ChangeShareState: pausing does not stop requests already admitted; only revoking calls OnSharesStopped.
-func (s *Service) ChangeShareState(ctx context.Context, lenderID, id, action string) (Share, error) {
+// changeShareState: pausing does not stop requests already admitted; only revoking calls OnSharesStopped.
+func (s *Service) changeShareState(ctx context.Context, lenderID, id, action string) (share, error) {
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		cur, err := lockLenderShare(ctx, tx, lenderID, id)
 		if err != nil {
@@ -503,20 +503,20 @@ func (s *Service) ChangeShareState(ctx context.Context, lenderID, id, action str
 		now := s.clock()
 		var status, title string
 		switch {
-		case action == ActionPause && cur.Status == StatusActive:
-			status, title = StatusPaused, "Share paused"
-		case action == ActionResume && cur.Status == StatusPaused:
+		case action == actionPause && cur.Status == statusActive:
+			status, title = statusPaused, "Share paused"
+		case action == actionResume && cur.Status == statusPaused:
 			used := limitsUsedUp(cur.Terms.USDLimit, cur.Terms.RequestLimit, cur.Spent.Nanos(), cur.RequestsUsed)
-			status, title = statusFor(StatusActive, *cur.Terms.StartsAt, cur.Terms.EndsAt, used, now), "Share resumed"
-		case action == ActionRevoke && !isTerminal(cur.Status):
-			status, title = StatusRevoked, "Share revoked"
-		case action != ActionPause && action != ActionResume && action != ActionRevoke:
+			status, title = statusFor(statusActive, *cur.Terms.StartsAt, cur.Terms.EndsAt, used, now), "Share resumed"
+		case action == actionRevoke && !isTerminal(cur.Status):
+			status, title = statusRevoked, "Share revoked"
+		case action != actionPause && action != actionResume && action != actionRevoke:
 			return ErrNotFound
 		case isTerminal(cur.Status):
 			return stoppedShare(cur.Status)
-		case action == ActionPause && cur.Status == StatusPaused:
+		case action == actionPause && cur.Status == statusPaused:
 			return conflict("This share is already paused.")
-		case action == ActionPause:
+		case action == actionPause:
 			return conflict("Only an active share can be paused.")
 		default:
 			return conflict("This share is not paused.")
@@ -527,12 +527,12 @@ func (s *Service) ChangeShareState(ctx context.Context, lenderID, id, action str
 		return notifyGrantees(ctx, tx, partiesOf(cur), "share_changed", title, "A share with you changed state.")
 	})
 	if err != nil {
-		return Share{}, err
+		return share{}, err
 	}
-	if action == ActionRevoke {
+	if action == actionRevoke {
 		s.sharesStopped([]string{id}, ErrShareRevoked)
 	}
-	return s.GetShare(ctx, lenderID, id)
+	return s.getShare(ctx, lenderID, id)
 }
 
 type shareParties struct {

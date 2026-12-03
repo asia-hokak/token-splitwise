@@ -30,7 +30,7 @@ const shutdownTimeout = 15 * time.Second
 const inFlightGrace = 5 * time.Second
 
 func Run(ctx context.Context) error {
-	cfg, err := LoadConfig(os.Getenv)
+	cfg, err := loadConfig(os.Getenv)
 	if err != nil {
 		return fmt.Errorf("invalid configuration:\n%w", err)
 	}
@@ -51,7 +51,7 @@ func Run(ctx context.Context) error {
 
 	deps := &handlerDeps{
 		allowedOrigins: map[string]bool{},
-		tls:            cfg.TLS(),
+		tls:            cfg.tls(),
 		pool:           pool,
 		limiters:       defaultLimiters(),
 	}
@@ -85,7 +85,7 @@ const shareSweepInterval = 2 * time.Second
 
 // wire is the one place domains are assembled: authenticators onto deps, routes returned.
 // Background work it starts stops with ctx.
-func wire(ctx context.Context, cfg Config, pool *pgxpool.Pool, deps *handlerDeps) ([]api.Route, *eventHub, error) {
+func wire(ctx context.Context, cfg config, pool *pgxpool.Pool, deps *handlerDeps) ([]api.Route, *eventHub, error) {
 	if err := ledger.LoadRateCards(ctx, pool, accounting.AnthropicRateCards()); err != nil {
 		return nil, nil, err
 	}
@@ -146,7 +146,7 @@ func rateCard(ctx context.Context, q storage.Querier, kind, model string, at tim
 	return card, nil
 }
 
-func serve(ctx context.Context, cfg Config, handler http.Handler, onShutdown func()) error {
+func serve(ctx context.Context, cfg config, handler http.Handler, onShutdown func()) error {
 	reqCtx, cancelRequests := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelRequests()
 	srv := &http.Server{
@@ -166,12 +166,12 @@ func serve(ctx context.Context, cfg Config, handler http.Handler, onShutdown fun
 	errCh := make(chan error, 1)
 	go func() {
 		scheme := "http"
-		if cfg.TLS() {
+		if cfg.tls() {
 			scheme = "https"
 		}
 		slog.Info("server listening", "addr", cfg.HTTPAddr, "scheme", scheme)
 		var err error
-		if cfg.TLS() {
+		if cfg.tls() {
 			err = srv.ListenAndServeTLS(cfg.TLSCertFile, cfg.TLSKeyFile)
 		} else {
 			err = srv.ListenAndServe()

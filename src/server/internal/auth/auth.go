@@ -20,33 +20,33 @@ import (
 )
 
 var (
-	// ErrUnauthenticated never says which credential check failed. It is api's value so
+	// errUnauthenticated never says which credential check failed. It is api's value so
 	// management's middleware recognises it.
-	ErrUnauthenticated = api.ErrUnauthenticated
-	// ErrNotFound also covers objects the principal may not see.
-	ErrNotFound  = errors.New("auth: not found")
-	ErrConflict  = errors.New("auth: conflict")
-	ErrForbidden = errors.New("auth: forbidden")
+	errUnauthenticated = api.ErrUnauthenticated
+	// errNotFound also covers objects the principal may not see.
+	errNotFound  = errors.New("auth: not found")
+	errConflict  = errors.New("auth: conflict")
+	errForbidden = errors.New("auth: forbidden")
 )
 
-// ValidationError maps contract field names to client-safe messages.
-type ValidationError struct {
+// validationError maps contract field names to client-safe messages.
+type validationError struct {
 	Fields map[string]string
 }
 
-func (e *ValidationError) Error() string {
+func (e *validationError) Error() string {
 	return "auth: invalid " + strings.Join(slices.Sorted(maps.Keys(e.Fields)), ", ")
 }
 
 func invalid(field, message string) error {
-	return &ValidationError{Fields: map[string]string{field: message}}
+	return &validationError{Fields: map[string]string{field: message}}
 }
 
-// conflictError is ErrConflict with a message the handler shows the caller as is.
+// conflictError is errConflict with a message the handler shows the caller as is.
 type conflictError struct{ message string }
 
 func (e *conflictError) Error() string        { return "auth: conflict: " + e.message }
-func (e *conflictError) Is(target error) bool { return target == ErrConflict }
+func (e *conflictError) Is(target error) bool { return target == errConflict }
 
 func conflict(message string) error { return &conflictError{message} }
 
@@ -80,32 +80,32 @@ func New(pool *pgxpool.Pool, revoker ShareRevoker) *Service {
 	return &Service{pool: pool, revoker: revoker, kdfSlots: make(chan struct{}, maxConcurrentKDF)}
 }
 
-type User struct {
+type user struct {
 	ID          string
 	Handle      string
 	DisplayName string
 	CreatedAt   time.Time
 }
 
-type UserRef struct {
+type userRef struct {
 	ID          string
 	Handle      string
 	DisplayName string
 }
 
-func (s *Service) User(ctx context.Context, userID string) (User, error) {
+func (s *Service) user(ctx context.Context, userID string) (user, error) {
 	if !isUUID(userID) {
-		return User{}, ErrNotFound
+		return user{}, errNotFound
 	}
-	var u User
+	var u user
 	err := s.pool.QueryRow(ctx,
 		`SELECT id, handle, display_name, created_at FROM users WHERE id = $1`, userID,
 	).Scan(&u.ID, &u.Handle, &u.DisplayName, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return User{}, ErrNotFound
+		return user{}, errNotFound
 	}
 	if err != nil {
-		return User{}, fmt.Errorf("auth: get user: %w", err)
+		return user{}, fmt.Errorf("auth: get user: %w", err)
 	}
 	return u, nil
 }

@@ -14,13 +14,13 @@ import (
 )
 
 const (
-	KindAnthropic        = "anthropic"
-	KindOpenAI           = "openai"
-	KindOpenAICompatible = "openai_compatible"
+	kindAnthropic        = "anthropic"
+	kindOpenAI           = "openai"
+	kindOpenAICompatible = "openai_compatible"
 
-	VisibilityPrivate = "private"
-	VisibilityFriends = "friends"
-	VisibilityGroups  = "groups"
+	visibilityPrivate = "private"
+	visibilityFriends = "friends"
+	visibilityGroups  = "groups"
 )
 
 const (
@@ -31,8 +31,8 @@ const (
 	maxDisplayName    = 64
 )
 
-// Provider never carries the credential.
-type Provider struct {
+// provider never carries the credential.
+type provider struct {
 	ID              string
 	OwnerID         string
 	Kind            string
@@ -45,7 +45,7 @@ type Provider struct {
 	CreatedAt       time.Time
 }
 
-type ProviderCreate struct {
+type providerCreate struct {
 	Kind            string
 	DisplayName     string
 	BaseURL         string // required for openai_compatible, ignored otherwise
@@ -55,7 +55,7 @@ type ProviderCreate struct {
 	VisibleGroupIDs []string
 }
 
-type ProviderUpdate struct {
+type providerUpdate struct {
 	DisplayName     *string
 	Credential      *string
 	Models          []string // nil = unchanged
@@ -68,8 +68,8 @@ const providerColumns = `p.id, p.owner_id, p.kind, p.display_name, COALESCE(p.ba
 	ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id ORDER BY m.model),
 	ARRAY(SELECT v.group_id::text FROM provider_visible_groups v WHERE v.provider_id = p.id ORDER BY v.group_id)`
 
-func (s *Service) scanProvider(row pgx.Row) (Provider, error) {
-	var p Provider
+func (s *Service) scanProvider(row pgx.Row) (provider, error) {
+	var p provider
 	err := row.Scan(&p.ID, &p.OwnerID, &p.Kind, &p.DisplayName, &p.BaseURL, &p.Visibility,
 		&p.CredentialSet, &p.CreatedAt, &p.Models, &p.VisibleGroupIDs)
 	p.CredentialSet = p.CredentialSet && !s.isUnreadable(p.ID)
@@ -106,12 +106,12 @@ func checkModels(f fieldErrors, models []string) {
 
 func checkVisibility(f fieldErrors, visibility string, groupIDs []string) []string {
 	switch visibility {
-	case VisibilityPrivate, VisibilityFriends:
+	case visibilityPrivate, visibilityFriends:
 		if len(groupIDs) > 0 {
 			f.add("visible_group_ids", "allowed only when visibility is groups")
 		}
 		return nil
-	case VisibilityGroups:
+	case visibilityGroups:
 		if len(groupIDs) == 0 {
 			f.add("visible_group_ids", "required when visibility is groups")
 			return nil
@@ -147,7 +147,7 @@ func checkOwnGroups(ctx context.Context, q storage.Querier, ownerID string, grou
 		return fmt.Errorf("resource: check visible groups: %w", err)
 	}
 	if n != len(groupIDs) {
-		return &ValidationError{Fields: map[string]string{"visible_group_ids": "must be groups you belong to"}}
+		return &validationError{Fields: map[string]string{"visible_group_ids": "must be groups you belong to"}}
 	}
 	return nil
 }
@@ -157,14 +157,14 @@ func (s *Service) checkBaseURL(ctx context.Context, f fieldErrors, kind, raw str
 		f.add("base_url", fmt.Sprintf("must be at most %d characters", maxBaseURLLength))
 		return ""
 	}
-	if kind != KindOpenAICompatible {
+	if kind != kindOpenAICompatible {
 		return ""
 	}
 	if raw == "" {
 		f.add("base_url", "required for openai_compatible")
 		return ""
 	}
-	u, err := s.guard.ValidateBaseURL(ctx, raw)
+	u, err := s.guard.validateBaseURL(ctx, raw)
 	if err != nil {
 		f.add("base_url", err.Error()) // never echoes the input
 		return ""
@@ -172,11 +172,11 @@ func (s *Service) checkBaseURL(ctx context.Context, f fieldErrors, kind, raw str
 	return u
 }
 
-// CreateProvider generates the id before the insert because it is the credential's AAD.
-func (s *Service) CreateProvider(ctx context.Context, ownerID string, in ProviderCreate) (Provider, error) {
+// createProvider generates the id before the insert because it is the credential's AAD.
+func (s *Service) createProvider(ctx context.Context, ownerID string, in providerCreate) (provider, error) {
 	f := fieldErrors{}
 	switch in.Kind {
-	case KindAnthropic, KindOpenAI, KindOpenAICompatible:
+	case kindAnthropic, kindOpenAI, kindOpenAICompatible:
 	default:
 		f.add("kind", "must be anthropic, openai or openai_compatible")
 	}
@@ -190,7 +190,7 @@ func (s *Service) CreateProvider(ctx context.Context, ownerID string, in Provide
 	groups := checkVisibility(f, in.Visibility, in.VisibleGroupIDs)
 	baseURL := s.checkBaseURL(ctx, f, in.Kind, in.BaseURL) // DNS happens outside the transaction
 	if err := f.err(); err != nil {
-		return Provider{}, err
+		return provider{}, err
 	}
 
 	var id string
@@ -201,7 +201,7 @@ func (s *Service) CreateProvider(ctx context.Context, ownerID string, in Provide
 		if err := tx.QueryRow(ctx, `SELECT uuidv7()::text`).Scan(&id); err != nil {
 			return fmt.Errorf("resource: new provider id: %w", err)
 		}
-		ct, nonce, version, err := s.sealer.Seal(id, []byte(in.Credential))
+		ct, nonce, version, err := s.sealer.seal(id, []byte(in.Credential))
 		if err != nil {
 			return err
 		}
@@ -219,9 +219,9 @@ func (s *Service) CreateProvider(ctx context.Context, ownerID string, in Provide
 		return setVisibleGroups(ctx, tx, id, groups)
 	})
 	if err != nil {
-		return Provider{}, err
+		return provider{}, err
 	}
-	return s.GetProvider(ctx, ownerID, id)
+	return s.getProvider(ctx, ownerID, id)
 }
 
 func setVisibleGroups(ctx context.Context, tx pgx.Tx, providerID string, groupIDs []string) error {
@@ -238,22 +238,22 @@ func setVisibleGroups(ctx context.Context, tx pgx.Tx, providerID string, groupID
 	return nil
 }
 
-func (s *Service) GetProvider(ctx context.Context, ownerID, id string) (Provider, error) {
+func (s *Service) getProvider(ctx context.Context, ownerID, id string) (provider, error) {
 	if !isID(id) {
-		return Provider{}, ErrNotFound
+		return provider{}, ErrNotFound
 	}
 	p, err := s.scanProvider(s.pool.QueryRow(ctx, `SELECT `+providerColumns+` FROM providers p
 		WHERE p.id = $1 AND p.owner_id = $2 AND p.deleted_at IS NULL`, id, ownerID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Provider{}, ErrNotFound
+		return provider{}, ErrNotFound
 	}
 	if err != nil {
-		return Provider{}, fmt.Errorf("resource: get provider: %w", err)
+		return provider{}, fmt.Errorf("resource: get provider: %w", err)
 	}
 	return p, nil
 }
 
-func (s *Service) ListProviders(ctx context.Context, ownerID string, limit int, cursor string) ([]Provider, error) {
+func (s *Service) listProviders(ctx context.Context, ownerID string, limit int, cursor string) ([]provider, error) {
 	after, n := pageArgs(limit, cursor)
 	rows, err := s.pool.Query(ctx, `SELECT `+providerColumns+` FROM providers p
 		WHERE p.owner_id = $1 AND p.deleted_at IS NULL AND ($2::uuid IS NULL OR p.id < $2::uuid)
@@ -261,17 +261,17 @@ func (s *Service) ListProviders(ctx context.Context, ownerID string, limit int, 
 	if err != nil {
 		return nil, fmt.Errorf("resource: list providers: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Provider, error) { return s.scanProvider(r) })
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (provider, error) { return s.scanProvider(r) })
 	if err != nil {
 		return nil, fmt.Errorf("resource: list providers: %w", err)
 	}
 	return out, nil
 }
 
-// UpdateProvider refuses to remove a model that a non-terminal share still grants.
-func (s *Service) UpdateProvider(ctx context.Context, ownerID, id string, in ProviderUpdate) (Provider, error) {
+// updateProvider refuses to remove a model that a non-terminal share still grants.
+func (s *Service) updateProvider(ctx context.Context, ownerID, id string, in providerUpdate) (provider, error) {
 	if !isID(id) {
-		return Provider{}, ErrNotFound
+		return provider{}, ErrNotFound
 	}
 	f := fieldErrors{}
 	if in.DisplayName != nil && !validDisplayName(*in.DisplayName) {
@@ -284,7 +284,7 @@ func (s *Service) UpdateProvider(ctx context.Context, ownerID, id string, in Pro
 		checkModels(f, in.Models)
 	}
 	if err := f.err(); err != nil {
-		return Provider{}, err
+		return provider{}, err
 	}
 
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
@@ -301,7 +301,7 @@ func (s *Service) UpdateProvider(ctx context.Context, ownerID, id string, in Pro
 		if in.Visibility != nil {
 			visibility = *in.Visibility
 		}
-		if groupIDs == nil && visibility == VisibilityGroups && cur.Visibility == VisibilityGroups {
+		if groupIDs == nil && visibility == visibilityGroups && cur.Visibility == visibilityGroups {
 			groupIDs = cur.VisibleGroupIDs
 		}
 		groups := checkVisibility(f, visibility, groupIDs)
@@ -318,7 +318,7 @@ func (s *Service) UpdateProvider(ctx context.Context, ownerID, id string, in Pro
 			}
 		}
 		if in.Credential != nil {
-			ct, nonce, version, err := s.sealer.Seal(id, []byte(*in.Credential))
+			ct, nonce, version, err := s.sealer.seal(id, []byte(*in.Credential))
 			if err != nil {
 				return err
 			}
@@ -338,12 +338,12 @@ func (s *Service) UpdateProvider(ctx context.Context, ownerID, id string, in Pro
 		return setVisibleGroups(ctx, tx, id, groups)
 	})
 	if err != nil {
-		return Provider{}, err
+		return provider{}, err
 	}
 	if in.Credential != nil {
 		s.forgetUnreadable(id)
 	}
-	return s.GetProvider(ctx, ownerID, id)
+	return s.getProvider(ctx, ownerID, id)
 }
 
 func replaceProviderModels(ctx context.Context, tx pgx.Tx, providerID string, old, next []string) error {
@@ -375,7 +375,7 @@ func replaceProviderModels(ctx context.Context, tx pgx.Tx, providerID string, ol
 	return nil
 }
 
-func (s *Service) DeleteProvider(ctx context.Context, ownerID, id string) error {
+func (s *Service) deleteProvider(ctx context.Context, ownerID, id string) error {
 	if !isID(id) {
 		return ErrNotFound
 	}

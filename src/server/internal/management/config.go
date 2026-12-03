@@ -17,8 +17,8 @@ import (
 
 const defaultHTTPAddr = "127.0.0.1:8080"
 
-// Config holds secrets (DatabaseURL, CredentialKey): never log or format it.
-type Config struct {
+// config holds secrets (DatabaseURL, CredentialKey): never log or format it.
+type config struct {
 	HTTPAddr       string
 	PublicURL      string
 	AllowedOrigins []string // includes PublicURL's origin, which the dashboard posts from
@@ -34,14 +34,14 @@ type Config struct {
 	UpstreamIdleTimeout        time.Duration
 }
 
-func (c Config) TLS() bool { return c.TLSCertFile != "" }
+func (c config) tls() bool { return c.TLSCertFile != "" }
 
-// LoadConfig reports every problem, each naming its variable and never its value.
-func LoadConfig(getenv func(string) string) (Config, error) {
+// loadConfig reports every problem, each naming its variable and never its value.
+func loadConfig(getenv func(string) string) (config, error) {
 	var errs []error
 	bad := func(name, msg string) { errs = append(errs, errors.New(name+": "+msg)) }
 
-	c := Config{
+	c := config{
 		HTTPAddr:     getenv("TS_HTTP_ADDR"),
 		DatabaseURL:  getenv("TS_DATABASE_URL"),
 		TLSCertFile:  getenv("TS_TLS_CERT_FILE"),
@@ -145,7 +145,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 
 	if len(errs) > 0 {
-		return Config{}, errors.Join(errs...)
+		return config{}, errors.Join(errs...)
 	}
 	return c, nil
 }

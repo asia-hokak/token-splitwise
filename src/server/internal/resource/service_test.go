@@ -106,10 +106,10 @@ func (f *fixture) group(name string, owner string, members ...string) string {
 	return id
 }
 
-func (f *fixture) provider(owner, visibility string, groups ...string) Provider {
+func (f *fixture) provider(owner, visibility string, groups ...string) provider {
 	f.t.Helper()
-	p, err := f.s.CreateProvider(f.ctx, owner, ProviderCreate{
-		Kind: KindAnthropic, DisplayName: "Claude", Credential: "synthetic-credential",
+	p, err := f.s.createProvider(f.ctx, owner, providerCreate{
+		Kind: kindAnthropic, DisplayName: "Claude", Credential: "synthetic-credential",
 		Models: []string{"model-a", "model-b"}, Visibility: visibility, VisibleGroupIDs: groups,
 	})
 	if err != nil {
@@ -128,16 +128,16 @@ func usd(s string) *accounting.Money {
 
 func intp(n int) *int { return &n }
 
-func (f *fixture) terms(models ...string) ShareTerms {
+func (f *fixture) terms(models ...string) shareTerms {
 	if len(models) == 0 {
 		models = []string{"model-a"}
 	}
-	return ShareTerms{EndsAt: f.now.Add(24 * time.Hour), Models: models}
+	return shareTerms{EndsAt: f.now.Add(24 * time.Hour), Models: models}
 }
 
-func (f *fixture) share(lender, providerID string, grantee Grantee, mode string, t ShareTerms) Share {
+func (f *fixture) share(lender, providerID string, grantee Grantee, mode string, t shareTerms) share {
 	f.t.Helper()
-	sh, err := f.s.CreateShare(f.ctx, lender, ShareCreate{ProviderID: providerID, Grantee: grantee, ApprovalMode: mode, Terms: t})
+	sh, err := f.s.createShare(f.ctx, lender, shareCreate{ProviderID: providerID, Grantee: grantee, ApprovalMode: mode, Terms: t})
 	if err != nil {
 		f.t.Fatalf("CreateShare: %v", err)
 	}
@@ -187,7 +187,7 @@ func wantErr(t *testing.T, err, want error) {
 
 func wantFields(t *testing.T, err error, fields ...string) {
 	t.Helper()
-	var v *ValidationError
+	var v *validationError
 	if !errors.As(err, &v) {
 		t.Fatalf("err = %v, want *ValidationError on %v", err, fields)
 	}

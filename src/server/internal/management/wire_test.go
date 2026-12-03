@@ -32,7 +32,7 @@ func wiredWith(t *testing.T, deps *handlerDeps) (http.Handler, *pgxpool.Pool, *e
 	t.Helper()
 	pool := storagetest.NewDB(t)
 	deps.pool = pool
-	cfg := Config{CredentialKey: make([]byte, 32)}
+	cfg := config{CredentialKey: make([]byte, 32)}
 	rand.Read(cfg.CredentialKey)
 	routes, hub, err := wire(t.Context(), cfg, pool, deps)
 	if err != nil {
@@ -442,7 +442,7 @@ func TestServeCancelsInFlightRequestsAtShutdown(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, Config{HTTPAddr: addr}, h, func() {}) }()
+	go func() { done <- serve(ctx, config{HTTPAddr: addr}, h, func() {}) }()
 
 	var resp *http.Response
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {

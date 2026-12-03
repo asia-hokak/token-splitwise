@@ -175,7 +175,7 @@ func TestShareRoutes(t *testing.T) {
 	f.befriend(alice, bob)
 	ours := f.group("ours", alice, bob)
 	theirs := f.group("theirs", carol)
-	p := f.provider(alice, VisibilityFriends)
+	p := f.provider(alice, visibilityFriends)
 
 	sh := f.want(http.StatusCreated, alice, "POST", "/shares", shareBody(p.ID, userGrantee(bob), `,"usd_limit":{"amount":"10.00","currency":"USD"}`))
 	onlyKeys(t, sh, "id", "provider", "lender", "grantee", "status", "approval_mode", "terms", "spent", "requests_used", "created_at")
@@ -253,9 +253,9 @@ func TestBorrowRoute(t *testing.T) {
 	f.befriend(alice, bob)
 	f.befriend(bob, carol)
 	theirs := f.group("theirs", carol, alice)
-	p := f.provider(alice, VisibilityFriends)
-	groupOnly := f.provider(carol, VisibilityGroups, theirs)
-	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, f.terms())
+	p := f.provider(alice, visibilityFriends)
+	groupOnly := f.provider(carol, visibilityGroups, theirs)
+	sh := f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms())
 
 	list := itemsOf(f.want(http.StatusOK, bob, "GET", "/borrow", ""))
 	if got := ids(list, borrowedID); !slices.Contains(got, p.ID) || slices.Contains(got, groupOnly.ID) {
@@ -281,7 +281,7 @@ func TestShareRequestRoutes(t *testing.T) {
 	f := newFixture(t)
 	owner, asker, stranger := f.user("owner"), f.user("asker"), f.user("stranger")
 	f.befriend(owner, asker)
-	p := f.provider(owner, VisibilityFriends)
+	p := f.provider(owner, visibilityFriends)
 	ask := `{"provider_id":"` + p.ID + `","terms":{"ends_at":"` + inADay() + `","models":["model-a"]},"message":"please"}`
 	counter := `{"ends_at":"` + inADay() + `","models":["model-a"],"request_limit":10}`
 
@@ -340,7 +340,7 @@ func TestGroupShareRequestShowsTheGroup(t *testing.T) {
 	f := newFixture(t)
 	owner, asker := f.user("owner"), f.user("asker")
 	g := f.group("Night Shift", owner, asker)
-	p := f.provider(owner, VisibilityGroups, g)
+	p := f.provider(owner, visibilityGroups, g)
 	body := `{"provider_id":"` + p.ID + `","group_id":"` + g + `","terms":{"ends_at":"` + inADay() + `","models":["model-a"]}}`
 
 	req := f.want(http.StatusCreated, asker, "POST", "/share-requests", body)
@@ -385,41 +385,41 @@ func TestConflictMessages(t *testing.T) {
 		f.befriend(a, b)
 		return a, b
 	}
-	share := func(terms ShareTerms) (string, string) {
+	share := func(terms shareTerms) (string, string) {
 		lender, borrower := friends()
-		p := f.provider(lender, VisibilityFriends)
-		return lender, f.share(lender, p.ID, toUser(borrower), ApprovalAuto, terms).ID
+		p := f.provider(lender, visibilityFriends)
+		return lender, f.share(lender, p.ID, toUser(borrower), approvalAuto, terms).ID
 	}
 	changeShare := func(lender, id, action string) {
-		if _, err := f.s.ChangeShareState(f.ctx, lender, id, action); err != nil {
+		if _, err := f.s.changeShareState(f.ctx, lender, id, action); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ask := func(asker string, p Provider, group string, terms ShareTerms) string {
-		r, err := f.s.CreateShareRequest(f.ctx, asker, ShareRequestCreate{ProviderID: p.ID, GroupID: group, Terms: terms})
+	ask := func(asker string, p provider, group string, terms shareTerms) string {
+		r, err := f.s.createShareRequest(f.ctx, asker, shareRequestCreate{ProviderID: p.ID, GroupID: group, Terms: terms})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return r.ID
 	}
-	friendRequest := func() (owner, asker string, p Provider, id string) {
+	friendRequest := func() (owner, asker string, p provider, id string) {
 		owner, asker = friends()
-		p = f.provider(owner, VisibilityFriends)
+		p = f.provider(owner, visibilityFriends)
 		return owner, asker, p, ask(asker, p, "", f.terms())
 	}
 	groupRequest := func() (owner, asker, group, id string) {
 		owner, asker = user(), user()
 		group = f.group("g", user(), owner, asker)
-		p := f.provider(owner, VisibilityGroups, group)
+		p := f.provider(owner, visibilityGroups, group)
 		return owner, asker, group, ask(asker, p, group, f.terms())
 	}
 	counter := func(owner, id string) {
-		if _, err := f.s.CounterShareRequest(f.ctx, owner, id, f.terms()); err != nil {
+		if _, err := f.s.counterShareRequest(f.ctx, owner, id, f.terms()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	decline := func(owner, id string) {
-		if _, err := f.s.DeclineShareRequest(f.ctx, owner, id); err != nil {
+		if _, err := f.s.declineShareRequest(f.ctx, owner, id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -434,7 +434,7 @@ func TestConflictMessages(t *testing.T) {
 	}{
 		{"edit a revoked share", "This share was revoked.", func() [4]string {
 			lender, id := share(f.terms())
-			changeShare(lender, id, ActionRevoke)
+			changeShare(lender, id, actionRevoke)
 			return [4]string{lender, "PATCH", "/shares/" + id, `{"request_limit":5}`}
 		}},
 		{"edit an expired share", "This share has expired.", func() [4]string {
@@ -444,12 +444,12 @@ func TestConflictMessages(t *testing.T) {
 		}},
 		{"revoke a revoked share", "This share was revoked.", func() [4]string {
 			lender, id := share(f.terms())
-			changeShare(lender, id, ActionRevoke)
+			changeShare(lender, id, actionRevoke)
 			return post(lender, "/shares/"+id+"/revoke", "")
 		}},
 		{"pause a paused share", "This share is already paused.", func() [4]string {
 			lender, id := share(f.terms())
-			changeShare(lender, id, ActionPause)
+			changeShare(lender, id, actionPause)
 			return post(lender, "/shares/"+id+"/pause", "")
 		}},
 		{"pause a scheduled share", "Only an active share can be paused.", func() [4]string {
@@ -465,8 +465,8 @@ func TestConflictMessages(t *testing.T) {
 		}},
 		{"remove a shared model", "A share still grants a model you are removing; revoke or change that share first.", func() [4]string {
 			lender, borrower := friends()
-			p := f.provider(lender, VisibilityFriends)
-			f.share(lender, p.ID, toUser(borrower), ApprovalAuto, f.terms("model-a"))
+			p := f.provider(lender, visibilityFriends)
+			f.share(lender, p.ID, toUser(borrower), approvalAuto, f.terms("model-a"))
 			return [4]string{lender, "PATCH", "/providers/" + p.ID, `{"models":["model-b"]}`}
 		}},
 		{"ask twice", "You already have an open request for this provider.", func() [4]string {
@@ -476,7 +476,7 @@ func TestConflictMessages(t *testing.T) {
 		{"accept after the provider is deleted", "This provider was deleted.", func() [4]string {
 			owner, asker, p, id := friendRequest()
 			counter(owner, id)
-			if err := f.s.DeleteProvider(f.ctx, owner, p.ID); err != nil {
+			if err := f.s.deleteProvider(f.ctx, owner, p.ID); err != nil {
 				t.Fatal(err)
 			}
 			return post(asker, "/share-requests/"+id+"/accept", "")
@@ -526,7 +526,7 @@ func TestConflictMessages(t *testing.T) {
 		}},
 		{"accept a model the provider dropped", "The requested terms no longer fit this provider.", func() [4]string {
 			owner, _, p, id := friendRequest()
-			if _, err := f.s.UpdateProvider(f.ctx, owner, p.ID, ProviderUpdate{Models: []string{"model-b"}}); err != nil {
+			if _, err := f.s.updateProvider(f.ctx, owner, p.ID, providerUpdate{Models: []string{"model-b"}}); err != nil {
 				t.Fatal(err)
 			}
 			return post(owner, "/share-requests/"+id+"/accept", "")
@@ -560,7 +560,7 @@ func TestConflictMessages(t *testing.T) {
 }
 
 func TestBareConflictIsStill409(t *testing.T) {
-	for _, err := range []error{ErrConflict, fmt.Errorf("resource: wrapped: %w", ErrConflict)} {
+	for _, err := range []error{errConflict, fmt.Errorf("resource: wrapped: %w", errConflict)} {
 		rec := httptest.NewRecorder()
 		writeError(rec, httptest.NewRequest("POST", "/shares", nil), err)
 		var out struct {

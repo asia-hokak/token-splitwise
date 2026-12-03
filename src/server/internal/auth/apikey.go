@@ -18,12 +18,12 @@ const apiKeyDisplayPrefix = 12
 // Counts unrevoked keys only; revoking one frees a slot.
 const maxAPIKeys = 25
 
-var errTooManyAPIKeys = fmt.Errorf("%w: api key limit reached", ErrConflict)
+var errTooManyAPIKeys = fmt.Errorf("%w: api key limit reached", errConflict)
 
 // Throttles last_used_at so the proxy hot path does not write on every request.
 const lastUsedGranularity = time.Minute
 
-type APIKey struct {
+type apiKey struct {
 	ID         string
 	Name       string
 	Prefix     string
@@ -31,13 +31,13 @@ type APIKey struct {
 	LastUsedAt *time.Time
 }
 
-// CreateAPIKey is the only place the secret is ever returned; only its hash is stored.
-func (s *Service) CreateAPIKey(ctx context.Context, userID, name string) (APIKey, string, error) {
+// createAPIKey is the only place the secret is ever returned; only its hash is stored.
+func (s *Service) createAPIKey(ctx context.Context, userID, name string) (apiKey, string, error) {
 	if err := checkText("name", name, 64); err != nil {
-		return APIKey{}, "", err
+		return apiKey{}, "", err
 	}
 	secret, digest := newToken(apiKeyPrefix)
-	k := APIKey{Name: name, Prefix: secret[:apiKeyDisplayPrefix]}
+	k := apiKey{Name: name, Prefix: secret[:apiKeyDisplayPrefix]}
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lockUser(ctx, tx, userID); err != nil {
 			return err
@@ -59,13 +59,13 @@ func (s *Service) CreateAPIKey(ctx context.Context, userID, name string) (APIKey
 		return nil
 	})
 	if err != nil {
-		return APIKey{}, "", err
+		return apiKey{}, "", err
 	}
 	return k, secret, nil
 }
 
 // Every List method returns up to limit+1 rows so the caller can tell whether a next page exists.
-func (s *Service) ListAPIKeys(ctx context.Context, userID string, limit int, cursor string) ([]APIKey, error) {
+func (s *Service) listAPIKeys(ctx context.Context, userID string, limit int, cursor string) ([]apiKey, error) {
 	after, err := cursorArg(cursor)
 	if err != nil {
 		return nil, err
@@ -76,8 +76,8 @@ func (s *Service) ListAPIKeys(ctx context.Context, userID string, limit int, cur
 	if err != nil {
 		return nil, fmt.Errorf("auth: list api keys: %w", err)
 	}
-	keys, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (APIKey, error) {
-		var k APIKey
+	keys, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (apiKey, error) {
+		var k apiKey
 		err := r.Scan(&k.ID, &k.Name, &k.Prefix, &k.CreatedAt, &k.LastUsedAt)
 		return k, err
 	})
@@ -87,9 +87,9 @@ func (s *Service) ListAPIKeys(ctx context.Context, userID string, limit int, cur
 	return keys, nil
 }
 
-func (s *Service) RevokeAPIKey(ctx context.Context, userID, keyID string) error {
+func (s *Service) revokeAPIKey(ctx context.Context, userID, keyID string) error {
 	if !isUUID(keyID) {
-		return ErrNotFound
+		return errNotFound
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE api_keys SET revoked_at = now()
 		WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`, keyID, userID)
@@ -97,7 +97,7 @@ func (s *Service) RevokeAPIKey(ctx context.Context, userID, keyID string) error 
 		return fmt.Errorf("auth: revoke api key: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+		return errNotFound
 	}
 	return nil
 }
@@ -105,7 +105,7 @@ func (s *Service) RevokeAPIKey(ctx context.Context, userID, keyID string) error 
 func (s *Service) AuthenticateProxyKey(ctx context.Context, key string) (userID string, err error) {
 	digest := digestOf(key, apiKeyPrefix)
 	if digest == nil {
-		return "", ErrUnauthenticated
+		return "", errUnauthenticated
 	}
 	var id string
 	var stored []byte
@@ -115,13 +115,13 @@ func (s *Service) AuthenticateProxyKey(ctx context.Context, key string) (userID 
 		FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL`, digest, lastUsedGranularity.Seconds(),
 	).Scan(&id, &userID, &stored, &stale)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrUnauthenticated
+		return "", errUnauthenticated
 	}
 	if err != nil {
 		return "", fmt.Errorf("auth: find api key: %w", err)
 	}
 	if subtle.ConstantTimeCompare(stored, digest) != 1 {
-		return "", ErrUnauthenticated
+		return "", errUnauthenticated
 	}
 	if stale {
 		// Re-testing staleness makes concurrent requests write at most once.

@@ -62,13 +62,13 @@ const (
 func Routes(ctx context.Context, d Deps) (routes []api.Route, cancelShares func(stopped map[string]error)) {
 	h := newHandler(d)
 	go h.runWatchdog(ctx)
-	return h.routes(), h.registry.CancelShares
+	return h.routes(), h.registry.cancelShares
 }
 
 type handler struct {
 	d        Deps
 	client   *http.Client
-	registry *Registry
+	registry *registry
 	slots    *slots
 }
 
@@ -82,7 +82,7 @@ func newHandler(d Deps) *handler {
 	if d.IdleTimeout <= 0 {
 		d.IdleTimeout = DefaultIdleTimeout
 	}
-	return &handler{d: d, client: NewClient(d.Dial, d.HeaderTimeout), registry: &Registry{},
+	return &handler{d: d, client: newClient(d.Dial, d.HeaderTimeout), registry: &registry{},
 		slots: &slots{perUser: maxInFlightPerUser, total: maxInFlightTotal}}
 }
 
@@ -94,7 +94,7 @@ func (h *handler) routes() []api.Route {
 }
 
 func (h *handler) runWatchdog(ctx context.Context) {
-	Watchdog{Registry: h.registry, Every: h.d.WatchdogEvery, Check: h.d.StoppedGrants}.Run(ctx)
+	watchdog{Registry: h.registry, Every: h.d.WatchdogEvery, Check: h.d.StoppedGrants}.run(ctx)
 }
 
 type modelEntry struct {
@@ -151,9 +151,9 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	req, err := ParseChatRequest(body)
+	req, err := parseChatRequest(body)
 	if err != nil {
-		writeError(w, r, Result{}, err)
+		writeError(w, r, result{}, err)
 		return
 	}
 	// Anything not addressable is 404, never a 400 that would confirm an id exists.
@@ -176,9 +176,9 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithCancelCause(r.Context())
 	defer cancel(nil)
-	unregister := h.registry.Register(adm.ShareID, userID, cancel)
-	up := Upstream{Kind: adm.ProviderKind, BaseURL: adm.BaseURL, Credential: adm.Credential, Client: h.client, IdleTimeout: h.d.IdleTimeout}
-	res, err := up.Do(ctx, w, req)
+	unregister := h.registry.register(adm.ShareID, userID, cancel)
+	up := upstream{Kind: adm.ProviderKind, BaseURL: adm.BaseURL, Credential: adm.Credential, Client: h.client, IdleTimeout: h.d.IdleTimeout}
+	res, err := up.do(ctx, w, req)
 	unregister()
 	clear(adm.Credential)
 
@@ -187,7 +187,7 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	} else {
 		h.release(r.Context(), adm)
 	}
-	if res.Outcome == OutcomeUpstreamError {
+	if res.Outcome == outcomeUpstreamError {
 		slog.WarnContext(r.Context(), "proxy: upstream request failed", "request_id", api.RequestID(r.Context()),
 			"upstream_status", res.UpstreamStatus, "contacted", res.Contacted)
 	}
@@ -248,20 +248,20 @@ func fail(w http.ResponseWriter, status int, e v1Error) {
 	api.WriteJSON(w, status, map[string]v1Error{"error": e})
 }
 
-func writeError(w http.ResponseWriter, r *http.Request, res Result, err error) {
-	var ve *ValidationError
+func writeError(w http.ResponseWriter, r *http.Request, res result, err error) {
+	var ve *validationError
 	switch {
 	case errors.As(err, &ve):
 		fail(w, http.StatusBadRequest, v1Error{"validation_failed",
 			fmt.Sprintf("Invalid %s: %s.", ve.Field, strings.TrimSuffix(ve.Message, ".")), map[string]string{ve.Field: ve.Message}})
 	case r.Context().Err() != nil: // the client is gone
-	case errors.Is(err, ErrUpstreamRateLimited):
+	case errors.Is(err, errUpstreamRateLimited):
 		w.Header().Set("Retry-After", strconv.Itoa(max(res.RetryAfter, 1)))
 		fail(w, http.StatusTooManyRequests, v1Error{Code: "upstream_rate_limited", Message: "The provider is limiting requests right now; try again shortly."})
 	case errors.Is(err, resource.ErrUnsafeDial):
 		fail(w, http.StatusBadGateway, v1Error{Code: "upstream_blocked",
 			Message: "This provider's address is not on the public internet, so it can't be called; ask its owner to correct it."})
-	case errors.Is(err, ErrUpstream), errors.Is(err, context.Canceled):
+	case errors.Is(err, errUpstream), errors.Is(err, context.Canceled):
 		fail(w, http.StatusBadGateway, v1Error{Code: "upstream_error", Message: msgUpstreamError})
 	default:
 		api.ProxyInternal(w, r, err)
@@ -377,7 +377,7 @@ func (h *handler) release(reqCtx context.Context, adm resource.Admission) {
 	}
 }
 
-func (h *handler) record(reqCtx context.Context, userID, model string, start time.Time, adm resource.Admission, res Result) {
+func (h *handler) record(reqCtx context.Context, userID, model string, start time.Time, adm resource.Admission, res result) {
 	ctx, cancel := detached(reqCtx)
 	defer cancel()
 	usage := res.Usage
@@ -402,7 +402,7 @@ func (h *handler) record(reqCtx context.Context, userID, model string, start tim
 		return
 	}
 	if stop {
-		h.registry.CancelShares(map[string]error{adm.ShareID: resource.ErrLimitExhausted})
+		h.registry.cancelShares(map[string]error{adm.ShareID: resource.ErrLimitExhausted})
 	}
 }
 

@@ -13,30 +13,30 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
-type FriendRequest struct {
+type friendRequest struct {
 	ID        string
-	From      UserRef
-	To        UserRef
+	From      userRef
+	To        userRef
 	Status    string
 	CreatedAt time.Time
 }
 
-type Friend struct {
-	User  UserRef
+type friend struct {
+	User  userRef
 	Since time.Time
 	Net   accounting.Money // direct and group entries; positive means the friend owes the caller
 }
 
 const friendRequestColumns = `r.id, f.id, f.handle, f.display_name, t.id, t.handle, t.display_name, r.status, r.created_at`
 
-func scanFriendRequest(row pgx.Row) (FriendRequest, error) {
-	var fr FriendRequest
+func scanFriendRequest(row pgx.Row) (friendRequest, error) {
+	var fr friendRequest
 	err := row.Scan(&fr.ID, &fr.From.ID, &fr.From.Handle, &fr.From.DisplayName,
 		&fr.To.ID, &fr.To.Handle, &fr.To.DisplayName, &fr.Status, &fr.CreatedAt)
 	return fr, err
 }
 
-func AreFriends(ctx context.Context, q storage.Querier, a, b string) (bool, error) {
+func areFriends(ctx context.Context, q storage.Querier, a, b string) (bool, error) {
 	var ok bool
 	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM friendships
 		WHERE user_a = least($1::uuid, $2::uuid) AND user_b = greatest($1::uuid, $2::uuid))`, a, b,
@@ -47,16 +47,16 @@ func AreFriends(ctx context.Context, q storage.Querier, a, b string) (bool, erro
 	return ok, nil
 }
 
-func (s *Service) SendFriendRequest(ctx context.Context, fromID, toHandle string) (FriendRequest, error) {
+func (s *Service) sendFriendRequest(ctx context.Context, fromID, toHandle string) (friendRequest, error) {
 	if err := checkHandle(toHandle); err != nil {
-		return FriendRequest{}, err
+		return friendRequest{}, err
 	}
-	var fr FriendRequest
+	var fr friendRequest
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var toID string
 		err := tx.QueryRow(ctx, `SELECT id FROM users WHERE handle = $1`, toHandle).Scan(&toID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+			return errNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("auth: find user: %w", err)
@@ -64,7 +64,7 @@ func (s *Service) SendFriendRequest(ctx context.Context, fromID, toHandle string
 		if toID == fromID {
 			return invalid("handle", "cannot send a friend request to yourself")
 		}
-		friends, err := AreFriends(ctx, tx, fromID, toID)
+		friends, err := areFriends(ctx, tx, fromID, toID)
 		if err != nil {
 			return err
 		}
@@ -92,12 +92,12 @@ func (s *Service) SendFriendRequest(ctx context.Context, fromID, toHandle string
 		})
 	})
 	if err != nil {
-		return FriendRequest{}, err
+		return friendRequest{}, err
 	}
 	return fr, nil
 }
 
-func (s *Service) ListFriendRequests(ctx context.Context, userID, direction string, limit int, cursor string) ([]FriendRequest, error) {
+func (s *Service) listFriendRequests(ctx context.Context, userID, direction string, limit int, cursor string) ([]friendRequest, error) {
 	var column string
 	switch direction {
 	case "incoming":
@@ -119,29 +119,29 @@ func (s *Service) ListFriendRequests(ctx context.Context, userID, direction stri
 	if err != nil {
 		return nil, fmt.Errorf("auth: list friend requests: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (FriendRequest, error) { return scanFriendRequest(r) })
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (friendRequest, error) { return scanFriendRequest(r) })
 	if err != nil {
 		return nil, fmt.Errorf("auth: list friend requests: %w", err)
 	}
 	return out, nil
 }
 
-// Only the recipient may respond; anyone else gets ErrNotFound.
-func (s *Service) RespondFriendRequest(ctx context.Context, userID, requestID string, accept bool) (FriendRequest, error) {
+// Only the recipient may respond; anyone else gets errNotFound.
+func (s *Service) respondFriendRequest(ctx context.Context, userID, requestID string, accept bool) (friendRequest, error) {
 	if !isUUID(requestID) {
-		return FriendRequest{}, ErrNotFound
+		return friendRequest{}, errNotFound
 	}
 	status := "declined"
 	if accept {
 		status = "accepted"
 	}
-	var fr FriendRequest
+	var fr friendRequest
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var current string
 		err := tx.QueryRow(ctx, `SELECT status FROM friend_requests WHERE id = $1 AND to_user = $2 FOR UPDATE`,
 			requestID, userID).Scan(&current)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+			return errNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("auth: find friend request: %w", err)
@@ -175,12 +175,12 @@ func (s *Service) RespondFriendRequest(ctx context.Context, userID, requestID st
 		})
 	})
 	if err != nil {
-		return FriendRequest{}, err
+		return friendRequest{}, err
 	}
 	return fr, nil
 }
 
-func (s *Service) ListFriends(ctx context.Context, userID string, limit int, cursor string) ([]Friend, error) {
+func (s *Service) listFriends(ctx context.Context, userID string, limit int, cursor string) ([]friend, error) {
 	after, err := cursorArg(cursor)
 	if err != nil {
 		return nil, err
@@ -199,8 +199,8 @@ func (s *Service) ListFriends(ctx context.Context, userID string, limit int, cur
 	if err != nil {
 		return nil, listFriendsErr(err)
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Friend, error) {
-		var f Friend
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (friend, error) {
+		var f friend
 		var net int64
 		err := r.Scan(&f.User.ID, &f.User.Handle, &f.User.DisplayName, &f.Since, &net)
 		f.Net = accounting.FromNanos(net)
@@ -219,9 +219,9 @@ func listFriendsErr(err error) error {
 	return fmt.Errorf("auth: list friends: %w", err)
 }
 
-func (s *Service) RemoveFriend(ctx context.Context, userID, otherID string) error {
+func (s *Service) removeFriend(ctx context.Context, userID, otherID string) error {
 	if !isUUID(otherID) {
-		return ErrNotFound
+		return errNotFound
 	}
 	return storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM friendships
@@ -230,7 +230,7 @@ func (s *Service) RemoveFriend(ctx context.Context, userID, otherID string) erro
 			return fmt.Errorf("auth: delete friendship: %w", err)
 		}
 		if tag.RowsAffected() == 0 {
-			return ErrNotFound
+			return errNotFound
 		}
 		if err := s.revoker.RevokeDirectShares(ctx, tx, userID, otherID); err != nil {
 			return fmt.Errorf("auth: revoke direct shares: %w", err)

@@ -42,7 +42,7 @@ type eventHub struct {
 	done chan struct{}
 	// sessionAuth re-checks a stream's session at most once per recheck, before a send and on
 	// a timer, so logout or expiry ends the stream. Unset, every stream ends at its first recheck.
-	sessionAuth SessionAuthenticator
+	sessionAuth sessionAuthenticator
 	recheck     time.Duration
 	maxStreams  int
 	// writeTimeout bounds each write, so a client that stops reading cannot hold the stream,

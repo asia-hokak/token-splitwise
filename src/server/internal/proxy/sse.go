@@ -42,13 +42,13 @@ func (s *sseReader) next() ([]byte, error) {
 			data = append(data, '\n')
 		}
 		if len(data)+len(value) > maxEventBytes {
-			return nil, fmt.Errorf("%w: stream event too large", ErrUpstream)
+			return nil, fmt.Errorf("%w: stream event too large", errUpstream)
 		}
 		data = append(data, value...)
 		seen = true
 	}
 	if err := s.sc.Err(); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrUpstream, err)
+		return nil, fmt.Errorf("%w: %w", errUpstream, err)
 	}
 	return nil, io.EOF
 }
@@ -116,7 +116,7 @@ func stopCode(cause error) (code, reason string) {
 
 const msgUpstreamError = "The provider failed to answer; try again."
 
-var errStreamEvent = fmt.Errorf("%w: error event in stream", ErrUpstream)
+var errStreamEvent = fmt.Errorf("%w: error event in stream", errUpstream)
 
 // A stream that ends before handle reports done is an upstream error.
 func pump(ctx context.Context, in *sseReader, out *sseWriter, handle func(data []byte) (done bool, err error)) (string, error) {
@@ -127,7 +127,7 @@ func pump(ctx context.Context, in *sseReader, out *sseWriter, handle func(data [
 			done, err = handle(data)
 			if done {
 				// The upstream finished; a failed [DONE] write is not a cancellation.
-				return OutcomeCompleted, nil
+				return outcomeCompleted, nil
 			}
 		}
 		if err == nil {
@@ -137,13 +137,13 @@ func pump(ctx context.Context, in *sseReader, out *sseWriter, handle func(data [
 		case ctx.Err() != nil:
 			code, reason := stopCode(context.Cause(ctx))
 			out.sendError(code, reason)
-			return OutcomeCancelled, ctx.Err()
+			return outcomeCancelled, ctx.Err()
 		case errors.Is(err, errClientGone):
-			return OutcomeCancelled, err
+			return outcomeCancelled, err
 		case errors.Is(err, io.EOF):
-			err = fmt.Errorf("%w: stream ended early", ErrUpstream)
+			err = fmt.Errorf("%w: stream ended early", errUpstream)
 		}
 		out.sendError("upstream_error", msgUpstreamError)
-		return OutcomeUpstreamError, err
+		return outcomeUpstreamError, err
 	}
 }

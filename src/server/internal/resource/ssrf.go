@@ -14,11 +14,11 @@ import (
 )
 
 var (
-	// ErrInvalidBaseURL wraps every ValidateBaseURL rejection. The wrapped message
+	// errInvalidBaseURL wraps every validateBaseURL rejection. The wrapped message
 	// says which rule failed and never echoes the input, which may carry userinfo.
-	ErrInvalidBaseURL = errors.New("invalid base_url")
-	// ErrInvalidHostPort means an allow-list entry is not an exact host:port.
-	ErrInvalidHostPort = errors.New("resource: allow-list entry must be host:port with a port from 1 to 65535")
+	errInvalidBaseURL = errors.New("invalid base_url")
+	// errInvalidHostPort means an allow-list entry is not an exact host:port.
+	errInvalidHostPort = errors.New("resource: allow-list entry must be host:port with a port from 1 to 65535")
 )
 
 // ErrUnsafeDial is returned by Guard.DialContext for a refused destination.
@@ -30,7 +30,7 @@ const (
 	dialTimeout      = 10 * time.Second
 )
 
-// resolver is the subset of *net.Resolver that ValidateBaseURL uses; tests
+// resolver is the subset of *net.Resolver that validateBaseURL uses; tests
 // substitute a fake so no test touches the network.
 type resolver interface {
 	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
@@ -45,46 +45,46 @@ type resolver interface {
 // in TS_UPSTREAM_ALLOW_INSECURE_HOSTS (test-only; empty in any shared
 // deployment): those may use http and any address, and are dialled plainly.
 type Guard struct {
-	allow    map[string]struct{} // canonical host:port, see ParseHostPort
+	allow    map[string]struct{} // canonical host:port, see parseHostPort
 	resolver resolver
 }
 
 // NewGuard returns a Guard that exempts exactly the given host:port pairs.
-// Validate each entry with ParseHostPort first; an entry it rejects never
+// Validate each entry with parseHostPort first; an entry it rejects never
 // matches anything, so a bad entry cannot widen the exemption.
 func NewGuard(allowInsecureHosts []string) *Guard {
 	g := &Guard{allow: make(map[string]struct{}), resolver: net.DefaultResolver}
 	for _, e := range allowInsecureHosts {
-		if hp, err := ParseHostPort(e); err == nil {
+		if hp, err := parseHostPort(e); err == nil {
 			g.allow[hp] = struct{}{}
 		}
 	}
 	return g
 }
 
-// ParseHostPort validates an exact "host:port" allow-list entry and returns its
+// parseHostPort validates an exact "host:port" allow-list entry and returns its
 // canonical form: lowercase host, IPv6 in brackets, numeric port 1-65535. The
 // host is an IP address without zone or a DNS name; no wildcards, no CIDR.
-func ParseHostPort(s string) (string, error) {
+func parseHostPort(s string) (string, error) {
 	host, port, err := net.SplitHostPort(s)
 	if err != nil {
-		return "", ErrInvalidHostPort
+		return "", errInvalidHostPort
 	}
 	return canonicalHostPort(host, port)
 }
 
 func canonicalHostPort(host, port string) (string, error) {
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
-		return "", ErrInvalidHostPort
+		return "", errInvalidHostPort
 	}
 	host = strings.ToLower(host)
 	if addr, err := netip.ParseAddr(host); err == nil {
 		if addr.Zone() != "" {
-			return "", ErrInvalidHostPort
+			return "", errInvalidHostPort
 		}
 		host = addr.String()
 	} else if !validHostname(host) {
-		return "", ErrInvalidHostPort
+		return "", errInvalidHostPort
 	}
 	return net.JoinHostPort(host, port), nil
 }
@@ -99,7 +99,7 @@ func (g *Guard) exempt(host, port string) bool {
 	return ok
 }
 
-// ValidateBaseURL checks a user-supplied openai_compatible base URL, the API
+// validateBaseURL checks a user-supplied openai_compatible base URL, the API
 // root the proxy appends /chat/completions to, and returns it normalised:
 // lowercase host, path kept, trailing slash removed. The URL must have a host
 // and no userinfo, query or fragment. Unless its host:port is allow-listed it
@@ -108,9 +108,9 @@ func (g *Guard) exempt(host, port string) bool {
 //
 // This is a registration-time check only: DNS can change afterwards, so the
 // outbound client must also dial through DialContext.
-func (g *Guard) ValidateBaseURL(ctx context.Context, raw string) (string, error) {
+func (g *Guard) validateBaseURL(ctx context.Context, raw string) (string, error) {
 	invalid := func(reason string) (string, error) {
-		return "", fmt.Errorf("%w: %s", ErrInvalidBaseURL, reason)
+		return "", fmt.Errorf("%w: %s", errInvalidBaseURL, reason)
 	}
 	if raw == "" || len(raw) > maxBaseURLLength {
 		return invalid(fmt.Sprintf("must be 1 to %d characters", maxBaseURLLength))
@@ -213,7 +213,7 @@ func validHostname(h string) bool {
 // that http.Transport passes. An allow-listed host:port is dialled plainly;
 // anything else is refused unless the address actually being dialled, after
 // DNS resolution, is public. That re-check defeats DNS rebinding between
-// ValidateBaseURL and the request.
+// validateBaseURL and the request.
 //
 // Use it as http.Transport.DialContext for upstream calls, with Proxy set to nil
 // (an HTTP proxy would make the proxy, not the upstream, the dialled address)

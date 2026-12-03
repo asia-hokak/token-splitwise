@@ -24,15 +24,15 @@ import (
 )
 
 const (
-	KindOpenAI           = "openai"
-	KindOpenAICompatible = "openai_compatible"
-	KindAnthropic        = "anthropic"
+	kindOpenAI           = "openai"
+	kindOpenAICompatible = "openai_compatible"
+	kindAnthropic        = "anthropic"
 )
 
 const (
-	OutcomeCompleted     = "completed"
-	OutcomeCancelled     = "cancelled"
-	OutcomeUpstreamError = "upstream_error"
+	outcomeCompleted     = "completed"
+	outcomeCancelled     = "cancelled"
+	outcomeUpstreamError = "upstream_error"
 )
 
 const (
@@ -48,29 +48,29 @@ const (
 )
 
 var (
-	// ErrUpstream maps to 502 upstream_error; its message never carries the upstream body.
-	ErrUpstream            = errors.New("upstream error")
-	ErrUpstreamRateLimited = errors.New("upstream rate limited")
+	// errUpstream maps to 502 upstream_error; its message never carries the upstream body.
+	errUpstream            = errors.New("upstream error")
+	errUpstreamRateLimited = errors.New("upstream rate limited")
 )
 
-// ValidationError means no upstream was contacted and nothing was written.
-type ValidationError struct {
+// validationError means no upstream was contacted and nothing was written.
+type validationError struct {
 	Field   string
 	Message string
 }
 
-func (e *ValidationError) Error() string { return e.Field + ": " + e.Message }
+func (e *validationError) Error() string { return e.Field + ": " + e.Message }
 
 const audioUnsupported = "audio input and output are not supported"
 
-func invalid(field, msg string) error { return &ValidationError{Field: field, Message: msg} }
+func invalid(field, msg string) error { return &validationError{Field: field, Message: msg} }
 
-type Upstream struct {
+type upstream struct {
 	Kind string
 	// Required for openai_compatible; empty means the public API for first-party kinds.
 	BaseURL    string
 	Credential []byte
-	// From NewClient; never http.DefaultClient, which follows redirects.
+	// From newClient; never http.DefaultClient, which follows redirects.
 	Client *http.Client
 	// The longest silence allowed while reading a response body; 0 means none.
 	IdleTimeout time.Duration
@@ -87,7 +87,7 @@ type ChatRequest struct {
 	MaxOutputTokens int
 }
 
-type Result struct {
+type result struct {
 	// nil when the upstream reported none; never a zero stand-in.
 	Usage *accounting.TokenUsage
 	// Counts contradicted each other and were clamped at zero; not billable.
@@ -103,9 +103,9 @@ type Result struct {
 	RetryAfter     int // seconds, from an upstream 429; 0 when absent
 }
 
-// NewClient never follows redirects and ignores proxy env; dial must re-check SSRF
+// newClient never follows redirects and ignores proxy env; dial must re-check SSRF
 // at connect time. No overall timeout: streams are long-lived.
-func NewClient(dial func(ctx context.Context, network, addr string) (net.Conn, error), headerTimeout time.Duration) *http.Client {
+func newClient(dial func(ctx context.Context, network, addr string) (net.Conn, error), headerTimeout time.Duration) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy:                 nil,
@@ -121,8 +121,8 @@ func NewClient(dial func(ctx context.Context, network, addr string) (net.Conn, e
 	}
 }
 
-// ParseChatRequest checks only what every provider kind needs; Do validates the rest.
-func ParseChatRequest(body []byte) (ChatRequest, error) {
+// parseChatRequest checks only what every provider kind needs; do validates the rest.
+func parseChatRequest(body []byte) (ChatRequest, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
 		return ChatRequest{}, invalid("body", "must be a JSON object")
@@ -204,26 +204,26 @@ func present(fields map[string]json.RawMessage, name string) bool {
 	return ok && string(bytes.TrimSpace(raw)) != "null"
 }
 
-// Do never retries. Apart from *ValidationError, err is non-nil exactly when
+// do never retries. Apart from *validationError, err is non-nil exactly when
 // Outcome is not completed; if !WroteResponse the gateway writes the error itself.
-func (u Upstream) Do(ctx context.Context, w http.ResponseWriter, req ChatRequest) (Result, error) {
+func (u upstream) do(ctx context.Context, w http.ResponseWriter, req ChatRequest) (result, error) {
 	if u.Client == nil {
-		return Result{}, errors.New("proxy: upstream has no HTTP client")
+		return result{}, errors.New("proxy: upstream has no HTTP client")
 	}
 	if req.UpstreamModel == "" || req.MaxOutputTokens < 1 {
-		return Result{}, errors.New("proxy: upstream model and max output tokens must be set")
+		return result{}, errors.New("proxy: upstream model and max output tokens must be set")
 	}
-	var res Result
+	var res result
 	var err error
 	switch u.Kind {
-	case KindOpenAI, KindOpenAICompatible:
+	case kindOpenAI, kindOpenAICompatible:
 		res, err = u.doOpenAI(ctx, w, req)
-	case KindAnthropic:
+	case kindAnthropic:
 		res, err = u.doAnthropic(ctx, w, req)
 	default:
-		return Result{}, fmt.Errorf("proxy: unknown provider kind %q", u.Kind)
+		return result{}, fmt.Errorf("proxy: unknown provider kind %q", u.Kind)
 	}
-	if res.Outcome != OutcomeCompleted {
+	if res.Outcome != outcomeCompleted {
 		// Counts seen before an interruption are partial (Anthropic's message_start, or a
 		// running total per chunk): unresolved, never a low cost.
 		res.Usage, res.UsageInconsistent = nil, false
@@ -231,13 +231,13 @@ func (u Upstream) Do(ctx context.Context, w http.ResponseWriter, req ChatRequest
 	return res, err
 }
 
-func (u Upstream) endpoint(path string) (string, error) {
+func (u upstream) endpoint(path string) (string, error) {
 	base := u.BaseURL
 	if base == "" {
 		switch u.Kind {
-		case KindOpenAI:
+		case kindOpenAI:
 			base = defaultOpenAIBaseURL
-		case KindAnthropic:
+		case kindAnthropic:
 			base = defaultAnthropicBaseURL
 		default:
 			return "", errors.New("proxy: provider has no base URL")
@@ -251,7 +251,7 @@ func (u Upstream) endpoint(path string) (string, error) {
 }
 
 // A non-2xx body is discarded so it can never reach the client or a log.
-func (u Upstream) send(ctx context.Context, res *Result, endpoint string, body []byte, setAuth func(http.Header)) (*http.Response, error) {
+func (u upstream) send(ctx context.Context, res *result, endpoint string, body []byte, setAuth func(http.Header)) (*http.Response, error) {
 	var wrote atomic.Bool
 	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
 		if info.Err == nil {
@@ -262,7 +262,7 @@ func (u Upstream) send(ctx context.Context, res *Result, endpoint string, body [
 	hr, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		cancel()
-		return nil, fmt.Errorf("%w: cannot build request", ErrUpstream)
+		return nil, fmt.Errorf("%w: cannot build request", errUpstream)
 	}
 	hr.Header.Set("Content-Type", "application/json")
 	setAuth(hr.Header)
@@ -277,7 +277,7 @@ func (u Upstream) send(ctx context.Context, res *Result, endpoint string, body [
 		if errors.As(err, &ue) {
 			err = ue.Err // drop the URL from the message
 		}
-		return nil, fmt.Errorf("%w: %w", ErrUpstream, err)
+		return nil, fmt.Errorf("%w: %w", errUpstream, err)
 	}
 	res.UpstreamStatus = resp.StatusCode
 	resp.Body = newIdleBody(resp.Body, u.IdleTimeout, cancel)
@@ -288,30 +288,30 @@ func (u Upstream) send(ctx context.Context, res *Result, endpoint string, body [
 			if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
 				res.RetryAfter = min(n, 3600)
 			}
-			return nil, ErrUpstreamRateLimited
+			return nil, errUpstreamRateLimited
 		}
-		return nil, fmt.Errorf("%w: status %d", ErrUpstream, resp.StatusCode)
+		return nil, fmt.Errorf("%w: status %d", errUpstream, resp.StatusCode)
 	}
 	return resp, nil
 }
 
 // Cancellation wins over the error it caused.
-func failed(ctx context.Context, res Result, err error) (Result, error) {
+func failed(ctx context.Context, res result, err error) (result, error) {
 	if ctx.Err() != nil {
-		res.Outcome = OutcomeCancelled
+		res.Outcome = outcomeCancelled
 		return res, ctx.Err()
 	}
-	res.Outcome = OutcomeUpstreamError
+	res.Outcome = outcomeUpstreamError
 	return res, err
 }
 
 func readBody(r io.Reader) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrUpstream, err)
+		return nil, fmt.Errorf("%w: %w", errUpstream, err)
 	}
 	if len(b) > maxResponseBytes {
-		return nil, fmt.Errorf("%w: response too large", ErrUpstream)
+		return nil, fmt.Errorf("%w: response too large", errUpstream)
 	}
 	return b, nil
 }
@@ -337,7 +337,7 @@ func split(total, part int64) (rest, p int64, ok bool) {
 	return total - part, part, ok
 }
 
-var errIdleTimeout = fmt.Errorf("%w: idle timeout", ErrUpstream)
+var errIdleTimeout = fmt.Errorf("%w: idle timeout", errUpstream)
 
 // idleBody aborts the request once no byte arrives for every (0: never), which fails the
 // pending Read; cancelling the request is the documented way to interrupt a body read.

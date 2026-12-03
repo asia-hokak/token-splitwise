@@ -53,22 +53,22 @@ func (h *handler) routes() []api.Route {
 }
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
-	var ve *ValidationError
+	var ve *validationError
 	var ce *conflictError
 	switch {
 	case errors.As(err, &ve):
 		api.Validation(w, ve.Fields)
-	case errors.Is(err, ErrUnauthenticated):
+	case errors.Is(err, errUnauthenticated):
 		api.Error(w, http.StatusUnauthorized, "unauthorized", "invalid handle or password")
-	case errors.Is(err, ErrForbidden):
+	case errors.Is(err, errForbidden):
 		api.Error(w, http.StatusForbidden, "forbidden", "your role does not allow this")
-	case errors.Is(err, ErrNotFound):
+	case errors.Is(err, errNotFound):
 		api.NotFound(w)
 	case errors.Is(err, errTooManyAPIKeys):
 		api.Error(w, http.StatusConflict, "conflict", fmt.Sprintf("you already have %d active API keys; revoke one first", maxAPIKeys))
 	case errors.As(err, &ce):
 		api.Error(w, http.StatusConflict, "conflict", ce.message)
-	case errors.Is(err, ErrConflict):
+	case errors.Is(err, errConflict):
 		api.Error(w, http.StatusConflict, "conflict", api.ConflictMessage)
 	case errors.Is(err, errKDFBusy):
 		api.RateLimited(w, kdfWait)
@@ -84,11 +84,11 @@ type userJSON struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-func userOf(u User) userJSON {
+func userOf(u user) userJSON {
 	return userJSON{u.ID, u.Handle, u.DisplayName, u.CreatedAt.UTC()}
 }
 
-func refOf(u UserRef) api.UserRef {
+func refOf(u userRef) api.UserRef {
 	return api.UserRef{ID: u.ID, Handle: u.Handle, DisplayName: u.DisplayName}
 }
 
@@ -106,7 +106,7 @@ type apiKeyJSON struct {
 	LastUsedAt *time.Time `json:"last_used_at"`
 }
 
-func apiKeyOf(k APIKey) apiKeyJSON {
+func apiKeyOf(k apiKey) apiKeyJSON {
 	j := apiKeyJSON{ID: k.ID, Name: k.Name, Prefix: k.Prefix, CreatedAt: k.CreatedAt.UTC()}
 	if k.LastUsedAt != nil {
 		t := k.LastUsedAt.UTC()
@@ -134,7 +134,7 @@ type friendRequestJSON struct {
 	CreatedAt time.Time   `json:"created_at"`
 }
 
-func friendRequestOf(fr FriendRequest) friendRequestJSON {
+func friendRequestOf(fr friendRequest) friendRequestJSON {
 	return friendRequestJSON{fr.ID, refOf(fr.From), refOf(fr.To), fr.Status, fr.CreatedAt.UTC()}
 }
 
@@ -147,7 +147,7 @@ type groupJSON struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-func groupOf(g Group) groupJSON {
+func groupOf(g group) groupJSON {
 	return groupJSON{g.ID, g.Name, g.Description, g.MemberCount, g.MyRole, g.CreatedAt.UTC()}
 }
 
@@ -175,7 +175,7 @@ func (h *handler) register(w http.ResponseWriter, r *http.Request) {
 	if !validSessionMode(w, b.SessionMode) {
 		return
 	}
-	u, sess, err := h.svc.Register(r.Context(), b.Handle, b.DisplayName, b.Password)
+	u, sess, err := h.svc.register(r.Context(), b.Handle, b.DisplayName, b.Password)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -204,7 +204,7 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		api.RateLimited(w, retryAfter)
 		return
 	}
-	u, sess, err := h.svc.Login(r.Context(), b.Handle, b.Password)
+	u, sess, err := h.svc.login(r.Context(), b.Handle, b.Password)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -220,7 +220,7 @@ func validSessionMode(w http.ResponseWriter, mode string) bool {
 	return false
 }
 
-func writeSession(w http.ResponseWriter, status int, mode string, u User, sess Session) {
+func writeSession(w http.ResponseWriter, status int, mode string, u user, sess session) {
 	body := sessionJSON{ExpiresAt: sess.ExpiresAt.UTC(), User: userOf(u)}
 	if mode == "bearer" {
 		body.Token = sess.Token
@@ -244,7 +244,7 @@ func setSessionCookie(w http.ResponseWriter, value string, maxAge int) {
 }
 
 func (h *handler) logout(w http.ResponseWriter, r *http.Request) {
-	if err := h.svc.Logout(r.Context(), api.UserID(r.Context()), api.SessionID(r.Context())); err != nil {
+	if err := h.svc.logout(r.Context(), api.UserID(r.Context()), api.SessionID(r.Context())); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -269,7 +269,7 @@ func (h *handler) logoutAll(w http.ResponseWriter, r *http.Request) {
 	if b.KeepCurrent {
 		keep = api.SessionID(r.Context())
 	}
-	if err := h.svc.LogoutAll(r.Context(), userID, keep); err != nil {
+	if err := h.svc.logoutAll(r.Context(), userID, keep); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -280,7 +280,7 @@ func (h *handler) logoutAll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) me(w http.ResponseWriter, r *http.Request) {
-	u, err := h.svc.User(r.Context(), api.UserID(r.Context()))
+	u, err := h.svc.user(r.Context(), api.UserID(r.Context()))
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -298,7 +298,7 @@ func (h *handler) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	u, err := h.svc.User(ctx, api.UserID(ctx))
+	u, err := h.svc.user(ctx, api.UserID(ctx))
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -307,7 +307,7 @@ func (h *handler) changePassword(w http.ResponseWriter, r *http.Request) {
 		api.RateLimited(w, retryAfter)
 		return
 	}
-	if err := h.svc.ChangePassword(ctx, u.ID, api.SessionID(ctx), b.CurrentPassword, b.NewPassword); err != nil {
+	if err := h.svc.changePassword(ctx, u.ID, api.SessionID(ctx), b.CurrentPassword, b.NewPassword); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -319,7 +319,7 @@ func (h *handler) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	keys, err := h.svc.ListAPIKeys(r.Context(), api.UserID(r.Context()), p.Limit, p.Cursor)
+	keys, err := h.svc.listAPIKeys(r.Context(), api.UserID(r.Context()), p.Limit, p.Cursor)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -338,7 +338,7 @@ func (h *handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !api.Decode(w, r, &b) {
 		return
 	}
-	k, secret, err := h.svc.CreateAPIKey(r.Context(), api.UserID(r.Context()), b.Name)
+	k, secret, err := h.svc.createAPIKey(r.Context(), api.UserID(r.Context()), b.Name)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -352,7 +352,7 @@ func (h *handler) revokeAPIKey(w http.ResponseWriter, r *http.Request) {
 		api.NotFound(w)
 		return
 	}
-	if err := h.svc.RevokeAPIKey(r.Context(), api.UserID(r.Context()), id); err != nil {
+	if err := h.svc.revokeAPIKey(r.Context(), api.UserID(r.Context()), id); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -364,7 +364,7 @@ func (h *handler) listFriends(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	friends, err := h.svc.ListFriends(r.Context(), api.UserID(r.Context()), p.Limit, p.Cursor)
+	friends, err := h.svc.listFriends(r.Context(), api.UserID(r.Context()), p.Limit, p.Cursor)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -382,7 +382,7 @@ func (h *handler) removeFriend(w http.ResponseWriter, r *http.Request) {
 		api.NotFound(w)
 		return
 	}
-	if err := h.svc.RemoveFriend(r.Context(), api.UserID(r.Context()), id); err != nil {
+	if err := h.svc.removeFriend(r.Context(), api.UserID(r.Context()), id); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -398,7 +398,7 @@ func (h *handler) listFriendRequests(w http.ResponseWriter, r *http.Request) {
 	if direction == "" {
 		direction = "incoming"
 	}
-	reqs, err := h.svc.ListFriendRequests(r.Context(), api.UserID(r.Context()), direction, p.Limit, p.Cursor)
+	reqs, err := h.svc.listFriendRequests(r.Context(), api.UserID(r.Context()), direction, p.Limit, p.Cursor)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -417,7 +417,7 @@ func (h *handler) sendFriendRequest(w http.ResponseWriter, r *http.Request) {
 	if !api.Decode(w, r, &b) {
 		return
 	}
-	fr, err := h.svc.SendFriendRequest(r.Context(), api.UserID(r.Context()), b.Handle)
+	fr, err := h.svc.sendFriendRequest(r.Context(), api.UserID(r.Context()), b.Handle)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -432,7 +432,7 @@ func (h *handler) respondFriendRequest(w http.ResponseWriter, r *http.Request) {
 		api.NotFound(w)
 		return
 	}
-	fr, err := h.svc.RespondFriendRequest(r.Context(), api.UserID(r.Context()), id, decision == "accept")
+	fr, err := h.svc.respondFriendRequest(r.Context(), api.UserID(r.Context()), id, decision == "accept")
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -445,7 +445,7 @@ func (h *handler) listGroups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	groups, err := h.svc.ListGroups(r.Context(), api.UserID(r.Context()), p.Limit, p.Cursor)
+	groups, err := h.svc.listGroups(r.Context(), api.UserID(r.Context()), p.Limit, p.Cursor)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -462,7 +462,7 @@ func (h *handler) createGroup(w http.ResponseWriter, r *http.Request) {
 	if !api.Decode(w, r, &b) {
 		return
 	}
-	g, err := h.svc.CreateGroup(r.Context(), api.UserID(r.Context()), b.Name, b.Description)
+	g, err := h.svc.createGroup(r.Context(), api.UserID(r.Context()), b.Name, b.Description)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -476,7 +476,7 @@ func (h *handler) getGroup(w http.ResponseWriter, r *http.Request) {
 		api.NotFound(w)
 		return
 	}
-	g, err := h.svc.GetGroup(r.Context(), api.UserID(r.Context()), id)
+	g, err := h.svc.getGroup(r.Context(), api.UserID(r.Context()), id)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -494,7 +494,7 @@ func (h *handler) updateGroup(w http.ResponseWriter, r *http.Request) {
 	if !api.Decode(w, r, &b) {
 		return
 	}
-	g, err := h.svc.UpdateGroup(r.Context(), api.UserID(r.Context()), id, b.Name, b.Description)
+	g, err := h.svc.updateGroup(r.Context(), api.UserID(r.Context()), id, b.Name, b.Description)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -512,7 +512,7 @@ func (h *handler) listMembers(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	members, err := h.svc.ListMembers(r.Context(), api.UserID(r.Context()), id, p.Limit, p.Cursor)
+	members, err := h.svc.listMembers(r.Context(), api.UserID(r.Context()), id, p.Limit, p.Cursor)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -541,7 +541,7 @@ func (h *handler) addMember(w http.ResponseWriter, r *http.Request) {
 		api.Validation(w, map[string]string{"user_id": "must be a user id"})
 		return
 	}
-	m, err := h.svc.AddMember(r.Context(), api.UserID(r.Context()), groupID, userID)
+	m, err := h.svc.addMember(r.Context(), api.UserID(r.Context()), groupID, userID)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -556,7 +556,7 @@ func (h *handler) removeMember(w http.ResponseWriter, r *http.Request) {
 		api.NotFound(w)
 		return
 	}
-	if err := h.svc.RemoveMember(r.Context(), api.UserID(r.Context()), groupID, userID); err != nil {
+	if err := h.svc.removeMember(r.Context(), api.UserID(r.Context()), groupID, userID); err != nil {
 		writeError(w, r, err)
 		return
 	}

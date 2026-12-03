@@ -39,18 +39,18 @@ func Routes(svc *Service) []api.Route {
 }
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
-	var ve *ValidationError
+	var ve *validationError
 	var ce *conflictError
 	switch {
 	case errors.As(err, &ve):
 		api.Validation(w, ve.Fields)
 	case errors.Is(err, ErrNotFound):
 		api.NotFound(w)
-	case errors.Is(err, ErrForbidden):
+	case errors.Is(err, errForbidden):
 		api.Error(w, http.StatusForbidden, "forbidden", "you can share only with friends and your groups")
 	case errors.As(err, &ce):
 		api.Error(w, http.StatusConflict, "conflict", ce.message)
-	case errors.Is(err, ErrConflict):
+	case errors.Is(err, errConflict):
 		api.Error(w, http.StatusConflict, "conflict", api.ConflictMessage)
 	default:
 		api.Internal(w, r, err)
@@ -122,8 +122,8 @@ type termsBody struct {
 	Models          []string   `json:"models"`
 }
 
-func (b termsBody) terms(bad map[string]string) ShareTerms {
-	t := ShareTerms{StartsAt: b.StartsAt, USDLimit: parseLimit(bad, b.USDLimit), RequestLimit: b.RequestLimit,
+func (b termsBody) terms(bad map[string]string) shareTerms {
+	t := shareTerms{StartsAt: b.StartsAt, USDLimit: parseLimit(bad, b.USDLimit), RequestLimit: b.RequestLimit,
 		MaxOutputTokens: b.MaxOutputTokens, Models: b.Models}
 	if b.EndsAt == nil {
 		bad["ends_at"] = "required"
@@ -157,7 +157,7 @@ type providerJSON struct {
 	CreatedAt       time.Time   `json:"created_at"`
 }
 
-func providerOf(p Provider) providerJSON {
+func providerOf(p provider) providerJSON {
 	return providerJSON{p.ID, p.Kind, p.DisplayName, p.BaseURL, modelsOf(p.Models), p.Visibility,
 		p.VisibleGroupIDs, p.CredentialSet, p.CreatedAt.UTC()}
 }
@@ -176,12 +176,12 @@ type granteeJSON struct {
 
 func granteeOf(g Grantee) granteeJSON { return granteeJSON{g.Type, g.ID, g.DisplayName} }
 
-func userRefOf(u UserRef) api.UserRef {
+func userRefOf(u userRef) api.UserRef {
 	return api.UserRef{ID: u.ID, Handle: u.Handle, DisplayName: u.DisplayName}
 }
 
 // termsOf reuses the stored-terms shape, which is the contract's ShareTerms.
-func termsOf(t ShareTerms) termsJSON {
+func termsOf(t shareTerms) termsJSON {
 	j := termsJSON{EndsAt: t.EndsAt.UTC(), RequestLimit: t.RequestLimit, MaxOutputTokens: t.MaxOutputTokens,
 		Models: t.Models}
 	if j.Models == nil {
@@ -211,7 +211,7 @@ type shareJSON struct {
 	CreatedAt    time.Time       `json:"created_at"`
 }
 
-func shareOf(sh Share) shareJSON {
+func shareOf(sh share) shareJSON {
 	p := sh.Provider
 	return shareJSON{sh.ID, providerRefJSON{p.ID, p.Kind, p.DisplayName}, userRefOf(sh.Lender), granteeOf(sh.Grantee),
 		sh.Status, sh.ApprovalMode, termsOf(sh.Terms), api.MoneyOf(sh.Spent), sh.RequestsUsed, sh.CreatedAt.UTC()}
@@ -234,7 +234,7 @@ type borrowableJSON struct {
 	PendingRequestID string             `json:"pending_request_id,omitempty"`
 }
 
-func borrowableOf(b Borrowable) borrowableJSON {
+func borrowableOf(b borrowable) borrowableJSON {
 	p := b.Provider
 	out := borrowableJSON{
 		Provider: borrowProviderJSON{p.ID, p.Kind, p.DisplayName, modelsOf(b.Models)},
@@ -271,7 +271,7 @@ type groupJSON struct {
 	Name string `json:"name"`
 }
 
-func shareRequestOf(r ShareRequest) shareRequestJSON {
+func shareRequestOf(r shareRequest) shareRequestJSON {
 	out := shareRequestJSON{ID: r.ID, ProviderID: r.ProviderID, Requester: userRefOf(r.Requester),
 		Owner: userRefOf(r.Owner), Status: r.Status, Terms: termsOf(r.Terms), Message: r.Message, ShareID: r.ShareID,
 		CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC()}
@@ -298,7 +298,7 @@ func (h *handler) listProviders(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	list, err := h.svc.ListProviders(r.Context(), api.UserID(r.Context()), p.Limit, p.Cursor)
+	list, err := h.svc.listProviders(r.Context(), api.UserID(r.Context()), p.Limit, p.Cursor)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -319,7 +319,7 @@ func (h *handler) createProvider(w http.ResponseWriter, r *http.Request) {
 	if !api.Decode(w, r, &b) {
 		return
 	}
-	pr, err := h.svc.CreateProvider(r.Context(), api.UserID(r.Context()), ProviderCreate{
+	pr, err := h.svc.createProvider(r.Context(), api.UserID(r.Context()), providerCreate{
 		Kind: b.Kind, DisplayName: b.DisplayName, BaseURL: b.BaseURL, Credential: b.Credential,
 		Models: b.Models, Visibility: b.Visibility, VisibleGroupIDs: normIDs(b.VisibleGroupIDs),
 	})
@@ -335,7 +335,7 @@ func (h *handler) getProvider(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	pr, err := h.svc.GetProvider(r.Context(), api.UserID(r.Context()), id)
+	pr, err := h.svc.getProvider(r.Context(), api.UserID(r.Context()), id)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -358,7 +358,7 @@ func (h *handler) updateProvider(w http.ResponseWriter, r *http.Request) {
 	if !api.Decode(w, r, &b) {
 		return
 	}
-	pr, err := h.svc.UpdateProvider(r.Context(), api.UserID(r.Context()), id, ProviderUpdate{
+	pr, err := h.svc.updateProvider(r.Context(), api.UserID(r.Context()), id, providerUpdate{
 		DisplayName: b.DisplayName, Credential: b.Credential, Models: b.Models,
 		Visibility: b.Visibility, VisibleGroupIDs: normIDs(b.VisibleGroupIDs),
 	})
@@ -374,7 +374,7 @@ func (h *handler) deleteProvider(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.svc.DeleteProvider(r.Context(), api.UserID(r.Context()), id); err != nil {
+	if err := h.svc.deleteProvider(r.Context(), api.UserID(r.Context()), id); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -386,7 +386,7 @@ func (h *handler) listShares(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	list, err := h.svc.ListShares(r.Context(), api.UserID(r.Context()), r.URL.Query().Get("status"), p.Limit, p.Cursor)
+	list, err := h.svc.listShares(r.Context(), api.UserID(r.Context()), r.URL.Query().Get("status"), p.Limit, p.Cursor)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -416,7 +416,7 @@ func (h *handler) createShare(w http.ResponseWriter, r *http.Request) {
 		api.Validation(w, bad)
 		return
 	}
-	sh, err := h.svc.CreateShare(r.Context(), api.UserID(r.Context()), ShareCreate{
+	sh, err := h.svc.createShare(r.Context(), api.UserID(r.Context()), shareCreate{
 		ProviderID: normID(b.ProviderID), Grantee: Grantee{Type: b.Grantee.Type, ID: normID(b.Grantee.ID)},
 		ApprovalMode: b.ApprovalMode, Terms: terms,
 	})
@@ -432,7 +432,7 @@ func (h *handler) getShare(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sh, err := h.svc.GetShare(r.Context(), api.UserID(r.Context()), id)
+	sh, err := h.svc.getShare(r.Context(), api.UserID(r.Context()), id)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -457,7 +457,7 @@ func (h *handler) updateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bad := map[string]string{}
-	in := ShareUpdate{
+	in := shareUpdate{
 		EndsAt:      b.EndsAt,
 		SetUSDLimit: b.USDLimit.Set, USDLimit: parseLimit(bad, b.USDLimit.Value),
 		SetRequestLimit: b.RequestLimit.Set, RequestLimit: b.RequestLimit.Value,
@@ -468,7 +468,7 @@ func (h *handler) updateShare(w http.ResponseWriter, r *http.Request) {
 		api.Validation(w, bad)
 		return
 	}
-	sh, err := h.svc.UpdateShare(r.Context(), api.UserID(r.Context()), id, in)
+	sh, err := h.svc.updateShare(r.Context(), api.UserID(r.Context()), id, in)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -479,11 +479,11 @@ func (h *handler) updateShare(w http.ResponseWriter, r *http.Request) {
 func (h *handler) changeShareState(w http.ResponseWriter, r *http.Request) {
 	id, ok := api.ParseID(r.PathValue("shareId"))
 	action := r.PathValue("action")
-	if !ok || (action != ActionPause && action != ActionResume && action != ActionRevoke) {
+	if !ok || (action != actionPause && action != actionResume && action != actionRevoke) {
 		api.NotFound(w)
 		return
 	}
-	sh, err := h.svc.ChangeShareState(r.Context(), api.UserID(r.Context()), id, action)
+	sh, err := h.svc.changeShareState(r.Context(), api.UserID(r.Context()), id, action)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -497,7 +497,7 @@ func (h *handler) borrow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	group := normID(r.URL.Query().Get("group_id"))
-	list, err := h.svc.Borrow(r.Context(), api.UserID(r.Context()), group, p.Limit, p.Cursor)
+	list, err := h.svc.borrow(r.Context(), api.UserID(r.Context()), group, p.Limit, p.Cursor)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -511,7 +511,7 @@ func (h *handler) listShareRequests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	list, err := h.svc.ListShareRequests(r.Context(), api.UserID(r.Context()), q.Get("direction"), q.Get("status"),
+	list, err := h.svc.listShareRequests(r.Context(), api.UserID(r.Context()), q.Get("direction"), q.Get("status"),
 		p.Limit, p.Cursor)
 	if err != nil {
 		writeError(w, r, err)
@@ -534,7 +534,7 @@ func (h *handler) createShareRequest(w http.ResponseWriter, r *http.Request) {
 	if b.ProviderID == "" {
 		bad["provider_id"] = "required"
 	}
-	var terms ShareTerms
+	var terms shareTerms
 	if b.Terms == nil {
 		bad["terms"] = "required"
 	} else {
@@ -544,7 +544,7 @@ func (h *handler) createShareRequest(w http.ResponseWriter, r *http.Request) {
 		api.Validation(w, bad)
 		return
 	}
-	req, err := h.svc.CreateShareRequest(r.Context(), api.UserID(r.Context()), ShareRequestCreate{
+	req, err := h.svc.createShareRequest(r.Context(), api.UserID(r.Context()), shareRequestCreate{
 		ProviderID: normID(b.ProviderID), GroupID: normID(b.GroupID), Terms: terms, Message: b.Message,
 	})
 	if err != nil {
@@ -555,15 +555,15 @@ func (h *handler) createShareRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) acceptShareRequest(w http.ResponseWriter, r *http.Request) {
-	h.decideShareRequest(w, r, h.svc.AcceptShareRequest)
+	h.decideShareRequest(w, r, h.svc.acceptShareRequest)
 }
 
 func (h *handler) declineShareRequest(w http.ResponseWriter, r *http.Request) {
-	h.decideShareRequest(w, r, h.svc.DeclineShareRequest)
+	h.decideShareRequest(w, r, h.svc.declineShareRequest)
 }
 
 func (h *handler) decideShareRequest(w http.ResponseWriter, r *http.Request,
-	decide func(ctx context.Context, userID, id string) (ShareRequest, error)) {
+	decide func(ctx context.Context, userID, id string) (shareRequest, error)) {
 	id, ok := pathID(w, r, "requestId")
 	if !ok {
 		return
@@ -591,7 +591,7 @@ func (h *handler) counterShareRequest(w http.ResponseWriter, r *http.Request) {
 		api.Validation(w, bad)
 		return
 	}
-	req, err := h.svc.CounterShareRequest(r.Context(), api.UserID(r.Context()), id, terms)
+	req, err := h.svc.counterShareRequest(r.Context(), api.UserID(r.Context()), id, terms)
 	if err != nil {
 		writeError(w, r, err)
 		return

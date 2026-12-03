@@ -27,7 +27,7 @@ func TestAnthropicToolRequestAndResponse(t *testing.T) {
 	  {"role":"tool","tool_call_id":"call_b","content":[{"type":"text","text":"noon"}]},
 	  {"role":"user","content":"Thanks"}]}`
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindAnthropic, srv.URL).Do(context.Background(), rec, chatRequest(t, body, "claude-test", 100))
+	res, err := testUpstream(kindAnthropic, srv.URL).do(context.Background(), rec, chatRequest(t, body, "claude-test", 100))
 	if err != nil {
 		t.Fatalf("Do: %v", err)
 	}
@@ -112,10 +112,10 @@ func TestAnthropicStreamedToolCalls(t *testing.T) {
 		writeSSE(w, "message_stop", `{"type":"message_stop"}`)
 	})
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindAnthropic, srv.URL).Do(context.Background(), rec,
+	res, err := testUpstream(kindAnthropic, srv.URL).do(context.Background(), rec,
 		chatRequest(t, `{"model":"s/m","stream":true,"tools":[{"type":"function","function":{"name":"get_weather"}},{"type":"function","function":{"name":"now"}}],
 		 "messages":[{"role":"user","content":"hi"}]}`, "m", 64))
-	if err != nil || res.Outcome != OutcomeCompleted {
+	if err != nil || res.Outcome != outcomeCompleted {
 		t.Fatalf("err %v, result %+v", err, res)
 	}
 

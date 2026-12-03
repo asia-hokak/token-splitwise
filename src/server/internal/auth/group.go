@@ -12,12 +12,12 @@ import (
 )
 
 const (
-	RoleOwner  = "owner"
-	RoleAdmin  = "admin"
-	RoleMember = "member"
+	roleOwner  = "owner"
+	roleAdmin  = "admin"
+	roleMember = "member"
 )
 
-type Group struct {
+type group struct {
 	ID          string
 	Name        string
 	Description string
@@ -26,8 +26,8 @@ type Group struct {
 	CreatedAt   time.Time
 }
 
-type GroupMember struct {
-	User     UserRef
+type groupMember struct {
+	User     userRef
 	Role     string
 	JoinedAt time.Time
 }
@@ -57,7 +57,7 @@ func actorRole(ctx context.Context, tx pgx.Tx, groupID, actorID string) (string,
 		return "", err
 	}
 	if !ok {
-		return "", ErrNotFound
+		return "", errNotFound
 	}
 	return role, nil
 }
@@ -78,32 +78,32 @@ const groupSelect = `SELECT g.id, g.name, g.description,
 		(SELECT count(*) FROM group_members c WHERE c.group_id = g.id), m.role, g.created_at
 	FROM groups g JOIN group_members m ON m.group_id = g.id AND m.user_id = $1 `
 
-func scanGroup(row pgx.Row) (Group, error) {
-	var g Group
+func scanGroup(row pgx.Row) (group, error) {
+	var g group
 	err := row.Scan(&g.ID, &g.Name, &g.Description, &g.MemberCount, &g.MyRole, &g.CreatedAt)
 	return g, err
 }
 
-func getGroup(ctx context.Context, q storage.Querier, userID, groupID string) (Group, error) {
+func getGroup(ctx context.Context, q storage.Querier, userID, groupID string) (group, error) {
 	g, err := scanGroup(q.QueryRow(ctx, groupSelect+`WHERE g.id = $2`, userID, groupID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Group{}, ErrNotFound
+		return group{}, errNotFound
 	}
 	if err != nil {
-		return Group{}, fmt.Errorf("auth: get group: %w", err)
+		return group{}, fmt.Errorf("auth: get group: %w", err)
 	}
 	return g, nil
 }
 
-func (s *Service) CreateGroup(ctx context.Context, userID, name string, description *string) (Group, error) {
+func (s *Service) createGroup(ctx context.Context, userID, name string, description *string) (group, error) {
 	if err := checkGroupFields(name, description); err != nil {
-		return Group{}, err
+		return group{}, err
 	}
 	desc := ""
 	if description != nil {
 		desc = *description
 	}
-	var g Group
+	var g group
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var id string
 		if err := tx.QueryRow(ctx, `INSERT INTO groups (name, description) VALUES ($1, $2) RETURNING id`,
@@ -119,12 +119,12 @@ func (s *Service) CreateGroup(ctx context.Context, userID, name string, descript
 		return err
 	})
 	if err != nil {
-		return Group{}, err
+		return group{}, err
 	}
 	return g, nil
 }
 
-func (s *Service) ListGroups(ctx context.Context, userID string, limit int, cursor string) ([]Group, error) {
+func (s *Service) listGroups(ctx context.Context, userID string, limit int, cursor string) ([]group, error) {
 	after, err := cursorArg(cursor)
 	if err != nil {
 		return nil, err
@@ -134,36 +134,36 @@ func (s *Service) ListGroups(ctx context.Context, userID string, limit int, curs
 	if err != nil {
 		return nil, fmt.Errorf("auth: list groups: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Group, error) { return scanGroup(r) })
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (group, error) { return scanGroup(r) })
 	if err != nil {
 		return nil, fmt.Errorf("auth: list groups: %w", err)
 	}
 	return out, nil
 }
 
-func (s *Service) GetGroup(ctx context.Context, userID, groupID string) (Group, error) {
+func (s *Service) getGroup(ctx context.Context, userID, groupID string) (group, error) {
 	if !isUUID(groupID) {
-		return Group{}, ErrNotFound
+		return group{}, errNotFound
 	}
 	return getGroup(ctx, s.pool, userID, groupID)
 }
 
 // A nil description leaves it unchanged.
-func (s *Service) UpdateGroup(ctx context.Context, actorID, groupID, name string, description *string) (Group, error) {
+func (s *Service) updateGroup(ctx context.Context, actorID, groupID, name string, description *string) (group, error) {
 	if !isUUID(groupID) {
-		return Group{}, ErrNotFound
+		return group{}, errNotFound
 	}
 	if err := checkGroupFields(name, description); err != nil {
-		return Group{}, err
+		return group{}, err
 	}
-	var g Group
+	var g group
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		role, err := actorRole(ctx, tx, groupID, actorID)
 		if err != nil {
 			return err
 		}
-		if role == RoleMember {
-			return ErrForbidden
+		if role == roleMember {
+			return errForbidden
 		}
 		if _, err := tx.Exec(ctx, `UPDATE groups SET name = $2, description = COALESCE($3, description) WHERE id = $1`,
 			groupID, name, description); err != nil {
@@ -173,14 +173,14 @@ func (s *Service) UpdateGroup(ctx context.Context, actorID, groupID, name string
 		return err
 	})
 	if err != nil {
-		return Group{}, err
+		return group{}, err
 	}
 	return g, nil
 }
 
-func (s *Service) ListMembers(ctx context.Context, userID, groupID string, limit int, cursor string) ([]GroupMember, error) {
+func (s *Service) listMembers(ctx context.Context, userID, groupID string, limit int, cursor string) ([]groupMember, error) {
 	if !isUUID(groupID) {
-		return nil, ErrNotFound
+		return nil, errNotFound
 	}
 	after, err := cursorArg(cursor)
 	if err != nil {
@@ -196,8 +196,8 @@ func (s *Service) ListMembers(ctx context.Context, userID, groupID string, limit
 	if err != nil {
 		return nil, fmt.Errorf("auth: list members: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (GroupMember, error) {
-		var m GroupMember
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (groupMember, error) {
+		var m groupMember
 		err := r.Scan(&m.User.ID, &m.User.Handle, &m.User.DisplayName, &m.Role, &m.JoinedAt)
 		return m, err
 	})
@@ -206,40 +206,40 @@ func (s *Service) ListMembers(ctx context.Context, userID, groupID string, limit
 	}
 	// A member always sees themselves, so only a later page can be empty for a member.
 	if len(out) == 0 && after == nil {
-		return nil, ErrNotFound
+		return nil, errNotFound
 	}
 	if len(out) == 0 {
 		if _, ok, err := MemberRole(ctx, s.pool, groupID, userID); err != nil {
 			return nil, err
 		} else if !ok {
-			return nil, ErrNotFound
+			return nil, errNotFound
 		}
 	}
 	return out, nil
 }
 
-func (s *Service) AddMember(ctx context.Context, actorID, groupID, userID string) (GroupMember, error) {
+func (s *Service) addMember(ctx context.Context, actorID, groupID, userID string) (groupMember, error) {
 	if !isUUID(groupID) {
-		return GroupMember{}, ErrNotFound
+		return groupMember{}, errNotFound
 	}
 	if !isUUID(userID) {
-		return GroupMember{}, invalid("user_id", "must be a user id")
+		return groupMember{}, invalid("user_id", "must be a user id")
 	}
-	var m GroupMember
+	var m groupMember
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		role, err := actorRole(ctx, tx, groupID, actorID)
 		if err != nil {
 			return err
 		}
-		if role == RoleMember {
-			return ErrForbidden
+		if role == roleMember {
+			return errForbidden
 		}
-		friends, err := AreFriends(ctx, tx, actorID, userID)
+		friends, err := areFriends(ctx, tx, actorID, userID)
 		if err != nil {
 			return err
 		}
 		if !friends {
-			return ErrNotFound
+			return errNotFound
 		}
 		err = tx.QueryRow(ctx, `WITH m AS (
 				INSERT INTO group_members (group_id, user_id, role) VALUES ($1, $2, 'member')
@@ -256,14 +256,14 @@ func (s *Service) AddMember(ctx context.Context, actorID, groupID, userID string
 		return nil
 	})
 	if err != nil {
-		return GroupMember{}, err
+		return groupMember{}, err
 	}
 	return m, nil
 }
 
-func (s *Service) RemoveMember(ctx context.Context, actorID, groupID, userID string) error {
+func (s *Service) removeMember(ctx context.Context, actorID, groupID, userID string) error {
 	if !isUUID(groupID) || !isUUID(userID) {
-		return ErrNotFound
+		return errNotFound
 	}
 	return storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		actor, err := actorRole(ctx, tx, groupID, actorID)
@@ -275,13 +275,13 @@ func (s *Service) RemoveMember(ctx context.Context, actorID, groupID, userID str
 			return err
 		}
 		if !ok {
-			return ErrNotFound
+			return errNotFound
 		}
-		if userID == actorID && actor == RoleOwner {
+		if userID == actorID && actor == roleOwner {
 			return conflict("You own this group, so you cannot leave it.") // the contract has no ownership transfer
 		}
-		if userID != actorID && actor != RoleOwner && (actor != RoleAdmin || target != RoleMember) {
-			return ErrForbidden
+		if userID != actorID && actor != roleOwner && (actor != roleAdmin || target != roleMember) {
+			return errForbidden
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`,
 			groupID, userID); err != nil {

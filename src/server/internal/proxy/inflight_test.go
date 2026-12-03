@@ -16,19 +16,19 @@ import (
 )
 
 func TestRegistryCancelShares(t *testing.T) {
-	var r Registry
+	var r registry
 	ctxA1, cancelA1 := context.WithCancelCause(context.Background())
 	ctxA2, cancelA2 := context.WithCancelCause(context.Background())
 	ctxB, cancelB := context.WithCancelCause(context.Background())
 	ctxOwn, cancelOwn := context.WithCancelCause(context.Background())
 	defer cancelB(nil)
 	defer cancelOwn(nil)
-	r.Register("a", "u", cancelA1)
-	r.Register("a", "u", cancelA2)
-	r.Register("b", "u", cancelB)
-	r.Register("", "u", cancelOwn)
+	r.register("a", "u", cancelA1)
+	r.register("a", "u", cancelA2)
+	r.register("b", "u", cancelB)
+	r.register("", "u", cancelOwn)
 
-	r.CancelShares(map[string]error{"a": resource.ErrShareExpired, "": resource.ErrShareRevoked, "missing": resource.ErrShareRevoked})
+	r.cancelShares(map[string]error{"a": resource.ErrShareExpired, "": resource.ErrShareRevoked, "missing": resource.ErrShareRevoked})
 
 	if context.Cause(ctxA1) != resource.ErrShareExpired || context.Cause(ctxA2) != resource.ErrShareExpired {
 		t.Errorf("causes on share a = %v, %v; want ErrShareExpired", context.Cause(ctxA1), context.Cause(ctxA2))
@@ -42,12 +42,12 @@ func TestRegistryCancelShares(t *testing.T) {
 }
 
 func TestRegistryUnregister(t *testing.T) {
-	var r Registry
+	var r registry
 	var calls atomic.Int32
-	unregister := r.Register("a", "u", func(error) { calls.Add(1) })
+	unregister := r.register("a", "u", func(error) { calls.Add(1) })
 	unregister()
 	unregister()
-	r.CancelShares(map[string]error{"a": resource.ErrShareRevoked})
+	r.cancelShares(map[string]error{"a": resource.ErrShareRevoked})
 	if calls.Load() != 0 {
 		t.Errorf("unregistered request cancelled %d times", calls.Load())
 	}
@@ -57,17 +57,17 @@ func TestRegistryUnregister(t *testing.T) {
 }
 
 func TestRegistryCancelDuringChurn(t *testing.T) {
-	var r Registry
+	var r registry
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
-	unregisterLong := r.Register("s0", "u", cancel)
+	unregisterLong := r.register("s0", "u", cancel)
 
 	var wg sync.WaitGroup
 	for g := range 16 {
 		wg.Go(func() {
 			for i := range 300 {
 				_, cancel := context.WithCancelCause(context.Background())
-				unregister := r.Register(fmt.Sprintf("s%d", (g+i)%4), "u", cancel)
+				unregister := r.register(fmt.Sprintf("s%d", (g+i)%4), "u", cancel)
 				_ = r.grants()
 				unregister()
 				cancel(nil)
@@ -77,7 +77,7 @@ func TestRegistryCancelDuringChurn(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for range 300 {
-				r.CancelShares(map[string]error{"s0": resource.ErrShareRevoked, "s1": resource.ErrShareRevoked, "": resource.ErrShareRevoked})
+				r.cancelShares(map[string]error{"s0": resource.ErrShareRevoked, "s1": resource.ErrShareRevoked, "": resource.ErrShareRevoked})
 			}
 		})
 	}
@@ -93,7 +93,7 @@ func TestRegistryCancelDuringChurn(t *testing.T) {
 }
 
 func TestWatchdogCancelsStoppedSharesAndRevokedGrants(t *testing.T) {
-	var r Registry
+	var r registry
 	ctxA1, cancelA1 := context.WithCancelCause(context.Background())
 	ctxA2, cancelA2 := context.WithCancelCause(context.Background())
 	ctxB, cancelB := context.WithCancelCause(context.Background())
@@ -102,23 +102,23 @@ func TestWatchdogCancelsStoppedSharesAndRevokedGrants(t *testing.T) {
 	defer cancelA2(nil)
 	defer cancelB(nil)
 	defer cancelOwn(nil)
-	r.Register("a", "u1", cancelA1)
-	r.Register("a", "u2", cancelA2)
-	r.Register("b", "u1", cancelB)
-	r.Register("", "u1", cancelOwn)
+	r.register("a", "u1", cancelA1)
+	r.register("a", "u2", cancelA2)
+	r.register("b", "u1", cancelB)
+	r.register("", "u1", cancelOwn)
 
 	asked := make(chan []resource.Grant, 100)
 	runCtx, stopRun := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		Watchdog{Registry: &r, Every: 5 * time.Millisecond, Check: func(_ context.Context, grants []resource.Grant) (map[string]error, []resource.Grant, error) {
+		watchdog{Registry: &r, Every: 5 * time.Millisecond, Check: func(_ context.Context, grants []resource.Grant) (map[string]error, []resource.Grant, error) {
 			select {
 			case asked <- grants:
 			default:
 			}
 			return map[string]error{"b": resource.ErrLimitExhausted}, []resource.Grant{{ShareID: "a", BorrowerID: "u1"}}, nil
-		}}.Run(runCtx)
+		}}.run(runCtx)
 	}()
 
 	for _, ctx := range []context.Context{ctxA1, ctxB} {
@@ -147,10 +147,10 @@ func TestWatchdogCancelsStoppedSharesAndRevokedGrants(t *testing.T) {
 }
 
 func TestWatchdogKeepsGoingAfterCheckError(t *testing.T) {
-	var r Registry
+	var r registry
 	ctxA, cancelA := context.WithCancelCause(context.Background())
 	defer cancelA(nil)
-	r.Register("a", "u", cancelA)
+	r.register("a", "u", cancelA)
 
 	var logs bytes.Buffer
 	var calls atomic.Int32
@@ -158,7 +158,7 @@ func TestWatchdogKeepsGoingAfterCheckError(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		Watchdog{
+		watchdog{
 			Registry: &r, Every: 5 * time.Millisecond,
 			Log: slog.New(slog.NewTextHandler(&logs, nil)),
 			Check: func(context.Context, []resource.Grant) (map[string]error, []resource.Grant, error) {
@@ -167,7 +167,7 @@ func TestWatchdogKeepsGoingAfterCheckError(t *testing.T) {
 				}
 				return map[string]error{"a": resource.ErrShareRevoked}, nil, nil
 			},
-		}.Run(runCtx)
+		}.run(runCtx)
 	}()
 
 	select {
@@ -183,18 +183,18 @@ func TestWatchdogKeepsGoingAfterCheckError(t *testing.T) {
 }
 
 func TestWatchdogSkipsCheckWithoutShares(t *testing.T) {
-	var r Registry
+	var r registry
 	_, cancelOwn := context.WithCancelCause(context.Background())
 	defer cancelOwn(nil)
-	r.Register("", "u", cancelOwn)
+	r.register("", "u", cancelOwn)
 
 	var calls atomic.Int32
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	Watchdog{Registry: &r, Every: time.Millisecond, Check: func(context.Context, []resource.Grant) (map[string]error, []resource.Grant, error) {
+	watchdog{Registry: &r, Every: time.Millisecond, Check: func(context.Context, []resource.Grant) (map[string]error, []resource.Grant, error) {
 		calls.Add(1)
 		return nil, nil, nil
-	}}.Run(ctx)
+	}}.run(ctx)
 	if calls.Load() != 0 {
 		t.Errorf("check called %d times with only own-resource requests in flight", calls.Load())
 	}

@@ -49,29 +49,29 @@ func TestAdmitRejections(t *testing.T) {
 	alice, bob, carol, eve := f.user("alice"), f.user("bob"), f.user("carol"), f.user("eve")
 	f.befriend(alice, bob)
 	g := f.group("g", alice, carol)
-	p := f.provider(alice, VisibilityFriends)
+	p := f.provider(alice, visibilityFriends)
 
-	newShare := func(mutate func(*ShareTerms)) Share {
+	newShare := func(mutate func(*shareTerms)) share {
 		terms := f.terms()
 		if mutate != nil {
 			mutate(&terms)
 		}
-		return f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+		return f.share(alice, p.ID, toUser(bob), approvalAuto, terms)
 	}
 	setStatus := func(status string) string {
 		sh := newShare(nil)
 		f.exec(`UPDATE shares SET status = $2 WHERE id = $1`, sh.ID, status)
 		return sh.ID
 	}
-	ask := f.share(alice, p.ID, toUser(bob), ApprovalAsk, f.terms())
-	future := newShare(func(t *ShareTerms) { start := f.now.Add(time.Hour); t.StartsAt = &start })
+	ask := f.share(alice, p.ID, toUser(bob), approvalAsk, f.terms())
+	future := newShare(func(t *shareTerms) { start := f.now.Add(time.Hour); t.StartsAt = &start })
 	pastEnd := newShare(nil)
 	f.exec(`UPDATE shares SET ends_at = $2, starts_at = $3 WHERE id = $1`, pastEnd.ID, f.now, f.now.Add(-time.Hour))
-	usdCapped := newShare(func(t *ShareTerms) { t.USDLimit = usd("1") })
-	requestCapped := newShare(func(t *ShareTerms) { t.RequestLimit = intp(1) })
+	usdCapped := newShare(func(t *shareTerms) { t.USDLimit = usd("1") })
+	requestCapped := newShare(func(t *shareTerms) { t.RequestLimit = intp(1) })
 	f.exec(`UPDATE shares SET requests_used = 1 WHERE id = $1`, requestCapped.ID)
-	unfriended := f.share(alice, p.ID, toUser(bob), ApprovalAuto, f.terms())
-	groupShare := f.share(alice, p.ID, toGroup(g), ApprovalAuto, f.terms())
+	unfriended := f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms())
+	groupShare := f.share(alice, p.ID, toGroup(g), approvalAuto, f.terms())
 
 	tests := []struct {
 		name, user, id, model string
@@ -84,10 +84,10 @@ func TestAdmitRejections(t *testing.T) {
 		{"someone else's provider", bob, p.ID, "model-a", priced(1), ErrNotFound},
 		{"lender through own group share", alice, groupShare.ID, "model-a", priced(1), ErrNotFound},
 		{"non-member on group share", bob, groupShare.ID, "model-a", priced(1), ErrNotFound},
-		{"paused", bob, setStatus(StatusPaused), "model-a", priced(1), ErrSharePaused},
-		{"revoked", bob, setStatus(StatusRevoked), "model-a", priced(1), ErrShareRevoked},
-		{"expired", bob, setStatus(StatusExpired), "model-a", priced(1), ErrShareExpired},
-		{"exhausted", bob, setStatus(StatusExhausted), "model-a", priced(1), ErrLimitExhausted},
+		{"paused", bob, setStatus(statusPaused), "model-a", priced(1), ErrSharePaused},
+		{"revoked", bob, setStatus(statusRevoked), "model-a", priced(1), ErrShareRevoked},
+		{"expired", bob, setStatus(statusExpired), "model-a", priced(1), ErrShareExpired},
+		{"exhausted", bob, setStatus(statusExhausted), "model-a", priced(1), ErrLimitExhausted},
 		{"active past ends_at", bob, pastEnd.ID, "model-a", priced(1), ErrShareExpired},
 		{"not started", bob, future.ID, "model-a", priced(1), ErrShareScheduled},
 		{"ask mode", bob, ask.ID, "model-a", priced(1), ErrShareRequiresApproval},
@@ -110,7 +110,7 @@ func TestAdmitRejections(t *testing.T) {
 	_, err := f.s.Admit(f.ctx, bob, unfriended.ID, "model-a", priced(1))
 	wantErr(t, err, ErrShareRevoked)
 
-	if f.shareStatus(pastEnd.ID) != StatusExpired {
+	if f.shareStatus(pastEnd.ID) != statusExpired {
 		t.Fatal("admitting past ends_at did not expire the share")
 	}
 	if _, _, used := f.reservation(usdCapped.ID); used != 0 {
@@ -122,11 +122,11 @@ func TestAdmitReservesAndSettles(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
 	f.befriend(alice, bob)
-	p := f.provider(alice, VisibilityFriends)
+	p := f.provider(alice, visibilityFriends)
 	terms := f.terms("model-a", "model-b")
 	terms.USDLimit = usd("1")
 	terms.MaxOutputTokens = intp(1000)
-	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+	sh := f.share(alice, p.ID, toUser(bob), approvalAuto, terms)
 
 	var asked int
 	var askedKind string
@@ -138,8 +138,8 @@ func TestAdmitReservesAndSettles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.ShareID != sh.ID || a.ProviderID != p.ID || a.LenderID != alice || a.ProviderKind != KindAnthropic ||
-		a.Model != "model-b" || a.MaxOutputTokens != 1000 || asked != 1000 || askedKind != KindAnthropic || a.ReservedNano != 300_000_000 ||
+	if a.ShareID != sh.ID || a.ProviderID != p.ID || a.LenderID != alice || a.ProviderKind != kindAnthropic ||
+		a.Model != "model-b" || a.MaxOutputTokens != 1000 || asked != 1000 || askedKind != kindAnthropic || a.ReservedNano != 300_000_000 ||
 		string(a.Credential) != "synthetic-credential" {
 		t.Fatalf("admission = %+v (estimate asked for %d)", a, asked)
 	}
@@ -179,7 +179,7 @@ func TestAdmitReservesAndSettles(t *testing.T) {
 			t.Fatalf("near notifications for %s after crossing 80%% twice", user)
 		}
 	}
-	if !f.settle(sh.ID, 0, usd("0.2")) || f.shareStatus(sh.ID) != StatusExhausted {
+	if !f.settle(sh.ID, 0, usd("0.2")) || f.shareStatus(sh.ID) != statusExhausted {
 		t.Fatal("share not exhausted at 106%")
 	}
 	f.settle(sh.ID, 0, usd("0.1"))
@@ -204,17 +204,17 @@ func TestAdmitRequestLimitAndDefaults(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
 	f.befriend(alice, bob)
-	p := f.provider(alice, VisibilityFriends)
+	p := f.provider(alice, visibilityFriends)
 	terms := f.terms()
 	terms.RequestLimit = intp(5)
-	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+	sh := f.share(alice, p.ID, toUser(bob), approvalAuto, terms)
 
 	for i := 1; i <= 5; i++ {
 		a, err := f.s.Admit(f.ctx, bob, sh.ID, "model-a", AdmitRequest{})
 		if err != nil {
 			t.Fatalf("request %d: %v", i, err)
 		}
-		if a.MaxOutputTokens != DefaultMaxOutputTokens || a.ReservedNano != 0 {
+		if a.MaxOutputTokens != defaultMaxOutputTokens || a.ReservedNano != 0 {
 			t.Fatalf("uncapped admission = %+v", a)
 		}
 		near, reached := f.notifications(bob, "share_limit_near"), f.notifications(bob, "share_limit_reached")
@@ -222,7 +222,7 @@ func TestAdmitRequestLimitAndDefaults(t *testing.T) {
 			t.Fatalf("after request %d near=%d reached=%d, want %v", i, near, reached, want)
 		}
 	}
-	if f.shareStatus(sh.ID) != StatusExhausted {
+	if f.shareStatus(sh.ID) != statusExhausted {
 		t.Fatal("share not exhausted at its request limit")
 	}
 	_, err := f.s.Admit(f.ctx, bob, sh.ID, "model-a", AdmitRequest{})
@@ -239,10 +239,10 @@ func TestConcurrentAdmitsNeverOverReserve(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
 	f.befriend(alice, bob)
-	p := f.provider(alice, VisibilityFriends)
+	p := f.provider(alice, visibilityFriends)
 	terms := f.terms()
 	terms.USDLimit = usd("1")
-	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+	sh := f.share(alice, p.ID, toUser(bob), approvalAuto, terms)
 	f.exec(`UPDATE shares SET spent_nano = 650000000 WHERE id = $1`, sh.ID)
 
 	const each = 100_000_000 // room for exactly 3
@@ -258,18 +258,18 @@ func TestSweeperAndUsableModels(t *testing.T) {
 	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
 	f.befriend(alice, bob)
 	g := f.group("g", alice, carol)
-	p := f.provider(alice, VisibilityFriends)
+	p := f.provider(alice, visibilityFriends)
 
 	later := f.terms("model-b")
 	start := f.now.Add(time.Hour)
 	later.StartsAt = &start
-	scheduled := f.share(alice, p.ID, toUser(bob), ApprovalAuto, later)
+	scheduled := f.share(alice, p.ID, toUser(bob), approvalAuto, later)
 	short := f.terms()
 	short.EndsAt = f.now.Add(30 * time.Minute)
-	ending := f.share(alice, p.ID, toGroup(g), ApprovalAuto, short)
-	paused := f.share(alice, p.ID, toUser(bob), ApprovalAuto, short)
+	ending := f.share(alice, p.ID, toGroup(g), approvalAuto, short)
+	paused := f.share(alice, p.ID, toUser(bob), approvalAuto, short)
 	f.exec(`UPDATE shares SET status = 'paused' WHERE id = $1`, paused.ID)
-	f.share(alice, p.ID, toUser(bob), ApprovalAsk, f.terms())
+	f.share(alice, p.ID, toUser(bob), approvalAsk, f.terms())
 
 	ids := func(user string) string {
 		models, err := f.s.UsableModels(f.ctx, user)
@@ -295,7 +295,7 @@ func TestSweeperAndUsableModels(t *testing.T) {
 	if err := f.s.sweep(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.stoppedCalls()) != 0 || f.shareStatus(scheduled.ID) != StatusScheduled {
+	if len(f.stoppedCalls()) != 0 || f.shareStatus(scheduled.ID) != statusScheduled {
 		t.Fatal("sweep changed shares before their time")
 	}
 
@@ -306,7 +306,7 @@ func TestSweeperAndUsableModels(t *testing.T) {
 	if err := f.s.sweep(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if f.shareStatus(scheduled.ID) != StatusActive || f.shareStatus(ending.ID) != StatusExpired || f.shareStatus(paused.ID) != StatusExpired {
+	if f.shareStatus(scheduled.ID) != statusActive || f.shareStatus(ending.ID) != statusExpired || f.shareStatus(paused.ID) != statusExpired {
 		t.Fatal("sweep did not start and expire shares")
 	}
 	calls := f.stoppedCalls()
@@ -364,14 +364,14 @@ func TestConcurrentAdmitsRespectRequestLimit(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
 	f.befriend(alice, bob)
-	p := f.provider(alice, VisibilityFriends)
+	p := f.provider(alice, visibilityFriends)
 	const n = 5
 	terms := f.terms()
 	terms.RequestLimit = intp(n)
-	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+	sh := f.share(alice, p.ID, toUser(bob), approvalAuto, terms)
 
 	admitted := admitConcurrently(t, f.withPool(4), 2*n, bob, sh.ID, AdmitRequest{})
-	if _, _, used := f.reservation(sh.ID); admitted != n || used != n || f.shareStatus(sh.ID) != StatusExhausted {
+	if _, _, used := f.reservation(sh.ID); admitted != n || used != n || f.shareStatus(sh.ID) != statusExhausted {
 		t.Fatalf("admitted=%d requests_used=%d status=%s; want %d, %d, exhausted", admitted, used, f.shareStatus(sh.ID), n, n)
 	}
 }
@@ -380,10 +380,10 @@ func TestConcurrentAdmitsOnSingleConnectionPool(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
 	f.befriend(alice, bob)
-	p := f.provider(alice, VisibilityFriends)
+	p := f.provider(alice, visibilityFriends)
 	terms := f.terms()
 	terms.USDLimit = usd("100")
-	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+	sh := f.share(alice, p.ID, toUser(bob), approvalAuto, terms)
 
 	estimateQueriesTx := AdmitRequest{Estimate: func(ctx context.Context, q storage.Querier, _ string, _ int) (accounting.Money, bool) {
 		var nanos int64
@@ -406,10 +406,10 @@ func TestConcurrentAdmitAndSettleDoNotDeadlock(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
 	f.befriend(alice, bob)
-	p := f.provider(alice, VisibilityFriends)
+	p := f.provider(alice, visibilityFriends)
 	terms := f.terms()
 	terms.USDLimit = usd("100")
-	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+	sh := f.share(alice, p.ID, toUser(bob), approvalAuto, terms)
 	s := f.withPool(8)
 
 	const n, cost = 40, 1000
@@ -420,7 +420,7 @@ func TestConcurrentAdmitAndSettleDoNotDeadlock(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			if i%10 == 0 {
-				if _, err := s.UpdateShare(f.ctx, alice, sh.ID, ShareUpdate{SetMaxOutputTokens: true, MaxOutputTokens: intp(100 + i)}); err != nil {
+				if _, err := s.updateShare(f.ctx, alice, sh.ID, shareUpdate{SetMaxOutputTokens: true, MaxOutputTokens: intp(100 + i)}); err != nil {
 					errs <- err
 					return
 				}
@@ -459,10 +459,10 @@ func TestStoppedGrantsStopsWholeShares(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
 	f.befriend(alice, bob)
-	p := f.provider(alice, VisibilityFriends)
-	q := f.provider(alice, VisibilityFriends)
+	p := f.provider(alice, visibilityFriends)
+	q := f.provider(alice, visibilityFriends)
 	newShare := func(providerID string) string {
-		return f.share(alice, providerID, toUser(bob), ApprovalAuto, f.terms()).ID
+		return f.share(alice, providerID, toUser(bob), approvalAuto, f.terms()).ID
 	}
 
 	active, paused, revoked, expired, pastEnd := newShare(p.ID), newShare(p.ID), newShare(p.ID), newShare(p.ID), newShare(p.ID)
@@ -497,14 +497,14 @@ func TestSettleStopsInFlightOnlyAtTheUSDCap(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
 	f.befriend(alice, bob)
-	p := f.provider(alice, VisibilityFriends)
+	p := f.provider(alice, visibilityFriends)
 	terms := f.terms()
 	terms.RequestLimit = intp(1)
-	sh := f.share(alice, p.ID, toUser(bob), ApprovalAuto, terms)
+	sh := f.share(alice, p.ID, toUser(bob), approvalAuto, terms)
 	if _, err := f.s.Admit(f.ctx, bob, sh.ID, "model-a", AdmitRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	if f.shareStatus(sh.ID) != StatusExhausted {
+	if f.shareStatus(sh.ID) != statusExhausted {
 		t.Fatal("request limit reached but share not exhausted")
 	}
 	if f.settle(sh.ID, 0, usd("1")) {
@@ -517,10 +517,10 @@ func TestStoppedGrantsRemovesFormerMembers(t *testing.T) {
 	alice, bob, carol, dave := f.user("alice"), f.user("bob"), f.user("carol"), f.user("dave")
 	f.befriend(alice, dave)
 	g := f.group("g", alice, bob, carol)
-	p := f.provider(alice, VisibilityGroups, g)
-	toG := f.share(alice, p.ID, toGroup(g), ApprovalAuto, f.terms()).ID
-	revoked := f.share(alice, p.ID, toGroup(g), ApprovalAuto, f.terms()).ID
-	direct := f.share(alice, p.ID, toUser(dave), ApprovalAuto, f.terms()).ID
+	p := f.provider(alice, visibilityGroups, g)
+	toG := f.share(alice, p.ID, toGroup(g), approvalAuto, f.terms()).ID
+	revoked := f.share(alice, p.ID, toGroup(g), approvalAuto, f.terms()).ID
+	direct := f.share(alice, p.ID, toUser(dave), approvalAuto, f.terms()).ID
 	f.exec(`UPDATE shares SET status = 'revoked' WHERE id = $1`, revoked)
 	f.exec(`DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`, g, carol)
 

@@ -91,15 +91,15 @@ func BenchmarkHashPassword(b *testing.B) {
 
 func TestChangePassword(t *testing.T) {
 	f := newFixture(t)
-	alice, sess, err := f.svc.Register(f.ctx, "alice", "Alice", testPassword)
+	alice, sess, err := f.svc.register(f.ctx, "alice", "Alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, other, err := f.svc.Login(f.ctx, "alice", testPassword)
+	_, other, err := f.svc.login(f.ctx, "alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, bobSess, err := f.svc.Register(f.ctx, "bob", "Bob", testPassword)
+	_, bobSess, err := f.svc.register(f.ctx, "bob", "Bob", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,10 +112,10 @@ func TestChangePassword(t *testing.T) {
 		{testPassword, strings.Repeat("p", 257), "new_password"},
 		{"not-the-password", newPassword, "current_password"},
 	} {
-		wantFieldError(t, f.svc.ChangePassword(f.ctx, alice.ID, sess.ID, tc.current, tc.next), tc.field)
+		wantFieldError(t, f.svc.changePassword(f.ctx, alice.ID, sess.ID, tc.current, tc.next), tc.field)
 	}
 
-	if err := f.svc.ChangePassword(f.ctx, alice.ID, sess.ID, testPassword, newPassword); err != nil {
+	if err := f.svc.changePassword(f.ctx, alice.ID, sess.ID, testPassword, newPassword); err != nil {
 		t.Fatal(err)
 	}
 	var hash string
@@ -125,9 +125,9 @@ func TestChangePassword(t *testing.T) {
 	if !strings.HasPrefix(hash, "$argon2id$") {
 		t.Fatalf("stored hash header = %q", hash[:min(len(hash), 12)])
 	}
-	_, _, err = f.svc.Login(f.ctx, "alice", testPassword)
-	wantErr(t, err, ErrUnauthenticated)
-	if _, _, err := f.svc.Login(f.ctx, "alice", newPassword); err != nil {
+	_, _, err = f.svc.login(f.ctx, "alice", testPassword)
+	wantErr(t, err, errUnauthenticated)
+	if _, _, err := f.svc.login(f.ctx, "alice", newPassword); err != nil {
 		t.Fatalf("login with the new password: %v", err)
 	}
 	for _, tc := range []struct {
@@ -138,28 +138,28 @@ func TestChangePassword(t *testing.T) {
 			t.Errorf("session alive = %v, want %v", err == nil, tc.alive)
 		}
 	}
-	wantFieldError(t, f.svc.ChangePassword(f.ctx, alice.ID, sess.ID, testPassword, newPassword), "current_password")
+	wantFieldError(t, f.svc.changePassword(f.ctx, alice.ID, sess.ID, testPassword, newPassword), "current_password")
 }
 
 func TestPasswordChangedNotification(t *testing.T) {
 	f := newFixture(t)
-	alice, sess, err := f.svc.Register(f.ctx, "alice", "Alice", testPassword)
+	alice, sess, err := f.svc.register(f.ctx, "alice", "Alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.svc.Login(f.ctx, "alice", testPassword); err != nil {
+	if _, _, err := f.svc.login(f.ctx, "alice", testPassword); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.svc.LogoutAll(f.ctx, alice.ID, sess.ID); err != nil {
+	if err := f.svc.logoutAll(f.ctx, alice.ID, sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	wantFieldError(t, f.svc.ChangePassword(f.ctx, alice.ID, sess.ID, "not-the-password", "another-password-456"),
+	wantFieldError(t, f.svc.changePassword(f.ctx, alice.ID, sess.ID, "not-the-password", "another-password-456"),
 		"current_password")
 	if got := f.notifications(alice.ID); len(got) != 0 {
 		t.Fatalf("register, login, logout-all or a failed change notified: %+v", got)
 	}
 
-	if err := f.svc.ChangePassword(f.ctx, alice.ID, sess.ID, testPassword, "another-password-456"); err != nil {
+	if err := f.svc.changePassword(f.ctx, alice.ID, sess.ID, testPassword, "another-password-456"); err != nil {
 		t.Fatal(err)
 	}
 	want := notificationRow{Kind: "password_changed", Title: "Your password was changed",

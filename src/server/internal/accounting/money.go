@@ -7,10 +7,10 @@ import (
 	"strings"
 )
 
-const NanosPerUSD = 1_000_000_000
+const nanosPerUSD = 1_000_000_000
 
 var (
-	ErrInvalidAmount = errors.New("accounting: invalid USD amount")
+	errInvalidAmount = errors.New("accounting: invalid USD amount")
 	ErrOverflow      = errors.New("accounting: USD amount out of range")
 )
 
@@ -46,9 +46,9 @@ func (m Money) String() string {
 	if neg {
 		mag = -mag
 	}
-	out := strconv.FormatUint(mag/NanosPerUSD, 10)
-	if frac := mag % NanosPerUSD; frac != 0 {
-		digits := strconv.FormatUint(frac+NanosPerUSD, 10)[1:] // left-pad to 9 digits
+	out := strconv.FormatUint(mag/nanosPerUSD, 10)
+	if frac := mag % nanosPerUSD; frac != 0 {
+		digits := strconv.FormatUint(frac+nanosPerUSD, 10)[1:] // left-pad to 9 digits
 		for digits[len(digits)-1] == '0' {
 			digits = digits[:len(digits)-1]
 		}
@@ -72,10 +72,10 @@ func ParseUSD(s string) (Money, error) {
 
 	intPart, fracPart, hasDot := strings.Cut(rest, ".")
 	if !isDigits(intPart) || len(intPart) > 15 || (len(intPart) > 1 && intPart[0] == '0') {
-		return Money{}, ErrInvalidAmount
+		return Money{}, errInvalidAmount
 	}
 	if hasDot && (!isDigits(fracPart) || len(fracPart) > 9) {
-		return Money{}, ErrInvalidAmount
+		return Money{}, errInvalidAmount
 	}
 
 	// 15 digits fit in uint64, so these conversions cannot fail after the checks above.
@@ -92,10 +92,10 @@ func ParseUSD(s string) (Money, error) {
 	if neg {
 		limit = 1 << 63 // magnitude of math.MinInt64
 	}
-	if dollars > limit/NanosPerUSD {
+	if dollars > limit/nanosPerUSD {
 		return Money{}, ErrOverflow
 	}
-	mag := dollars*NanosPerUSD + frac // no wrap: dollars*1e9 <= limit and frac < 1e9
+	mag := dollars*nanosPerUSD + frac // no wrap: dollars*1e9 <= limit and frac < 1e9
 	if mag > limit {
 		return Money{}, ErrOverflow
 	}

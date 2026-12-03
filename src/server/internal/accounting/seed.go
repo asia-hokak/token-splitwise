@@ -30,7 +30,7 @@ func AnthropicRateCards() []RateCard {
 		output                                       int64
 	}
 	// The page's "Model pricing" table in cents per million tokens, scaled to nano-USD.
-	const cent = NanosPerUSD / 100
+	const cent = nanosPerUSD / 100
 	rows := []row{
 		{"claude-fable-5-2", 800 * cent, 1000 * cent, 1600 * cent, 20 * cent, 4000 * cent},
 		{"claude-opus-5-5", 400 * cent, 500 * cent, 800 * cent, 20 * cent, 2000 * cent},
@@ -54,7 +54,7 @@ func AnthropicRateCards() []RateCard {
 			},
 			OtherRatesPerMillion: map[string]int64{
 				OtherCacheWrite1h:      r.cacheWrite1h,
-				OtherWebSearchRequests: 10_000 * NanosPerUSD,
+				OtherWebSearchRequests: 10_000 * nanosPerUSD,
 			},
 			ReasoningAtOutputRate: true,
 		})

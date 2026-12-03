@@ -121,7 +121,7 @@ func TestFloodRoutesAreLimitedPerUser(t *testing.T) {
 	pool := storagetest.NewDB(t)
 	deps := testDeps()
 	deps.pool = pool
-	routes, _, err := wire(t.Context(), Config{CredentialKey: make([]byte, 32)}, pool, deps)
+	routes, _, err := wire(t.Context(), config{CredentialKey: make([]byte, 32)}, pool, deps)
 	if err != nil {
 		t.Fatal(err)
 	}

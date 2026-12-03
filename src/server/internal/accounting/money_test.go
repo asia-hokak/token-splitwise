@@ -16,14 +16,14 @@ func TestParseUSDAccepts(t *testing.T) {
 		{"-0", 0, "0"},
 		{"0.0", 0, "0"},
 		{"-0.000000000", 0, "0"},
-		{"1", NanosPerUSD, "1"},
+		{"1", nanosPerUSD, "1"},
 		{"12.50", 12_500_000_000, "12.5"},
 		{"-12.50", -12_500_000_000, "-12.5"},
 		{"0.004125", 4_125_000, "0.004125"},
 		{"0.000000001", 1, "0.000000001"},
 		{"-0.000000001", -1, "-0.000000001"},
 		{"0.1", 100_000_000, "0.1"},
-		{"100", 100 * NanosPerUSD, "100"},
+		{"100", 100 * nanosPerUSD, "100"},
 		{"9223372036.854775807", math.MaxInt64, "9223372036.854775807"},
 		{"-9223372036.854775808", math.MinInt64, "-9223372036.854775808"},
 	}
@@ -48,29 +48,29 @@ func TestParseUSDRejects(t *testing.T) {
 		in   string
 		want error
 	}{
-		{"", ErrInvalidAmount},
-		{"-", ErrInvalidAmount},
-		{"+1", ErrInvalidAmount},
-		{" 1", ErrInvalidAmount},
-		{"1 ", ErrInvalidAmount},
-		{"1e3", ErrInvalidAmount},
-		{"1E3", ErrInvalidAmount},
-		{"01", ErrInvalidAmount},
-		{"00.5", ErrInvalidAmount},
-		{"-01", ErrInvalidAmount},
-		{".5", ErrInvalidAmount},
-		{"1.", ErrInvalidAmount},
-		{"1.2.3", ErrInvalidAmount},
-		{"1,5", ErrInvalidAmount},
-		{"0.0000000001", ErrInvalidAmount}, // 10 fraction digits: no silent rounding
-		{"1.-5", ErrInvalidAmount},
-		{"--1", ErrInvalidAmount},
-		{"NaN", ErrInvalidAmount},
-		{"Inf", ErrInvalidAmount},
-		{"0x10", ErrInvalidAmount},
-		{"1_000", ErrInvalidAmount},
-		{"１", ErrInvalidAmount},                    // full-width digit
-		{"1000000000000000", ErrInvalidAmount},     // 16 integer digits breaks the API pattern
+		{"", errInvalidAmount},
+		{"-", errInvalidAmount},
+		{"+1", errInvalidAmount},
+		{" 1", errInvalidAmount},
+		{"1 ", errInvalidAmount},
+		{"1e3", errInvalidAmount},
+		{"1E3", errInvalidAmount},
+		{"01", errInvalidAmount},
+		{"00.5", errInvalidAmount},
+		{"-01", errInvalidAmount},
+		{".5", errInvalidAmount},
+		{"1.", errInvalidAmount},
+		{"1.2.3", errInvalidAmount},
+		{"1,5", errInvalidAmount},
+		{"0.0000000001", errInvalidAmount}, // 10 fraction digits: no silent rounding
+		{"1.-5", errInvalidAmount},
+		{"--1", errInvalidAmount},
+		{"NaN", errInvalidAmount},
+		{"Inf", errInvalidAmount},
+		{"0x10", errInvalidAmount},
+		{"1_000", errInvalidAmount},
+		{"１", errInvalidAmount},                    // full-width digit
+		{"1000000000000000", errInvalidAmount},     // 16 integer digits breaks the API pattern
 		{"9223372036.854775808", ErrOverflow},      // MaxInt64 + 1 nano
 		{"-9223372036.854775809", ErrOverflow},     // MinInt64 - 1 nano
 		{"9223372037", ErrOverflow},                // whole dollars past the limit
@@ -88,8 +88,8 @@ func TestParseUSDRejects(t *testing.T) {
 
 func TestMoneyStringRoundTrips(t *testing.T) {
 	values := []int64{
-		0, 1, -1, 9, 10, 100_000_000, 999_999_999, NanosPerUSD, NanosPerUSD + 1,
-		-NanosPerUSD - 1, 123_456_789_012, math.MaxInt64, math.MinInt64, math.MinInt64 + 1,
+		0, 1, -1, 9, 10, 100_000_000, 999_999_999, nanosPerUSD, nanosPerUSD + 1,
+		-nanosPerUSD - 1, 123_456_789_012, math.MaxInt64, math.MinInt64, math.MinInt64 + 1,
 	}
 	for _, n := range values {
 		m := FromNanos(n)

@@ -13,7 +13,7 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
-const DefaultMaxOutputTokens = 4096
+const defaultMaxOutputTokens = 4096
 
 type AdmitRequest struct {
 	MaxOutputTokens int // 0 = unspecified
@@ -72,7 +72,7 @@ func (s *Service) Admit(ctx context.Context, userID, id, model string, req Admit
 }
 
 func effectiveMaxOutput(requested int, shareCap *int) int {
-	n := DefaultMaxOutputTokens
+	n := defaultMaxOutputTokens
 	if requested > 0 {
 		n = requested
 	}
@@ -136,19 +136,19 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 
 	now := s.clock()
 	switch {
-	case deleted || status == StatusRevoked || p.user != "" && !friends:
+	case deleted || status == statusRevoked || p.user != "" && !friends:
 		return Admission{}, ErrShareRevoked
-	case status == StatusExpired:
+	case status == statusExpired:
 		return Admission{}, ErrShareExpired
 	case !now.Before(endsAt):
 		return Admission{}, errPastEnd
-	case status == StatusPaused:
+	case status == statusPaused:
 		return Admission{}, ErrSharePaused
-	case status == StatusExhausted:
+	case status == statusExhausted:
 		return Admission{}, ErrLimitExhausted
 	case now.Before(startsAt):
 		return Admission{}, ErrShareScheduled
-	case mode == ApprovalAsk:
+	case mode == approvalAsk:
 		return Admission{}, ErrShareRequiresApproval
 	case !modelAllowed:
 		return Admission{}, ErrModelNotAllowed
@@ -179,9 +179,9 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 	}
 
 	requestsUsed++
-	newStatus := StatusActive // a scheduled share whose period began is active, sweeper or not
+	newStatus := statusActive // a scheduled share whose period began is active, sweeper or not
 	if requestLimit != nil && requestsUsed >= *requestLimit {
-		newStatus = StatusExhausted // this request still runs; the next one is refused
+		newStatus = statusExhausted // this request still runs; the next one is refused
 	}
 	if _, err := tx.Exec(ctx, `UPDATE shares SET requests_used = $2, reserved_nano = reserved_nano + $3,
 		status = $4, updated_at = $5 WHERE id = $1`, id, requestsUsed, a.ReservedNano, newStatus, now); err != nil {
@@ -291,8 +291,8 @@ func Settle(ctx context.Context, tx pgx.Tx, shareID string, reservedNano int64, 
 		l := accounting.FromNanos(*usdLimit)
 		limit = &l
 	}
-	if (status == StatusActive || status == StatusScheduled) && limitsUsedUp(limit, requestLimit, newSpent, requestsUsed) {
-		status = StatusExhausted
+	if (status == statusActive || status == statusScheduled) && limitsUsedUp(limit, requestLimit, newSpent, requestsUsed) {
+		status = statusExhausted
 	}
 	if _, err := tx.Exec(ctx, `UPDATE shares SET spent_nano = $2, reserved_nano = GREATEST(reserved_nano - $3, 0),
 		status = $4, updated_at = now() WHERE id = $1`, shareID, newSpent, max(reservedNano, 0), status); err != nil {

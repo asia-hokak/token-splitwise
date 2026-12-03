@@ -32,16 +32,16 @@ const (
 		"connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 )
 
-type SessionAuthenticator func(ctx context.Context, token string) (userID, sessionID string, err error)
+type sessionAuthenticator func(ctx context.Context, token string) (userID, sessionID string, err error)
 
-type ProxyKeyAuthenticator func(ctx context.Context, key string) (userID string, err error)
+type proxyKeyAuthenticator func(ctx context.Context, key string) (userID string, err error)
 
 type handlerDeps struct {
 	allowedOrigins map[string]bool
 	tls            bool
 	dashboard      fs.FS
-	sessionAuth    SessionAuthenticator
-	proxyKeyAuth   ProxyKeyAuthenticator
+	sessionAuth    sessionAuthenticator
+	proxyKeyAuth   proxyKeyAuthenticator
 	pool           *pgxpool.Pool
 	limiters       map[api.RateLimit]api.Limiter
 }

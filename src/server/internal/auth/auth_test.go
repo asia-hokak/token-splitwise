@@ -83,22 +83,22 @@ func newFixture(t *testing.T) *fixture {
 
 const testPassword = "test-password-123"
 
-func (f *fixture) register(handle string) User {
+func (f *fixture) register(handle string) user {
 	f.t.Helper()
-	u, _, err := f.svc.Register(f.ctx, handle, strings.ToUpper(handle), testPassword)
+	u, _, err := f.svc.register(f.ctx, handle, strings.ToUpper(handle), testPassword)
 	if err != nil {
 		f.t.Fatalf("register %s: %v", handle, err)
 	}
 	return u
 }
 
-func (f *fixture) befriend(a, b User) {
+func (f *fixture) befriend(a, b user) {
 	f.t.Helper()
-	fr, err := f.svc.SendFriendRequest(f.ctx, a.ID, b.Handle)
+	fr, err := f.svc.sendFriendRequest(f.ctx, a.ID, b.Handle)
 	if err != nil {
 		f.t.Fatalf("send friend request: %v", err)
 	}
-	if _, err := f.svc.RespondFriendRequest(f.ctx, b.ID, fr.ID, true); err != nil {
+	if _, err := f.svc.respondFriendRequest(f.ctx, b.ID, fr.ID, true); err != nil {
 		f.t.Fatalf("accept friend request: %v", err)
 	}
 }
@@ -111,7 +111,7 @@ func (f *fixture) exec(sql string, args ...any) {
 }
 
 // A settlement "from paid to" posts debtor = to, creditor = from.
-func (f *fixture) settle(from, to User, nanos int64) {
+func (f *fixture) settle(from, to user, nanos int64) {
 	f.t.Helper()
 	var id string
 	if err := f.pool.QueryRow(f.ctx, `INSERT INTO settlements (from_id, to_id, amount_nano, status, resolved_at)
@@ -131,7 +131,7 @@ func wantErr(t *testing.T, err, want error) {
 
 func wantFieldError(t *testing.T, err error, field string) {
 	t.Helper()
-	var ve *ValidationError
+	var ve *validationError
 	if !errors.As(err, &ve) || ve.Fields[field] == "" {
 		t.Fatalf("err = %v, want a validation error on %q", err, field)
 	}
@@ -140,7 +140,7 @@ func wantFieldError(t *testing.T, err error, field string) {
 func TestRegisterAndLogin(t *testing.T) {
 	f := newFixture(t)
 
-	u, sess, err := f.svc.Register(f.ctx, "alice", "Alice", testPassword)
+	u, sess, err := f.svc.register(f.ctx, "alice", "Alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,27 +150,27 @@ func TestRegisterAndLogin(t *testing.T) {
 	if !strings.HasPrefix(sess.Token, "tss_") || len(sess.Token) != tokenLen {
 		t.Fatalf("token shape: prefix/len wrong (len %d)", len(sess.Token))
 	}
-	if ttl := time.Until(sess.ExpiresAt); ttl < SessionTTL-time.Minute || ttl > SessionTTL+time.Minute {
-		t.Fatalf("session ttl = %v, want about %v", ttl, SessionTTL)
+	if ttl := time.Until(sess.ExpiresAt); ttl < sessionTTL-time.Minute || ttl > sessionTTL+time.Minute {
+		t.Fatalf("session ttl = %v, want about %v", ttl, sessionTTL)
 	}
 	uid, sid, err := f.svc.AuthenticateSession(f.ctx, sess.Token)
 	if err != nil || uid != u.ID || sid != sess.ID {
 		t.Fatalf("AuthenticateSession = %q, %q, %v", uid, sid, err)
 	}
 
-	lu, lsess, err := f.svc.Login(f.ctx, "alice", testPassword)
+	lu, lsess, err := f.svc.login(f.ctx, "alice", testPassword)
 	if err != nil || lu != u {
 		t.Fatalf("Login = %+v, %v", lu, err)
 	}
 	if lsess.Token == sess.Token || lsess.ID == sess.ID {
 		t.Fatal("login reused the registration session")
 	}
-	if got, err := f.svc.User(f.ctx, u.ID); err != nil || got != u {
+	if got, err := f.svc.user(f.ctx, u.ID); err != nil || got != u {
 		t.Fatalf("User = %+v, %v", got, err)
 	}
 
-	_, _, err = f.svc.Register(f.ctx, "alice", "Other", testPassword)
-	wantErr(t, err, ErrConflict)
+	_, _, err = f.svc.register(f.ctx, "alice", "Other", testPassword)
+	wantErr(t, err, errConflict)
 }
 
 func TestRegisterValidation(t *testing.T) {
@@ -184,10 +184,10 @@ func TestRegisterValidation(t *testing.T) {
 		{"alice", "A", "short", "password"},
 		{"alice", "A", strings.Repeat("p", 257), "password"},
 	} {
-		_, _, err := f.svc.Register(f.ctx, tc.handle, tc.name, tc.password)
+		_, _, err := f.svc.register(f.ctx, tc.handle, tc.name, tc.password)
 		wantFieldError(t, err, tc.field)
 	}
-	if _, _, err := f.svc.Register(f.ctx, "bob", strings.Repeat("é", 64), "123456789012"); err != nil {
+	if _, _, err := f.svc.register(f.ctx, "bob", strings.Repeat("é", 64), "123456789012"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -197,20 +197,20 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 	f.register("alice")
 
 	start := time.Now()
-	_, _, wrongErr := f.svc.Login(f.ctx, "alice", "not-the-password")
+	_, _, wrongErr := f.svc.login(f.ctx, "alice", "not-the-password")
 	wrongTook := time.Since(start)
 	start = time.Now()
-	_, _, unknownErr := f.svc.Login(f.ctx, "nobody", "not-the-password")
+	_, _, unknownErr := f.svc.login(f.ctx, "nobody", "not-the-password")
 	unknownTook := time.Since(start)
 
-	if wrongErr != ErrUnauthenticated || unknownErr != ErrUnauthenticated {
+	if wrongErr != errUnauthenticated || unknownErr != errUnauthenticated {
 		t.Fatalf("wrong password err = %v, unknown handle err = %v; want both ErrUnauthenticated", wrongErr, unknownErr)
 	}
 	// Loose bound: CI timing is noisy.
 	if unknownTook < wrongTook/3 {
 		t.Errorf("unknown handle took %v, wrong password %v: dummy hash not verified?", unknownTook, wrongTook)
 	}
-	_, _, err := f.svc.Login(f.ctx, "alice", "")
+	_, _, err := f.svc.login(f.ctx, "alice", "")
 	wantFieldError(t, err, "password")
 }
 
@@ -218,49 +218,49 @@ func TestLoginRejectsCorruptStoredHash(t *testing.T) {
 	f := newFixture(t)
 	f.register("alice")
 	f.exec(`UPDATE users SET password_hash = 'garbage' WHERE handle = 'alice'`)
-	_, _, err := f.svc.Login(f.ctx, "alice", testPassword)
-	wantErr(t, err, ErrUnauthenticated)
+	_, _, err := f.svc.login(f.ctx, "alice", testPassword)
+	wantErr(t, err, errUnauthenticated)
 }
 
 func TestSessionExpiryAndRevocation(t *testing.T) {
 	f := newFixture(t)
-	u, sess, err := f.svc.Register(f.ctx, "alice", "Alice", testPassword)
+	u, sess, err := f.svc.register(f.ctx, "alice", "Alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, other, err := f.svc.Login(f.ctx, "alice", testPassword)
+	_, other, err := f.svc.login(f.ctx, "alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	f.exec(`UPDATE sessions SET created_at = now() - interval '15 days', expires_at = now() - interval '1 second' WHERE id = $1`, sess.ID)
 	_, _, err = f.svc.AuthenticateSession(f.ctx, sess.Token)
-	wantErr(t, err, ErrUnauthenticated)
+	wantErr(t, err, errUnauthenticated)
 
 	if _, _, err := f.svc.AuthenticateSession(f.ctx, other.Token); err != nil {
 		t.Fatalf("unexpired session rejected: %v", err)
 	}
-	if err := f.svc.Logout(f.ctx, f.register("mallory").ID, other.ID); err != nil {
+	if err := f.svc.logout(f.ctx, f.register("mallory").ID, other.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := f.svc.AuthenticateSession(f.ctx, other.Token); err != nil {
 		t.Fatalf("session revoked by another user: %v", err)
 	}
-	if err := f.svc.Logout(f.ctx, u.ID, other.ID); err != nil {
+	if err := f.svc.logout(f.ctx, u.ID, other.ID); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err = f.svc.AuthenticateSession(f.ctx, other.Token)
-	wantErr(t, err, ErrUnauthenticated)
-	if err := f.svc.Logout(f.ctx, u.ID, other.ID); err != nil {
+	wantErr(t, err, errUnauthenticated)
+	if err := f.svc.logout(f.ctx, u.ID, other.ID); err != nil {
 		t.Fatalf("second logout: %v", err)
 	}
 
-	_, key, err := f.svc.CreateAPIKey(f.ctx, u.ID, "k")
+	_, key, err := f.svc.createAPIKey(f.ctx, u.ID, "k")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"", "tss_", "Bearer " + other.Token, other.Token + "x", key, "tss_" + key[4:]} {
-		if _, _, err := f.svc.AuthenticateSession(f.ctx, bad); !errors.Is(err, ErrUnauthenticated) {
+		if _, _, err := f.svc.AuthenticateSession(f.ctx, bad); !errors.Is(err, errUnauthenticated) {
 			t.Errorf("AuthenticateSession(%d-char input) err = %v", len(bad), err)
 		}
 	}
@@ -287,7 +287,7 @@ func (f *fixture) sessionExists(id string) bool {
 
 func TestSessionCapEvictsOldest(t *testing.T) {
 	f := newFixture(t)
-	alice, first, err := f.svc.Register(f.ctx, "alice", "Alice", testPassword)
+	alice, first, err := f.svc.register(f.ctx, "alice", "Alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,10 +309,10 @@ func TestSessionCapEvictsOldest(t *testing.T) {
 		t.Fatalf("before login: rows = %d, live = %d", rows, live)
 	}
 
-	if err := f.svc.Logout(f.ctx, alice.ID, second); err != nil {
+	if err := f.svc.logout(f.ctx, alice.ID, second); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.svc.Login(f.ctx, "alice", testPassword); err != nil {
+	if _, _, err := f.svc.login(f.ctx, "alice", testPassword); err != nil {
 		t.Fatal(err)
 	}
 	if rows, live := f.countSessions(alice.ID); rows != maxSessions || live != maxSessions {
@@ -322,7 +322,7 @@ func TestSessionCapEvictsOldest(t *testing.T) {
 		t.Fatal("the revoked session should go before any live one")
 	}
 
-	_, newest, err := f.svc.Login(f.ctx, "alice", testPassword)
+	_, newest, err := f.svc.login(f.ctx, "alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,7 @@ func TestConcurrentLoginsRespectSessionCap(t *testing.T) {
 	errs := make([]error, n)
 	var wg sync.WaitGroup
 	for i := range n {
-		wg.Go(func() { _, _, errs[i] = f.svc.Login(f.ctx, "alice", testPassword) })
+		wg.Go(func() { _, _, errs[i] = f.svc.login(f.ctx, "alice", testPassword) })
 	}
 	wg.Wait()
 	for _, err := range errs {
@@ -369,11 +369,11 @@ func TestConcurrentLoginsRespectSessionCap(t *testing.T) {
 
 func TestSecretsAreStoredOnlyAsHashes(t *testing.T) {
 	f := newFixture(t)
-	u, sess, err := f.svc.Register(f.ctx, "alice", "Alice", testPassword)
+	u, sess, err := f.svc.register(f.ctx, "alice", "Alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, secret, err := f.svc.CreateAPIKey(f.ctx, u.ID, "laptop")
+	k, secret, err := f.svc.createAPIKey(f.ctx, u.ID, "laptop")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,13 +419,13 @@ func TestAPIKeys(t *testing.T) {
 	alice := f.register("alice")
 	bob := f.register("bob")
 
-	_, _, err := f.svc.CreateAPIKey(f.ctx, alice.ID, "")
+	_, _, err := f.svc.createAPIKey(f.ctx, alice.ID, "")
 	wantFieldError(t, err, "name")
-	first, firstSecret, err := f.svc.CreateAPIKey(f.ctx, alice.ID, "first")
+	first, firstSecret, err := f.svc.createAPIKey(f.ctx, alice.ID, "first")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, secondSecret, err := f.svc.CreateAPIKey(f.ctx, alice.ID, "second")
+	second, secondSecret, err := f.svc.createAPIKey(f.ctx, alice.ID, "second")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,18 +433,18 @@ func TestAPIKeys(t *testing.T) {
 		t.Fatal("bad secret shape")
 	}
 
-	page, err := f.svc.ListAPIKeys(f.ctx, alice.ID, 1, "")
+	page, err := f.svc.listAPIKeys(f.ctx, alice.ID, 1, "")
 	if err != nil || len(page) != 2 || page[0].ID != second.ID {
 		t.Fatalf("first page = %+v, %v; want 2 rows (limit+1), newest first", page, err)
 	}
-	page, err = f.svc.ListAPIKeys(f.ctx, alice.ID, 1, page[0].ID)
+	page, err = f.svc.listAPIKeys(f.ctx, alice.ID, 1, page[0].ID)
 	if err != nil || len(page) != 1 || page[0].ID != first.ID {
 		t.Fatalf("second page = %+v, %v", page, err)
 	}
-	if page, _ := f.svc.ListAPIKeys(f.ctx, bob.ID, 10, ""); len(page) != 0 {
+	if page, _ := f.svc.listAPIKeys(f.ctx, bob.ID, 10, ""); len(page) != 0 {
 		t.Fatalf("bob sees alice's keys: %+v", page)
 	}
-	_, err = f.svc.ListAPIKeys(f.ctx, alice.ID, 10, "not-a-uuid")
+	_, err = f.svc.listAPIKeys(f.ctx, alice.ID, 10, "not-a-uuid")
 	wantFieldError(t, err, "cursor")
 
 	if uid, err := f.svc.AuthenticateProxyKey(f.ctx, firstSecret); err != nil || uid != alice.ID {
@@ -472,24 +472,24 @@ func TestAPIKeys(t *testing.T) {
 		t.Error("stale last_used_at not refreshed")
 	}
 
-	wantErr(t, f.svc.RevokeAPIKey(f.ctx, bob.ID, first.ID), ErrNotFound)
-	wantErr(t, f.svc.RevokeAPIKey(f.ctx, alice.ID, "not-a-uuid"), ErrNotFound)
-	if err := f.svc.RevokeAPIKey(f.ctx, alice.ID, first.ID); err != nil {
+	wantErr(t, f.svc.revokeAPIKey(f.ctx, bob.ID, first.ID), errNotFound)
+	wantErr(t, f.svc.revokeAPIKey(f.ctx, alice.ID, "not-a-uuid"), errNotFound)
+	if err := f.svc.revokeAPIKey(f.ctx, alice.ID, first.ID); err != nil {
 		t.Fatal(err)
 	}
-	wantErr(t, f.svc.RevokeAPIKey(f.ctx, alice.ID, first.ID), ErrNotFound)
+	wantErr(t, f.svc.revokeAPIKey(f.ctx, alice.ID, first.ID), errNotFound)
 	_, err = f.svc.AuthenticateProxyKey(f.ctx, firstSecret)
-	wantErr(t, err, ErrUnauthenticated)
-	if page, _ := f.svc.ListAPIKeys(f.ctx, alice.ID, 10, ""); len(page) != 1 || page[0].ID != second.ID {
+	wantErr(t, err, errUnauthenticated)
+	if page, _ := f.svc.listAPIKeys(f.ctx, alice.ID, 10, ""); len(page) != 1 || page[0].ID != second.ID {
 		t.Fatalf("list after revoke = %+v", page)
 	}
 
-	_, sess, err := f.svc.Login(f.ctx, "alice", testPassword)
+	_, sess, err := f.svc.login(f.ctx, "alice", testPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{sess.Token, "tsk_" + sess.Token[4:], "", secondSecret[:tokenLen-1], "x" + secondSecret[1:]} {
-		if _, err := f.svc.AuthenticateProxyKey(f.ctx, bad); !errors.Is(err, ErrUnauthenticated) {
+		if _, err := f.svc.AuthenticateProxyKey(f.ctx, bad); !errors.Is(err, errUnauthenticated) {
 			t.Errorf("AuthenticateProxyKey(%d-char input) err = %v", len(bad), err)
 		}
 	}
@@ -500,19 +500,19 @@ func TestConcurrentAPIKeyCreatesRespectCap(t *testing.T) {
 	alice, bob := f.register("alice"), f.register("bob")
 
 	const n = maxAPIKeys + 5
-	keys := make([]APIKey, n)
+	keys := make([]apiKey, n)
 	errs := make([]error, n)
 	var wg sync.WaitGroup
 	for i := range n {
-		wg.Go(func() { keys[i], _, errs[i] = f.svc.CreateAPIKey(f.ctx, alice.ID, "k") })
+		wg.Go(func() { keys[i], _, errs[i] = f.svc.createAPIKey(f.ctx, alice.ID, "k") })
 	}
 	wg.Wait()
-	var created []APIKey
+	var created []apiKey
 	for i, err := range errs {
 		switch {
 		case err == nil:
 			created = append(created, keys[i])
-		case !errors.Is(err, ErrConflict):
+		case !errors.Is(err, errConflict):
 			t.Fatalf("unexpected error: %v", err)
 		}
 	}
@@ -524,31 +524,31 @@ func TestConcurrentAPIKeyCreatesRespectCap(t *testing.T) {
 		t.Fatalf("created = %d, active = %d; want %d", len(created), active, maxAPIKeys)
 	}
 
-	if _, _, err := f.svc.CreateAPIKey(f.ctx, bob.ID, "k"); err != nil {
+	if _, _, err := f.svc.createAPIKey(f.ctx, bob.ID, "k"); err != nil {
 		t.Fatalf("alice's cap blocked bob: %v", err)
 	}
-	if err := f.svc.RevokeAPIKey(f.ctx, alice.ID, created[0].ID); err != nil {
+	if err := f.svc.revokeAPIKey(f.ctx, alice.ID, created[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.svc.CreateAPIKey(f.ctx, alice.ID, "k"); err != nil {
+	if _, _, err := f.svc.createAPIKey(f.ctx, alice.ID, "k"); err != nil {
 		t.Fatalf("create after revoking one: %v", err)
 	}
-	_, _, err := f.svc.CreateAPIKey(f.ctx, alice.ID, "k")
-	wantErr(t, err, ErrConflict)
+	_, _, err := f.svc.createAPIKey(f.ctx, alice.ID, "k")
+	wantErr(t, err, errConflict)
 }
 
 func TestFriendRequestLifecycle(t *testing.T) {
 	f := newFixture(t)
 	alice, bob, carol := f.register("alice"), f.register("bob"), f.register("carol")
 
-	_, err := f.svc.SendFriendRequest(f.ctx, alice.ID, "nobody")
-	wantErr(t, err, ErrNotFound)
-	_, err = f.svc.SendFriendRequest(f.ctx, alice.ID, "alice")
+	_, err := f.svc.sendFriendRequest(f.ctx, alice.ID, "nobody")
+	wantErr(t, err, errNotFound)
+	_, err = f.svc.sendFriendRequest(f.ctx, alice.ID, "alice")
 	wantFieldError(t, err, "handle")
-	_, err = f.svc.SendFriendRequest(f.ctx, alice.ID, "Bad-Handle")
+	_, err = f.svc.sendFriendRequest(f.ctx, alice.ID, "Bad-Handle")
 	wantFieldError(t, err, "handle")
 
-	fr, err := f.svc.SendFriendRequest(f.ctx, alice.ID, "bob")
+	fr, err := f.svc.sendFriendRequest(f.ctx, alice.ID, "bob")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,63 +564,63 @@ func TestFriendRequestLifecycle(t *testing.T) {
 		t.Fatalf("notification = %s %s %s", kind, subjectType, subjectID)
 	}
 
-	_, err = f.svc.SendFriendRequest(f.ctx, alice.ID, "bob")
-	wantErr(t, err, ErrConflict)
-	_, err = f.svc.SendFriendRequest(f.ctx, bob.ID, "alice")
-	wantErr(t, err, ErrConflict)
+	_, err = f.svc.sendFriendRequest(f.ctx, alice.ID, "bob")
+	wantErr(t, err, errConflict)
+	_, err = f.svc.sendFriendRequest(f.ctx, bob.ID, "alice")
+	wantErr(t, err, errConflict)
 
-	in, err := f.svc.ListFriendRequests(f.ctx, bob.ID, "incoming", 10, "")
+	in, err := f.svc.listFriendRequests(f.ctx, bob.ID, "incoming", 10, "")
 	if err != nil || len(in) != 1 || in[0].ID != fr.ID {
 		t.Fatalf("bob incoming = %+v, %v", in, err)
 	}
-	out, err := f.svc.ListFriendRequests(f.ctx, alice.ID, "outgoing", 10, "")
+	out, err := f.svc.listFriendRequests(f.ctx, alice.ID, "outgoing", 10, "")
 	if err != nil || len(out) != 1 || out[0].ID != fr.ID {
 		t.Fatalf("alice outgoing = %+v, %v", out, err)
 	}
-	if in, _ := f.svc.ListFriendRequests(f.ctx, alice.ID, "incoming", 10, ""); len(in) != 0 {
+	if in, _ := f.svc.listFriendRequests(f.ctx, alice.ID, "incoming", 10, ""); len(in) != 0 {
 		t.Fatalf("alice incoming = %+v", in)
 	}
-	_, err = f.svc.ListFriendRequests(f.ctx, alice.ID, "sideways", 10, "")
+	_, err = f.svc.listFriendRequests(f.ctx, alice.ID, "sideways", 10, "")
 	wantFieldError(t, err, "direction")
 
-	_, err = f.svc.RespondFriendRequest(f.ctx, carol.ID, fr.ID, true)
-	wantErr(t, err, ErrNotFound)
-	_, err = f.svc.RespondFriendRequest(f.ctx, alice.ID, fr.ID, true)
-	wantErr(t, err, ErrNotFound)
-	_, err = f.svc.RespondFriendRequest(f.ctx, bob.ID, "not-a-uuid", true)
-	wantErr(t, err, ErrNotFound)
+	_, err = f.svc.respondFriendRequest(f.ctx, carol.ID, fr.ID, true)
+	wantErr(t, err, errNotFound)
+	_, err = f.svc.respondFriendRequest(f.ctx, alice.ID, fr.ID, true)
+	wantErr(t, err, errNotFound)
+	_, err = f.svc.respondFriendRequest(f.ctx, bob.ID, "not-a-uuid", true)
+	wantErr(t, err, errNotFound)
 
-	accepted, err := f.svc.RespondFriendRequest(f.ctx, bob.ID, fr.ID, true)
+	accepted, err := f.svc.respondFriendRequest(f.ctx, bob.ID, fr.ID, true)
 	if err != nil || accepted.Status != "accepted" {
 		t.Fatalf("accept = %+v, %v", accepted, err)
 	}
-	_, err = f.svc.RespondFriendRequest(f.ctx, bob.ID, fr.ID, false)
-	wantErr(t, err, ErrConflict)
+	_, err = f.svc.respondFriendRequest(f.ctx, bob.ID, fr.ID, false)
+	wantErr(t, err, errConflict)
 	for _, pair := range [][2]string{{alice.ID, bob.ID}, {bob.ID, alice.ID}} {
-		if ok, err := AreFriends(f.ctx, f.pool, pair[0], pair[1]); err != nil || !ok {
+		if ok, err := areFriends(f.ctx, f.pool, pair[0], pair[1]); err != nil || !ok {
 			t.Fatalf("AreFriends%v = %v, %v", pair, ok, err)
 		}
 	}
-	if ok, _ := AreFriends(f.ctx, f.pool, alice.ID, carol.ID); ok {
+	if ok, _ := areFriends(f.ctx, f.pool, alice.ID, carol.ID); ok {
 		t.Fatal("alice and carol are friends")
 	}
-	if in, _ := f.svc.ListFriendRequests(f.ctx, bob.ID, "incoming", 10, ""); len(in) != 0 {
+	if in, _ := f.svc.listFriendRequests(f.ctx, bob.ID, "incoming", 10, ""); len(in) != 0 {
 		t.Fatalf("accepted request still listed: %+v", in)
 	}
-	_, err = f.svc.SendFriendRequest(f.ctx, bob.ID, "alice")
-	wantErr(t, err, ErrConflict)
+	_, err = f.svc.sendFriendRequest(f.ctx, bob.ID, "alice")
+	wantErr(t, err, errConflict)
 
-	declined, err := f.svc.SendFriendRequest(f.ctx, carol.ID, "alice")
+	declined, err := f.svc.sendFriendRequest(f.ctx, carol.ID, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := f.svc.RespondFriendRequest(f.ctx, alice.ID, declined.ID, false); err != nil || got.Status != "declined" {
+	if got, err := f.svc.respondFriendRequest(f.ctx, alice.ID, declined.ID, false); err != nil || got.Status != "declined" {
 		t.Fatalf("decline = %+v, %v", got, err)
 	}
-	if ok, _ := AreFriends(f.ctx, f.pool, alice.ID, carol.ID); ok {
+	if ok, _ := areFriends(f.ctx, f.pool, alice.ID, carol.ID); ok {
 		t.Fatal("decline created a friendship")
 	}
-	if _, err := f.svc.SendFriendRequest(f.ctx, carol.ID, "alice"); err != nil {
+	if _, err := f.svc.sendFriendRequest(f.ctx, carol.ID, "alice"); err != nil {
 		t.Fatalf("resend after decline: %v", err)
 	}
 }
@@ -646,11 +646,11 @@ func TestFriendRequestAcceptedNotification(t *testing.T) {
 	f := newFixture(t)
 	alice, bob, carol := f.register("alice"), f.register("bob"), f.register("carol")
 
-	fr, err := f.svc.SendFriendRequest(f.ctx, alice.ID, bob.Handle)
+	fr, err := f.svc.sendFriendRequest(f.ctx, alice.ID, bob.Handle)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.RespondFriendRequest(f.ctx, bob.ID, fr.ID, true); err != nil {
+	if _, err := f.svc.respondFriendRequest(f.ctx, bob.ID, fr.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	want := notificationRow{"friend_request_accepted", "@bob accepted your friend request",
@@ -662,12 +662,12 @@ func TestFriendRequestAcceptedNotification(t *testing.T) {
 		t.Fatalf("accepter notifications = %+v, want only the original friend_request", got)
 	}
 
-	declined, err := f.svc.SendFriendRequest(f.ctx, carol.ID, alice.Handle)
+	declined, err := f.svc.sendFriendRequest(f.ctx, carol.ID, alice.Handle)
 	if err != nil {
 		t.Fatal(err)
 	}
 	aliceBefore := len(f.notifications(alice.ID))
-	if _, err := f.svc.RespondFriendRequest(f.ctx, alice.ID, declined.ID, false); err != nil {
+	if _, err := f.svc.respondFriendRequest(f.ctx, alice.ID, declined.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.notifications(carol.ID); len(got) != 0 {
@@ -681,7 +681,7 @@ func TestFriendRequestAcceptedNotification(t *testing.T) {
 func TestFriendRequestAcceptRollsBackNotification(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.register("alice"), f.register("bob")
-	fr, err := f.svc.SendFriendRequest(f.ctx, alice.ID, bob.Handle)
+	fr, err := f.svc.sendFriendRequest(f.ctx, alice.ID, bob.Handle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -691,13 +691,13 @@ func TestFriendRequestAcceptRollsBackNotification(t *testing.T) {
 	f.exec(`CREATE CONSTRAINT TRIGGER fail_at_commit AFTER INSERT ON notifications
 		DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_at_commit()`)
 
-	if _, err := f.svc.RespondFriendRequest(f.ctx, bob.ID, fr.ID, true); err == nil {
+	if _, err := f.svc.respondFriendRequest(f.ctx, bob.ID, fr.ID, true); err == nil {
 		t.Fatal("accept succeeded despite the failing commit")
 	}
 	if got := f.notifications(alice.ID); len(got) != 0 {
 		t.Fatalf("notification survived the rollback: %+v", got)
 	}
-	if ok, _ := AreFriends(f.ctx, f.pool, alice.ID, bob.ID); ok {
+	if ok, _ := areFriends(f.ctx, f.pool, alice.ID, bob.ID); ok {
 		t.Fatal("friendship survived the rollback")
 	}
 }
@@ -715,7 +715,7 @@ func TestConcurrentFriendRequestsCreateOne(t *testing.T) {
 			if i%2 == 1 {
 				from, to = bob, alice
 			}
-			_, errs[i] = f.svc.SendFriendRequest(f.ctx, from.ID, to.Handle)
+			_, errs[i] = f.svc.sendFriendRequest(f.ctx, from.ID, to.Handle)
 		})
 	}
 	wg.Wait()
@@ -724,7 +724,7 @@ func TestConcurrentFriendRequestsCreateOne(t *testing.T) {
 		switch {
 		case err == nil:
 			ok++
-		case !errors.Is(err, ErrConflict):
+		case !errors.Is(err, errConflict):
 			t.Errorf("unexpected error: %v", err)
 		}
 	}
@@ -748,7 +748,7 @@ func TestListFriendsNetBalance(t *testing.T) {
 	f.settle(dave, alice, 1)
 	f.settle(bob, carol, 9)
 
-	friends, err := f.svc.ListFriends(f.ctx, alice.ID, 10, "")
+	friends, err := f.svc.listFriends(f.ctx, alice.ID, 10, "")
 	if err != nil || len(friends) != 2 {
 		t.Fatalf("alice friends = %+v, %v", friends, err)
 	}
@@ -762,20 +762,20 @@ func TestListFriendsNetBalance(t *testing.T) {
 	if net[bob.ID] != 4_500_000_000 || net[carol.ID] != 0 {
 		t.Fatalf("alice nets = %v; want bob +4.5 USD, carol 0", net)
 	}
-	bobs, err := f.svc.ListFriends(f.ctx, bob.ID, 10, "")
+	bobs, err := f.svc.listFriends(f.ctx, bob.ID, 10, "")
 	if err != nil || len(bobs) != 1 || bobs[0].Net.Nanos() != -4_500_000_000 {
 		t.Fatalf("bob friends = %+v, %v; want alice at -4.5 USD", bobs, err)
 	}
 
-	first, err := f.svc.ListFriends(f.ctx, alice.ID, 1, "")
+	first, err := f.svc.listFriends(f.ctx, alice.ID, 1, "")
 	if err != nil || len(first) != 2 || first[0].User.ID < first[1].User.ID {
 		t.Fatalf("first page = %+v, %v", first, err)
 	}
-	rest, err := f.svc.ListFriends(f.ctx, alice.ID, 1, first[0].User.ID)
+	rest, err := f.svc.listFriends(f.ctx, alice.ID, 1, first[0].User.ID)
 	if err != nil || len(rest) != 1 || rest[0].User.ID != first[1].User.ID {
 		t.Fatalf("second page = %+v, %v", rest, err)
 	}
-	if none, _ := f.svc.ListFriends(f.ctx, dave.ID, 10, ""); len(none) != 0 {
+	if none, _ := f.svc.listFriends(f.ctx, dave.ID, 10, ""); len(none) != 0 {
 		t.Fatalf("dave friends = %+v", none)
 	}
 }
@@ -787,7 +787,7 @@ func TestListFriendsNetOverflow(t *testing.T) {
 	f.settle(alice, bob, math.MaxInt64)
 	f.settle(alice, bob, 1)
 
-	_, err := f.svc.ListFriends(f.ctx, alice.ID, 10, "")
+	_, err := f.svc.listFriends(f.ctx, alice.ID, 10, "")
 	wantErr(t, err, accounting.ErrOverflow)
 }
 
@@ -796,32 +796,32 @@ func TestRemoveFriend(t *testing.T) {
 	alice, bob, carol := f.register("alice"), f.register("bob"), f.register("carol")
 	f.befriend(alice, bob)
 
-	wantErr(t, f.svc.RemoveFriend(f.ctx, alice.ID, carol.ID), ErrNotFound)
-	wantErr(t, f.svc.RemoveFriend(f.ctx, alice.ID, "nope"), ErrNotFound)
+	wantErr(t, f.svc.removeFriend(f.ctx, alice.ID, carol.ID), errNotFound)
+	wantErr(t, f.svc.removeFriend(f.ctx, alice.ID, "nope"), errNotFound)
 	if calls := f.revoker.takeCalls(); len(calls) != 0 {
 		t.Fatalf("revoker called for a non-friend: %v", calls)
 	}
 
 	f.revoker.fail = errors.New("boom")
-	if err := f.svc.RemoveFriend(f.ctx, alice.ID, bob.ID); err == nil || !errors.Is(err, f.revoker.fail) {
+	if err := f.svc.removeFriend(f.ctx, alice.ID, bob.ID); err == nil || !errors.Is(err, f.revoker.fail) {
 		t.Fatalf("err = %v, want the revoker's error", err)
 	}
-	if ok, _ := AreFriends(f.ctx, f.pool, alice.ID, bob.ID); !ok {
+	if ok, _ := areFriends(f.ctx, f.pool, alice.ID, bob.ID); !ok {
 		t.Fatal("friendship removed although revocation failed")
 	}
 	f.revoker.fail = nil
 	f.revoker.takeCalls()
 
-	if err := f.svc.RemoveFriend(f.ctx, bob.ID, alice.ID); err != nil {
+	if err := f.svc.removeFriend(f.ctx, bob.ID, alice.ID); err != nil {
 		t.Fatal(err)
 	}
 	if calls := f.revoker.takeCalls(); len(calls) != 1 || calls[0] != "direct:"+bob.ID+":"+alice.ID {
 		t.Fatalf("revoker calls = %v", calls)
 	}
-	if ok, _ := AreFriends(f.ctx, f.pool, alice.ID, bob.ID); ok {
+	if ok, _ := areFriends(f.ctx, f.pool, alice.ID, bob.ID); ok {
 		t.Fatal("still friends")
 	}
-	wantErr(t, f.svc.RemoveFriend(f.ctx, alice.ID, bob.ID), ErrNotFound)
+	wantErr(t, f.svc.removeFriend(f.ctx, alice.ID, bob.ID), errNotFound)
 }
 
 func TestGroupBasics(t *testing.T) {
@@ -830,72 +830,72 @@ func TestGroupBasics(t *testing.T) {
 	f.befriend(owner, friend)
 
 	desc := "weekend hacking"
-	g, err := f.svc.CreateGroup(f.ctx, owner.ID, "Hackers", &desc)
+	g, err := f.svc.createGroup(f.ctx, owner.ID, "Hackers", &desc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.Name != "Hackers" || g.Description != desc || g.MemberCount != 1 || g.MyRole != RoleOwner {
+	if g.Name != "Hackers" || g.Description != desc || g.MemberCount != 1 || g.MyRole != roleOwner {
 		t.Fatalf("group = %+v", g)
 	}
-	_, err = f.svc.CreateGroup(f.ctx, owner.ID, "", nil)
+	_, err = f.svc.createGroup(f.ctx, owner.ID, "", nil)
 	wantFieldError(t, err, "name")
 	long := strings.Repeat("x", 501)
-	_, err = f.svc.CreateGroup(f.ctx, owner.ID, "ok", &long)
+	_, err = f.svc.createGroup(f.ctx, owner.ID, "ok", &long)
 	wantFieldError(t, err, "description")
-	other, err := f.svc.CreateGroup(f.ctx, owner.ID, "Second", nil)
+	other, err := f.svc.createGroup(f.ctx, owner.ID, "Second", nil)
 	if err != nil || other.Description != "" {
 		t.Fatalf("second group = %+v, %v", other, err)
 	}
 
-	_, err = f.svc.AddMember(f.ctx, owner.ID, g.ID, stranger.ID)
-	wantErr(t, err, ErrNotFound)
-	_, err = f.svc.AddMember(f.ctx, owner.ID, g.ID, "00000000-0000-0000-0000-000000000000")
-	wantErr(t, err, ErrNotFound)
-	_, err = f.svc.AddMember(f.ctx, owner.ID, g.ID, "bad")
+	_, err = f.svc.addMember(f.ctx, owner.ID, g.ID, stranger.ID)
+	wantErr(t, err, errNotFound)
+	_, err = f.svc.addMember(f.ctx, owner.ID, g.ID, "00000000-0000-0000-0000-000000000000")
+	wantErr(t, err, errNotFound)
+	_, err = f.svc.addMember(f.ctx, owner.ID, g.ID, "bad")
 	wantFieldError(t, err, "user_id")
-	m, err := f.svc.AddMember(f.ctx, owner.ID, g.ID, friend.ID)
-	if err != nil || m.Role != RoleMember || m.User.ID != friend.ID || m.User.Handle != "friend" {
+	m, err := f.svc.addMember(f.ctx, owner.ID, g.ID, friend.ID)
+	if err != nil || m.Role != roleMember || m.User.ID != friend.ID || m.User.Handle != "friend" {
 		t.Fatalf("AddMember = %+v, %v", m, err)
 	}
-	_, err = f.svc.AddMember(f.ctx, owner.ID, g.ID, friend.ID)
-	wantErr(t, err, ErrConflict)
+	_, err = f.svc.addMember(f.ctx, owner.ID, g.ID, friend.ID)
+	wantErr(t, err, errConflict)
 
-	if role, ok, err := MemberRole(f.ctx, f.pool, g.ID, friend.ID); err != nil || !ok || role != RoleMember {
+	if role, ok, err := MemberRole(f.ctx, f.pool, g.ID, friend.ID); err != nil || !ok || role != roleMember {
 		t.Fatalf("MemberRole = %q, %v, %v", role, ok, err)
 	}
 	if _, ok, err := MemberRole(f.ctx, f.pool, g.ID, stranger.ID); err != nil || ok {
 		t.Fatalf("stranger MemberRole ok = %v, %v", ok, err)
 	}
 
-	groups, err := f.svc.ListGroups(f.ctx, owner.ID, 10, "")
+	groups, err := f.svc.listGroups(f.ctx, owner.ID, 10, "")
 	if err != nil || len(groups) != 2 || groups[0].ID != other.ID || groups[1].MemberCount != 2 {
 		t.Fatalf("owner groups = %+v, %v", groups, err)
 	}
-	groups, err = f.svc.ListGroups(f.ctx, friend.ID, 10, "")
-	if err != nil || len(groups) != 1 || groups[0].MyRole != RoleMember {
+	groups, err = f.svc.listGroups(f.ctx, friend.ID, 10, "")
+	if err != nil || len(groups) != 1 || groups[0].MyRole != roleMember {
 		t.Fatalf("friend groups = %+v, %v", groups, err)
 	}
 
-	members, err := f.svc.ListMembers(f.ctx, friend.ID, g.ID, 1, "")
+	members, err := f.svc.listMembers(f.ctx, friend.ID, g.ID, 1, "")
 	if err != nil || len(members) != 2 {
 		t.Fatalf("members page 1 = %+v, %v", members, err)
 	}
-	rest, err := f.svc.ListMembers(f.ctx, friend.ID, g.ID, 1, members[0].User.ID)
+	rest, err := f.svc.listMembers(f.ctx, friend.ID, g.ID, 1, members[0].User.ID)
 	if err != nil || len(rest) != 1 || rest[0].User.ID != members[1].User.ID {
 		t.Fatalf("members page 2 = %+v, %v", rest, err)
 	}
-	empty, err := f.svc.ListMembers(f.ctx, friend.ID, g.ID, 1, rest[0].User.ID)
+	empty, err := f.svc.listMembers(f.ctx, friend.ID, g.ID, 1, rest[0].User.ID)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("members past the end = %+v, %v", empty, err)
 	}
 
 	newName := "Renamed"
-	upd, err := f.svc.UpdateGroup(f.ctx, owner.ID, g.ID, newName, nil)
+	upd, err := f.svc.updateGroup(f.ctx, owner.ID, g.ID, newName, nil)
 	if err != nil || upd.Name != newName || upd.Description != desc {
 		t.Fatalf("update keeping description = %+v, %v", upd, err)
 	}
 	cleared := ""
-	upd, err = f.svc.UpdateGroup(f.ctx, owner.ID, g.ID, newName, &cleared)
+	upd, err = f.svc.updateGroup(f.ctx, owner.ID, g.ID, newName, &cleared)
 	if err != nil || upd.Description != "" {
 		t.Fatalf("update clearing description = %+v, %v", upd, err)
 	}
@@ -906,32 +906,32 @@ func TestGroupNonMemberGetsNotFound(t *testing.T) {
 	owner, member, outsider := f.register("owner"), f.register("member"), f.register("outsider")
 	f.befriend(owner, member)
 	f.befriend(outsider, member)
-	g, err := f.svc.CreateGroup(f.ctx, owner.ID, "G", nil)
+	g, err := f.svc.createGroup(f.ctx, owner.ID, "G", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.AddMember(f.ctx, owner.ID, g.ID, member.ID); err != nil {
+	if _, err := f.svc.addMember(f.ctx, owner.ID, g.ID, member.ID); err != nil {
 		t.Fatal(err)
 	}
 
 	for _, groupID := range []string{g.ID, "00000000-0000-0000-0000-000000000000", "not-a-uuid"} {
-		_, err := f.svc.GetGroup(f.ctx, outsider.ID, groupID)
-		wantErr(t, err, ErrNotFound)
-		_, err = f.svc.ListMembers(f.ctx, outsider.ID, groupID, 10, "")
-		wantErr(t, err, ErrNotFound)
-		_, err = f.svc.UpdateGroup(f.ctx, outsider.ID, groupID, "X", nil)
-		wantErr(t, err, ErrNotFound)
-		_, err = f.svc.AddMember(f.ctx, outsider.ID, groupID, member.ID)
-		wantErr(t, err, ErrNotFound)
-		wantErr(t, f.svc.RemoveMember(f.ctx, outsider.ID, groupID, member.ID), ErrNotFound)
-		wantErr(t, f.svc.RemoveMember(f.ctx, outsider.ID, groupID, outsider.ID), ErrNotFound)
+		_, err := f.svc.getGroup(f.ctx, outsider.ID, groupID)
+		wantErr(t, err, errNotFound)
+		_, err = f.svc.listMembers(f.ctx, outsider.ID, groupID, 10, "")
+		wantErr(t, err, errNotFound)
+		_, err = f.svc.updateGroup(f.ctx, outsider.ID, groupID, "X", nil)
+		wantErr(t, err, errNotFound)
+		_, err = f.svc.addMember(f.ctx, outsider.ID, groupID, member.ID)
+		wantErr(t, err, errNotFound)
+		wantErr(t, f.svc.removeMember(f.ctx, outsider.ID, groupID, member.ID), errNotFound)
+		wantErr(t, f.svc.removeMember(f.ctx, outsider.ID, groupID, outsider.ID), errNotFound)
 	}
-	_, err = f.svc.ListMembers(f.ctx, outsider.ID, g.ID, 10, "00000000-0000-0000-0000-000000000001")
-	wantErr(t, err, ErrNotFound)
-	if groups, _ := f.svc.ListGroups(f.ctx, outsider.ID, 10, ""); len(groups) != 0 {
+	_, err = f.svc.listMembers(f.ctx, outsider.ID, g.ID, 10, "00000000-0000-0000-0000-000000000001")
+	wantErr(t, err, errNotFound)
+	if groups, _ := f.svc.listGroups(f.ctx, outsider.ID, 10, ""); len(groups) != 0 {
 		t.Fatalf("outsider sees groups: %+v", groups)
 	}
-	if got, err := f.svc.GetGroup(f.ctx, owner.ID, g.ID); err != nil || got.Name != "G" {
+	if got, err := f.svc.getGroup(f.ctx, owner.ID, g.ID); err != nil || got.Name != "G" {
 		t.Fatalf("group changed by outsider? %+v, %v", got, err)
 	}
 	if calls := f.revoker.takeCalls(); len(calls) != 0 {
@@ -944,21 +944,21 @@ func TestGroupRoleRules(t *testing.T) {
 	owner, admin, admin2 := f.register("owner"), f.register("admin"), f.register("admin2")
 	member, member2, outsider := f.register("member"), f.register("member2"), f.register("outsider")
 	newbie := f.register("newbie")
-	for _, u := range []User{admin, admin2, member, member2} {
+	for _, u := range []user{admin, admin2, member, member2} {
 		f.befriend(owner, u)
 	}
-	for _, actor := range []User{owner, admin, member, outsider} {
+	for _, actor := range []user{owner, admin, member, outsider} {
 		f.befriend(actor, newbie)
 	}
 
 	// Admins are set in SQL: the contract has no endpoint that promotes a member.
 	setup := func(t *testing.T) string {
-		g, err := f.svc.CreateGroup(f.ctx, owner.ID, "G", nil)
+		g, err := f.svc.createGroup(f.ctx, owner.ID, "G", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, u := range []User{admin, admin2, member, member2} {
-			if _, err := f.svc.AddMember(f.ctx, owner.ID, g.ID, u.ID); err != nil {
+		for _, u := range []user{admin, admin2, member, member2} {
+			if _, err := f.svc.addMember(f.ctx, owner.ID, g.ID, u.ID); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -974,34 +974,34 @@ func TestGroupRoleRules(t *testing.T) {
 	)
 	for _, tc := range []struct {
 		name          string
-		actor         User
+		actor         user
 		act           action
-		target        User
+		target        user
 		want          error
-		wantRevokeFor *User
+		wantRevokeFor *user
 	}{
-		{"owner updates", owner, update, User{}, nil, nil},
-		{"admin updates", admin, update, User{}, nil, nil},
-		{"member cannot update", member, update, User{}, ErrForbidden, nil},
-		{"outsider cannot update", outsider, update, User{}, ErrNotFound, nil},
+		{"owner updates", owner, update, user{}, nil, nil},
+		{"admin updates", admin, update, user{}, nil, nil},
+		{"member cannot update", member, update, user{}, errForbidden, nil},
+		{"outsider cannot update", outsider, update, user{}, errNotFound, nil},
 
 		{"owner adds", owner, add, newbie, nil, nil},
 		{"admin adds", admin, add, newbie, nil, nil},
-		{"member cannot add", member, add, newbie, ErrForbidden, nil},
-		{"outsider cannot add", outsider, add, newbie, ErrNotFound, nil},
+		{"member cannot add", member, add, newbie, errForbidden, nil},
+		{"outsider cannot add", outsider, add, newbie, errNotFound, nil},
 
 		{"owner removes member", owner, remove, member, nil, &member},
 		{"owner removes admin", owner, remove, admin, nil, &admin},
-		{"owner cannot leave", owner, remove, owner, ErrConflict, nil},
-		{"owner removes non-member", owner, remove, outsider, ErrNotFound, nil},
+		{"owner cannot leave", owner, remove, owner, errConflict, nil},
+		{"owner removes non-member", owner, remove, outsider, errNotFound, nil},
 		{"admin removes member", admin, remove, member, nil, &member},
-		{"admin cannot remove admin", admin, remove, admin2, ErrForbidden, nil},
-		{"admin cannot remove owner", admin, remove, owner, ErrForbidden, nil},
+		{"admin cannot remove admin", admin, remove, admin2, errForbidden, nil},
+		{"admin cannot remove owner", admin, remove, owner, errForbidden, nil},
 		{"admin leaves", admin, remove, admin, nil, &admin},
 		{"member leaves", member, remove, member, nil, &member},
-		{"member cannot remove member", member, remove, member2, ErrForbidden, nil},
-		{"member cannot remove owner", member, remove, owner, ErrForbidden, nil},
-		{"outsider cannot remove", outsider, remove, member, ErrNotFound, nil},
+		{"member cannot remove member", member, remove, member2, errForbidden, nil},
+		{"member cannot remove owner", member, remove, owner, errForbidden, nil},
+		{"outsider cannot remove", outsider, remove, member, errNotFound, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			groupID := setup(t)
@@ -1009,11 +1009,11 @@ func TestGroupRoleRules(t *testing.T) {
 			var err error
 			switch tc.act {
 			case update:
-				_, err = f.svc.UpdateGroup(f.ctx, tc.actor.ID, groupID, "New name", nil)
+				_, err = f.svc.updateGroup(f.ctx, tc.actor.ID, groupID, "New name", nil)
 			case add:
-				_, err = f.svc.AddMember(f.ctx, tc.actor.ID, groupID, tc.target.ID)
+				_, err = f.svc.addMember(f.ctx, tc.actor.ID, groupID, tc.target.ID)
 			case remove:
-				err = f.svc.RemoveMember(f.ctx, tc.actor.ID, groupID, tc.target.ID)
+				err = f.svc.removeMember(f.ctx, tc.actor.ID, groupID, tc.target.ID)
 			}
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
@@ -1045,15 +1045,15 @@ func TestRemoveMemberRollsBackWhenRevocationFails(t *testing.T) {
 	f := newFixture(t)
 	owner, member := f.register("owner"), f.register("member")
 	f.befriend(owner, member)
-	g, err := f.svc.CreateGroup(f.ctx, owner.ID, "G", nil)
+	g, err := f.svc.createGroup(f.ctx, owner.ID, "G", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.AddMember(f.ctx, owner.ID, g.ID, member.ID); err != nil {
+	if _, err := f.svc.addMember(f.ctx, owner.ID, g.ID, member.ID); err != nil {
 		t.Fatal(err)
 	}
 	f.revoker.fail = errors.New("boom")
-	if err := f.svc.RemoveMember(f.ctx, owner.ID, g.ID, member.ID); !errors.Is(err, f.revoker.fail) {
+	if err := f.svc.removeMember(f.ctx, owner.ID, g.ID, member.ID); !errors.Is(err, f.revoker.fail) {
 		t.Fatalf("err = %v, want the revoker's error", err)
 	}
 	if _, ok, _ := MemberRole(f.ctx, f.pool, g.ID, member.ID); !ok {

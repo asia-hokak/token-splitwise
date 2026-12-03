@@ -5,13 +5,13 @@ import (
 	"time"
 )
 
-func (f *fixture) borrow(user, group string) map[string]Borrowable {
+func (f *fixture) borrow(user, group string) map[string]borrowable {
 	f.t.Helper()
-	items, err := f.s.Borrow(f.ctx, user, group, 100, "")
+	items, err := f.s.borrow(f.ctx, user, group, 100, "")
 	if err != nil {
 		f.t.Fatalf("Borrow: %v", err)
 	}
-	out := make(map[string]Borrowable, len(items))
+	out := make(map[string]borrowable, len(items))
 	for _, b := range items {
 		out[b.Provider.ID] = b
 	}
@@ -24,14 +24,14 @@ func TestBorrowVisibilityAndUsability(t *testing.T) {
 	f.befriend(alice, bob)
 	g := f.group("g", alice, carol)
 
-	friendsOnly := f.provider(alice, VisibilityFriends)
-	groupOnly := f.provider(alice, VisibilityGroups, g)
-	private := f.provider(alice, VisibilityPrivate)
-	deleted := f.provider(alice, VisibilityFriends)
-	if err := f.s.DeleteProvider(f.ctx, alice, deleted.ID); err != nil {
+	friendsOnly := f.provider(alice, visibilityFriends)
+	groupOnly := f.provider(alice, visibilityGroups, g)
+	private := f.provider(alice, visibilityPrivate)
+	deleted := f.provider(alice, visibilityFriends)
+	if err := f.s.deleteProvider(f.ctx, alice, deleted.ID); err != nil {
 		t.Fatal(err)
 	}
-	bobsOwn := f.provider(bob, VisibilityFriends)
+	bobsOwn := f.provider(bob, visibilityFriends)
 
 	seen := f.borrow(bob, "")
 	if len(seen) != 1 {
@@ -55,7 +55,7 @@ func TestBorrowVisibilityAndUsability(t *testing.T) {
 		t.Fatalf("stranger sees %v", got)
 	}
 
-	ask := f.share(alice, private.ID, toUser(bob), ApprovalAsk, f.terms())
+	ask := f.share(alice, private.ID, toUser(bob), approvalAsk, f.terms())
 	b = f.borrow(bob, "")[private.ID]
 	if b.Usable || b.Share == nil || b.Share.ID != ask.ID {
 		t.Fatalf("ask-mode offer = %+v; want visible, not usable", b)
@@ -63,7 +63,7 @@ func TestBorrowVisibilityAndUsability(t *testing.T) {
 
 	capped := f.terms()
 	capped.USDLimit = usd("5")
-	auto := f.share(alice, private.ID, toUser(bob), ApprovalAuto, capped)
+	auto := f.share(alice, private.ID, toUser(bob), approvalAuto, capped)
 	f.exec(`UPDATE shares SET spent_nano = 1000000000, reserved_nano = 500000000 WHERE id = $1`, auto.ID)
 	b = f.borrow(bob, "")[private.ID]
 	if !b.Usable || b.Share.ID != auto.ID || b.Remaining == nil || b.Remaining.String() != "3.5" {
@@ -83,7 +83,7 @@ func TestBorrowVisibilityAndUsability(t *testing.T) {
 	later := f.terms()
 	start := f.now.Add(time.Hour)
 	later.StartsAt = &start
-	groupShare := f.share(alice, groupOnly.ID, toGroup(g), ApprovalAuto, later)
+	groupShare := f.share(alice, groupOnly.ID, toGroup(g), approvalAuto, later)
 	if b := f.borrow(carol, g)[groupOnly.ID]; b.Usable || b.Share == nil || b.Share.ID != groupShare.ID {
 		t.Fatalf("scheduled group share = %+v", b)
 	}
@@ -97,10 +97,10 @@ func TestBorrowVisibilityAndUsability(t *testing.T) {
 	if got := f.borrow(carol, "0190f1c2-0000-7000-8000-000000000009"); len(got) != 0 {
 		t.Fatalf("filter by a group carol is not in = %v", got)
 	}
-	_, err := f.s.Borrow(f.ctx, carol, "nope", 10, "")
+	_, err := f.s.borrow(f.ctx, carol, "nope", 10, "")
 	wantFields(t, err, "group_id")
 
-	req, err := f.s.CreateShareRequest(f.ctx, bob, ShareRequestCreate{ProviderID: friendsOnly.ID, Terms: f.terms()})
+	req, err := f.s.createShareRequest(f.ctx, bob, shareRequestCreate{ProviderID: friendsOnly.ID, Terms: f.terms()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +108,11 @@ func TestBorrowVisibilityAndUsability(t *testing.T) {
 		t.Fatalf("pending_request_id = %q, want %q", b.PendingRequestID, req.ID)
 	}
 
-	page, err := f.s.Borrow(f.ctx, bob, "", 1, "")
+	page, err := f.s.borrow(f.ctx, bob, "", 1, "")
 	if err != nil || len(page) != 2 {
 		t.Fatalf("page of 1 = %d rows, %v; want 2 (one extra)", len(page), err)
 	}
-	next, err := f.s.Borrow(f.ctx, bob, "", 1, page[0].Provider.ID)
+	next, err := f.s.borrow(f.ctx, bob, "", 1, page[0].Provider.ID)
 	if err != nil || len(next) != 1 || next[0].Provider.ID != page[1].Provider.ID {
 		t.Fatalf("next page = %v, %v", next, err)
 	}
@@ -123,12 +123,12 @@ func TestShareRequestFlows(t *testing.T) {
 	alice, bob, carol, eve := f.user("alice"), f.user("bob"), f.user("carol"), f.user("eve")
 	f.befriend(alice, bob)
 	g := f.group("g", alice, carol)
-	p := f.provider(alice, VisibilityFriends)
-	gp := f.provider(alice, VisibilityGroups, g)
-	hidden := f.provider(alice, VisibilityPrivate)
+	p := f.provider(alice, visibilityFriends)
+	gp := f.provider(alice, visibilityGroups, g)
+	hidden := f.provider(alice, visibilityPrivate)
 
-	ask := func(user, providerID, group string) (ShareRequest, error) {
-		return f.s.CreateShareRequest(f.ctx, user, ShareRequestCreate{ProviderID: providerID, GroupID: group,
+	ask := func(user, providerID, group string) (shareRequest, error) {
+		return f.s.createShareRequest(f.ctx, user, shareRequestCreate{ProviderID: providerID, GroupID: group,
 			Terms: f.terms(), Message: "please"})
 	}
 
@@ -141,29 +141,29 @@ func TestShareRequestFlows(t *testing.T) {
 
 	t.Run("accept as proposed", func(t *testing.T) {
 		r, err := ask(bob, p.ID, "")
-		if err != nil || r.Status != RequestPending || r.Message != "please" || f.notifications(alice, "share_request") != 1 {
+		if err != nil || r.Status != requestPending || r.Message != "please" || f.notifications(alice, "share_request") != 1 {
 			t.Fatalf("create = %+v, %v", r, err)
 		}
 		_, err = ask(bob, p.ID, "")
-		wantErr(t, err, ErrConflict)
-		_, err = f.s.AcceptShareRequest(f.ctx, bob, r.ID)
-		wantErr(t, err, ErrConflict)
-		_, err = f.s.AcceptShareRequest(f.ctx, eve, r.ID)
+		wantErr(t, err, errConflict)
+		_, err = f.s.acceptShareRequest(f.ctx, bob, r.ID)
+		wantErr(t, err, errConflict)
+		_, err = f.s.acceptShareRequest(f.ctx, eve, r.ID)
 		wantErr(t, err, ErrNotFound)
 
-		r, err = f.s.AcceptShareRequest(f.ctx, alice, r.ID)
-		if err != nil || r.Status != RequestAccepted || r.ShareID == "" {
+		r, err = f.s.acceptShareRequest(f.ctx, alice, r.ID)
+		if err != nil || r.Status != requestAccepted || r.ShareID == "" {
 			t.Fatalf("accept = %+v, %v", r, err)
 		}
-		sh, err := f.s.GetShare(f.ctx, bob, r.ShareID)
-		if err != nil || sh.ApprovalMode != ApprovalAuto || sh.Grantee.ID != bob || sh.Status != StatusActive {
+		sh, err := f.s.getShare(f.ctx, bob, r.ShareID)
+		if err != nil || sh.ApprovalMode != approvalAuto || sh.Grantee.ID != bob || sh.Status != statusActive {
 			t.Fatalf("created share = %+v, %v", sh, err)
 		}
 		if f.notifications(bob, "share_request_decided") != 1 || f.notifications(bob, "share_created") != 1 {
 			t.Fatal("bob not notified of acceptance")
 		}
-		_, err = f.s.DeclineShareRequest(f.ctx, alice, r.ID)
-		wantErr(t, err, ErrConflict)
+		_, err = f.s.declineShareRequest(f.ctx, alice, r.ID)
+		wantErr(t, err, errConflict)
 	})
 
 	t.Run("counter then requester accepts", func(t *testing.T) {
@@ -173,21 +173,21 @@ func TestShareRequestFlows(t *testing.T) {
 		}
 		counter := f.terms("model-b")
 		counter.USDLimit = usd("2.5")
-		_, err = f.s.CounterShareRequest(f.ctx, bob, r.ID, counter)
-		wantErr(t, err, ErrConflict)
-		_, err = f.s.CounterShareRequest(f.ctx, alice, r.ID, f.terms("model-z"))
+		_, err = f.s.counterShareRequest(f.ctx, bob, r.ID, counter)
+		wantErr(t, err, errConflict)
+		_, err = f.s.counterShareRequest(f.ctx, alice, r.ID, f.terms("model-z"))
 		wantFields(t, err, "models")
-		r, err = f.s.CounterShareRequest(f.ctx, alice, r.ID, counter)
-		if err != nil || r.Status != RequestCountered || r.CounterTerms == nil || r.CounterTerms.USDLimit.String() != "2.5" {
+		r, err = f.s.counterShareRequest(f.ctx, alice, r.ID, counter)
+		if err != nil || r.Status != requestCountered || r.CounterTerms == nil || r.CounterTerms.USDLimit.String() != "2.5" {
 			t.Fatalf("counter = %+v, %v", r, err)
 		}
-		_, err = f.s.AcceptShareRequest(f.ctx, alice, r.ID)
-		wantErr(t, err, ErrConflict)
-		r, err = f.s.AcceptShareRequest(f.ctx, bob, r.ID)
-		if err != nil || r.Status != RequestAccepted {
+		_, err = f.s.acceptShareRequest(f.ctx, alice, r.ID)
+		wantErr(t, err, errConflict)
+		r, err = f.s.acceptShareRequest(f.ctx, bob, r.ID)
+		if err != nil || r.Status != requestAccepted {
 			t.Fatalf("requester accepts counter = %+v, %v", r, err)
 		}
-		sh, _ := f.s.GetShare(f.ctx, bob, r.ShareID)
+		sh, _ := f.s.getShare(f.ctx, bob, r.ShareID)
 		if sh.Terms.USDLimit == nil || sh.Terms.USDLimit.String() != "2.5" || sh.Terms.Models[0] != "model-b" {
 			t.Fatalf("share from counter terms = %+v", sh.Terms)
 		}
@@ -195,27 +195,27 @@ func TestShareRequestFlows(t *testing.T) {
 
 	t.Run("decline", func(t *testing.T) {
 		r, _ := ask(bob, p.ID, "")
-		_, err := f.s.DeclineShareRequest(f.ctx, bob, r.ID)
-		wantErr(t, err, ErrConflict)
-		_, err = f.s.DeclineShareRequest(f.ctx, eve, r.ID)
+		_, err := f.s.declineShareRequest(f.ctx, bob, r.ID)
+		wantErr(t, err, errConflict)
+		_, err = f.s.declineShareRequest(f.ctx, eve, r.ID)
 		wantErr(t, err, ErrNotFound)
 		bobNotes := f.notifications(bob, "share_request_decided")
-		r, err = f.s.DeclineShareRequest(f.ctx, alice, r.ID)
-		if err != nil || r.Status != RequestDeclined || f.notifications(bob, "share_request_decided") != bobNotes+1 {
+		r, err = f.s.declineShareRequest(f.ctx, alice, r.ID)
+		if err != nil || r.Status != requestDeclined || f.notifications(bob, "share_request_decided") != bobNotes+1 {
 			t.Fatalf("owner declines pending = %q, %v", r.Status, err)
 		}
-		_, err = f.s.DeclineShareRequest(f.ctx, alice, r.ID)
-		wantErr(t, err, ErrConflict)
+		_, err = f.s.declineShareRequest(f.ctx, alice, r.ID)
+		wantErr(t, err, errConflict)
 
 		r, _ = ask(bob, p.ID, "")
-		if _, err := f.s.CounterShareRequest(f.ctx, alice, r.ID, f.terms("model-b")); err != nil {
+		if _, err := f.s.counterShareRequest(f.ctx, alice, r.ID, f.terms("model-b")); err != nil {
 			t.Fatal(err)
 		}
-		_, err = f.s.DeclineShareRequest(f.ctx, alice, r.ID)
-		wantErr(t, err, ErrConflict)
+		_, err = f.s.declineShareRequest(f.ctx, alice, r.ID)
+		wantErr(t, err, errConflict)
 		aliceNotes := f.notifications(alice, "share_request_decided")
-		r, err = f.s.DeclineShareRequest(f.ctx, bob, r.ID)
-		if err != nil || r.Status != RequestDeclined || f.notifications(alice, "share_request_decided") != aliceNotes+1 {
+		r, err = f.s.declineShareRequest(f.ctx, bob, r.ID)
+		if err != nil || r.Status != requestDeclined || f.notifications(alice, "share_request_decided") != aliceNotes+1 {
 			t.Fatalf("requester declines counter = %q, %v", r.Status, err)
 		}
 	})
@@ -229,11 +229,11 @@ func TestShareRequestFlows(t *testing.T) {
 		if err != nil || r.GroupID != g {
 			t.Fatalf("group request = %+v, %v", r, err)
 		}
-		r, err = f.s.AcceptShareRequest(f.ctx, alice, r.ID)
+		r, err = f.s.acceptShareRequest(f.ctx, alice, r.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sh, err := f.s.GetShare(f.ctx, carol, r.ShareID); err != nil || sh.Grantee.Type != GranteeGroup || sh.Grantee.ID != g {
+		if sh, err := f.s.getShare(f.ctx, carol, r.ShareID); err != nil || sh.Grantee.Type != GranteeGroup || sh.Grantee.ID != g {
 			t.Fatalf("group share = %+v, %v", sh, err)
 		}
 	})
@@ -245,27 +245,27 @@ func TestShareRequestFlows(t *testing.T) {
 		}
 		saved := f.now
 		f.now = f.now.Add(48 * time.Hour)
-		_, err = f.s.AcceptShareRequest(f.ctx, alice, r.ID)
+		_, err = f.s.acceptShareRequest(f.ctx, alice, r.ID)
 		f.now = saved
-		wantErr(t, err, ErrConflict)
-		if _, err := f.s.DeclineShareRequest(f.ctx, alice, r.ID); err != nil {
+		wantErr(t, err, errConflict)
+		if _, err := f.s.declineShareRequest(f.ctx, alice, r.ID); err != nil {
 			t.Fatal(err)
 		}
 	})
 
 	t.Run("lists", func(t *testing.T) {
-		in, err := f.s.ListShareRequests(f.ctx, alice, "", RequestAccepted, 50, "")
+		in, err := f.s.listShareRequests(f.ctx, alice, "", requestAccepted, 50, "")
 		if err != nil || len(in) != 3 {
 			t.Fatalf("alice incoming accepted = %d, %v", len(in), err)
 		}
-		out, err := f.s.ListShareRequests(f.ctx, bob, "outgoing", "", 50, "")
+		out, err := f.s.listShareRequests(f.ctx, bob, "outgoing", "", 50, "")
 		if err != nil || len(out) != 5 {
 			t.Fatalf("bob outgoing = %d, %v", len(out), err)
 		}
-		if none, _ := f.s.ListShareRequests(f.ctx, bob, "incoming", "", 50, ""); len(none) != 0 {
+		if none, _ := f.s.listShareRequests(f.ctx, bob, "incoming", "", 50, ""); len(none) != 0 {
 			t.Fatalf("bob incoming = %v", none)
 		}
-		_, err = f.s.ListShareRequests(f.ctx, bob, "sideways", "", 50, "")
+		_, err = f.s.listShareRequests(f.ctx, bob, "sideways", "", 50, "")
 		wantFields(t, err, "direction")
 	})
 }

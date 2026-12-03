@@ -16,16 +16,16 @@ import (
 )
 
 // credentialKeyVersion is the version stored with every sealed credential. A key
-// rotation adds a second key under a new version; Open dispatches on it.
+// rotation adds a second key under a new version; open dispatches on it.
 const credentialKeyVersion = 1
 
 var (
-	// ErrCredentialKey means the encryption key is not exactly 32 bytes.
-	ErrCredentialKey = errors.New("resource: credential encryption key must be 32 bytes")
-	// ErrCredentialSeal means a credential could not be encrypted or decrypted:
+	// errCredentialKey means the encryption key is not exactly 32 bytes.
+	errCredentialKey = errors.New("resource: credential encryption key must be 32 bytes")
+	// errCredentialSeal means a credential could not be encrypted or decrypted:
 	// wrong provider id, tampered ciphertext or nonce, or an unknown key version.
 	// It deliberately carries no detail; it never contains key, plaintext or ciphertext.
-	ErrCredentialSeal = errors.New("resource: credential cannot be sealed or opened")
+	errCredentialSeal = errors.New("resource: credential cannot be sealed or opened")
 )
 
 // Sealer encrypts upstream provider credentials with AES-256-GCM.
@@ -46,52 +46,52 @@ type Sealer struct {
 // NewSealer returns a Sealer for the 32-byte key from TS_CREDENTIAL_ENCRYPTION_KEY.
 func NewSealer(key []byte) (*Sealer, error) {
 	if len(key) != 32 {
-		return nil, ErrCredentialKey
+		return nil, errCredentialKey
 	}
 	block, err := aes.NewCipher(key) // copies the key into its own schedule
 	if err != nil {
-		return nil, ErrCredentialKey
+		return nil, errCredentialKey
 	}
 	aead, err := cipher.NewGCM(block)
 	if err != nil {
-		return nil, ErrCredentialSeal
+		return nil, errCredentialSeal
 	}
 	return &Sealer{aead: aead}, nil
 }
 
-// Seal encrypts plaintext for providerID with a fresh random 12-byte nonce.
+// seal encrypts plaintext for providerID with a fresh random 12-byte nonce.
 // It returns the values stored in credential_ciphertext, credential_nonce and
 // credential_key_version.
-func (s *Sealer) Seal(providerID string, plaintext []byte) (ciphertext, nonce []byte, keyVersion int, err error) {
+func (s *Sealer) seal(providerID string, plaintext []byte) (ciphertext, nonce []byte, keyVersion int, err error) {
 	if providerID == "" {
-		return nil, nil, 0, ErrCredentialSeal
+		return nil, nil, 0, errCredentialSeal
 	}
 	nonce = make([]byte, s.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
-		return nil, nil, 0, ErrCredentialSeal
+		return nil, nil, 0, errCredentialSeal
 	}
 	ciphertext = s.aead.Seal(nil, nonce, plaintext, []byte(providerID))
 	return ciphertext, nonce, credentialKeyVersion, nil
 }
 
-// Open decrypts a credential sealed for providerID. Every failure returns
-// ErrCredentialSeal. The result is a secret: never log or persist it.
-func (s *Sealer) Open(providerID string, ciphertext, nonce []byte, keyVersion int) ([]byte, error) {
+// open decrypts a credential sealed for providerID. Every failure returns
+// errCredentialSeal. The result is a secret: never log or persist it.
+func (s *Sealer) open(providerID string, ciphertext, nonce []byte, keyVersion int) ([]byte, error) {
 	// cipher.AEAD.Open panics on a wrong nonce length, so check it first.
 	if keyVersion != credentialKeyVersion || providerID == "" || len(nonce) != s.aead.NonceSize() {
-		return nil, ErrCredentialSeal
+		return nil, errCredentialSeal
 	}
 	plaintext, err := s.aead.Open(nil, nonce, ciphertext, []byte(providerID))
 	if err != nil {
-		return nil, ErrCredentialSeal
+		return nil, errCredentialSeal
 	}
 	return plaintext, nil
 }
 
-// openCredential is Open for admission. Failure means the stored credential is unusable with the
+// openCredential is open for admission. Failure means the stored credential is unusable with the
 // current key, typically after a restore under another TS_CREDENTIAL_ENCRYPTION_KEY.
 func (s *Service) openCredential(ctx context.Context, providerID string, c credentialRow) ([]byte, error) {
-	plaintext, err := s.sealer.Open(providerID, c.ciphertext, c.nonce, c.version)
+	plaintext, err := s.sealer.open(providerID, c.ciphertext, c.nonce, c.version)
 	if err != nil {
 		if s.markUnreadable(providerID) {
 			slog.ErrorContext(ctx, "resource: provider credential cannot be decrypted with the current key",
@@ -117,7 +117,7 @@ func (s *Service) CheckCredentials(ctx context.Context) error {
 		failed []string
 	)
 	_, err = pgx.ForEachRow(rows, []any{&id, &c.ciphertext, &c.nonce, &c.version}, func() error {
-		plaintext, err := s.sealer.Open(id, c.ciphertext, c.nonce, c.version)
+		plaintext, err := s.sealer.open(id, c.ciphertext, c.nonce, c.version)
 		if err != nil {
 			s.markUnreadable(id)
 			failed = append(failed, id)

@@ -129,9 +129,9 @@ func checkNewPassword(field, password string) error {
 	return nil
 }
 
-// ChangePassword keeps sessionID and revokes the user's other sessions. A wrong current
-// password is a validation error, never ErrUnauthenticated: the session itself is valid.
-func (s *Service) ChangePassword(ctx context.Context, userID, sessionID, current, next string) error {
+// changePassword keeps sessionID and revokes the user's other sessions. A wrong current
+// password is a validation error, never errUnauthenticated: the session itself is valid.
+func (s *Service) changePassword(ctx context.Context, userID, sessionID, current, next string) error {
 	if n := utf8.RuneCountInString(current); n < 1 || n > 256 {
 		return invalid("current_password", "must be 1-256 characters")
 	}
@@ -141,7 +141,7 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID, current
 	var hash string
 	err := s.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&hash)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrUnauthenticated
+		return errUnauthenticated
 	}
 	if err != nil {
 		return fmt.Errorf("auth: find user: %w", err)

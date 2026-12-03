@@ -24,29 +24,29 @@ const coveringShare = `cs.status NOT IN ('revoked', 'expired') AND (
 	OR EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = cs.grantee_group_id AND gm.user_id = $1
 		AND ($2::uuid IS NULL OR cs.grantee_group_id = $2)))`
 
-type Borrowable struct {
-	Provider         ProviderRef
+type borrowable struct {
+	Provider         providerRef
 	Models           []string
-	Owner            UserRef
+	Owner            userRef
 	Via              Grantee
 	Usable           bool
-	Share            *Share
+	Share            *share
 	Remaining        *accounting.Money
 	PendingRequestID string
 }
 
 // A scheduled share whose period has begun is usable before the sweeper flips it.
-func usableNow(sh Share, friends bool, now time.Time) bool {
-	return (sh.Status == StatusActive || sh.Status == StatusScheduled) && sh.ApprovalMode == ApprovalAuto &&
+func usableNow(sh share, friends bool, now time.Time) bool {
+	return (sh.Status == statusActive || sh.Status == statusScheduled) && sh.ApprovalMode == approvalAuto &&
 		!now.Before(*sh.Terms.StartsAt) && now.Before(sh.Terms.EndsAt) &&
 		(sh.Grantee.Type == GranteeGroup || friends)
 }
 
-func (s *Service) Borrow(ctx context.Context, userID, groupID string, limit int, cursor string) ([]Borrowable, error) {
+func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int, cursor string) ([]borrowable, error) {
 	var group any
 	if groupID != "" {
 		if !isID(groupID) {
-			return nil, &ValidationError{Fields: map[string]string{"group_id": "must be a group id"}}
+			return nil, &validationError{Fields: map[string]string{"group_id": "must be a group id"}}
 		}
 		group = groupID
 	}
@@ -68,7 +68,7 @@ func (s *Service) Borrow(ctx context.Context, userID, groupID string, limit int,
 		return nil, fmt.Errorf("resource: borrow: %w", err)
 	}
 	type row struct {
-		b       Borrowable
+		b       borrowable
 		friends bool
 		via     Grantee
 	}
@@ -101,7 +101,7 @@ func (s *Service) Borrow(ctx context.Context, userID, groupID string, limit int,
 	}
 
 	now := s.clock()
-	out := make([]Borrowable, len(items))
+	out := make([]borrowable, len(items))
 	for i, it := range items {
 		b := it.b
 		for _, sh := range shares[b.Provider.ID] {
@@ -120,7 +120,7 @@ func (s *Service) Borrow(ctx context.Context, userID, groupID string, limit int,
 			b.Via = it.via
 		}
 		if b.Share != nil {
-			if left, ok := b.Share.Remaining(); ok {
+			if left, ok := b.Share.remaining(); ok {
 				b.Remaining = &left
 			}
 		}
@@ -130,18 +130,18 @@ func (s *Service) Borrow(ctx context.Context, userID, groupID string, limit int,
 	return out, nil
 }
 
-func (s *Service) coveringShares(ctx context.Context, userID string, group any, providerIDs []string) (map[string][]Share, error) {
+func (s *Service) coveringShares(ctx context.Context, userID string, group any, providerIDs []string) (map[string][]share, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+shareColumns+shareFrom+`
 		JOIN shares cs ON cs.id = s.id
 		WHERE s.provider_id = ANY($3::uuid[]) AND `+coveringShare+` ORDER BY s.id DESC`, userID, group, providerIDs)
 	if err != nil {
 		return nil, fmt.Errorf("resource: covering shares: %w", err)
 	}
-	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Share, error) { return scanShare(r) })
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (share, error) { return scanShare(r) })
 	if err != nil {
 		return nil, fmt.Errorf("resource: covering shares: %w", err)
 	}
-	out := make(map[string][]Share)
+	out := make(map[string][]share)
 	for _, sh := range list {
 		out[sh.Provider.ID] = append(out[sh.Provider.ID], sh)
 	}

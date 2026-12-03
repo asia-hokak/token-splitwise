@@ -143,10 +143,10 @@ func TestErrorMapping(t *testing.T) {
 		code   string
 	}{
 		{invalid("name", "bad"), 400, "validation_failed"},
-		{ErrUnauthenticated, 401, "unauthorized"},
-		{ErrForbidden, 403, "forbidden"},
-		{ErrNotFound, 404, "not_found"},
-		{ErrConflict, 409, "conflict"},
+		{errUnauthenticated, 401, "unauthorized"},
+		{errForbidden, 403, "forbidden"},
+		{errNotFound, 404, "not_found"},
+		{errConflict, 409, "conflict"},
 		{fmt.Errorf("auth: %w", errKDFBusy), 429, "rate_limited"},
 		{errors.New("pq: relation users at 10.0.0.5"), 500, "internal"},
 	} {
@@ -160,8 +160,8 @@ func TestErrorMapping(t *testing.T) {
 			t.Errorf("internal error leaked: %s", rec.Body)
 		}
 	}
-	if ErrUnauthenticated != api.ErrUnauthenticated {
-		t.Error("auth.ErrUnauthenticated is not api.ErrUnauthenticated")
+	if errUnauthenticated != api.ErrUnauthenticated {
+		t.Error("auth.errUnauthenticated is not api.ErrUnauthenticated")
 	}
 }
 
@@ -181,7 +181,7 @@ func TestRegisterAndLoginHTTP(t *testing.T) {
 	if c == nil || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/" {
 		t.Fatalf("cookie = %+v", c)
 	}
-	if ttl := time.Duration(c.MaxAge) * time.Second; ttl < SessionTTL-time.Minute || ttl > SessionTTL {
+	if ttl := time.Duration(c.MaxAge) * time.Second; ttl < sessionTTL-time.Minute || ttl > sessionTTL {
 		t.Fatalf("cookie Max-Age = %v", ttl)
 	}
 	if _, _, err := h.svc.AuthenticateSession(h.ctx, c.Value); err != nil {
@@ -278,7 +278,7 @@ func TestLogoutAllHTTP(t *testing.T) {
 	alice, bob := h.signUp("alice"), h.signUp("bob")
 	login := func() string {
 		t.Helper()
-		_, s, err := h.svc.Login(h.ctx, "alice", testPassword)
+		_, s, err := h.svc.login(h.ctx, "alice", testPassword)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -295,7 +295,7 @@ func TestLogoutAllHTTP(t *testing.T) {
 		}
 		return ok
 	}
-	_, key, err := h.svc.CreateAPIKey(h.ctx, alice.userID, "k")
+	_, key, err := h.svc.createAPIKey(h.ctx, alice.userID, "k")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -478,8 +478,8 @@ func TestFriendsHTTP(t *testing.T) {
 func TestGroupsHTTP(t *testing.T) {
 	h := newHTTPFixture(t)
 	owner, member, outsider := h.signUp("owner"), h.signUp("member"), h.signUp("outsider")
-	u := func(p principal) User {
-		return User{ID: p.userID, Handle: map[string]string{owner.userID: "owner", member.userID: "member", outsider.userID: "outsider"}[p.userID]}
+	u := func(p principal) user {
+		return user{ID: p.userID, Handle: map[string]string{owner.userID: "owner", member.userID: "member", outsider.userID: "outsider"}[p.userID]}
 	}
 	h.befriend(u(owner), u(member))
 
@@ -682,8 +682,8 @@ func TestConflictMessages(t *testing.T) {
 
 func TestBareConflictIsStill409(t *testing.T) {
 	for err, msg := range map[error]string{
-		ErrConflict: "This changed in the meantime; check it and try again.",
-		fmt.Errorf("auth: wrapped: %w", ErrConflict): "This changed in the meantime; check it and try again.",
+		errConflict: "This changed in the meantime; check it and try again.",
+		fmt.Errorf("auth: wrapped: %w", errConflict): "This changed in the meantime; check it and try again.",
 		errTooManyAPIKeys: "you already have 25 active API keys; revoke one first",
 	} {
 		rec := httptest.NewRecorder()

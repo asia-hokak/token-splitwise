@@ -19,8 +19,8 @@ import (
 var (
 	// ErrNotFound also covers objects the caller may not see: the two must stay indistinguishable.
 	ErrNotFound  = errors.New("resource: not found")
-	ErrForbidden = errors.New("resource: forbidden")
-	ErrConflict  = errors.New("resource: conflict")
+	errForbidden = errors.New("resource: forbidden")
+	errConflict  = errors.New("resource: conflict")
 
 	ErrSharePaused           = errors.New("resource: share is paused")
 	ErrShareRevoked          = errors.New("resource: share is revoked")
@@ -33,12 +33,12 @@ var (
 	ErrCredentialUnavailable = errors.New("resource: the provider's credential cannot be decrypted")
 )
 
-// ValidationError messages are keyed by contract field name and safe to show to clients.
-type ValidationError struct {
+// validationError messages are keyed by contract field name and safe to show to clients.
+type validationError struct {
 	Fields map[string]string
 }
 
-func (e *ValidationError) Error() string {
+func (e *validationError) Error() string {
 	return "resource: invalid " + strings.Join(slices.Sorted(maps.Keys(e.Fields)), ", ")
 }
 
@@ -54,14 +54,14 @@ func (f fieldErrors) err() error {
 	if len(f) == 0 {
 		return nil
 	}
-	return &ValidationError{Fields: f}
+	return &validationError{Fields: f}
 }
 
-// conflictError is ErrConflict with a message the handler shows the caller as is.
+// conflictError is errConflict with a message the handler shows the caller as is.
 type conflictError struct{ message string }
 
 func (e *conflictError) Error() string        { return "resource: conflict: " + e.message }
-func (e *conflictError) Is(target error) bool { return target == ErrConflict }
+func (e *conflictError) Is(target error) bool { return target == errConflict }
 
 func conflict(message string) error { return &conflictError{message} }
 
@@ -105,7 +105,7 @@ func (s *Service) sharesStopped(ids []string, reason error) {
 	s.OnSharesStopped(stopped)
 }
 
-type UserRef struct {
+type userRef struct {
 	ID, Handle, DisplayName string
 }
 

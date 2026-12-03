@@ -15,33 +15,33 @@ import (
 )
 
 const (
-	RequestPending   = "pending"
-	RequestCountered = "countered"
-	RequestAccepted  = "accepted"
-	RequestDeclined  = "declined"
-	RequestWithdrawn = "withdrawn"
+	requestPending   = "pending"
+	requestCountered = "countered"
+	requestAccepted  = "accepted"
+	requestDeclined  = "declined"
+	requestWithdrawn = "withdrawn"
 )
 
-type ShareRequest struct {
+type shareRequest struct {
 	ID           string
 	ProviderID   string
 	GroupID      string
 	GroupName    string
-	Requester    UserRef
-	Owner        UserRef
+	Requester    userRef
+	Owner        userRef
 	Status       string
-	Terms        ShareTerms
-	CounterTerms *ShareTerms
+	Terms        shareTerms
+	CounterTerms *shareTerms
 	Message      string
 	ShareID      string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }
 
-type ShareRequestCreate struct {
+type shareRequestCreate struct {
 	ProviderID string
 	GroupID    string
-	Terms      ShareTerms
+	Terms      shareTerms
 	Message    string
 }
 
@@ -60,7 +60,7 @@ type moneyJSON struct {
 	Currency string `json:"currency"`
 }
 
-func encodeTerms(t ShareTerms) ([]byte, error) {
+func encodeTerms(t shareTerms) ([]byte, error) {
 	j := termsJSON{StartsAt: t.StartsAt, EndsAt: t.EndsAt, RequestLimit: t.RequestLimit,
 		MaxOutputTokens: t.MaxOutputTokens, Models: t.Models}
 	if t.USDLimit != nil {
@@ -69,17 +69,17 @@ func encodeTerms(t ShareTerms) ([]byte, error) {
 	return json.Marshal(j)
 }
 
-func decodeTerms(b []byte) (ShareTerms, error) {
+func decodeTerms(b []byte) (shareTerms, error) {
 	var j termsJSON
 	if err := json.Unmarshal(b, &j); err != nil {
-		return ShareTerms{}, err
+		return shareTerms{}, err
 	}
-	t := ShareTerms{StartsAt: j.StartsAt, EndsAt: j.EndsAt, RequestLimit: j.RequestLimit,
+	t := shareTerms{StartsAt: j.StartsAt, EndsAt: j.EndsAt, RequestLimit: j.RequestLimit,
 		MaxOutputTokens: j.MaxOutputTokens, Models: j.Models}
 	if j.USDLimit != nil {
 		m, err := accounting.ParseUSD(j.USDLimit.Amount)
 		if err != nil {
-			return ShareTerms{}, err
+			return shareTerms{}, err
 		}
 		t.USDLimit = &m
 	}
@@ -92,33 +92,33 @@ const requestColumns = `r.id::text, r.provider_id::text, COALESCE(r.group_id::te
 	FROM share_requests r JOIN users ru ON ru.id = r.requester_id JOIN users ou ON ou.id = r.owner_id
 	LEFT JOIN groups g ON g.id = r.group_id `
 
-func scanRequest(row pgx.Row) (ShareRequest, error) {
+func scanRequest(row pgx.Row) (shareRequest, error) {
 	var (
-		r              ShareRequest
+		r              shareRequest
 		terms, counter []byte
 	)
 	err := row.Scan(&r.ID, &r.ProviderID, &r.GroupID, &r.GroupName, &r.Requester.ID, &r.Requester.Handle, &r.Requester.DisplayName,
 		&r.Owner.ID, &r.Owner.Handle, &r.Owner.DisplayName, &r.Status, &terms, &counter, &r.Message, &r.ShareID,
 		&r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
-		return ShareRequest{}, err
+		return shareRequest{}, err
 	}
 	if r.Terms, err = decodeTerms(terms); err != nil {
-		return ShareRequest{}, fmt.Errorf("resource: stored terms: %w", err)
+		return shareRequest{}, fmt.Errorf("resource: stored terms: %w", err)
 	}
 	if counter != nil {
 		ct, err := decodeTerms(counter)
 		if err != nil {
-			return ShareRequest{}, fmt.Errorf("resource: stored counter terms: %w", err)
+			return shareRequest{}, fmt.Errorf("resource: stored counter terms: %w", err)
 		}
 		r.CounterTerms = &ct
 	}
 	return r, nil
 }
 
-func getRequest(ctx context.Context, q storage.Querier, userID, id string, lock bool) (ShareRequest, error) {
+func getRequest(ctx context.Context, q storage.Querier, userID, id string, lock bool) (shareRequest, error) {
 	if !isID(id) {
-		return ShareRequest{}, ErrNotFound
+		return shareRequest{}, ErrNotFound
 	}
 	sql := `SELECT ` + requestColumns + `WHERE r.id = $1 AND (r.requester_id = $2 OR r.owner_id = $2)`
 	if lock {
@@ -126,18 +126,18 @@ func getRequest(ctx context.Context, q storage.Querier, userID, id string, lock 
 	}
 	r, err := scanRequest(q.QueryRow(ctx, sql, id, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ShareRequest{}, ErrNotFound
+		return shareRequest{}, ErrNotFound
 	}
 	if err != nil {
-		return ShareRequest{}, fmt.Errorf("resource: get share request: %w", err)
+		return shareRequest{}, fmt.Errorf("resource: get share request: %w", err)
 	}
 	return r, nil
 }
 
-// CreateShareRequest: a personal request needs the two to be friends, because a direct share does.
-func (s *Service) CreateShareRequest(ctx context.Context, requesterID string, in ShareRequestCreate) (ShareRequest, error) {
+// createShareRequest: a personal request needs the two to be friends, because a direct share does.
+func (s *Service) createShareRequest(ctx context.Context, requesterID string, in shareRequestCreate) (shareRequest, error) {
 	if !isID(in.ProviderID) {
-		return ShareRequest{}, ErrNotFound
+		return shareRequest{}, ErrNotFound
 	}
 	f := fieldErrors{}
 	if in.GroupID != "" && !isID(in.GroupID) {
@@ -148,14 +148,14 @@ func (s *Service) CreateShareRequest(ctx context.Context, requesterID string, in
 	}
 	checkTerms(f, in.Terms, s.clock())
 	if err := f.err(); err != nil {
-		return ShareRequest{}, err
+		return shareRequest{}, err
 	}
 	terms, err := encodeTerms(in.Terms)
 	if err != nil {
-		return ShareRequest{}, fmt.Errorf("resource: encode terms: %w", err)
+		return shareRequest{}, fmt.Errorf("resource: encode terms: %w", err)
 	}
 
-	var created ShareRequest
+	var created shareRequest
 	err = storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var ownerID, id string
 		var models []string
@@ -211,12 +211,12 @@ func (s *Service) CreateShareRequest(ctx context.Context, requesterID string, in
 		})
 	})
 	if err != nil {
-		return ShareRequest{}, err
+		return shareRequest{}, err
 	}
 	return created, nil
 }
 
-func notifyRequestParty(ctx context.Context, q storage.Querier, userID string, r ShareRequest, title string) error {
+func notifyRequestParty(ctx context.Context, q storage.Querier, userID string, r shareRequest, title string) error {
 	body := ""
 	if r.GroupID != "" {
 		body = fmt.Sprintf("The request is for the group %q.", r.GroupName)
@@ -227,25 +227,25 @@ func notifyRequestParty(ctx context.Context, q storage.Querier, userID string, r
 	})
 }
 
-// lockRequest locks the request's provider before the request, the order DeleteProvider takes them
-// in, and returns the provider's models. A deleted provider is ErrConflict.
-func lockRequest(ctx context.Context, tx pgx.Tx, userID, id string) (ShareRequest, []string, error) {
+// lockRequest locks the request's provider before the request, the order deleteProvider takes them
+// in, and returns the provider's models. A deleted provider is errConflict.
+func lockRequest(ctx context.Context, tx pgx.Tx, userID, id string) (shareRequest, []string, error) {
 	r, err := getRequest(ctx, tx, userID, id, false)
 	if err != nil {
-		return ShareRequest{}, nil, err
+		return shareRequest{}, nil, err
 	}
 	models, err := liveProviderModels(ctx, tx, r.ProviderID, r.Owner.ID)
 	if errors.Is(err, ErrNotFound) {
-		return ShareRequest{}, nil, conflict("This provider was deleted.")
+		return shareRequest{}, nil, conflict("This provider was deleted.")
 	}
 	if err != nil {
-		return ShareRequest{}, nil, err
+		return shareRequest{}, nil, err
 	}
 	r, err = getRequest(ctx, tx, userID, id, true)
 	return r, models, err
 }
 
-func isOpen(status string) bool { return status == RequestPending || status == RequestCountered }
+func isOpen(status string) bool { return status == requestPending || status == requestCountered }
 
 func notYourTurn(status string) error {
 	if isOpen(status) {
@@ -254,19 +254,19 @@ func notYourTurn(status string) error {
 	return conflict("This request was withdrawn or already answered.")
 }
 
-// AcceptShareRequest re-checks the terms; ones that no longer hold are ErrConflict.
-func (s *Service) AcceptShareRequest(ctx context.Context, userID, id string) (ShareRequest, error) {
+// acceptShareRequest re-checks the terms; ones that no longer hold are errConflict.
+func (s *Service) acceptShareRequest(ctx context.Context, userID, id string) (shareRequest, error) {
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		r, models, err := lockRequest(ctx, tx, userID, id)
 		if err != nil {
 			return err
 		}
-		var terms ShareTerms
+		var terms shareTerms
 		var other string
 		switch {
-		case userID == r.Owner.ID && r.Status == RequestPending:
+		case userID == r.Owner.ID && r.Status == requestPending:
 			terms, other = r.Terms, r.Requester.ID
-		case userID == r.Requester.ID && r.Status == RequestCountered:
+		case userID == r.Requester.ID && r.Status == requestCountered:
 			terms, other = *r.CounterTerms, r.Owner.ID
 		default:
 			return notYourTurn(r.Status)
@@ -303,7 +303,7 @@ func (s *Service) AcceptShareRequest(ctx context.Context, userID, id string) (Sh
 			return conflict("The requested terms no longer fit this provider.")
 		}
 
-		shareID, err := insertShare(ctx, tx, r.ProviderID, r.Owner.ID, grantee, ApprovalAuto, terms, starts, now)
+		shareID, err := insertShare(ctx, tx, r.ProviderID, r.Owner.ID, grantee, approvalAuto, terms, starts, now)
 		if err != nil {
 			return err
 		}
@@ -314,12 +314,12 @@ func (s *Service) AcceptShareRequest(ctx context.Context, userID, id string) (Sh
 		return notifyRequestParty(ctx, tx, other, r, "Share request accepted")
 	})
 	if err != nil {
-		return ShareRequest{}, err
+		return shareRequest{}, err
 	}
 	return getRequest(ctx, s.pool, userID, id, false)
 }
 
-func (s *Service) DeclineShareRequest(ctx context.Context, userID, id string) (ShareRequest, error) {
+func (s *Service) declineShareRequest(ctx context.Context, userID, id string) (shareRequest, error) {
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		r, err := getRequest(ctx, tx, userID, id, true)
 		if err != nil {
@@ -327,9 +327,9 @@ func (s *Service) DeclineShareRequest(ctx context.Context, userID, id string) (S
 		}
 		var other, title string
 		switch {
-		case userID == r.Owner.ID && r.Status == RequestPending:
+		case userID == r.Owner.ID && r.Status == requestPending:
 			other, title = r.Requester.ID, "Share request declined"
-		case userID == r.Requester.ID && r.Status == RequestCountered:
+		case userID == r.Requester.ID && r.Status == requestCountered:
 			other, title = r.Owner.ID, "Counter-proposal declined"
 		default:
 			return notYourTurn(r.Status)
@@ -341,20 +341,20 @@ func (s *Service) DeclineShareRequest(ctx context.Context, userID, id string) (S
 		return notifyRequestParty(ctx, tx, other, r, title)
 	})
 	if err != nil {
-		return ShareRequest{}, err
+		return shareRequest{}, err
 	}
 	return getRequest(ctx, s.pool, userID, id, false)
 }
 
-func (s *Service) CounterShareRequest(ctx context.Context, ownerID, id string, terms ShareTerms) (ShareRequest, error) {
+func (s *Service) counterShareRequest(ctx context.Context, ownerID, id string, terms shareTerms) (shareRequest, error) {
 	f := fieldErrors{}
 	checkTerms(f, terms, s.clock())
 	if err := f.err(); err != nil {
-		return ShareRequest{}, err
+		return shareRequest{}, err
 	}
 	encoded, err := encodeTerms(terms)
 	if err != nil {
-		return ShareRequest{}, fmt.Errorf("resource: encode terms: %w", err)
+		return shareRequest{}, fmt.Errorf("resource: encode terms: %w", err)
 	}
 	err = storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		r, models, err := lockRequest(ctx, tx, ownerID, id)
@@ -378,12 +378,12 @@ func (s *Service) CounterShareRequest(ctx context.Context, ownerID, id string, t
 		return notifyRequestParty(ctx, tx, r.Requester.ID, r, "Share request countered")
 	})
 	if err != nil {
-		return ShareRequest{}, err
+		return shareRequest{}, err
 	}
 	return getRequest(ctx, s.pool, ownerID, id, false)
 }
 
-func (s *Service) ListShareRequests(ctx context.Context, userID, direction, status string, limit int, cursor string) ([]ShareRequest, error) {
+func (s *Service) listShareRequests(ctx context.Context, userID, direction, status string, limit int, cursor string) ([]shareRequest, error) {
 	f := fieldErrors{}
 	column := "r.owner_id"
 	switch direction {
@@ -394,7 +394,7 @@ func (s *Service) ListShareRequests(ctx context.Context, userID, direction, stat
 		f.add("direction", "must be incoming or outgoing")
 	}
 	switch status {
-	case "", RequestPending, RequestCountered, RequestAccepted, RequestDeclined, RequestWithdrawn:
+	case "", requestPending, requestCountered, requestAccepted, requestDeclined, requestWithdrawn:
 	default:
 		f.add("status", "unknown share request status")
 	}
@@ -407,7 +407,7 @@ func (s *Service) ListShareRequests(ctx context.Context, userID, direction, stat
 	if err != nil {
 		return nil, fmt.Errorf("resource: list share requests: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ShareRequest, error) { return scanRequest(r) })
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (shareRequest, error) { return scanRequest(r) })
 	if err != nil {
 		return nil, fmt.Errorf("resource: list share requests: %w", err)
 	}

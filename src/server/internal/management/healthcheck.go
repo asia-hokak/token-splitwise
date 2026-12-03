@@ -11,7 +11,7 @@ import (
 
 const healthcheckTimeout = 3 * time.Second
 
-// Healthcheck deliberately skips LoadConfig: it must work without the database URL or keys.
+// Healthcheck deliberately skips loadConfig: it must work without the database URL or keys.
 func Healthcheck(getenv func(string) string) error {
 	addr := getenv("TS_HTTP_ADDR")
 	if addr == "" {

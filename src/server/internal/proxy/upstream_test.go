@@ -40,18 +40,18 @@ func mockUpstream(t *testing.T, handler http.HandlerFunc) (*httptest.Server, <-c
 	return srv, seen
 }
 
-func testUpstream(kind, baseURL string) Upstream {
-	return Upstream{
+func testUpstream(kind, baseURL string) upstream {
+	return upstream{
 		Kind:       kind,
 		BaseURL:    baseURL,
 		Credential: []byte(fakeCredential),
-		Client:     NewClient((&net.Dialer{Timeout: 5 * time.Second}).DialContext, time.Minute),
+		Client:     newClient((&net.Dialer{Timeout: 5 * time.Second}).DialContext, time.Minute),
 	}
 }
 
 func chatRequest(t *testing.T, body, upstreamModel string, maxOutput int) ChatRequest {
 	t.Helper()
-	req, err := ParseChatRequest([]byte(body))
+	req, err := parseChatRequest([]byte(body))
 	if err != nil {
 		t.Fatalf("ParseChatRequest: %v", err)
 	}
@@ -114,22 +114,22 @@ func TestParseChatRequest(t *testing.T) {
 	}
 	for name, body := range rejects {
 		t.Run(name, func(t *testing.T) {
-			_, err := ParseChatRequest([]byte(body))
-			var ve *ValidationError
+			_, err := parseChatRequest([]byte(body))
+			var ve *validationError
 			if !errors.As(err, &ve) {
 				t.Fatalf("err = %v, want *ValidationError", err)
 			}
 		})
 	}
 
-	req, err := ParseChatRequest([]byte(`{"model":"s/m",` + msgs + `,"n":1,"stream":true,"max_tokens":500,"max_completion_tokens":200,"service_tier":"auto"}`))
+	req, err := parseChatRequest([]byte(`{"model":"s/m",` + msgs + `,"n":1,"stream":true,"max_tokens":500,"max_completion_tokens":200,"service_tier":"auto"}`))
 	if err != nil {
 		t.Fatalf("valid request rejected: %v", err)
 	}
 	if req.Model != "s/m" || !req.Stream || req.MaxTokens != 200 {
 		t.Fatalf("got model %q stream %v max %d; want s/m true 200", req.Model, req.Stream, req.MaxTokens)
 	}
-	if _, err := ParseChatRequest([]byte(`{"model":"` + strings.Repeat("é", 193) + `",` + msgs + `,"max_tokens":1000000}`)); err != nil {
+	if _, err := parseChatRequest([]byte(`{"model":"` + strings.Repeat("é", 193) + `",` + msgs + `,"max_tokens":1000000}`)); err != nil {
 		t.Fatalf("request at the bounds rejected: %v", err)
 	}
 }
@@ -140,11 +140,11 @@ func TestUpstreamErrorBodyNeverReachesClient(t *testing.T) {
 		status int
 		want   error
 	}{
-		{http.StatusInternalServerError, ErrUpstream},
-		{http.StatusBadRequest, ErrUpstream},
-		{http.StatusTooManyRequests, ErrUpstreamRateLimited},
+		{http.StatusInternalServerError, errUpstream},
+		{http.StatusBadRequest, errUpstream},
+		{http.StatusTooManyRequests, errUpstreamRateLimited},
 	} {
-		for _, kind := range []string{KindOpenAI, KindAnthropic} {
+		for _, kind := range []string{kindOpenAI, kindAnthropic} {
 			t.Run(fmt.Sprintf("%s %d", kind, tc.status), func(t *testing.T) {
 				srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Retry-After", "7")
@@ -152,7 +152,7 @@ func TestUpstreamErrorBodyNeverReachesClient(t *testing.T) {
 					fmt.Fprintf(w, `{"error":{"message":%q}}`, leak)
 				})
 				rec := httptest.NewRecorder()
-				res, err := testUpstream(kind, srv.URL).Do(context.Background(), rec,
+				res, err := testUpstream(kind, srv.URL).do(context.Background(), rec,
 					chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16))
 				if !errors.Is(err, tc.want) {
 					t.Fatalf("err = %v, want %v", err, tc.want)
@@ -163,7 +163,7 @@ func TestUpstreamErrorBodyNeverReachesClient(t *testing.T) {
 				if res.WroteResponse || rec.Body.Len() != 0 {
 					t.Fatalf("wrote %q to the client", rec.Body.String())
 				}
-				if res.Outcome != OutcomeUpstreamError || res.Usage != nil || !res.Contacted || res.UpstreamStatus != tc.status {
+				if res.Outcome != outcomeUpstreamError || res.Usage != nil || !res.Contacted || res.UpstreamStatus != tc.status {
 					t.Fatalf("result = %+v", res)
 				}
 				if wantRetry := map[bool]int{true: 7}[tc.status == http.StatusTooManyRequests]; res.RetryAfter != wantRetry {
@@ -183,9 +183,9 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	})
 
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindOpenAI, srv.URL+"/v1").Do(context.Background(), rec,
+	res, err := testUpstream(kindOpenAI, srv.URL+"/v1").do(context.Background(), rec,
 		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16))
-	if !errors.Is(err, ErrUpstream) || res.Outcome != OutcomeUpstreamError {
+	if !errors.Is(err, errUpstream) || res.Outcome != outcomeUpstreamError {
 		t.Fatalf("err = %v, outcome %q; want ErrUpstream, upstream_error", err, res.Outcome)
 	}
 	if hits.Load() != 0 {
@@ -196,16 +196,16 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 func TestUnreachableUpstreamIsNotContacted(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
-	res, err := testUpstream(KindOpenAICompatible, srv.URL).Do(context.Background(), httptest.NewRecorder(),
+	res, err := testUpstream(kindOpenAICompatible, srv.URL).do(context.Background(), httptest.NewRecorder(),
 		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16))
-	if !errors.Is(err, ErrUpstream) || res.Contacted || res.UpstreamStatus != 0 || res.WroteResponse {
+	if !errors.Is(err, errUpstream) || res.Contacted || res.UpstreamStatus != 0 || res.WroteResponse {
 		t.Fatalf("err %v, result %+v; want an uncontacted upstream error", err, res)
 	}
 }
 
 func TestDoRefusesNilClient(t *testing.T) {
-	u := Upstream{Kind: KindOpenAI, BaseURL: "http://127.0.0.1:1", Credential: []byte(fakeCredential)}
-	if _, err := u.Do(context.Background(), httptest.NewRecorder(),
+	u := upstream{Kind: kindOpenAI, BaseURL: "http://127.0.0.1:1", Credential: []byte(fakeCredential)}
+	if _, err := u.do(context.Background(), httptest.NewRecorder(),
 		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16)); err == nil {
 		t.Fatal("Do with a nil client succeeded")
 	}

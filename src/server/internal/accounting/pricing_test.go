@@ -318,7 +318,7 @@ func TestSelectRateCardAcrossPriceChange(t *testing.T) {
 	usage := &TokenUsage{Input: 1_000_000}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sel := SelectRateCard(cards, "anthropic", tt.model, tt.at)
+			sel := selectRateCard(cards, "anthropic", tt.model, tt.at)
 			v := Price(usage, sel)
 			if tt.version == "" {
 				if sel != nil || v.Resolution != UnresolvedPricing {
@@ -335,20 +335,20 @@ func TestSelectRateCardAcrossPriceChange(t *testing.T) {
 		})
 	}
 
-	if SelectRateCard(cards, "openai", "m", jul1) != nil {
+	if selectRateCard(cards, "openai", "m", jul1) != nil {
 		t.Fatal("provider kind must match")
 	}
-	sel := SelectRateCard(cards, "anthropic", "m", jul1)
+	sel := selectRateCard(cards, "anthropic", "m", jul1)
 	sel.Version = "mutated"
 	if cards[0].Version != "v2" {
 		t.Fatal("SelectRateCard must return a copy")
 	}
 
 	tied := append(cards, card("m", "v2-dup", jul1, 1))
-	if got := SelectRateCard(tied, "anthropic", "m", jul1); got != nil {
+	if got := selectRateCard(tied, "anthropic", "m", jul1); got != nil {
 		t.Fatalf("tied effective times selected %s; want nil", got.Version)
 	}
-	if got := SelectRateCard(tied, "anthropic", "m", jan1); got == nil || got.Version != "v1" {
+	if got := selectRateCard(tied, "anthropic", "m", jan1); got == nil || got.Version != "v1" {
 		t.Fatalf("selected %v at jan1, want v1", got)
 	}
 }

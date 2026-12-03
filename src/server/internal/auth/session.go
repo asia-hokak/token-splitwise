@@ -23,8 +23,8 @@ const (
 	// prefix + base64url(32 bytes) without padding
 	tokenLen = 4 + 43
 
-	// SessionTTL is fixed: sessions are not extended on use.
-	SessionTTL = 14 * 24 * time.Hour
+	// sessionTTL is fixed: sessions are not extended on use.
+	sessionTTL = 14 * 24 * time.Hour
 
 	maxSessions = 50
 )
@@ -51,29 +51,29 @@ func digestOf(token, prefix string) []byte {
 	return sum[:]
 }
 
-type Session struct {
+type session struct {
 	ID        string
 	Token     string // bearer secret: hand to the client once, never log or store
 	ExpiresAt time.Time
 }
 
-func (s *Service) Register(ctx context.Context, handle, displayName, password string) (User, Session, error) {
+func (s *Service) register(ctx context.Context, handle, displayName, password string) (user, session, error) {
 	if err := checkHandle(handle); err != nil {
-		return User{}, Session{}, err
+		return user{}, session{}, err
 	}
 	if err := checkText("display_name", displayName, 64); err != nil {
-		return User{}, Session{}, err
+		return user{}, session{}, err
 	}
 	if err := checkNewPassword("password", password); err != nil {
-		return User{}, Session{}, err
+		return user{}, session{}, err
 	}
 	hash, err := s.hashPassword(ctx, password)
 	if err != nil {
-		return User{}, Session{}, err
+		return user{}, session{}, err
 	}
 
-	var u User
-	var sess Session
+	var u user
+	var sess session
 	err = storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `INSERT INTO users (handle, display_name, password_hash) VALUES ($1, $2, $3)
 			RETURNING id, handle, display_name, created_at`, handle, displayName, hash,
@@ -88,20 +88,20 @@ func (s *Service) Register(ctx context.Context, handle, displayName, password st
 		return err
 	})
 	if err != nil {
-		return User{}, Session{}, err
+		return user{}, session{}, err
 	}
 	return u, sess, nil
 }
 
-func (s *Service) Login(ctx context.Context, handle, password string) (User, Session, error) {
+func (s *Service) login(ctx context.Context, handle, password string) (user, session, error) {
 	if err := checkHandle(handle); err != nil {
-		return User{}, Session{}, err
+		return user{}, session{}, err
 	}
 	if n := utf8.RuneCountInString(password); n < 1 || n > 256 {
-		return User{}, Session{}, invalid("password", "must be 1-256 characters")
+		return user{}, session{}, invalid("password", "must be 1-256 characters")
 	}
 
-	var u User
+	var u user
 	var hash string
 	err := s.pool.QueryRow(ctx,
 		`SELECT id, handle, display_name, created_at, password_hash FROM users WHERE handle = $1`, handle,
@@ -110,23 +110,23 @@ func (s *Service) Login(ctx context.Context, handle, password string) (User, Ses
 	if errors.Is(err, pgx.ErrNoRows) {
 		hash = dummyHash()
 	} else if err != nil {
-		return User{}, Session{}, fmt.Errorf("auth: find user: %w", err)
+		return user{}, session{}, fmt.Errorf("auth: find user: %w", err)
 	}
 	ok, err := s.verifyPassword(ctx, hash, password)
 	if err != nil {
-		return User{}, Session{}, err
+		return user{}, session{}, err
 	}
 	if !ok || !known {
-		return User{}, Session{}, ErrUnauthenticated
+		return user{}, session{}, errUnauthenticated
 	}
-	var sess Session
+	var sess session
 	var evicted []string
 	err = storage.WithTx(ctx, s.pool, func(tx pgx.Tx) (err error) {
 		sess, evicted, err = createSession(ctx, tx, u.ID)
 		return err
 	})
 	if err != nil {
-		return User{}, Session{}, err
+		return user{}, session{}, err
 	}
 	s.sessionsRevoked(u.ID, evicted)
 	return u, sess, nil
@@ -135,25 +135,25 @@ func (s *Service) Login(ctx context.Context, handle, password string) (User, Ses
 // createSession keeps the user's maxSessions newest live sessions and deletes the rest,
 // dead ones included, so the cap also bounds the rows a user can accumulate. It returns the
 // ids it deleted.
-func createSession(ctx context.Context, tx pgx.Tx, userID string) (Session, []string, error) {
+func createSession(ctx context.Context, tx pgx.Tx, userID string) (session, []string, error) {
 	if err := lockUser(ctx, tx, userID); err != nil {
-		return Session{}, nil, err
+		return session{}, nil, err
 	}
 	token, digest := newToken(sessionPrefix)
-	sess := Session{Token: token}
+	sess := session{Token: token}
 	err := tx.QueryRow(ctx, `INSERT INTO sessions (user_id, token_hash, expires_at)
 		VALUES ($1, $2, now() + make_interval(secs => $3)) RETURNING id, expires_at`,
-		userID, digest, SessionTTL.Seconds(),
+		userID, digest, sessionTTL.Seconds(),
 	).Scan(&sess.ID, &sess.ExpiresAt)
 	if err != nil {
-		return Session{}, nil, fmt.Errorf("auth: insert session: %w", err)
+		return session{}, nil, fmt.Errorf("auth: insert session: %w", err)
 	}
 	// uuidv7 ids are time-ordered; created_at is the transaction start, which a lock wait skews.
 	evicted, err := sessionIDs(ctx, tx, `DELETE FROM sessions WHERE user_id = $1 AND id NOT IN (
 			SELECT id FROM sessions WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
 			ORDER BY id DESC LIMIT $2) RETURNING id::text`, userID, maxSessions)
 	if err != nil {
-		return Session{}, nil, fmt.Errorf("auth: evict sessions: %w", err)
+		return session{}, nil, fmt.Errorf("auth: evict sessions: %w", err)
 	}
 	return sess, evicted, nil
 }
@@ -178,25 +178,25 @@ func lockUser(ctx context.Context, tx pgx.Tx, userID string) error {
 func (s *Service) AuthenticateSession(ctx context.Context, token string) (userID, sessionID string, err error) {
 	digest := digestOf(token, sessionPrefix)
 	if digest == nil {
-		return "", "", ErrUnauthenticated
+		return "", "", errUnauthenticated
 	}
 	var stored []byte
 	err = s.pool.QueryRow(ctx, `SELECT id, user_id, token_hash FROM sessions
 		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()`, digest,
 	).Scan(&sessionID, &userID, &stored)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", ErrUnauthenticated
+		return "", "", errUnauthenticated
 	}
 	if err != nil {
 		return "", "", fmt.Errorf("auth: find session: %w", err)
 	}
 	if subtle.ConstantTimeCompare(stored, digest) != 1 {
-		return "", "", ErrUnauthenticated
+		return "", "", errUnauthenticated
 	}
 	return userID, sessionID, nil
 }
 
-func (s *Service) Logout(ctx context.Context, userID, sessionID string) error {
+func (s *Service) logout(ctx context.Context, userID, sessionID string) error {
 	if !isUUID(sessionID) {
 		return nil
 	}
@@ -209,8 +209,8 @@ func (s *Service) Logout(ctx context.Context, userID, sessionID string) error {
 	return nil
 }
 
-// LogoutAll revokes every session of the user except keepSessionID; "" keeps none.
-func (s *Service) LogoutAll(ctx context.Context, userID, keepSessionID string) error {
+// logoutAll revokes every session of the user except keepSessionID; "" keeps none.
+func (s *Service) logoutAll(ctx context.Context, userID, keepSessionID string) error {
 	revoked, err := revokeSessions(ctx, s.pool, userID, keepSessionID)
 	if err != nil {
 		return err

@@ -24,7 +24,7 @@ func TestAnthropicNonStream(t *testing.T) {
 	 "messages":[{"role":"system","content":"Be brief."},{"role":"developer","content":[{"type":"text","text":"No lists."}]},
 	  {"role":"user","content":"Hi"},{"role":"user","content":[{"type":"text","text":"again"}]},{"role":"assistant","content":"Hey"},{"role":"user","content":"Bye"}]}`
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindAnthropic, srv.URL+"/v1").Do(context.Background(), rec, chatRequest(t, body, "claude-test", 300))
+	res, err := testUpstream(kindAnthropic, srv.URL+"/v1").do(context.Background(), rec, chatRequest(t, body, "claude-test", 300))
 	if err != nil {
 		t.Fatalf("Do: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestAnthropicNonStream(t *testing.T) {
 
 	wantUsage := &accounting.TokenUsage{Input: 20, Output: 7, CacheRead: 100, CacheWrite: 30,
 		Other: map[string]int64{accounting.OtherCacheWrite1h: 20, accounting.OtherWebSearchRequests: 2}}
-	if !reflect.DeepEqual(res.Usage, wantUsage) || res.UnmodelledPricing || res.Outcome != OutcomeCompleted || !res.WroteResponse {
+	if !reflect.DeepEqual(res.Usage, wantUsage) || res.UnmodelledPricing || res.Outcome != outcomeCompleted || !res.WroteResponse {
 		t.Errorf("result = %+v usage %+v, want usage %+v", res, res.Usage, wantUsage)
 	}
 
@@ -84,9 +84,9 @@ func TestAnthropicMissingUsageIsNil(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"msg_1","content":[{"type":"text","text":"Hi"}],"stop_reason":"end_turn"}`))
 	})
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindAnthropic, srv.URL).Do(context.Background(), rec,
+	res, err := testUpstream(kindAnthropic, srv.URL).do(context.Background(), rec,
 		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16))
-	if err != nil || res.Usage != nil || res.Outcome != OutcomeCompleted {
+	if err != nil || res.Usage != nil || res.Outcome != outcomeCompleted {
 		t.Fatalf("err %v, result %+v", err, res)
 	}
 	if _, ok := decode(t, rec.Body.String())["usage"]; ok {
@@ -120,7 +120,7 @@ func TestAnthropicStream(t *testing.T) {
 		writeSSE(w, "message_stop", `{"type":"message_stop"}`)
 	})
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindAnthropic, srv.URL).Do(context.Background(), rec,
+	res, err := testUpstream(kindAnthropic, srv.URL).do(context.Background(), rec,
 		chatRequest(t, `{"model":"share/claude-test","stream":true,"messages":[{"role":"user","content":"hi"}]}`, "claude-test", 64))
 	if err != nil {
 		t.Fatalf("Do: %v", err)
@@ -157,7 +157,7 @@ func TestAnthropicStream(t *testing.T) {
 
 	want := &accounting.TokenUsage{Input: 10, Output: 42, CacheRead: 5, CacheWrite: 3,
 		Other: map[string]int64{accounting.OtherCacheWrite1h: 2, accounting.OtherWebSearchRequests: 1}}
-	if !reflect.DeepEqual(res.Usage, want) || res.Outcome != OutcomeCompleted || res.UnmodelledPricing {
+	if !reflect.DeepEqual(res.Usage, want) || res.Outcome != outcomeCompleted || res.UnmodelledPricing {
 		t.Errorf("result = %+v usage %+v, want %+v", res, res.Usage, want)
 	}
 }
@@ -168,9 +168,9 @@ func TestAnthropicStreamErrorEvent(t *testing.T) {
 		writeSSE(w, "error", `{"type":"error","error":{"type":"overloaded_error","message":"internal detail"}}`)
 	})
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindAnthropic, srv.URL).Do(context.Background(), rec,
+	res, err := testUpstream(kindAnthropic, srv.URL).do(context.Background(), rec,
 		chatRequest(t, `{"model":"s/m","stream":true,"messages":[{"role":"user","content":"hi"}]}`, "m", 16))
-	if !errors.Is(err, ErrUpstream) || res.Outcome != OutcomeUpstreamError || !res.WroteResponse {
+	if !errors.Is(err, errUpstream) || res.Outcome != outcomeUpstreamError || !res.WroteResponse {
 		t.Fatalf("err %v, result %+v", err, res)
 	}
 	if res.Usage != nil {
@@ -187,9 +187,9 @@ func TestAnthropicStreamCancelledDropsPartialUsage(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindAnthropic, srv.URL).Do(ctx, cancelOnWrite{rec, cancel},
+	res, err := testUpstream(kindAnthropic, srv.URL).do(ctx, cancelOnWrite{rec, cancel},
 		chatRequest(t, `{"model":"s/m","stream":true,"messages":[{"role":"user","content":"hi"}]}`, "m", 16))
-	if !errors.Is(err, context.Canceled) || res.Outcome != OutcomeCancelled {
+	if !errors.Is(err, context.Canceled) || res.Outcome != outcomeCancelled {
 		t.Fatalf("err %v, result %+v", err, res)
 	}
 	if res.Usage != nil {
@@ -203,9 +203,9 @@ func TestAnthropicCancelledBeforeResponse(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindAnthropic, srv.URL).Do(ctx, rec,
+	res, err := testUpstream(kindAnthropic, srv.URL).do(ctx, rec,
 		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16))
-	if !errors.Is(err, context.Canceled) || res.Outcome != OutcomeCancelled || res.WroteResponse || res.Usage != nil {
+	if !errors.Is(err, context.Canceled) || res.Outcome != outcomeCancelled || res.WroteResponse || res.Usage != nil {
 		t.Fatalf("err %v, result %+v", err, res)
 	}
 }
@@ -223,7 +223,7 @@ func TestAnthropicUnmodelledPricing(t *testing.T) {
 			srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 				_, _ = w.Write([]byte(`{"id":"m","content":[],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1,` + usage + `}}`))
 			})
-			res, err := testUpstream(KindAnthropic, srv.URL).Do(context.Background(), httptest.NewRecorder(),
+			res, err := testUpstream(kindAnthropic, srv.URL).do(context.Background(), httptest.NewRecorder(),
 				chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16))
 			if err != nil || res.UnmodelledPricing != want || res.Usage == nil {
 				t.Fatalf("err %v, unmodelled %v (want %v), usage %+v", err, res.UnmodelledPricing, want, res.Usage)
@@ -252,8 +252,8 @@ func TestAnthropicRejectsUnsupportedContent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			res, err := testUpstream(KindAnthropic, srv.URL).Do(context.Background(), rec, chatRequest(t, body, "m", 16))
-			var ve *ValidationError
+			res, err := testUpstream(kindAnthropic, srv.URL).do(context.Background(), rec, chatRequest(t, body, "m", 16))
+			var ve *validationError
 			if !errors.As(err, &ve) || res.WroteResponse || rec.Body.Len() != 0 {
 				t.Fatalf("err = %v, wrote %q; want *ValidationError and nothing written", err, rec.Body.String())
 			}

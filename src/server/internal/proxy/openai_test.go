@@ -24,7 +24,7 @@ func TestOpenAINonStream(t *testing.T) {
 		_, _ = w.Write([]byte(openAICompletion))
 	})
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindOpenAI, srv.URL+"/v1").Do(context.Background(), rec,
+	res, err := testUpstream(kindOpenAI, srv.URL+"/v1").do(context.Background(), rec,
 		chatRequest(t, `{"model":"share/gpt-test","messages":[{"role":"user","content":"hi"}],"max_tokens":9000,"temperature":0.2}`, "gpt-test", 256))
 	if err != nil {
 		t.Fatalf("Do: %v", err)
@@ -44,7 +44,7 @@ func TestOpenAINonStream(t *testing.T) {
 		t.Errorf("client max_tokens was forwarded to openai")
 	}
 
-	if res.Outcome != OutcomeCompleted || !res.WroteResponse || res.UnmodelledPricing || res.UsageInconsistent {
+	if res.Outcome != outcomeCompleted || !res.WroteResponse || res.UnmodelledPricing || res.UsageInconsistent {
 		t.Errorf("result = %+v", res)
 	}
 	want := &accounting.TokenUsage{Input: 70, CacheRead: 30, Output: 30, Reasoning: 20}
@@ -61,7 +61,7 @@ func TestOpenAICompatiblePathAndCap(t *testing.T) {
 	srv, seen := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(openAICompletion))
 	})
-	_, err := testUpstream(KindOpenAICompatible, srv.URL+"/api/v1/").Do(context.Background(), httptest.NewRecorder(),
+	_, err := testUpstream(kindOpenAICompatible, srv.URL+"/api/v1/").do(context.Background(), httptest.NewRecorder(),
 		chatRequest(t, `{"model":"share/local","messages":[{"role":"user","content":"hi"}],"max_completion_tokens":9000}`, "local", 128))
 	if err != nil {
 		t.Fatalf("Do: %v", err)
@@ -79,7 +79,7 @@ func TestOpenAICompatiblePathAndCap(t *testing.T) {
 }
 
 func TestOpenAICompatibleNeedsBaseURL(t *testing.T) {
-	_, err := testUpstream(KindOpenAICompatible, "").Do(context.Background(), httptest.NewRecorder(),
+	_, err := testUpstream(kindOpenAICompatible, "").do(context.Background(), httptest.NewRecorder(),
 		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16))
 	if err == nil {
 		t.Fatal("compatible provider without base URL was accepted")
@@ -96,7 +96,7 @@ func TestOpenAIStream(t *testing.T) {
 		writeSSE(w, "", `[DONE]`)
 	})
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindOpenAI, srv.URL).Do(context.Background(), rec,
+	res, err := testUpstream(kindOpenAI, srv.URL).do(context.Background(), rec,
 		chatRequest(t, `{"model":"share/gpt-test","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":false,"keep":1}}`, "gpt-test", 64))
 	if err != nil {
 		t.Fatalf("Do: %v", err)
@@ -121,7 +121,7 @@ func TestOpenAIStream(t *testing.T) {
 		t.Errorf("Content-Type = %q", rec.Header().Get("Content-Type"))
 	}
 	want := &accounting.TokenUsage{Input: 10, CacheRead: 2, Output: 15, Reasoning: 25}
-	if !reflect.DeepEqual(res.Usage, want) || res.Outcome != OutcomeCompleted || !res.WroteResponse {
+	if !reflect.DeepEqual(res.Usage, want) || res.Outcome != outcomeCompleted || !res.WroteResponse {
 		t.Errorf("result = %+v usage %+v, want usage %+v", res, res.Usage, want)
 	}
 }
@@ -155,9 +155,9 @@ func TestOpenAIMissingUsageIsNil(t *testing.T) {
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"id":"x","object":"chat.completion","choices":[]}`))
 	})
-	res, err := testUpstream(KindOpenAI, srv.URL).Do(context.Background(), httptest.NewRecorder(),
+	res, err := testUpstream(kindOpenAI, srv.URL).do(context.Background(), httptest.NewRecorder(),
 		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16))
-	if err != nil || res.Usage != nil || res.Outcome != OutcomeCompleted {
+	if err != nil || res.Usage != nil || res.Outcome != outcomeCompleted {
 		t.Fatalf("err %v, result %+v; want completed with nil usage", err, res)
 	}
 }
@@ -168,7 +168,7 @@ func TestOpenAIUnmodelledServiceTier(t *testing.T) {
 			srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 				_, _ = w.Write([]byte(`{"id":"x","service_tier":` + tier + `,"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
 			})
-			res, err := testUpstream(KindOpenAI, srv.URL).Do(context.Background(), httptest.NewRecorder(),
+			res, err := testUpstream(kindOpenAI, srv.URL).do(context.Background(), httptest.NewRecorder(),
 				chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 16))
 			if err != nil || res.UnmodelledPricing != want || res.Usage == nil {
 				t.Fatalf("err %v, unmodelled %v (want %v), usage %+v", err, res.UnmodelledPricing, want, res.Usage)
@@ -183,9 +183,9 @@ func TestOpenAIStreamErrorEvent(t *testing.T) {
 		writeSSE(w, "", `{"error":{"message":"internal detail","type":"server_error"}}`)
 	})
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindOpenAI, srv.URL).Do(context.Background(), rec,
+	res, err := testUpstream(kindOpenAI, srv.URL).do(context.Background(), rec,
 		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}],"stream":true}`, "m", 16))
-	if !errors.Is(err, ErrUpstream) || res.Outcome != OutcomeUpstreamError || !res.WroteResponse {
+	if !errors.Is(err, errUpstream) || res.Outcome != outcomeUpstreamError || !res.WroteResponse {
 		t.Fatalf("err %v, result %+v", err, res)
 	}
 	assertGenericErrorEnd(t, rec.Body.String(), "upstream_error")
@@ -196,9 +196,9 @@ func TestOpenAIStreamEndingEarlyIsUpstreamError(t *testing.T) {
 		writeSSE(w, "", `{"id":"c1","model":"gpt-test","choices":[{"index":0,"delta":{"content":"He"}}]}`)
 	})
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindOpenAI, srv.URL).Do(context.Background(), rec,
+	res, err := testUpstream(kindOpenAI, srv.URL).do(context.Background(), rec,
 		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}],"stream":true}`, "m", 16))
-	if !errors.Is(err, ErrUpstream) || res.Outcome != OutcomeUpstreamError || res.Usage != nil {
+	if !errors.Is(err, errUpstream) || res.Outcome != outcomeUpstreamError || res.Usage != nil {
 		t.Fatalf("err %v, result %+v", err, res)
 	}
 	assertGenericErrorEnd(t, rec.Body.String(), "upstream_error")
@@ -212,9 +212,9 @@ func TestOpenAIStreamCancelledMidStream(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	rec := httptest.NewRecorder()
-	res, err := testUpstream(KindOpenAI, srv.URL).Do(ctx, cancelOnWrite{rec, cancel},
+	res, err := testUpstream(kindOpenAI, srv.URL).do(ctx, cancelOnWrite{rec, cancel},
 		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}],"stream":true}`, "m", 16))
-	if !errors.Is(err, context.Canceled) || res.Outcome != OutcomeCancelled || !res.WroteResponse {
+	if !errors.Is(err, context.Canceled) || res.Outcome != outcomeCancelled || !res.WroteResponse {
 		t.Fatalf("err %v, result %+v", err, res)
 	}
 	if res.Usage != nil {

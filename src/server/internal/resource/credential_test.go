@@ -26,11 +26,11 @@ func newTestSealer(t *testing.T) *Sealer {
 
 func TestNewSealerRejectsBadKeyLength(t *testing.T) {
 	for _, n := range []int{0, 1, 16, 24, 31, 33, 64} {
-		if _, err := NewSealer(bytes.Repeat([]byte{0x42}, n)); !errors.Is(err, ErrCredentialKey) {
+		if _, err := NewSealer(bytes.Repeat([]byte{0x42}, n)); !errors.Is(err, errCredentialKey) {
 			t.Errorf("key length %d: err = %v, want ErrCredentialKey", n, err)
 		}
 	}
-	if _, err := NewSealer(nil); !errors.Is(err, ErrCredentialKey) {
+	if _, err := NewSealer(nil); !errors.Is(err, errCredentialKey) {
 		t.Errorf("nil key: err = %v, want ErrCredentialKey", err)
 	}
 }
@@ -38,7 +38,7 @@ func TestNewSealerRejectsBadKeyLength(t *testing.T) {
 func TestSealOpenRoundTrip(t *testing.T) {
 	s := newTestSealer(t)
 	for _, plaintext := range [][]byte{testCredential, {}, bytes.Repeat([]byte("k"), 4096)} {
-		ct, nonce, version, err := s.Seal(testProviderID, plaintext)
+		ct, nonce, version, err := s.seal(testProviderID, plaintext)
 		if err != nil {
 			t.Fatalf("Seal: %v", err)
 		}
@@ -48,7 +48,7 @@ func TestSealOpenRoundTrip(t *testing.T) {
 		if len(plaintext) > 0 && bytes.Contains(ct, plaintext) {
 			t.Fatal("ciphertext contains the plaintext")
 		}
-		got, err := s.Open(testProviderID, ct, nonce, version)
+		got, err := s.open(testProviderID, ct, nonce, version)
 		if err != nil {
 			t.Fatalf("Open: %v", err)
 		}
@@ -60,7 +60,7 @@ func TestSealOpenRoundTrip(t *testing.T) {
 
 func TestOpenRejects(t *testing.T) {
 	s := newTestSealer(t)
-	ct, nonce, version, err := s.Seal(testProviderID, testCredential)
+	ct, nonce, version, err := s.seal(testProviderID, testCredential)
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
@@ -97,8 +97,8 @@ func TestOpenRejects(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := tt.sealer.Open(tt.providerID, tt.ct, tt.nonce, tt.version)
-			if !errors.Is(err, ErrCredentialSeal) || got != nil {
+			got, err := tt.sealer.open(tt.providerID, tt.ct, tt.nonce, tt.version)
+			if !errors.Is(err, errCredentialSeal) || got != nil {
 				t.Fatalf("Open = %q, %v; want nil, ErrCredentialSeal", got, err)
 			}
 			if bytes.Contains([]byte(err.Error()), testCredential) {
@@ -109,7 +109,7 @@ func TestOpenRejects(t *testing.T) {
 }
 
 func TestSealRejectsEmptyProviderID(t *testing.T) {
-	if _, _, _, err := newTestSealer(t).Seal("", testCredential); !errors.Is(err, ErrCredentialSeal) {
+	if _, _, _, err := newTestSealer(t).seal("", testCredential); !errors.Is(err, errCredentialSeal) {
 		t.Fatalf("err = %v, want ErrCredentialSeal", err)
 	}
 }
@@ -120,7 +120,7 @@ func TestSealUsesFreshNonces(t *testing.T) {
 	nonces := make(map[string]struct{}, n)
 	ciphertexts := make(map[string]struct{}, n)
 	for range n {
-		ct, nonce, _, err := s.Seal(testProviderID, testCredential)
+		ct, nonce, _, err := s.seal(testProviderID, testCredential)
 		if err != nil {
 			t.Fatalf("Seal: %v", err)
 		}
@@ -155,7 +155,7 @@ func TestOpenCredentialFailureIsUnavailable(t *testing.T) {
 	s := &Service{sealer: newTestSealer(t), unreadable: map[string]bool{}}
 	var c credentialRow
 	var err error
-	if c.ciphertext, c.nonce, c.version, err = otherKeySealer(t).Seal(testProviderID, testCredential); err != nil {
+	if c.ciphertext, c.nonce, c.version, err = otherKeySealer(t).seal(testProviderID, testCredential); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -172,7 +172,7 @@ func TestOpenCredentialFailureIsUnavailable(t *testing.T) {
 		t.Fatalf("want one ERROR naming only the provider, got %d: %s", n, logs)
 	}
 
-	if c.ciphertext, c.nonce, c.version, err = s.sealer.Seal(testProviderID, testCredential); err != nil {
+	if c.ciphertext, c.nonce, c.version, err = s.sealer.seal(testProviderID, testCredential); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.openCredential(t.Context(), testProviderID, c); err != nil || !bytes.Equal(got, testCredential) {
@@ -188,20 +188,20 @@ func TestCredentialsUnderAnotherKey(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
 	f.befriend(alice, bob)
-	shared, own, gone := f.provider(alice, VisibilityFriends), f.provider(alice, VisibilityPrivate), f.provider(alice, VisibilityPrivate)
-	if err := f.s.DeleteProvider(f.ctx, alice, gone.ID); err != nil {
+	shared, own, gone := f.provider(alice, visibilityFriends), f.provider(alice, visibilityPrivate), f.provider(alice, visibilityPrivate)
+	if err := f.s.deleteProvider(f.ctx, alice, gone.ID); err != nil {
 		t.Fatal(err)
 	}
 	terms := f.terms()
 	terms.USDLimit, terms.RequestLimit = usd("1"), intp(1)
-	sh := f.share(alice, shared.ID, toUser(bob), ApprovalAuto, terms)
+	sh := f.share(alice, shared.ID, toUser(bob), approvalAuto, terms)
 	restored := New(f.pool, otherKeySealer(t), f.s.guard)
 	restored.now = f.s.now
 	logs := captureLogs(t)
 
 	credentialSet := func(s *Service) map[string]bool {
 		t.Helper()
-		list, err := s.ListProviders(f.ctx, alice, 0, "")
+		list, err := s.listProviders(f.ctx, alice, 0, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,14 +250,14 @@ func TestCredentialsUnderAnotherKey(t *testing.T) {
 	}
 
 	cred := "synthetic-credential-reentered"
-	p, err := checked.UpdateProvider(f.ctx, alice, shared.ID, ProviderUpdate{Credential: &cred})
+	p, err := checked.updateProvider(f.ctx, alice, shared.ID, providerUpdate{Credential: &cred})
 	if err != nil || !p.CredentialSet {
 		t.Fatalf("re-entered credential: %+v, %v", p, err)
 	}
 	if a, err := checked.Admit(f.ctx, bob, sh.ID, "model-a", priced(100_000_000)); err != nil || string(a.Credential) != cred {
 		t.Fatalf("admit after re-entry: %v", err)
 	}
-	if err := checked.DeleteProvider(f.ctx, alice, own.ID); err != nil || checked.isUnreadable(own.ID) {
+	if err := checked.deleteProvider(f.ctx, alice, own.ID); err != nil || checked.isUnreadable(own.ID) {
 		t.Fatalf("deleted provider still marked: %v", err)
 	}
 }

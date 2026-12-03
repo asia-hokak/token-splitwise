@@ -12,16 +12,16 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
 
-func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req ChatRequest) (Result, error) {
+func (u upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req ChatRequest) (result, error) {
 	body, err := anthropicRequestBody(req)
 	if err != nil {
-		return Result{}, err
+		return result{}, err
 	}
 	endpoint, err := u.endpoint("messages")
 	if err != nil {
-		return Result{}, err
+		return result{}, err
 	}
-	var res Result
+	var res result
 	resp, err := u.send(ctx, &res, endpoint, body, func(h http.Header) {
 		h.Set("x-api-key", string(u.Credential))
 		h.Set("anthropic-version", anthropicVersion)
@@ -38,7 +38,7 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 		}
 		var msg anthropicMessage
 		if json.Unmarshal(raw, &msg) != nil {
-			return failed(ctx, res, fmt.Errorf("%w: response is not a message", ErrUpstream))
+			return failed(ctx, res, fmt.Errorf("%w: response is not a message", errUpstream))
 		}
 		res.Usage, res.UsageInconsistent = msg.Usage.tokenUsage()
 		res.UnmodelledPricing = msg.pricingFlags.unmodelled() || (msg.Usage != nil && msg.Usage.pricingFlags.unmodelled())
@@ -77,7 +77,7 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 			completion["usage"] = msg.Usage.openAIShape()
 		}
 		writeJSON(w, mustJSON(completion))
-		res.Outcome, res.WroteResponse = OutcomeCompleted, true
+		res.Outcome, res.WroteResponse = outcomeCompleted, true
 		return res, nil
 	}
 
@@ -118,12 +118,12 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 			return chunk(map[string]any{"tool_calls": []map[string]any{call}}, nil)
 		}
 		if json.Unmarshal(data, &ev) != nil {
-			return false, fmt.Errorf("%w: stream event is not a JSON object", ErrUpstream)
+			return false, fmt.Errorf("%w: stream event is not a JSON object", errUpstream)
 		}
 		switch ev.Type {
 		case "message_start":
 			if ev.Message == nil {
-				return false, fmt.Errorf("%w: message_start without message", ErrUpstream)
+				return false, fmt.Errorf("%w: message_start without message", errUpstream)
 			}
 			id, usage, flags = ev.Message.ID, ev.Message.Usage, ev.Message.pricingFlags
 			return false, out.send(chunk(map[string]any{"role": "assistant", "content": ""}, nil))
@@ -144,7 +144,7 @@ func (u Upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req Ch
 			case "input_json_delta":
 				n, ok := toolCallIndexByBlock[ev.Index]
 				if !ok {
-					return false, fmt.Errorf("%w: input_json_delta outside a tool_use block", ErrUpstream)
+					return false, fmt.Errorf("%w: input_json_delta outside a tool_use block", errUpstream)
 				}
 				if ev.Delta.PartialJSON == "" {
 					return false, nil

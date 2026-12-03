@@ -24,11 +24,11 @@ func getenvFrom(env map[string]string) func(string) string {
 }
 
 func TestLoadConfigDefaults(t *testing.T) {
-	c, err := LoadConfig(getenvFrom(validEnv()))
+	c, err := loadConfig(getenvFrom(validEnv()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.HTTPAddr != "127.0.0.1:8080" || c.LogLevel != slog.LevelInfo || c.TLS() || c.DashboardDir != "" {
+	if c.HTTPAddr != "127.0.0.1:8080" || c.LogLevel != slog.LevelInfo || c.tls() || c.DashboardDir != "" {
 		t.Errorf("defaults = %+v", c)
 	}
 	if len(c.CredentialKey) != 32 {
@@ -57,7 +57,7 @@ func TestLoadConfigValues(t *testing.T) {
 	env["TS_UPSTREAM_ALLOW_INSECURE_HOSTS"] = "127.0.0.1:18080, mock-upstream:8080,[::1]:9"
 	env["TS_UPSTREAM_HEADER_TIMEOUT"] = "3s"
 	env["TS_UPSTREAM_IDLE_TIMEOUT"] = "1m30s"
-	c, err := LoadConfig(getenvFrom(env))
+	c, err := loadConfig(getenvFrom(env))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestLoadConfigValues(t *testing.T) {
 	if !slices.Equal(c.AllowedOrigins, wantOrigins) {
 		t.Errorf("origins = %v, want %v", c.AllowedOrigins, wantOrigins)
 	}
-	if !c.TLS() || c.LogLevel != slog.LevelDebug || c.HTTPAddr != "0.0.0.0:9000" {
+	if !c.tls() || c.LogLevel != slog.LevelDebug || c.HTTPAddr != "0.0.0.0:9000" {
 		t.Errorf("config = %+v", c)
 	}
 	if !slices.Equal(c.UpstreamAllowInsecureHosts, []string{"127.0.0.1:18080", "mock-upstream:8080", "[::1]:9"}) {
@@ -117,7 +117,7 @@ func TestLoadConfigRejects(t *testing.T) {
 		t.Run(tt.variable+"="+tt.value, func(t *testing.T) {
 			env := validEnv()
 			env[tt.variable] = tt.value
-			_, err := LoadConfig(getenvFrom(env))
+			_, err := loadConfig(getenvFrom(env))
 			if err == nil {
 				t.Fatal("LoadConfig accepted an invalid value")
 			}
@@ -146,7 +146,7 @@ func TestLoadConfigDropsDefaultPortsFromOrigins(t *testing.T) {
 	env := validEnv()
 	env["TS_PUBLIC_URL"] = "https://splitwise.example.org:443/"
 	env["TS_ALLOWED_ORIGINS"] = "http://localhost:80,https://app.example:8443,http://app.example:443"
-	c, err := LoadConfig(getenvFrom(env))
+	c, err := loadConfig(getenvFrom(env))
 	if err != nil {
 		t.Fatal(err)
 	}

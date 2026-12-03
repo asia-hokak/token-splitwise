@@ -53,7 +53,7 @@ func mockOpenAI(stalled chan<- struct{}, release <-chan struct{}) http.HandlerFu
 			return
 		}
 		raw, _ := io.ReadAll(r.Body)
-		req, err := ParseChatRequest(raw)
+		req, err := parseChatRequest(raw)
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -175,8 +175,8 @@ func newGateway(t *testing.T) *gateway {
 
 	var cards []accounting.RateCard
 	priced := map[string][]string{
-		KindOpenAICompatible: {modelPriced, modelInconsistent, modelStall, modelHold, modelFail, modelLimited, modelLimitedBare, modelSlowHeaders, modelSilentBody},
-		KindAnthropic:        {modelPriced, modelStall},
+		kindOpenAICompatible: {modelPriced, modelInconsistent, modelStall, modelHold, modelFail, modelLimited, modelLimitedBare, modelSlowHeaders, modelSilentBody},
+		kindAnthropic:        {modelPriced, modelStall},
 	}
 	for kind, models := range priced {
 		for _, m := range models {
@@ -201,7 +201,7 @@ func newGateway(t *testing.T) *gateway {
 	resources := resource.New(pool, sealer, resource.NewGuard(nil))
 	g.h = newHandler(Deps{
 		Pool:          pool,
-		Resources:     &fakeResources{g: g, baseURL: upstream.URL, kind: KindOpenAICompatible},
+		Resources:     &fakeResources{g: g, baseURL: upstream.URL, kind: kindOpenAICompatible},
 		Settle:        g.settle,
 		StoppedGrants: resources.StoppedGrants,
 		Usage:         ledger.New(pool),
@@ -372,7 +372,7 @@ func TestGatewayBorrowedRequestRecordsAndSettles(t *testing.T) {
 				t.Fatalf("usage events = %d, want 1", len(evs))
 			}
 			e := evs[0]
-			if e.outcome != OutcomeCompleted || e.resolution != "resolved" || e.model != modelPriced || e.cost == nil || *e.cost != pricedCostNano ||
+			if e.outcome != outcomeCompleted || e.resolution != "resolved" || e.model != modelPriced || e.cost == nil || *e.cost != pricedCostNano ||
 				e.share == nil || *e.share != g.shareID || e.own {
 				t.Fatalf("event = %+v", e)
 			}
@@ -391,8 +391,8 @@ func TestGatewayReplayedRequestIDIsNotDoubleCounted(t *testing.T) {
 	g.exec(`UPDATE shares SET reserved_nano = 200 WHERE id = $1`, g.shareID)
 	in := ledger.UsageInput{
 		RequestID: "req_replayed", OccurredAt: time.Now(), ShareID: g.shareID, ProviderID: g.provider,
-		ProviderKind: KindOpenAICompatible, Model: modelPriced, BorrowerID: g.borrower, LenderID: g.lender,
-		Usage: &accounting.TokenUsage{Input: 1000}, Outcome: OutcomeCompleted,
+		ProviderKind: kindOpenAICompatible, Model: modelPriced, BorrowerID: g.borrower, LenderID: g.lender,
+		Usage: &accounting.TokenUsage{Input: 1000}, Outcome: outcomeCompleted,
 	}
 	for range 2 {
 		if _, err := g.h.book(g.ctx, in, 100); err != nil {
@@ -442,7 +442,7 @@ func TestGatewayStoppedShareEndsStreamWithAdmissionCode(t *testing.T) {
 			}
 			assertStopEnd(t, rec.Body.String(), tc.code)
 			evs := g.events()
-			if len(evs) != 1 || evs[0].outcome != OutcomeCancelled || evs[0].resolution != "unresolved_usage" || evs[0].input != nil {
+			if len(evs) != 1 || evs[0].outcome != outcomeCancelled || evs[0].resolution != "unresolved_usage" || evs[0].input != nil {
 				t.Fatalf("events = %+v, want one cancelled unresolved_usage event", evs)
 			}
 			if _, reserved := g.spentReserved(); reserved != 0 {
@@ -587,10 +587,10 @@ func TestGatewaySpentCapCancelsInFlightWithoutWatchdog(t *testing.T) {
 // The borrower drops the connection after a few deltas, before the final usage: the event
 // is unresolved, never priced from partial counts, and the whole reservation stays spent.
 func TestGatewayInterruptedStreamHoldsTheCap(t *testing.T) {
-	for _, kind := range []string{KindOpenAICompatible, KindAnthropic} {
+	for _, kind := range []string{kindOpenAICompatible, kindAnthropic} {
 		t.Run(kind, func(t *testing.T) {
 			g := newGateway(t)
-			if kind == KindAnthropic {
+			if kind == kindAnthropic {
 				srv := httptest.NewServer(mockAnthropicStall(g.stalled))
 				t.Cleanup(srv.Close)
 				fr := g.h.d.Resources.(*fakeResources)
@@ -614,7 +614,7 @@ func TestGatewayInterruptedStreamHoldsTheCap(t *testing.T) {
 			}
 
 			evs := g.events()
-			if len(evs) != 1 || evs[0].outcome != OutcomeCancelled || evs[0].resolution != "unresolved_usage" ||
+			if len(evs) != 1 || evs[0].outcome != outcomeCancelled || evs[0].resolution != "unresolved_usage" ||
 				evs[0].input != nil || evs[0].output != nil || evs[0].cost != nil {
 				t.Fatalf("events = %+v, want one cancelled unresolved_usage event without tokens or cost", evs)
 			}
@@ -807,7 +807,7 @@ func TestGatewayUpstreamFailureIsGeneric(t *testing.T) {
 		t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
 	}
 	evs := g.events()
-	if len(evs) != 1 || evs[0].outcome != OutcomeUpstreamError || evs[0].input == nil || *evs[0].input != 0 {
+	if len(evs) != 1 || evs[0].outcome != outcomeUpstreamError || evs[0].input == nil || *evs[0].input != 0 {
 		t.Fatalf("events = %+v, want one upstream_error event with zero usage", evs)
 	}
 	if _, reserved := g.spentReserved(); reserved != 0 {
@@ -840,7 +840,7 @@ func TestGatewayUpstreamTimeouts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newGateway(t)
-			g.h.client = NewClient((&net.Dialer{Timeout: 5 * time.Second}).DialContext, 200*time.Millisecond)
+			g.h.client = newClient((&net.Dialer{Timeout: 5 * time.Second}).DialContext, 200*time.Millisecond)
 			g.h.d.IdleTimeout = 200 * time.Millisecond
 
 			rec := g.chat(g.shareID, tc.model, tc.stream)
@@ -851,7 +851,7 @@ func TestGatewayUpstreamTimeouts(t *testing.T) {
 				assertGenericErrorEnd(t, rec.Body.String(), "upstream_error")
 			}
 			evs := g.events()
-			if len(evs) != 1 || evs[0].outcome != OutcomeUpstreamError || evs[0].resolution != "unresolved_usage" ||
+			if len(evs) != 1 || evs[0].outcome != outcomeUpstreamError || evs[0].resolution != "unresolved_usage" ||
 				evs[0].input != nil || evs[0].cost != nil {
 				t.Fatalf("events = %+v, want one unresolved upstream_error event", evs)
 			}
@@ -864,7 +864,7 @@ func TestGatewayUpstreamTimeouts(t *testing.T) {
 
 func TestGatewayRefusedDialIsBlockedAndReleases(t *testing.T) {
 	g := newGateway(t)
-	g.h.client = NewClient(resource.NewGuard(nil).DialContext, time.Minute) // the mock listens on loopback
+	g.h.client = newClient(resource.NewGuard(nil).DialContext, time.Minute) // the mock listens on loopback
 
 	rec := g.chat(g.shareID, modelPriced, false)
 	if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "upstream_blocked" {
@@ -942,7 +942,7 @@ func (g *gateway) assertReleasedUnsent() {
 
 func TestGatewayAdapterValidationReleases(t *testing.T) {
 	g := newGateway(t)
-	g.h.d.Resources.(*fakeResources).kind = KindAnthropic
+	g.h.d.Resources.(*fakeResources).kind = kindAnthropic
 	rec := g.chatAs(g.ctx, g.borrower, `{"model":"`+g.shareID+`/`+modelPriced+`","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.invalid/a.png"}}]}]}`)
 	if rec.Code != http.StatusBadRequest || decodeErrorCode(t, rec) != "validation_failed" {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
@@ -968,7 +968,7 @@ func TestGatewayModels(t *testing.T) {
 
 func TestEstimateReserveNeverUndershoots(t *testing.T) {
 	card := &accounting.RateCard{
-		ProviderKind: KindAnthropic, Model: "m", Source: "s", Version: "v", EffectiveFrom: time.Unix(0, 0),
+		ProviderKind: kindAnthropic, Model: "m", Source: "s", Version: "v", EffectiveFrom: time.Unix(0, 0),
 		RatesPerMillion: map[accounting.Category]int64{
 			accounting.CategoryInput: 1_000_000_000, accounting.CategoryCacheWrite: 1_250_000_000,
 			accounting.CategoryCacheRead: 100_000_000, accounting.CategoryOutput: 5_000_000_000,
@@ -1013,7 +1013,7 @@ func TestGatewayFailedBookingKeepsReservation(t *testing.T) {
 
 func TestPromptTokenBound(t *testing.T) {
 	bound := func(body string) int64 {
-		req, err := ParseChatRequest([]byte(body))
+		req, err := parseChatRequest([]byte(body))
 		if err != nil {
 			t.Fatal(err)
 		}

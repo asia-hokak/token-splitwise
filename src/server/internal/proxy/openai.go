@@ -10,16 +10,16 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
 
-func (u Upstream) doOpenAI(ctx context.Context, w http.ResponseWriter, req ChatRequest) (Result, error) {
+func (u upstream) doOpenAI(ctx context.Context, w http.ResponseWriter, req ChatRequest) (result, error) {
 	body, err := openAIRequestBody(u.Kind, req)
 	if err != nil {
-		return Result{}, err
+		return result{}, err
 	}
 	endpoint, err := u.endpoint("chat/completions")
 	if err != nil {
-		return Result{}, err
+		return result{}, err
 	}
-	var res Result
+	var res result
 	resp, err := u.send(ctx, &res, endpoint, body, func(h http.Header) {
 		h.Set("Authorization", "Bearer "+string(u.Credential))
 	})
@@ -35,13 +35,13 @@ func (u Upstream) doOpenAI(ctx context.Context, w http.ResponseWriter, req ChatR
 		}
 		var obj map[string]json.RawMessage
 		if json.Unmarshal(raw, &obj) != nil || obj == nil {
-			return failed(ctx, res, fmt.Errorf("%w: response is not a JSON object", ErrUpstream))
+			return failed(ctx, res, fmt.Errorf("%w: response is not a JSON object", errUpstream))
 		}
 		res.Usage, res.UsageInconsistent = openAIUsage(obj["usage"])
 		res.UnmodelledPricing = openAITierUnmodelled(obj["service_tier"])
 		obj["model"] = mustJSON(req.Model)
 		writeJSON(w, mustJSON(obj))
-		res.Outcome, res.WroteResponse = OutcomeCompleted, true
+		res.Outcome, res.WroteResponse = outcomeCompleted, true
 		return res, nil
 	}
 
@@ -52,7 +52,7 @@ func (u Upstream) doOpenAI(ctx context.Context, w http.ResponseWriter, req ChatR
 		}
 		var obj map[string]json.RawMessage
 		if json.Unmarshal(data, &obj) != nil || obj == nil {
-			return false, fmt.Errorf("%w: stream event is not a JSON object", ErrUpstream)
+			return false, fmt.Errorf("%w: stream event is not a JSON object", errUpstream)
 		}
 		if present(obj, "error") {
 			return false, errStreamEvent
@@ -72,7 +72,7 @@ func openAIRequestBody(kind string, req ChatRequest) ([]byte, error) {
 	fields := maps.Clone(req.Fields)
 	fields["model"] = mustJSON(req.UpstreamModel)
 	limit := mustJSON(req.MaxOutputTokens)
-	if kind == KindOpenAI {
+	if kind == kindOpenAI {
 		// OpenAI deprecated max_tokens; reasoning models reject it.
 		delete(fields, "max_tokens")
 		fields["max_completion_tokens"] = limit
