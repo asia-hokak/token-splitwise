@@ -1,14 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import {
   BASE,
+  PRICED_MODEL,
   TEST_TIMEOUT_MS,
   befriend,
   call,
   chat,
   createMockProvider,
   createShare,
+  friendsPair,
+  lend,
+  listed,
   mockUpstream,
   must,
+  nano,
   newUser,
   once,
   openStream,
@@ -16,6 +21,7 @@ import {
   readSSE,
   streamedText,
   upstreamCalls,
+  usd,
   within,
 } from "./helpers";
 
@@ -184,6 +190,23 @@ describe.skipIf(!BASE)("borrow flow", () => {
       expect(forwarded).toHaveLength(1);
       expect((forwarded[0].body as { model: string; stream: boolean }).model).toBe(STREAM_MODEL);
       expect((forwarded[0].body as { stream: boolean }).stream).toBe(true);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  // USD remaining on /borrow is pinned in disconnect-billing.test.ts.
+  test(
+    "/borrow shows an active share's exact ends_at, its limits and the requests used so far",
+    async () => {
+      const p = await friendsPair();
+      const endsAt = new Date(Math.floor(Date.now() / 1000) * 1000 + 3_600_000).toISOString();
+      const { share } = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL], ends_at: endsAt, request_limit: 5, usd_limit: usd(1_000_000_000n) });
+      for (const n of [1, 2]) must(await chat(p.borrower.key, `${share.id}/${PRICED_MODEL}`), 200, `request ${n}`);
+      const entry = (await listed(p.borrower, "/borrow")).find((b) => b.share?.id === share.id);
+      expect(Date.parse(entry?.share.terms.ends_at)).toBe(Date.parse(endsAt));
+      expect(entry?.share.terms.request_limit).toBe(5);
+      expect(nano(entry?.share.terms.usd_limit)).toBe(1_000_000_000n);
+      expect(entry?.share.requests_used).toBe(2);
     },
     TEST_TIMEOUT_MS,
   );
