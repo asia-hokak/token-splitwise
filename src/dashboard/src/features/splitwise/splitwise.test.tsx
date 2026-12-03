@@ -1,5 +1,5 @@
 import { describedText } from '@/test/aria'
-import { mockFetch } from '@/test/fetch-mock'
+import { type Handler, serveRoutes } from '@/test/fetch-mock'
 import { renderPage } from '@/test/render'
 import { cell, wraps, wrapsText } from '@/test/wrap'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -9,7 +9,6 @@ import { toast } from 'sonner'
 import { Splitwise } from './index'
 
 type Schemas = components['schemas']
-type Handler = (request: Request) => Response | Promise<Response>
 
 const ME = { id: 'u_me', handle: 'me', display_name: 'Me' }
 const ANA = { id: 'u_ana', handle: 'ana', display_name: 'Ana' }
@@ -93,12 +92,7 @@ function serve(overrides: Record<string, Handler> = {}) {
     'GET /api/groups': () => Response.json(page([])),
     ...overrides,
   }
-  mockFetch((request) => {
-    const { pathname } = new URL(request.url)
-    const route = routes[`${request.method} ${pathname}`]
-    if (!route) throw new Error(`No route for ${request.method} ${pathname}`)
-    return route(request)
-  })
+  serveRoutes(routes)
 }
 
 function renderSplitwise() {

@@ -1,19 +1,10 @@
-import { mockFetch } from '@/test/fetch-mock'
+import { type Handler, serveRoutes } from '@/test/fetch-mock'
+import { renderPage } from '@/test/render'
 import { cell, wraps, wrapsText } from '@/test/wrap'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react'
+import type { QueryClient } from '@tanstack/react-query'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { components } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test'
-import { SidebarProvider } from '@/components/ui/sidebar'
-import { Toaster } from '@/components/ui/sonner'
-import { ThemeProvider } from '@/components/theme-provider'
 import { ApiKeysSection } from './components/api-keys-section'
 import { ConnectOpenCodeCard } from './components/connect-opencode-card'
 import { FriendRequests } from './components/friend-requests'
@@ -24,7 +15,6 @@ import { Settings } from './index'
 import { validateSettingsSearch } from './search'
 
 type Schemas = components['schemas']
-type Handler = (request: Request) => Response | Promise<Response>
 type Call = { method: string; path: string; search: string; body: unknown }
 
 const ME: Schemas['User'] = {
@@ -70,7 +60,7 @@ let calls: Call[] = []
 
 function serve(routes: Record<string, Handler>) {
   calls = []
-  mockFetch(async (request) => {
+  serveRoutes(routes, async (request) => {
     const url = new URL(request.url)
     const body = request.body ? await request.clone().json() : undefined
     calls.push({
@@ -79,30 +69,11 @@ function serve(routes: Record<string, Handler>) {
       search: url.search,
       body,
     })
-    const route = routes[`${request.method} ${url.pathname}`]
-    if (!route)
-      throw new Error(`No route for ${request.method} ${url.pathname}`)
-    return route(request)
   })
 }
 
 const callsTo = (method: string, path: string) =>
   calls.filter((call) => call.method === method && call.path === path)
-
-function renderWithProviders(ui: React.ReactNode) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  })
-  render(
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <SidebarProvider>{ui}</SidebarProvider>
-        <Toaster />
-      </ThemeProvider>
-    </QueryClientProvider>
-  )
-  return queryClient
-}
 
 const BORROW_KEY = ['borrow', { groupId: null }]
 
@@ -130,7 +101,7 @@ describe('Settings page', () => {
       'GET /api/me': () => Response.json(ME),
       'GET /api/me/api-keys': () => Response.json(page([KEY])),
     })
-    renderWithProviders(<Settings />)
+    renderPage(<Settings />)
 
     await screen.findByText('@me')
     screen.getByText('Mia')
@@ -156,7 +127,7 @@ describe('Settings page', () => {
       'GET /api/me': () =>
         fail ? apiError(500, 'Server unavailable.') : Response.json(ME),
     })
-    renderWithProviders(<Settings />)
+    renderPage(<Settings />)
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain("Couldn't load your profile.")
@@ -176,7 +147,7 @@ describe('API keys', () => {
         return Response.json(page([]))
       },
     })
-    renderWithProviders(<ApiKeysSection />)
+    renderPage(<ApiKeysSection />)
 
     expect(screen.getByRole('status').textContent).toBe('Loading API keys…')
     release()
@@ -195,7 +166,7 @@ describe('API keys', () => {
           : Response.json(page([KEY], 'c2'))
       },
     })
-    renderWithProviders(<ApiKeysSection />)
+    renderPage(<ApiKeysSection />)
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Server unavailable.')
@@ -227,7 +198,7 @@ describe('API keys', () => {
         )
       },
     })
-    const queryClient = renderWithProviders(<ApiKeysSection />)
+    const queryClient = renderPage(<ApiKeysSection />).queryClient
     await screen.findByText('No API keys yet')
 
     await click(screen.getByRole('button', { name: 'Create key' }))
@@ -290,7 +261,7 @@ describe('API keys', () => {
       'POST /api/me/api-keys': () =>
         Response.json({ ...KEY, secret: SECRET }, { status: 201 }),
     })
-    renderWithProviders(<ApiKeysSection />)
+    renderPage(<ApiKeysSection />)
     await screen.findByText('No API keys yet')
 
     await click(screen.getByRole('button', { name: 'Create key' }))
@@ -310,7 +281,7 @@ describe('API keys', () => {
       'POST /api/me/api-keys': () =>
         Response.json({ ...KEY, secret: SECRET }, { status: 201 }),
     })
-    renderWithProviders(<ApiKeysSection />)
+    renderPage(<ApiKeysSection />)
     await screen.findByText('No API keys yet')
 
     await click(screen.getByRole('button', { name: 'Create key' }))
@@ -341,7 +312,7 @@ describe('API keys', () => {
           { status: 409 }
         ),
     })
-    renderWithProviders(<ApiKeysSection />)
+    renderPage(<ApiKeysSection />)
     await screen.findByText('Laptop')
 
     await click(screen.getByRole('button', { name: 'Create key' }))
@@ -364,7 +335,7 @@ describe('API keys', () => {
         return noContent()
       },
     })
-    renderWithProviders(<ApiKeysSection />)
+    renderPage(<ApiKeysSection />)
 
     await click(await screen.findByRole('button', { name: 'Revoke Laptop' }))
     let confirm = screen.getByRole('alertdialog', { name: 'Revoke API key?' })
@@ -390,7 +361,7 @@ describe('API keys', () => {
         return noContent()
       },
     })
-    renderWithProviders(<Settings />)
+    renderPage(<Settings />)
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'API keys' }), {
       button: 0,
     })
@@ -434,7 +405,7 @@ describe('Friends', () => {
 
   test('lists incoming and outgoing requests by direction', async () => {
     serveRequests()
-    renderWithProviders(<FriendRequests />)
+    renderPage(<FriendRequests />)
 
     await screen.findByText('Ana')
     await screen.findByText('No sent requests')
@@ -455,7 +426,7 @@ describe('Friends', () => {
           { status: 201 }
         ),
     })
-    renderWithProviders(<FriendRequests />)
+    renderPage(<FriendRequests />)
     const handle = await screen.findByLabelText("Friend's handle")
 
     type(handle, 'Ana!')
@@ -476,7 +447,7 @@ describe('Friends', () => {
     serveRequests({
       'POST /api/friend-requests': () => apiError(404, 'Not found.'),
     })
-    renderWithProviders(<FriendRequests />)
+    renderPage(<FriendRequests />)
 
     type(await screen.findByLabelText("Friend's handle"), 'ghost')
     await click(screen.getByRole('button', { name: 'Send request' }))
@@ -490,7 +461,7 @@ describe('Friends', () => {
       'POST /api/friend-requests/r_2/decline': () =>
         Response.json({ ...REQUEST_FROM_BOB, status: 'declined' }),
     })
-    renderWithProviders(<FriendRequests />)
+    renderPage(<FriendRequests />)
 
     await click(
       await screen.findByRole('button', { name: "Accept Ana's request" })
@@ -516,7 +487,7 @@ describe('Friends', () => {
       'POST /api/friend-requests/r_1/accept': () =>
         Response.json({ ...REQUEST_FROM_ANA, status: 'accepted' }),
     })
-    const borrowStale = seedBorrow(renderWithProviders(<FriendRequests />))
+    const borrowStale = seedBorrow(renderPage(<FriendRequests />).queryClient)
 
     await click(
       await screen.findByRole('button', { name: "Accept Ana's request" })
@@ -541,7 +512,7 @@ describe('Friends', () => {
       },
       'GET /api/me/api-keys': () => Response.json(page([KEY])),
     })
-    renderWithProviders(
+    renderPage(
       <>
         <FriendsList />
         <ApiKeysSection />
@@ -630,7 +601,7 @@ describe('Groups', () => {
       'GET /api/groups/g_new/members': () => Response.json(page([MEMBERS[0]])),
       'GET /api/friends': () => Response.json(page([])),
     })
-    renderWithProviders(<GroupsSection />)
+    renderPage(<GroupsSection />)
     await screen.findByText('No groups yet')
 
     await click(screen.getByRole('button', { name: 'Create group' }))
@@ -683,7 +654,7 @@ describe('Groups', () => {
       'GET /api/balances': () => Response.json(balances),
       'GET /api/borrow': () => Response.json(page([shared])),
     })
-    renderWithProviders(<GroupsSection />)
+    renderPage(<GroupsSection />)
     await openGroup('GPU pool')
 
     const balance = await screen.findByRole('region', { name: 'Group balance' })
@@ -704,7 +675,7 @@ describe('Groups', () => {
 
   test('a group with no balance or providers says so', async () => {
     serveGroup(GROUP)
-    renderWithProviders(<GroupsSection />)
+    renderPage(<GroupsSection />)
     await openGroup('GPU pool')
 
     const balance = await screen.findByRole('region', { name: 'Group balance' })
@@ -716,7 +687,7 @@ describe('Groups', () => {
 
   test('an owner adds a friend and removes a member', async () => {
     serveGroup(GROUP)
-    renderWithProviders(<GroupsSection />)
+    renderPage(<GroupsSection />)
     await openGroup('GPU pool')
 
     const select = await screen.findByLabelText('Friend to add')
@@ -747,7 +718,7 @@ describe('Groups', () => {
 
   test('removing a member refreshes Borrow', async () => {
     serveGroup(GROUP)
-    const borrowStale = seedBorrow(renderWithProviders(<GroupsSection />))
+    const borrowStale = seedBorrow(renderPage(<GroupsSection />).queryClient)
     await openGroup('GPU pool')
 
     await click(await screen.findByRole('button', { name: 'Remove Bob' }))
@@ -762,7 +733,7 @@ describe('Groups', () => {
       'PATCH /api/groups/g_1': () =>
         Response.json({ ...GROUP, name: 'GPU pool 2' }),
     })
-    renderWithProviders(<GroupsSection />)
+    renderPage(<GroupsSection />)
     await openGroup('GPU pool')
 
     await click(screen.getByRole('button', { name: 'Edit group' }))
@@ -781,7 +752,7 @@ describe('Groups', () => {
       { ...GROUP, my_role: 'member' },
       { 'DELETE /api/groups/g_1/members/u_me': noContent }
     )
-    renderWithProviders(<GroupsSection />)
+    renderPage(<GroupsSection />)
     await openGroup('GPU pool')
 
     const leave = await screen.findByRole('button', { name: 'Leave GPU pool' })
@@ -805,7 +776,7 @@ describe('Groups', () => {
       'POST /api/groups/g_1/members': () =>
         apiError(403, 'Only owners and admins can add members.'),
     })
-    renderWithProviders(<GroupsSection />)
+    renderPage(<GroupsSection />)
     await openGroup('GPU pool')
 
     const select = await screen.findByLabelText('Friend to add')
@@ -826,7 +797,7 @@ describe('Groups', () => {
 
   test('long names wrap: Groups › Group', async () => {
     serveGroup(GROUP)
-    renderWithProviders(<GroupsSection />)
+    renderPage(<GroupsSection />)
 
     const table = await screen.findByRole('table', { name: 'Groups' })
     expect(wrapsText(cell(table, 'Group'), 'GPU pool')).toBe(true)
@@ -834,7 +805,7 @@ describe('Groups', () => {
 
   test('long names wrap: the group heading and Member cells', async () => {
     serveGroup(GROUP)
-    renderWithProviders(<GroupsSection />)
+    renderPage(<GroupsSection />)
     await openGroup('GPU pool')
 
     expect(wraps(screen.getByRole('heading', { name: 'GPU pool' }))).toBe(true)
@@ -863,7 +834,7 @@ describe('Security', () => {
 
   test('logs out other sessions only after confirming, keeping this one', async () => {
     serve({ 'POST /api/auth/logout-all': noContent })
-    renderWithProviders(<SecurityCard />)
+    renderPage(<SecurityCard />)
 
     await click(screen.getByRole('button', { name: 'Log out other sessions' }))
     const confirm = await screen.findByRole('alertdialog')
@@ -893,7 +864,7 @@ describe('Security', () => {
           { status: 400 }
         ),
     })
-    renderWithProviders(<SecurityCard />)
+    renderPage(<SecurityCard />)
     const { dialog, field } = await openPasswordDialog()
 
     expect(field('Current password').autocomplete).toBe('current-password')
@@ -920,7 +891,7 @@ describe('Security', () => {
 
   test('a password change posts both values once and closes with a toast', async () => {
     serve({ 'POST /api/me/password': noContent })
-    const queryClient = renderWithProviders(<SecurityCard />)
+    const queryClient = renderPage(<SecurityCard />).queryClient
     const { dialog, field } = await openPasswordDialog()
 
     type(field('Current password'), CURRENT)
@@ -974,7 +945,7 @@ describe('Connect OpenCode', () => {
 
   test('signs in as the current user in bearer mode', async () => {
     serveLogin(issued)
-    renderWithProviders(<ConnectOpenCodeCard />)
+    renderPage(<ConnectOpenCodeCard />)
 
     await submitPassword()
     await screen.findByRole('dialog', { name: 'Copy your session token' })
@@ -990,7 +961,7 @@ describe('Connect OpenCode', () => {
 
   test('shows the token once and drops it on Done', async () => {
     serveLogin(issued)
-    const queryClient = renderWithProviders(<ConnectOpenCodeCard />)
+    const queryClient = renderPage(<ConnectOpenCodeCard />).queryClient
 
     await submitPassword()
     const reveal = await screen.findByRole('dialog', {
@@ -1037,7 +1008,7 @@ describe('Connect OpenCode', () => {
         { status: 401 }
       )
     )
-    renderWithProviders(<ConnectOpenCodeCard />)
+    renderPage(<ConnectOpenCodeCard />)
 
     const { dialog, password } = await submitPassword()
 
@@ -1052,7 +1023,7 @@ describe('Connect OpenCode', () => {
 
   test('writes nothing to web storage', async () => {
     serveLogin(issued)
-    renderWithProviders(<ConnectOpenCodeCard />)
+    renderPage(<ConnectOpenCodeCard />)
     const local = spyOn(window.localStorage, 'setItem')
     const session = spyOn(window.sessionStorage, 'setItem')
     try {
@@ -1090,7 +1061,7 @@ describe('dialog focus', () => {
 
   test('Escape returns focus from the lazy Connect OpenCode dialog', async () => {
     serve({ 'GET /api/me': () => Response.json(ME) })
-    renderWithProviders(<ConnectOpenCodeCard />)
+    renderPage(<ConnectOpenCodeCard />)
 
     const { trigger } = await openFrom('Connect OpenCode', 'Connect OpenCode')
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
@@ -1108,7 +1079,7 @@ describe('dialog focus', () => {
           user: ME,
         }),
     })
-    renderWithProviders(<ConnectOpenCodeCard />)
+    renderPage(<ConnectOpenCodeCard />)
 
     const { trigger, dialog } = await openFrom(
       'Connect OpenCode',
@@ -1129,7 +1100,7 @@ describe('dialog focus', () => {
   })
 
   test('the close button returns focus from the change-password dialog', async () => {
-    renderWithProviders(<SecurityCard />)
+    renderPage(<SecurityCard />)
 
     const { trigger, dialog } = await openFrom(
       'Change password',
@@ -1144,14 +1115,14 @@ describe('dialog focus', () => {
 describe('long names wrap instead of being cut', () => {
   test('the profile display name', async () => {
     serve({ 'GET /api/me': () => Response.json(ME) })
-    renderWithProviders(<Settings />)
+    renderPage(<Settings />)
 
     expect(wraps(await screen.findByText('Mia'))).toBe(true)
   })
 
   test('API keys › Name', async () => {
     serve({ 'GET /api/me/api-keys': () => Response.json(page([KEY])) })
-    renderWithProviders(<ApiKeysSection />)
+    renderPage(<ApiKeysSection />)
 
     const table = await screen.findByRole('table', { name: 'API keys' })
     expect(wrapsText(cell(table, 'Name'), 'Laptop')).toBe(true)
@@ -1170,7 +1141,7 @@ describe('long names wrap instead of being cut', () => {
           ])
         ),
     })
-    renderWithProviders(<FriendsList />)
+    renderPage(<FriendsList />)
 
     const table = await screen.findByRole('table', { name: 'Friends' })
     expect(wrapsText(cell(table, 'Friend'), 'Ana')).toBe(true)
@@ -1197,7 +1168,7 @@ describe('long names wrap instead of being cut', () => {
           ),
         'GET /api/friends': () => Response.json(page([])),
       })
-      renderWithProviders(<FriendRequests />)
+      renderPage(<FriendRequests />)
 
       expect(wraps(await screen.findByText('Ana'))).toBe(true)
     }

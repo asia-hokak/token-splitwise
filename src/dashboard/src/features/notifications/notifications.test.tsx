@@ -1,5 +1,5 @@
 import { describedText } from '@/test/aria'
-import { mockFetch } from '@/test/fetch-mock'
+import { serveRoutes } from '@/test/fetch-mock'
 import { renderPage } from '@/test/render'
 import { useQuery } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -9,8 +9,6 @@ import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { useEventStream } from '@/hooks/use-event-stream'
 import { Notifications } from './index'
-
-type Handler = (request: Request) => Response | Promise<Response>
 
 const SHARE_REQUEST: Notification = {
   id: 'n_1',
@@ -40,15 +38,6 @@ afterEach(() => {
   toast.dismiss()
 })
 
-function serve(routes: Record<string, Handler>) {
-  mockFetch((request) => {
-    const { pathname } = new URL(request.url)
-    const route = routes[`${request.method} ${pathname}`]
-    if (!route) throw new Error(`No route for ${request.method} ${pathname}`)
-    return route(request)
-  })
-}
-
 function renderNotifications() {
   return renderPage(<Notifications />)
 }
@@ -57,7 +46,7 @@ describe('Notifications list', () => {
   test('shows a loading state, then notifications with unread marked', async () => {
     let release = () => {}
     const gate = new Promise<void>((resolve) => (release = resolve))
-    serve({
+    serveRoutes({
       'GET /api/notifications': async () => {
         await gate
         return Response.json(page([SHARE_REQUEST, READ]))
@@ -84,7 +73,7 @@ describe('Notifications list', () => {
       body: `Ana revoked your share of ${provider}.`,
       created_at: '2026-11-30T10:00:00Z',
     })
-    serve({
+    serveRoutes({
       'GET /api/notifications': () =>
         Response.json(
           page([revoked('n_3', 'Claude'), revoked('n_4', 'GPT'), SETTLED])
@@ -105,7 +94,7 @@ describe('Notifications list', () => {
 
   test('the Unread tab asks the server for unread only', async () => {
     const searches: string[] = []
-    serve({
+    serveRoutes({
       'GET /api/notifications': (request) => {
         searches.push(new URL(request.url).search)
         return Response.json(page([]))
@@ -130,7 +119,7 @@ describe('Notifications list', () => {
 
   test('Load more fetches the next page by cursor', async () => {
     const searches: string[] = []
-    serve({
+    serveRoutes({
       'GET /api/notifications': (request) => {
         const { search } = new URL(request.url)
         searches.push(search)
@@ -154,7 +143,7 @@ describe('Notifications list', () => {
 
   test('shows the error and retries on request', async () => {
     let calls = 0
-    serve({
+    serveRoutes({
       'GET /api/notifications': () =>
         ++calls === 1
           ? Response.json(
@@ -176,7 +165,7 @@ describe('Notifications list', () => {
   test('marks one notification read and refreshes the list', async () => {
     const bodies: unknown[] = []
     let readAt: string | undefined
-    serve({
+    serveRoutes({
       'GET /api/notifications': () =>
         Response.json(page([{ ...SHARE_REQUEST, read_at: readAt }, READ])),
       'POST /api/notifications/read': async (request) => {
@@ -203,7 +192,7 @@ describe('Notifications list', () => {
 
   test('Mark all as read sends only the unread ids', async () => {
     const bodies: unknown[] = []
-    serve({
+    serveRoutes({
       'GET /api/notifications': () =>
         Response.json(page([SHARE_REQUEST, READ, SETTLED])),
       'POST /api/notifications/read': async (request) => {
@@ -220,7 +209,7 @@ describe('Notifications list', () => {
   })
 
   test('says so in a toast when marking read fails', async () => {
-    serve({
+    serveRoutes({
       'GET /api/notifications': () => Response.json(page([SHARE_REQUEST])),
       'POST /api/notifications/read': () =>
         Response.json(
@@ -307,7 +296,7 @@ describe('useEventStream', () => {
     for (const key of Object.keys(fetches)) delete fetches[key]
     me = () => Response.json({ id: 'u_me', handle: 'me', display_name: 'Me' })
     let notifications = [SHARE_REQUEST]
-    serve({
+    serveRoutes({
       'GET /api/notifications': () => {
         fetches.notifications = (fetches.notifications ?? 0) + 1
         const current = notifications
