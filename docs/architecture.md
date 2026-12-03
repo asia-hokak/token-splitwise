@@ -140,8 +140,10 @@ settlements is planned.
 - `openai_compatible` base URLs must be https and resolve to public addresses, checked at
   registration and again at connect time against DNS rebinding (in progress). The only
   exemption is an exact `host:port` in the test-only `TS_UPSTREAM_ALLOW_INSECURE_HOSTS`.
-- Prompts and responses are not persisted. No table has a column for them, and the proxy
-  adapters never log.
+- Prompts and responses are not persisted by default: no table has a column for them, and the
+  proxy adapters never log. Body persistence is not implemented, so `TS_PERSIST_REQUEST_BODIES`
+  (in `.env.example` and `compose.yaml`) must stay `false`; the server config rejects `true`
+  at startup (in progress).
 - The database publishes no port and sits on an `internal` Compose network. The server is
   published on loopback until server-side TLS exists (planned). See
   [`deploy/README.md`](../deploy/README.md).
