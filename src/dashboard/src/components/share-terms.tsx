@@ -43,7 +43,7 @@ export function ShareTermsSummary({ terms }: { terms: ShareTerms }) {
           : 'No cap'}
       </dd>
       <dt className='text-muted-foreground'>Models</dt>
-      <dd className='break-all'>{terms.models.join(', ')}</dd>
+      <dd className='wrap-anywhere'>{terms.models.join(', ')}</dd>
     </dl>
   )
 }
