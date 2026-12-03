@@ -41,7 +41,7 @@ Generate `TS_CREDENTIAL_ENCRYPTION_KEY` with `openssl rand -base64 32`. `.env` i
 it must never be committed.
 
 - [docs/install.md](docs/install.md): local development, tests against a throwaway
-  PostgreSQL, environment variables
+  PostgreSQL, the OpenCode plugin, environment variables
 - [docs/architecture.md](docs/architecture.md): how the parts fit together
 - [deploy/README.md](deploy/README.md): Docker Compose deployment, backup and restore
 - [docs/releasing.md](docs/releasing.md): branches, cutting and tagging releases, patch releases

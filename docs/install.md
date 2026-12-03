@@ -95,6 +95,44 @@ docker stop ts-dev-pg
 unset pw TS_TEST_DATABASE_URL TS_PUBLIC_URL TS_DATABASE_URL TS_CREDENTIAL_ENCRYPTION_KEY
 ```
 
+## OpenCode plugin
+
+The plugin is written against OpenCode 2.4.1 and is not published. After `bun install`, list
+its directory under `plugins` in `opencode.json`:
+
+```json
+{ "plugins": ["file:///absolute/path/to/token-splitwise/src/opencode-plugin"] }
+```
+
+It reads its settings when OpenCode starts, so restart OpenCode after changing one.
+
+| Variable | Needed for | Value |
+|---|---|---|
+| `TOKEN_SPLITWISE_URL` | everything | The server's origin, as in `TS_PUBLIC_URL`: https, or http on `localhost`, `127.x.x.x` or `[::1]`; no path, query, fragment or credentials |
+| `TOKEN_SPLITWISE_API_KEY` | the provider | A `tsk_…` proxy key from the dashboard's Settings, API keys |
+| `TOKEN_SPLITWISE_SESSION_TOKEN` | commands and notifications | The `token` that `POST /api/auth/login` returns for `handle`, `password` and `"session_mode": "bearer"`; it lasts 14 days |
+
+The option `serverUrl`, in the entry's object form
+`{ "package": "file:///…", "options": { "serverUrl": "https://…" } }`, sets the origin when
+`TOKEN_SPLITWISE_URL` is unset. Secrets are read only from the environment: an unknown
+option, a secret included, leaves the plugin unconfigured.
+
+The provider `token-splitwise` offers the models `GET /v1/models` returns, a borrowed one as
+`token-splitwise/<share_id>/<model>`, and rechecks the list every 30 seconds. Without the API
+key or with an invalid setting it is not added, and a `[token-splitwise]` warning says why.
+
+| Command | Does |
+|---|---|
+| `/borrow` | Lists providers shared with you. A ready one shows its model ids for `/models`; for another, asks the owner for models, 1, 7 or 30 days and an optional USD limit |
+| `/lend` | Shares a provider with a friend or group, pauses, resumes or revokes a share, and accepts, declines or counters a request. Providers are registered on the dashboard |
+| `/splitwise` | Shows balances and recent expenses, records a payment to a friend, and confirms or rejects one to you |
+
+A command that fails shows one error toast saying why. Notifications arrive as toasts, several
+within half a second as one. The first start toasts the number of unread ones; later starts
+toast those that arrived while OpenCode was closed. Nothing is marked read. A dropped stream
+reconnects; an expired session token stops notifications with one warning toast until
+OpenCode restarts.
+
 ## Environment variables
 
 Names and safe placeholders are in `.env.example`. Copy it to `.env` (git-ignored) only for
