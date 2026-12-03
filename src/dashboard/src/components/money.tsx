@@ -1,16 +1,15 @@
-import { formatAmount, formatUsd, toNano } from '@token-splitwise/sdk'
+import { formatUsd, toNano } from '@token-splitwise/sdk'
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 type MoneyValue = { amount: string; currency: 'USD' }
 
-// Exact display: as many fraction digits as the amount has, at least 2, so the
-// SDK's rounding never applies. Null when the SDK rejects the amount.
+// Exact display: every fraction digit, at least 2, never rounded. Null when
+// the SDK rejects the amount.
 export function formatExactUsd(amount: string): string | null {
   try {
     const nano = toNano({ amount, currency: 'USD' })
-    const fraction = formatAmount(nano).split('.')[1] ?? ''
-    return formatUsd(nano, { fractionDigits: Math.max(2, fraction.length) })
+    return formatUsd(nano, { fractionDigits: 'exact' })
   } catch (error) {
     if (error instanceof TypeError || error instanceof RangeError) return null
     throw error
