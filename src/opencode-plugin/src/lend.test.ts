@@ -361,7 +361,23 @@ describe('lend: your shares', () => {
     await runCommand(ctx, ENV, fetchImpl, lend)
 
     expect(shown[0]?.options?.[1]?.description).toBe(
-      '1 active, paused or scheduled'
+      '1 active, paused, scheduled or exhausted'
+    )
+  })
+
+  test('counts an exhausted share but not a revoked one', async () => {
+    const { ctx, shown } = fakeContext([undefined])
+    const { fetchImpl } = server({
+      shares: [
+        { ...SHARE, status: 'exhausted' },
+        { ...SHARE, id: 's-2', status: 'revoked' },
+      ],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown[0]?.options?.[1]?.description).toBe(
+      '1 active, paused, scheduled or exhausted'
     )
   })
 

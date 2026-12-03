@@ -95,7 +95,7 @@ export async function lend(ui: Ui, client: ApiClient): Promise<void> {
       {
         title: 'Your shares',
         value: 'shares' as const,
-        description: `${live.length} active, paused or scheduled`,
+        description: `${live.length} active, paused, scheduled or exhausted`,
       },
       {
         title: 'Requests for access',
