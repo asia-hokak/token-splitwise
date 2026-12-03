@@ -1,5 +1,5 @@
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, test } from 'bun:test'
 import { createAppRouter } from '@/lib/router'
 
@@ -56,6 +56,30 @@ describe('app shell', () => {
     const router = renderAt('/')
     await screen.findByRole('heading', { level: 1, name: 'Borrow' })
     expect(router.state.location.pathname).toBe('/borrow')
+  })
+
+  test('toggling the sidebar sets no cookie', async () => {
+    // happy-dom keeps no cookies on about:blank; its `happyDOM` API is untyped.
+    const { happyDOM } = window as unknown as {
+      happyDOM: { setURL: (url: string) => void }
+    }
+    happyDOM.setURL('http://localhost/')
+    try {
+      renderAt('/lend')
+      await screen.findByRole('heading', { level: 1, name: 'Lend' })
+      const sidebar = () =>
+        document.querySelector('[data-slot=sidebar][data-state]')
+
+      expect(sidebar()?.getAttribute('data-state')).toBe('expanded')
+      const banner = screen.getByRole('banner')
+      fireEvent.click(
+        within(banner).getByRole('button', { name: 'Toggle Sidebar' })
+      )
+      expect(sidebar()?.getAttribute('data-state')).toBe('collapsed')
+      expect(document.cookie).toBe('')
+    } finally {
+      happyDOM.setURL('about:blank')
+    }
   })
 
   test('an unknown route renders the 404 page inside the shell', async () => {
