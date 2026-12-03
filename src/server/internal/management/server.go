@@ -10,8 +10,12 @@ import (
 	"os"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/accounting/ledger"
+	"github.com/asia-hokak/token-splitwise/server/internal/auth"
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
@@ -56,19 +60,51 @@ func Run(ctx context.Context) error {
 		deps.dashboard = root.FS()
 	}
 
-	handler, err := newHandler(deps, wire(cfg, pool, deps))
+	routes, hub, err := wire(ctx, pool, deps, unwiredRevoker{})
 	if err != nil {
 		return err
 	}
-	return serve(ctx, cfg, handler)
+	handler, err := newHandler(deps, routes)
+	if err != nil {
+		return err
+	}
+	go hub.listen(ctx)
+	return serve(ctx, cfg, handler, hub.close)
 }
 
 // wire is the one place domains are assembled: authenticators onto deps, routes returned.
-func wire(_ Config, _ *pgxpool.Pool, _ *handlerDeps) []api.Route {
-	return []api.Route{healthRoute}
+func wire(ctx context.Context, pool *pgxpool.Pool, deps *handlerDeps, revoker auth.ShareRevoker) ([]api.Route, *eventHub, error) {
+	if revoker == nil {
+		return nil, nil, errors.New("wire: share revoker is required")
+	}
+	if _, err := ledger.LoadRateCards(ctx, pool, accounting.AnthropicRateCards()); err != nil {
+		return nil, nil, err
+	}
+	authService := auth.New(pool, revoker)
+	deps.sessionAuth = authService.AuthenticateSession
+	deps.proxyKeyAuth = authService.AuthenticateProxyKey
+
+	hub := newEventHub(pool)
+	routes := []api.Route{healthRoute, hub.route()}
+	routes = append(routes, notificationRoutes(pool)...)
+	return routes, hub, nil
 }
 
-func serve(ctx context.Context, cfg Config, handler http.Handler) error {
+// unwiredRevoker fails closed until resource provides revocation: unfriending or leaving a
+// group then rolls back instead of leaving shares usable.
+type unwiredRevoker struct{}
+
+var errRevokerUnwired = errors.New("share revocation is not wired")
+
+func (unwiredRevoker) RevokeDirectShares(context.Context, pgx.Tx, string, string) error {
+	return errRevokerUnwired
+}
+
+func (unwiredRevoker) RevokeGroupShares(context.Context, pgx.Tx, string, string) error {
+	return errRevokerUnwired
+}
+
+func serve(ctx context.Context, cfg Config, handler http.Handler, onShutdown func()) error {
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           handler,
@@ -79,6 +115,7 @@ func serve(ctx context.Context, cfg Config, handler http.Handler) error {
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 		ErrorLog:  slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn),
 	}
+	srv.RegisterOnShutdown(onShutdown)
 
 	errCh := make(chan error, 1)
 	go func() {
