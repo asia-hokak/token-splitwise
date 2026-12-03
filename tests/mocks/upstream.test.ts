@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { DEFAULT_CONTENT, type MockUpstream, sharedMockUpstream, startMockUpstream } from "./upstream";
+import { DEFAULT_CONTENT, type MockUpstream, startMockUpstream } from "./upstream";
 
 let mock: MockUpstream;
 beforeEach(async () => {
@@ -198,12 +198,12 @@ test("setScenario rejects usage whose prompt_tokens does not include cached toke
   );
 });
 
-test("sharedMockUpstream rejects clearly when TS_E2E_MOCK_PORT is unset", async () => {
-  const saved = process.env.TS_E2E_MOCK_PORT;
-  delete process.env.TS_E2E_MOCK_PORT;
-  try {
-    await expect(sharedMockUpstream()).rejects.toThrow("TS_E2E_MOCK_PORT must be a port number");
-  } finally {
-    if (saved !== undefined) process.env.TS_E2E_MOCK_PORT = saved;
-  }
+// In a fresh process: the shared mock is cached per process, so another test file may have started it.
+test("sharedMockUpstream rejects clearly when TS_E2E_MOCK_PORT is unset", () => {
+  const { TS_E2E_MOCK_PORT: _, ...env } = process.env;
+  const script =
+    `import { sharedMockUpstream } from ${JSON.stringify(`${import.meta.dir}/upstream.ts`)};\n` +
+    `sharedMockUpstream().then(() => { console.log("resolved"); process.exit(0); }, (e) => console.log("rejected: " + e.message));`;
+  const child = Bun.spawnSync([process.execPath, "-e", script], { env, timeout: 10_000 });
+  expect(child.stdout.toString()).toStartWith("rejected: sharedMockUpstream: TS_E2E_MOCK_PORT must be a port number");
 });
