@@ -47,6 +47,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Server, security:** the session cookie is now `__Host-ts_session` (Secure, `Path=/`, no
+  `Domain`), so a sibling subdomain cannot plant a session cookie the server would read
+  first. A `ts_session` cookie is no longer a credential: everyone signed in to the dashboard
+  signs in once more after upgrading. Plugin and CLI bearer tokens are unaffected.
 - **Dashboard:** form dialogs and inline forms load only when opened or shown, so Borrow,
   Lend, Splitwise and Settings each load about 40 kB (gzip) less on first visit.
 - **Server, proxy:** `/v1` error messages, including those in stream error events and the
