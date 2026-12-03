@@ -552,6 +552,8 @@ export interface paths {
         put?: never;
         /**
          * @description Record a payment you made to `to_user_id`. It moves balances only after they confirm.
+         *     You may pay a friend or a member of a group you share, and also anyone you still have a
+         *     non-zero balance with in that scope after an unfriend, a leave or a removal.
          *     `to_user_id` equal to yourself is 400 `validation_failed`. The recipient is notified with
          *     `settlement_proposed`; the proposer is notified with `settlement_decided` when the
          *     recipient confirms or rejects.
@@ -708,7 +710,9 @@ export interface paths {
          *     any request that ended without final usage; in-flight reservations do not count. This
          *     happens at once when another request on the share settles and pushes spend to or past
          *     the limit, and otherwise within about a second. A request-count limit never stops a
-         *     started stream.
+         *     started stream. A non-streaming request the server stops for one of these reasons gets
+         *     the same code as a response: 403 `share_revoked` or `share_expired`, or 402
+         *     `limit_exhausted`, never `upstream_error`.
          *     SSE error event: `data: {"error": {"message": <text>, "type": <type>, "code": <code>}}`,
          *     all three always present; `message` is plain language a user can act on, and clients
          *     show it as is. `type` is the OpenAI error type, so OpenAI-compatible clients do not
@@ -717,8 +721,10 @@ export interface paths {
          *     otherwise (`upstream_error`).
          *     Errors that a retry cannot fix (400, 402, 403, 404, and 502 `credential_unavailable` or
          *     `upstream_blocked`)
-         *     carry `x-should-retry: false`; `upstream_error`, `upstream_rate_limited` and
-         *     `rate_limited` do not.
+         *     carry `x-should-retry: false`. So does `upstream_error` once the request may have
+         *     reached the upstream (it timed out or failed after being sent), because a retry could
+         *     be billed twice. `upstream_error` before the request was sent, `upstream_rate_limited`
+         *     and `rate_limited` do not.
          *     Prompt and response bodies are not persisted.
          */
         post: operations["proxyChatCompletions"];
@@ -830,7 +836,7 @@ export interface components {
         Friend: {
             user: components["schemas"]["UserRef"];
             since: components["schemas"]["Timestamp"];
-            /** @description Positive means they owe you. */
+            /** @description Your direct balance with them, without group debts (see /balances): positive means they owe you. */
             net: components["schemas"]["Money"];
         };
         FriendRequest: {
