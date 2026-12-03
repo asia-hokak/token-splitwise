@@ -127,9 +127,7 @@ describe.skipIf(!BASE)("usage incurred before a share stops", () => {
       const mock = await mockUpstream();
       const forwarded = upstreamCalls(mock, lent.credential).length;
       const res = await chat(p.borrower.key, `${lent.share.id}/${PRICED_MODEL}`);
-      // The contract does not yet say whether a revoked share whose provider is gone answers 403 or 404.
-      if (res.status === 404) expectFinal(res, 404);
-      else expectFinal(res, 403, "share_revoked");
+      expectFinal(res, 403, "share_revoked");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(forwarded);
     },
     TEST_TIMEOUT_MS,
