@@ -34,7 +34,7 @@ Go 1.27+, Bun 1.4+, Docker with Compose v2+ (for PostgreSQL). No global installs
 ```sh
 cp .env.example .env     # then fill in the CHANGE_ME values
 bun install              # installs every workspace
-go build -o /dev/null ./...   # from src/server/
+(cd src/server && go build -o /dev/null ./...)
 ```
 
 Generate `TS_CREDENTIAL_ENCRYPTION_KEY` with `openssl rand -base64 32`. `.env` is git-ignored;
@@ -62,7 +62,7 @@ src/                     all application source code
   opencode-plugin/       OpenCode integration
   sdk/                   shared API client (follows the contract)
 contracts/openapi.yaml   API contract (leads the SDK)
-tests/                   e2e, integration, security, mocks, fixtures, scripts
+tests/                   e2e, integration, security, performance, mocks, fixtures, scripts
 deploy/                  Dockerfile, compose.yaml and the deployment guide
 docs/                    product, architecture, API and deployment docs
 tmp/                     scratch space — git-ignored, never committed
