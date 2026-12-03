@@ -368,8 +368,8 @@ test('reports a rejected session token once and stops', async () => {
   await run.done
   expect(run.toasts).toHaveLength(1)
   expect(run.toasts[0]?.variant).toBe('warning')
-  expect(run.toasts[0]?.message).toContain(
-    'session token is invalid or expired'
+  expect(run.toasts[0]?.message).toBe(
+    'Token Splitwise notifications stopped: the session token is invalid or expired. Get a new one from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md), set TOKEN_SPLITWISE_SESSION_TOKEN to it and restart OpenCode.'
   )
   expect(run.eventRequests()).toHaveLength(1)
 })

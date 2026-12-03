@@ -226,7 +226,7 @@ function problemFor(error: unknown, config: Config): string {
     return 'Token Splitwise notifications stopped after an unexpected error. Restart OpenCode to retry.'
   }
   if (error.status === 401 || error.status === 403) {
-    return 'Token Splitwise notifications stopped: the session token is invalid or expired. Set TOKEN_SPLITWISE_SESSION_TOKEN to a current session token and restart OpenCode.'
+    return 'Token Splitwise notifications stopped: the session token is invalid or expired. Get a new one from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md), set TOKEN_SPLITWISE_SESSION_TOKEN to it and restart OpenCode.'
   }
   if (error.status === 404 || error.status === 405) {
     return `Token Splitwise notifications stopped: no event stream at ${new URL(config.apiBaseUrl).origin}. Check TOKEN_SPLITWISE_URL.`
