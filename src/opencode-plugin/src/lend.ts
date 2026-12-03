@@ -378,7 +378,7 @@ async function answerRequest(
       {
         title: 'Propose different terms',
         value: 'counter',
-        description: `${requester} must accept them`,
+        description: 'they must accept them',
       },
       { title: 'Decline', value: 'decline' },
     ],

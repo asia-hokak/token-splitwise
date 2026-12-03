@@ -361,7 +361,7 @@ function settlementChoice(
       ? settlement.status
       : incoming
         ? 'confirm or reject'
-        : `waiting for ${person(settlement.to)} to confirm`
+        : 'awaiting confirmation'
   const note = plain(settlement.note)
   return {
     title: incoming

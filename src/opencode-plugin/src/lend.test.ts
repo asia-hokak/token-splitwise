@@ -649,6 +649,26 @@ describe('lend: requests for access', () => {
     expect(toasts[0]?.title).toBe('Terms sent')
   })
 
+  test('keeps what a counter means when the requester has the longest name', async () => {
+    const requester = {
+      ...USER,
+      display_name:
+        'Alexandra Northwood-Lindqvist, Platform Engineering Team Lead EU',
+    }
+    const { ctx, shown } = fakeContext([
+      'Requests for access',
+      `${requester.display_name} asks for Work Claude`,
+      undefined,
+    ])
+    const { fetchImpl } = server({ requests: [{ ...REQUEST, requester }] })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown.at(-1)?.options?.[1]?.description).toBe(
+      'they must accept them'
+    )
+  })
+
   test('shows names from other users as plain, bounded text', async () => {
     const hostile = {
       ...USER,

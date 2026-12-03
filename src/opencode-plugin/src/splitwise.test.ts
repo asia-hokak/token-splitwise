@@ -297,7 +297,7 @@ describe('settlementChoices', () => {
       },
       {
         title: 'You paid Carol $0.50',
-        description: 'waiting for Carol to confirm · lunch',
+        description: 'awaiting confirmation · lunch',
         footer: '2026-12-03 10:00 UTC',
         category: 'History',
       },
@@ -520,7 +520,7 @@ describe('/splitwise', () => {
     }
   )
 
-  test('Settlements opens wide and never cuts a status mid-word', async () => {
+  test('Settlements keeps the status when the other name is long', async () => {
     const alexandra = {
       id: 'u_alexandra',
       handle: 'lender',
@@ -550,7 +550,7 @@ describe('/splitwise', () => {
 
     expect(shown[1]?.options?.map((option) => option.description)).toEqual([
       'confirm or reject · lunch money',
-      'waiting for Alexandra Northwood-Lindqvist…',
+      'awaiting confirmation',
     ])
   })
 
