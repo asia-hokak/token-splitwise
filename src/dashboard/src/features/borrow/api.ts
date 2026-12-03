@@ -11,7 +11,7 @@ type ShareRequestCreate = components['schemas']['ShareRequestCreate']
 
 const PAGE_SIZE = 50
 
-export const borrowKeys = {
+const borrowKeys = {
   all: ['borrow'] as const,
   borrowable: (groupId: string | null) => ['borrow', { groupId }] as const,
   outgoing: ['share-requests', 'outgoing'] as const,

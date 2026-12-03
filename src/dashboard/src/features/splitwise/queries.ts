@@ -12,7 +12,7 @@ export type Expense = components['schemas']['Expense']
 export type UsageEvent = components['schemas']['UsageEvent']
 export type Settlement = components['schemas']['Settlement']
 export type SettlementCreate = components['schemas']['SettlementCreate']
-export type UserRef = components['schemas']['UserRef']
+type UserRef = components['schemas']['UserRef']
 export type UsageRole = 'any' | 'borrower' | 'lender'
 export type SettlementDecision = 'confirm' | 'reject'
 

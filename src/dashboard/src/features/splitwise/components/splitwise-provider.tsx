@@ -3,7 +3,7 @@ import type { Settlement, SettlementDecision } from '../queries'
 
 export type SettleUpDefaults = { toUserId?: string; amount?: string }
 
-export type SplitwiseDialog =
+type SplitwiseDialog =
   | { type: 'settle-up'; defaults: SettleUpDefaults }
   | { type: SettlementDecision; settlement: Settlement }
   | null

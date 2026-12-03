@@ -5,7 +5,7 @@ type Provider = components['schemas']['Provider']
 type Share = components['schemas']['Share']
 type ShareRequest = components['schemas']['ShareRequest']
 
-export type LendDialog =
+type LendDialog =
   | { type: 'provider-create' }
   | { type: 'provider-edit'; provider: Provider; focus?: 'credential' }
   | { type: 'provider-delete'; provider: Provider }

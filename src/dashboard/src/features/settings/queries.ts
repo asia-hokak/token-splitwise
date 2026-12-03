@@ -12,15 +12,15 @@ export type Friend = components['schemas']['Friend']
 export type FriendRequest = components['schemas']['FriendRequest']
 export type Group = components['schemas']['Group']
 export type GroupMember = components['schemas']['GroupMember']
-export type GroupWrite = components['schemas']['GroupWrite']
-export type RequestDirection = 'incoming' | 'outgoing'
+type GroupWrite = components['schemas']['GroupWrite']
+type RequestDirection = 'incoming' | 'outgoing'
 
 const PAGE_SIZE = 50
 
 // Other features cache non-paged lists under the bare ['friends'] and
 // ['groups'] keys; the sub-keys keep the infinite-query shape apart while a
 // prefix invalidation still refreshes both.
-export const settingsKeys = {
+const settingsKeys = {
   apiKeys: ['api-keys'] as const,
   friends: ['friends'] as const,
   friendList: ['friends', 'list'] as const,
@@ -121,7 +121,7 @@ export function useGroupMembers(groupId: string) {
   })
 }
 
-export type PasswordChange = {
+type PasswordChange = {
   current_password: string
   new_password: string
 }

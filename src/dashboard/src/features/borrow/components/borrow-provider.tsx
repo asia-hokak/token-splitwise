@@ -4,7 +4,7 @@ import type { components } from '@token-splitwise/sdk'
 type Borrowable = components['schemas']['Borrowable']
 type ShareRequest = components['schemas']['ShareRequest']
 
-export type BorrowDialog =
+type BorrowDialog =
   | { type: 'ask'; borrowable: Borrowable }
   | {
       type: 'accept-counter' | 'decline-counter'

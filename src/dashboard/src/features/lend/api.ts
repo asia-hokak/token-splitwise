@@ -19,7 +19,7 @@ export type ShareAction = 'pause' | 'resume' | 'revoke'
 
 const PAGE_SIZE = 50
 
-export const lendKeys = {
+const lendKeys = {
   providers: ['providers'] as const,
   shares: ['shares'] as const,
   sharesBy: (status: ShareStatus | null) => ['shares', { status }] as const,

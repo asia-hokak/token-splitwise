@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-export type MoneyValue = { amount: string; currency: 'USD' }
+type MoneyValue = { amount: string; currency: 'USD' }
 
 // Mirrors contracts/openapi.yaml `Money.amount`: response aggregates reach 10
 // integer digits (int64 nano-USD), beyond the 9-digit request cap.
