@@ -1,0 +1,24 @@
+{
+  "name": "@token-splitwise/sdk",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Typed client for the Token Splitwise API, generated from contracts/openapi.yaml",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "openapi-typescript ../../contracts/openapi.yaml -o src/generated/schema.ts",
+    "check:generated": "bun scripts/check-generated.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}
