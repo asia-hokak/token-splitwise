@@ -686,8 +686,8 @@ export interface paths {
          *     stream silent for `TS_UPSTREAM_IDLE_TIMEOUT` (default 120s) → 502 `upstream_error`
          *     before any bytes are sent; once a stream has started it ends with an SSE error event
          *     with code `upstream_error` instead. A stream also ends that way once it has run for
-         *     `TS_UPSTREAM_MAX_DURATION` (default 60m), whatever the upstream sends. Upstream
-         *     response headers over 64 KiB → 502 `upstream_error`.
+         *     `TS_UPSTREAM_MAX_DURATION` (default 60m), whatever the upstream sends. An upstream
+         *     response whose headers total over 64 KiB → 502 `upstream_error`.
          *     A request that ends before its final usage arrives (upstream timeout or error, client
          *     disconnect, or cancellation) is recorded as unresolved usage, never priced from
          *     partial counts; on a USD-limited share its whole reservation stays counted against
