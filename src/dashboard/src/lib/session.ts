@@ -45,7 +45,26 @@ export function safeRedirect(value: unknown): string | undefined {
   }
   const path = url.pathname + url.search + url.hash
   if (url.origin !== origin || path.startsWith('//')) return undefined
+  if (!isPlainPathname(url.pathname)) return undefined
   return path
+}
+
+// A pathname that decodes to `//host` or holds a backslash could leave the app
+// once something decodes it (the router's decodeURI turns %5C into `\`). One
+// still encoding a slash or backslash after a decode, as a double-encoded value
+// would, is rejected too.
+function isPlainPathname(pathname: string) {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(pathname)
+  } catch {
+    return false
+  }
+  return (
+    !decoded.startsWith('//') &&
+    !decoded.includes('\\') &&
+    !/%(?:2f|5c)/i.test(decoded)
+  )
 }
 
 // The router merges this result over the raw search, so the key must always

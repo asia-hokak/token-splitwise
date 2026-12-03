@@ -322,6 +322,13 @@ describe('open redirect', () => {
     ['javascript:alert(1)'],
     ['lend'],
     [''],
+    ['/%2F%2Fevil.example'],
+    ['/%2f%2fevil.example'],
+    ['/%5Cevil.example'],
+    ['/%5cevil.example'],
+    ['/%252F%252Fevil.example'],
+    ['/%255Cevil.example'],
+    ['/lend/%E0%A4%A'],
   ])('rejects %p', (value) => {
     expect(safeRedirect(value)).toBeUndefined()
   })
@@ -333,6 +340,12 @@ describe('open redirect', () => {
 
   test('keeps an in-app path with its query and hash', () => {
     expect(safeRedirect('/lend?tab=active#top')).toBe('/lend?tab=active#top')
+  })
+
+  test('keeps in-app paths with an encoded segment or query', () => {
+    expect(safeRedirect('/lend?tab=shares')).toBe('/lend?tab=shares')
+    expect(safeRedirect('/groups/abc%20def')).toBe('/groups/abc%20def')
+    expect(safeRedirect('/borrow?q=a%2Fb')).toBe('/borrow?q=a%2Fb')
   })
 
   test('signing in with an off-site redirect lands at home', async () => {
