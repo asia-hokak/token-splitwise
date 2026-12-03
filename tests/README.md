@@ -24,7 +24,8 @@ The suites are black-box: they talk to the server over HTTP and assert against
 `openai_compatible` provider pointed at the mock upstream in `tests/mocks/upstream.ts`. The
 `openai` and `anthropic` kinds ignore `base_url` and would reach the real providers, so the
 security suites create `openai` providers only with synthetic credentials, for management-API
-checks, and never send them chat requests.
+checks, and never send them chat requests. `tests/guards/no-real-upstream.test.ts` fails if
+a file, or a helper it imports, does both.
 
 ## Not covered black-box
 
