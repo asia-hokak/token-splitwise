@@ -159,8 +159,8 @@ describe('setupProvider', () => {
     await setup(ctx, ENV, fetchImpl)
 
     expect(added[0]?.models.map((model) => [model.id, model.name])).toEqual([
-      ['01JD/claude-sonnet-4-5', 'Your Anthropic · claude-sonnet-4-5'],
-      ['share_1/gpt-5', "bob's Team OpenAI · gpt-5"],
+      ['01JD/claude-sonnet-4-5', 'claude-sonnet-4-5 · Your Anthropic'],
+      ['share_1/gpt-5', "gpt-5 · bob's Team OpenAI"],
     ])
   })
 
@@ -310,7 +310,7 @@ describe('setupProvider', () => {
 
     expect(added).toHaveLength(2)
     expect(added[1]?.models.map((model) => [model.id, model.name])).toEqual([
-      ['s1/gpt-5', "bob's Team OpenAI · gpt-5"],
+      ['s1/gpt-5', "gpt-5 · bob's Team OpenAI"],
     ])
   })
 
@@ -468,9 +468,9 @@ describe('parseModelList', () => {
       models: [
         {
           id: 's1/gpt-5',
-          name: `bob's Evil [2J${'x'.repeat(55)}… · gpt-5`,
+          name: `gpt-5 · bob's Evil [2J${'x'.repeat(55)}…`,
         },
-        { id: 's2/gpt-5', name: `${'a'.repeat(31)}…'s OpenAI · gpt-5` },
+        { id: 's2/gpt-5', name: `gpt-5 · ${'a'.repeat(31)}…'s OpenAI` },
       ],
       skipped: 0,
     })

@@ -219,9 +219,9 @@ function modelName(item: Record<string, unknown>, id: string): string {
   const model = id.slice(id.indexOf('/') + 1)
   if (provider === '' || model === '' || typeof item.own !== 'boolean')
     return id
-  if (item.own) return `Your ${provider} · ${model}`
+  if (item.own) return `${model} · Your ${provider}`
   const owner = plain(item.owned_by, '', 32)
-  return owner === '' ? id : `${owner}'s ${provider} · ${model}`
+  return owner === '' ? id : `${model} · ${owner}'s ${provider}`
 }
 
 // Same defaults as Model.Info.default in @opencode/schema; the proxy does not report limits.
