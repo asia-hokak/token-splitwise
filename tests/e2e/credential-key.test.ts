@@ -11,10 +11,12 @@ import {
   mockUpstream,
   must,
   nano,
+  newUsageEvent,
   once,
   poll,
   spentOf,
   upstreamCalls,
+  usageIds,
   usd,
   type HttpResult,
   type Json,
@@ -66,6 +68,7 @@ describe.skipIf(!BASE || PHASE !== "before")("before the server restarts with a 
 
 describe.skipIf(!BASE || PHASE !== "after")("after the server restarts with a new credential key", () => {
   const state = once(async (): Promise<State> => JSON.parse(await Bun.file(stateFile()).text()));
+  const usageBeforeRefusal = once(async () => usageIds((await state()).pair.borrower));
 
   test("the owner's provider shows credential_set false", async () => {
     expect(await credentialSet(await state())).toBe(false);
@@ -76,6 +79,7 @@ describe.skipIf(!BASE || PHASE !== "after")("after the server restarts with a ne
     async () => {
       const s = await state();
       const mock = await mockUpstream();
+      await usageBeforeRefusal();
       const res = await viaShare(s);
       expect(res.status).toBe(502);
       expect(res.body?.error?.code).toBe("credential_unavailable");
@@ -110,6 +114,16 @@ describe.skipIf(!BASE || PHASE !== "after")("after the server restarts with a ne
       expect(await credentialSet(s)).toBe(true);
       must(await viaShare(s), 200, "chat after re-entering the credential");
       expect(upstreamCalls(mock, s.lent.credential)).toHaveLength(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "the refused request records no usage: the request after the PATCH is the only new event",
+    async () => {
+      const s = await state();
+      const event = await newUsageEvent(s.pair.borrower, await usageBeforeRefusal(), (e) => e.outcome === "completed");
+      expect(event.share_id).toBe(s.lent.share.id);
     },
     TEST_TIMEOUT_MS,
   );
