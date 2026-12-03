@@ -48,7 +48,14 @@ const columns = helper.columns([
     id: 'provider',
     header: 'Provider',
     cell: ({ row }) => (
-      <span className='font-medium'>{row.original.providerName}</span>
+      <div className='flex flex-col'>
+        <span className='font-medium'>{row.original.providerName}</span>
+        {row.original.group && (
+          <span className='text-xs text-muted-foreground'>
+            for group {row.original.group.name}
+          </span>
+        )}
+      </div>
     ),
   }),
   helper.display({

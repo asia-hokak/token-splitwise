@@ -329,6 +329,7 @@ describe('Borrow page', () => {
     })
     expect(requests.textContent).toContain('OpenAI Pro')
     expect(requests.textContent).toContain('Counter-offer')
+    expect(requests.textContent).not.toContain('for group')
     fireEvent.click(
       within(requests).getByRole('button', {
         name: 'Review counter-offer for OpenAI Pro',
@@ -337,6 +338,7 @@ describe('Borrow page', () => {
 
     const dialog = await screen.findByRole('alertdialog')
     within(dialog).getByText("Accept Ana's counter-offer for OpenAI Pro?")
+    expect(dialog.textContent).not.toContain('whole group')
     expect(dialog.textContent).toContain('$5.00')
     expect(dialog.textContent).toContain('gpt-5-mini')
 
@@ -349,6 +351,30 @@ describe('Borrow page', () => {
     expect(posted).toEqual(['/api/share-requests/r_1/accept'])
     await waitFor(() =>
       expect(api.gets('/share-requests')).toBe(outgoingGets + 1)
+    )
+  })
+
+  test('a group request names the group and says the whole group gets access', async () => {
+    serve({
+      borrow: () => page([askable]),
+      outgoing: () =>
+        page([{ ...countered, group: { id: 'g_lab', name: 'Lab' } }]),
+    })
+    renderPage(<Borrow />)
+
+    const requests = await screen.findByRole('table', {
+      name: 'Your access requests',
+    })
+    expect(requests.textContent).toContain('for group Lab')
+    fireEvent.click(
+      within(requests).getByRole('button', {
+        name: 'Review counter-offer for OpenAI Pro',
+      })
+    )
+
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog.textContent).toContain(
+      'Access starts on these terms for the whole group Lab: every member can use OpenAI Pro.'
     )
   })
 

@@ -40,7 +40,9 @@ export function BorrowDialogs() {
       }
       description={
         accept
-          ? 'Access starts on these terms. Usage you incur is billable to you.'
+          ? request.group
+            ? `Access starts on these terms for the whole group ${request.group.name}: every member can use ${providerName}. Usage you incur is billable to you.`
+            : 'Access starts on these terms. Usage you incur is billable to you.'
           : 'The request closes. You can ask again with different terms.'
       }
       confirmLabel={accept ? 'Accept counter-offer' : 'Decline counter-offer'}
