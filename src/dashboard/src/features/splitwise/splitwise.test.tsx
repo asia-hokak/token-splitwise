@@ -1,3 +1,4 @@
+import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
 import { renderPage } from '@/test/render'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -457,6 +458,15 @@ describe('Settle up', () => {
       within(dialog).getByRole('button', { name: 'Record payment' })
     )
   }
+
+  test('links a failed group list to the Group field', async () => {
+    serve({ 'GET /api/groups': () => apiError(500, 'Down.') })
+    const dialog = await openForm()
+    await within(dialog).findByText("Couldn't load your groups.")
+    expect(
+      describedText(within(dialog).getByLabelText('Group (optional)'))
+    ).toContain("Couldn't load your groups.")
+  })
 
   test('prefills the recipient and what you owe them', async () => {
     serve()

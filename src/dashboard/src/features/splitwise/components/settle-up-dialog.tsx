@@ -206,9 +206,9 @@ export function SettleUpDialog({ defaults, onClose }: SettleUpDialogProps) {
                     </NativeSelect>
                   </FormControl>
                   {groups.isError && (
-                    <p className='text-sm text-destructive'>
+                    <FormDescription className='text-destructive'>
                       Couldn&apos;t load your groups.
-                    </p>
+                    </FormDescription>
                   )}
                   <FormMessage />
                 </FormItem>

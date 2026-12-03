@@ -10,6 +10,7 @@ type GroupFilterProps = {
 
 export function GroupFilter({ value, onChange }: GroupFilterProps) {
   const id = useId()
+  const errorId = useId()
   const groups = useGroupOptions()
 
   return (
@@ -19,6 +20,7 @@ export function GroupFilter({ value, onChange }: GroupFilterProps) {
         id={id}
         value={value ?? ''}
         disabled={!groups.data}
+        aria-describedby={groups.isError ? errorId : undefined}
         onChange={(event) => onChange(event.target.value || null)}
       >
         <option value=''>All friends and groups</option>
@@ -29,7 +31,7 @@ export function GroupFilter({ value, onChange }: GroupFilterProps) {
         ))}
       </NativeSelect>
       {groups.isError && (
-        <p className='text-sm text-destructive'>
+        <p id={errorId} className='text-sm text-destructive'>
           Couldn&apos;t load your groups.
         </p>
       )}

@@ -1,3 +1,4 @@
+import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
 import { renderPage } from '@/test/render'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -590,6 +591,9 @@ describe('Borrow page', () => {
 
     await screen.findByText("Couldn't load your groups.")
     expect(calls).toBe(20)
+    expect(describedText(screen.getByLabelText('Shared through'))).toContain(
+      "Couldn't load your groups."
+    )
   })
 
   test('filtering by group sends group_id', async () => {

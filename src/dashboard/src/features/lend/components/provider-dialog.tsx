@@ -367,9 +367,9 @@ export function ProviderDialog({
                           Groups
                         </legend>
                         {groups.isError && (
-                          <p className='text-sm text-destructive'>
+                          <FormDescription className='text-destructive'>
                             Couldn&apos;t load your groups.
-                          </p>
+                          </FormDescription>
                         )}
                         {groups.data?.length === 0 && (
                           <p className='text-sm text-muted-foreground'>

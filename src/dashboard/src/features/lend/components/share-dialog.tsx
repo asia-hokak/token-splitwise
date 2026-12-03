@@ -19,6 +19,7 @@ import {
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -244,10 +245,10 @@ export function ShareDialog({ share, onOpenChange }: ShareDialogProps) {
                         </FormControl>
                         {(granteeType === 'user' ? friends : groups)
                           .isError && (
-                          <p className='text-sm text-destructive'>
+                          <FormDescription className='text-destructive'>
                             Couldn&apos;t load your{' '}
                             {granteeType === 'user' ? 'friends' : 'groups'}.
-                          </p>
+                          </FormDescription>
                         )}
                         <FormMessage />
                       </FormItem>

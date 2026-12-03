@@ -1,3 +1,4 @@
+import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
 import { renderPage } from '@/test/render'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -67,6 +68,7 @@ type Api = {
   providers?: () => Response | Promise<Response>
   shares?: (status: string | null) => Response
   incoming?: () => Response
+  groups?: () => Response
   mutate?: (mutation: Mutation) => Response
 }
 
@@ -104,6 +106,7 @@ function serve(api: Api) {
           },
         ])
       case '/api/groups':
+        if (api.groups) return api.groups()
         return page([
           {
             id: 'g_lab',
@@ -371,6 +374,21 @@ describe('Providers', () => {
     })
   })
 
+  test('links a failed group list to the Groups field', async () => {
+    serve({ groups: () => new Response(null, { status: 500 }) })
+    renderPage(<Lend />)
+
+    await table('Your providers')
+    fireEvent.click(screen.getByRole('button', { name: 'Add provider' }))
+    const dialog = await screen.findByRole('dialog')
+    change(dialog, 'Visible to', 'groups')
+
+    await within(dialog).findByText("Couldn't load your groups.")
+    expect(
+      describedText(within(dialog).getByRole('group', { name: 'Groups' }))
+    ).toContain("Couldn't load your groups.")
+  })
+
   test('maps server field errors onto the form', async () => {
     serve({
       mutate: () =>
@@ -549,6 +567,21 @@ describe('Shares', () => {
     await closed('dialog')
     expect(keys).toHaveLength(2)
     expect(keys[1]).toBe(keys[0] as string)
+  })
+
+  test('links a failed group list to the Group field', async () => {
+    serve({ groups: () => new Response(null, { status: 500 }) })
+    renderPage(<Lend />)
+
+    await table('Your providers')
+    fireEvent.click(screen.getByRole('button', { name: 'Share a provider' }))
+    const dialog = await screen.findByRole('dialog')
+    change(dialog, 'Share with', 'group')
+
+    await within(dialog).findByText("Couldn't load your groups.")
+    expect(describedText(within(dialog).getByLabelText('Group'))).toContain(
+      "Couldn't load your groups."
+    )
   })
 
   test('editing clears a removed cap with null and keeps the end date', async () => {
