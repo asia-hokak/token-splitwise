@@ -1,0 +1,81 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { BASE, TEST_TIMEOUT_MS, befriend, call, createMockProvider, listed, must, newUser, type Json, type User } from "./helpers";
+
+const MODEL = "e2e-visibility";
+
+describe.skipIf(!BASE)("provider visibility in GET /borrow", () => {
+  let owner: User, friend: User, member: User;
+  let groupId: string;
+
+  // Members are added only as the group owner's friends, so `member` shares a group with `owner` without being their friend.
+  beforeAll(async () => {
+    const host = await newUser();
+    [owner, friend, member] = [await newUser(), await newUser(), await newUser()];
+    await befriend(friend, owner);
+    await befriend(host, owner);
+    await befriend(host, member);
+    groupId = must(await call("POST", "/groups", { session: host.session, body: { name: "e2e visibility" } }), 201, "create group").id;
+    for (const user of [owner, member]) {
+      must(await call("POST", `/groups/${groupId}/members`, { session: host.session, body: { user_id: user.id } }), 201, "add member");
+    }
+  }, TEST_TIMEOUT_MS);
+
+  const provider = async (fields: Json) => (await createMockProvider(owner, [MODEL], fields)).provider.id as string;
+
+  const seenBy = async (viewer: User, providerId: string, path = "/borrow") =>
+    (await listed(viewer, path)).filter((b: Json) => b.provider?.id === providerId);
+
+  const expectVisibleNotUsable = async (viewer: User, providerId: string) => {
+    const entries = await seenBy(viewer, providerId);
+    expect(entries).not.toEqual([]);
+    expect(entries.map((b: Json) => b.usable)).toEqual(entries.map(() => false));
+  };
+
+  const expectHidden = async (viewer: User, providerId: string) => {
+    expect(await seenBy(viewer, providerId)).toEqual([]);
+    if (viewer === member) expect(await seenBy(viewer, providerId, `/borrow?group_id=${groupId}`)).toEqual([]);
+  };
+
+  test(
+    "a private provider is hidden from a friend and from a fellow group member",
+    async () => {
+      const id = await provider({ visibility: "private" });
+      await expectHidden(friend, id);
+      await expectHidden(member, id);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a friends provider is visible but not usable to a friend, and hidden from a group member who is not a friend",
+    async () => {
+      const id = await provider({ visibility: "friends" });
+      await expectVisibleNotUsable(friend, id);
+      await expectHidden(member, id);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a groups provider is visible but not usable to a member of its group who is not the owner's friend",
+    async () => {
+      await expectVisibleNotUsable(member, await provider({ visibility: "groups", visible_group_ids: [groupId] }));
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a visibility PATCH applies to the next listing, in both directions",
+    async () => {
+      const id = await provider({ visibility: "private" });
+      const patch = async (visibility: string) =>
+        must(await call("PATCH", `/providers/${id}`, { session: owner.session, body: { visibility } }), 200, `set ${visibility}`);
+      await expectHidden(friend, id);
+      await patch("friends");
+      await expectVisibleNotUsable(friend, id);
+      await patch("private");
+      await expectHidden(friend, id);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
