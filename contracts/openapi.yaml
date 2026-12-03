@@ -1744,7 +1744,8 @@ components:
           reached", `share_expired` "Share expired". The lender's body is `<borrower>'s share
           of your <provider> <event>.`, or `The share of your <provider> <event>.` for a group
           share; a grantee's body is `Your share of <provider> from <lender> <event>.`
-        - `share_created` "New share", to the grantee users: `A provider was shared with you.`
+        - `share_created` "New share", to the grantee users: `<lender> shared <provider> with
+          you.`
         - `share_changed` to the grantee users when the lender changes a share: "Share updated",
           `<lender> changed the terms of your share of <provider>.`; "Share paused", "Share
           resumed" or "Share revoked", `<lender> paused your share of <provider>.` with
