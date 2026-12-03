@@ -101,17 +101,18 @@ func sseErrorType(code string) string {
 	return code
 }
 
-// stopCode gives a stream the server stopped the code admission returns for the same cause.
-func stopCode(cause error) (code, reason string) {
+// stopCode gives a request the server stopped the status and code admission returns for the
+// same cause; status is 0 for any other cause.
+func stopCode(cause error) (status int, code, reason string) {
 	switch {
 	case errors.Is(cause, resource.ErrShareRevoked):
-		return "share_revoked", "This share was revoked; the request was stopped."
+		return http.StatusForbidden, "share_revoked", "This share was revoked; the request was stopped."
 	case errors.Is(cause, resource.ErrShareExpired):
-		return "share_expired", "This share has expired; the request was stopped."
+		return http.StatusForbidden, "share_expired", "This share has expired; the request was stopped."
 	case errors.Is(cause, resource.ErrLimitExhausted):
-		return "limit_exhausted", "This share's limit is used up; the request was stopped."
+		return http.StatusPaymentRequired, "limit_exhausted", "This share's limit is used up; the request was stopped."
 	}
-	return "request_cancelled", "The request was cancelled."
+	return 0, "request_cancelled", "The request was cancelled."
 }
 
 const msgUpstreamError = "The provider failed to answer; try again."
@@ -135,7 +136,7 @@ func pump(ctx context.Context, in *sseReader, out *sseWriter, handle func(data [
 		}
 		switch {
 		case ctx.Err() != nil:
-			code, reason := stopCode(context.Cause(ctx))
+			_, code, reason := stopCode(context.Cause(ctx))
 			out.sendError(code, reason)
 			return outcomeCancelled, ctx.Err()
 		case errors.Is(err, errClientGone):

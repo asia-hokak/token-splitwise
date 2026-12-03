@@ -201,7 +201,11 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 			"upstream_status", res.UpstreamStatus, "contacted", res.Contacted)
 	}
 	if err != nil && !res.WroteResponse {
-		writeError(w, r, res, err)
+		if status, code, reason := stopCode(context.Cause(ctx)); status != 0 {
+			fail(w, status, v1Error{Code: code, Message: reason})
+		} else {
+			writeError(w, r, res, err)
+		}
 	}
 }
 
@@ -271,10 +275,19 @@ func writeError(w http.ResponseWriter, r *http.Request, res result, err error) {
 		fail(w, http.StatusBadGateway, v1Error{Code: "upstream_blocked",
 			Message: "This provider's address is not on the public internet, so it can't be called; ask its owner to correct it."})
 	case errors.Is(err, errUpstream), errors.Is(err, context.Canceled):
+		if mayHaveBilled(res) {
+			w.Header().Set("x-should-retry", "false")
+		}
 		fail(w, http.StatusBadGateway, v1Error{Code: "upstream_error", Message: msgUpstreamError})
 	default:
 		api.ProxyInternal(w, r, err)
 	}
+}
+
+// A retry of a request the upstream may have billed could be billed twice. One it rejected
+// with a non-2xx status was not billed, so it stays retryable.
+func mayHaveBilled(res result) bool {
+	return res.Contacted && (res.UpstreamStatus == 0 || res.UpstreamStatus >= 200 && res.UpstreamStatus <= 299)
 }
 
 func (h *handler) estimator(model string, promptTokens int64, at time.Time) func(context.Context, storage.Querier, string, int) (accounting.Money, bool) {

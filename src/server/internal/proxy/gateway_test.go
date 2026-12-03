@@ -472,17 +472,65 @@ func TestGatewayStoppedShareEndsStreamWithAdmissionCode(t *testing.T) {
 	}
 }
 
+var stopMessages = map[string]string{
+	"share_revoked":   "This share was revoked; the request was stopped.",
+	"share_expired":   "This share has expired; the request was stopped.",
+	"limit_exhausted": "This share's limit is used up; the request was stopped.",
+}
+
 func assertStopEnd(t *testing.T, body, code string) {
 	t.Helper()
 	assertGenericErrorEnd(t, body, code)
-	want := map[string]string{
-		"share_revoked":   "This share was revoked; the request was stopped.",
-		"share_expired":   "This share has expired; the request was stopped.",
-		"limit_exhausted": "This share's limit is used up; the request was stopped.",
-	}[code]
+	want := stopMessages[code]
 	events := clientEvents(t, body)
 	if e, _ := decode(t, events[len(events)-1])["error"].(map[string]any); e["message"] != want {
 		t.Fatalf("stop event = %v, want message %q", e, want)
+	}
+}
+
+// A stopped non-streaming request answers with the same code, never a retryable upstream_error.
+func TestGatewayStoppedNonStreamGetsAdmissionCode(t *testing.T) {
+	for _, tc := range []struct {
+		name, stop, code string
+		status           int
+	}{
+		{"revoked", `UPDATE shares SET status = 'revoked' WHERE id = $1`, "share_revoked", http.StatusForbidden},
+		{"expired", `UPDATE shares SET status = 'expired' WHERE id = $1`, "share_expired", http.StatusForbidden},
+		{"USD cap spent", `UPDATE shares SET spent_nano = usd_limit_nano WHERE id = $1`, "limit_exhausted", http.StatusPaymentRequired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newGateway(t)
+			reached := make(chan struct{}, 1)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.ReadAll(r.Body)
+				reached <- struct{}{}
+				<-r.Context().Done()
+			}))
+			t.Cleanup(upstream.Close)
+			g.h.d.Resources.(*fakeResources).baseURL = upstream.URL
+			ctx, stop := context.WithCancel(g.ctx)
+			defer stop()
+			go g.h.runWatchdog(ctx)
+
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() { done <- g.chat(g.shareID, modelPriced, false) }()
+			select {
+			case <-reached:
+			case <-time.After(5 * time.Second):
+				t.Fatal("request never reached the upstream")
+			}
+			g.exec(tc.stop, g.shareID)
+
+			var rec *httptest.ResponseRecorder
+			select {
+			case rec = <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("stopped share's request was not cancelled")
+			}
+			if rec.Code != tc.status || decodeErrorCode(t, rec) != tc.code || !strings.Contains(rec.Body.String(), stopMessages[tc.code]) {
+				t.Fatalf("status %d body %s; want %d %s", rec.Code, rec.Body.String(), tc.status, tc.code)
+			}
+		})
 	}
 }
 
@@ -867,9 +915,9 @@ func TestGatewaySubscriptionIsFixedAtAdmission(t *testing.T) {
 func TestGatewayUpstreamFailureIsGeneric(t *testing.T) {
 	g := newGateway(t)
 	rec := g.chat(g.shareID, modelFail, false)
-	if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "upstream_error" ||
-		strings.Contains(rec.Body.String(), upstreamSecret) || strings.Contains(rec.Body.String(), fakeCredential) {
-		t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
+	assertUpstreamError(t, rec, false)
+	if strings.Contains(rec.Body.String(), upstreamSecret) || strings.Contains(rec.Body.String(), fakeCredential) {
+		t.Fatalf("body %q", rec.Body.String())
 	}
 	evs := g.events()
 	if len(evs) != 1 || evs[0].outcome != outcomeUpstreamError || evs[0].input == nil || *evs[0].input != 0 {
@@ -914,6 +962,8 @@ func TestGatewayUpstreamTimeouts(t *testing.T) {
 			}
 			if tc.stream {
 				assertGenericErrorEnd(t, rec.Body.String(), "upstream_error")
+			} else {
+				assertUpstreamError(t, rec, true)
 			}
 			evs := g.events()
 			if len(evs) != 1 || evs[0].outcome != outcomeUpstreamError || evs[0].resolution != "unresolved_usage" ||
@@ -968,6 +1018,8 @@ func TestGatewayUpstreamMaxDuration(t *testing.T) {
 			}
 			if tc.stream {
 				assertGenericErrorEnd(t, rec.Body.String(), "upstream_error")
+			} else {
+				assertUpstreamError(t, rec, true)
 			}
 			evs := g.events()
 			if len(evs) != 1 || evs[0].outcome != outcomeUpstreamError || evs[0].resolution != "unresolved_usage" ||
@@ -993,10 +1045,22 @@ func TestGatewayOversizedUpstreamHeaderIsUpstreamError(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	g.h.d.Resources.(*fakeResources).baseURL = upstream.URL
 
-	rec := g.chat(g.shareID, modelPriced, false)
-	if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "upstream_error" {
-		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
-	}
+	assertUpstreamError(t, g.chat(g.shareID, modelPriced, false), true)
+}
+
+func TestGatewayResetAfterSendIsFinal(t *testing.T) {
+	g := newGateway(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			conn.(*net.TCPConn).SetLinger(0)
+			conn.Close()
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	g.h.d.Resources.(*fakeResources).baseURL = upstream.URL
+	assertUpstreamError(t, g.chat(g.shareID, modelPriced, false), true)
 }
 
 func TestGatewayRefusedDialIsBlockedAndReleases(t *testing.T) {
@@ -1058,10 +1122,7 @@ func TestGatewayUnsentRequestReleases(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			g := newGateway(t)
 			g.h.d.Resources.(*fakeResources).baseURL = baseURL
-			rec := g.chat(g.shareID, modelPriced, false)
-			if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "upstream_error" {
-				t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
-			}
+			assertUpstreamError(t, g.chat(g.shareID, modelPriced, false), false)
 			g.assertReleasedUnsent()
 		})
 	}
@@ -1197,17 +1258,30 @@ func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 		"limit_exhausted":        "This share's limit is used up.",
 		"credential_unavailable": "The lender's credential for this provider can't be used; ask them to re-enter it in the dashboard.",
 		"internal":               "The server hit an unexpected error; try again.",
-	}[code]; pinned && msg != want {
+	}[code]; pinned && msg != want && msg != stopMessages[code] {
 		t.Errorf("%s message = %q, want %q", code, msg, want)
 	}
 	final, known := map[string]bool{
 		"validation_failed": true, "not_found": true, "share_paused": true, "share_revoked": true,
 		"share_expired": true, "share_scheduled": true, "share_requires_approval": true, "model_not_allowed": true,
 		"pricing_unavailable": true, "limit_exhausted": true, "credential_unavailable": true, "upstream_blocked": true,
-		"upstream_error": false, "upstream_rate_limited": false, "rate_limited": false, "internal": false,
+		"upstream_rate_limited": false, "rate_limited": false, "internal": false,
 	}[code]
-	if got := rec.Header().Get("x-should-retry"); !known || final != (got == "false") || !final && got != "" {
+	if got := rec.Header().Get("x-should-retry"); code != "upstream_error" && (!known || final != (got == "false") || !final && got != "") {
 		t.Errorf("%d %s: x-should-retry %q", rec.Code, code, got)
 	}
 	return code
+}
+
+// upstream_error is final once the upstream may have billed the request: sent, and not
+// rejected with a non-2xx status.
+func assertUpstreamError(t *testing.T, rec *httptest.ResponseRecorder, final bool) {
+	t.Helper()
+	want := ""
+	if final {
+		want = "false"
+	}
+	if got := rec.Header().Get("x-should-retry"); rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "upstream_error" || got != want {
+		t.Fatalf("%d %s x-should-retry %q; want 502 upstream_error with %q", rec.Code, rec.Body.String(), got, want)
+	}
 }
