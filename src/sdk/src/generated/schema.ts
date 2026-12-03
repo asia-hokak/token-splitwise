@@ -485,7 +485,12 @@ export interface paths {
         };
         get: operations["listSettlements"];
         put?: never;
-        /** @description Record a payment you made to `to_user_id`. It moves balances only after they confirm. */
+        /**
+         * @description Record a payment you made to `to_user_id`. It moves balances only after they confirm.
+         *     `to_user_id` equal to yourself is 400 `validation_failed`. The recipient is notified with
+         *     `settlement_proposed`; the proposer is notified with `settlement_decided` when the
+         *     recipient confirms or rejects.
+         */
         post: operations["createSettlement"];
         delete?: never;
         options?: never;
@@ -949,7 +954,12 @@ export interface components {
             /** @enum {string} */
             kind: "usage" | "settlement";
             occurred_at: components["schemas"]["Timestamp"];
+            /**
+             * @description Usage: the borrower. Settlement: the payment's recipient (`to`), so a confirmed
+             *     payment offsets the payer's earlier usage debt. Settlements appear only once confirmed.
+             */
             debtor: components["schemas"]["UserRef"];
+            /** @description Usage: the lender. Settlement: the payer (`from`). */
             creditor: components["schemas"]["UserRef"];
             group_id?: components["schemas"]["Id"];
             amount: components["schemas"]["Money"];
@@ -1061,7 +1071,12 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The upstream provider failed. Upstream error bodies are not passed through verbatim. */
+        /**
+         * @description The upstream could not be used; upstream error bodies are never passed through. Code
+         *     `upstream_error`: the provider failed, timed out or sent an invalid response.
+         *     `upstream_blocked`: the provider address resolved to a non-public address at connect
+         *     time (DNS rebinding); nothing was sent.
+         */
         UpstreamError: {
             headers: {
                 [name: string]: unknown;
@@ -1074,7 +1089,12 @@ export interface components {
     parameters: {
         Limit: number;
         Cursor: string;
-        /** @description Retrying with the same key returns the original result instead of acting twice. */
+        /**
+         * @description Scoped to the caller. Retrying with the same key and the same body returns the original
+         *     status and body instead of acting twice; a retry that arrives while the first request
+         *     is still running waits for it. Reusing a key with a different body is 409
+         *     `idempotency_conflict`.
+         */
         IdempotencyKey: string;
         KeyId: components["schemas"]["Id"];
         UserId: components["schemas"]["Id"];
@@ -1765,7 +1785,12 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retrying with the same key returns the original result instead of acting twice. */
+                /**
+                 * @description Scoped to the caller. Retrying with the same key and the same body returns the original
+                 *     status and body instead of acting twice; a retry that arrives while the first request
+                 *     is still running waits for it. Reusing a key with a different body is 409
+                 *     `idempotency_conflict`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -1790,6 +1815,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     getShare: {
@@ -1931,7 +1957,12 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retrying with the same key returns the original result instead of acting twice. */
+                /**
+                 * @description Scoped to the caller. Retrying with the same key and the same body returns the original
+                 *     status and body instead of acting twice; a retry that arrives while the first request
+                 *     is still running waits for it. Reusing a key with a different body is 409
+                 *     `idempotency_conflict`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -1955,6 +1986,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
         };
     };
@@ -2147,7 +2179,12 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Retrying with the same key returns the original result instead of acting twice. */
+                /**
+                 * @description Scoped to the caller. Retrying with the same key and the same body returns the original
+                 *     status and body instead of acting twice; a retry that arrives while the first request
+                 *     is still running waits for it. Reusing a key with a different body is 409
+                 *     `idempotency_conflict`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -2171,6 +2208,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     respondSettlement: {

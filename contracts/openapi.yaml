@@ -515,6 +515,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /shares/{shareId}:
     get:
       tags: [shares]
@@ -646,6 +647,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
   /share-requests/{requestId}/accept:
     post:
@@ -795,7 +797,11 @@ paths:
     post:
       tags: [accounting]
       operationId: createSettlement
-      description: Record a payment you made to `to_user_id`. It moves balances only after they confirm.
+      description: |
+        Record a payment you made to `to_user_id`. It moves balances only after they confirm.
+        `to_user_id` equal to yourself is 400 `validation_failed`. The recipient is notified with
+        `settlement_proposed`; the proposer is notified with `settlement_decided` when the
+        recipient confirms or rejects.
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       requestBody:
         required: true
@@ -811,6 +817,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /settlements/{settlementId}/{decision}:
     post:
       tags: [accounting]
@@ -1011,7 +1018,11 @@ components:
     IdempotencyKey:
       name: Idempotency-Key
       in: header
-      description: Retrying with the same key returns the original result instead of acting twice.
+      description: |
+        Scoped to the caller. Retrying with the same key and the same body returns the original
+        status and body instead of acting twice; a retry that arrives while the first request
+        is still running waits for it. Reusing a key with a different body is 409
+        `idempotency_conflict`.
       schema: { type: string, minLength: 8, maxLength: 128 }
     KeyId: { name: keyId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
     UserId: { name: userId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
@@ -1048,7 +1059,11 @@ components:
           schema: { type: integer, minimum: 1 }
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
     UpstreamError:
-      description: The upstream provider failed. Upstream error bodies are not passed through verbatim.
+      description: |
+        The upstream could not be used; upstream error bodies are never passed through. Code
+        `upstream_error`: the provider failed, timed out or sent an invalid response.
+        `upstream_blocked`: the provider address resolved to a non-public address at connect
+        time (DNS rebinding); nothing was sent.
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   schemas:
@@ -1458,8 +1473,14 @@ components:
         id: { $ref: "#/components/schemas/Id" }
         kind: { type: string, enum: [usage, settlement] }
         occurred_at: { $ref: "#/components/schemas/Timestamp" }
-        debtor: { $ref: "#/components/schemas/UserRef" }
-        creditor: { $ref: "#/components/schemas/UserRef" }
+        debtor:
+          $ref: "#/components/schemas/UserRef"
+          description: |
+            Usage: the borrower. Settlement: the payment's recipient (`to`), so a confirmed
+            payment offsets the payer's earlier usage debt. Settlements appear only once confirmed.
+        creditor:
+          $ref: "#/components/schemas/UserRef"
+          description: "Usage: the lender. Settlement: the payer (`from`)."
         group_id: { $ref: "#/components/schemas/Id" }
         amount: { $ref: "#/components/schemas/Money" }
         usage_event_id: { $ref: "#/components/schemas/Id" }
