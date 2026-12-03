@@ -417,3 +417,8 @@ export function expectRejected(res: HttpResult, status: number, code?: string): 
   expect(res.status).toBe(status);
   if (code) expect(res.body?.error?.code).toBe(code);
 }
+
+export function expectFinal(res: HttpResult, status: number, code?: string): void {
+  expectRejected(res, status, code);
+  expect(res.headers.get("x-should-retry")).toBe("false");
+}

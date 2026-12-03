@@ -8,8 +8,8 @@ import {
   befriend,
   call,
   chat,
+  expectFinal,
   expectNotCountedAsZero,
-  expectRejected,
   expectStreamError,
   friendsPair,
   lend,
@@ -29,7 +29,6 @@ import {
   usageIds,
   usd,
   within,
-  type HttpResult,
   type Json,
   type Lent,
   type Pair,
@@ -37,11 +36,6 @@ import {
 } from "./helpers";
 
 const STOP_WITHIN_MS = 10_000;
-
-function expectFinal(res: HttpResult, status: number, code?: string): void {
-  expectRejected(res, status, code);
-  expect(res.headers.get("x-should-retry")).toBe("false");
-}
 
 async function stopMidStream(p: Pair, model: string, terms: Partial<ShareTerms>, stop: (lent: Lent & { share: Json }) => Promise<unknown>) {
   const mock = await mockUpstream();
