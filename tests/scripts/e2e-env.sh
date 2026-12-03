@@ -223,6 +223,7 @@ worktree=$(cd -- "$worktree" && pwd -P)
 for tool in docker go curl bun od base64; do
   command -v "$tool" >/dev/null || die "required tool not found on PATH: $tool"
 done
+bun "$SCRIPT_DIR/check-local-packages.ts" || die "refusing to start: the tests would not run against $ROOT/src"
 skip_fixtures=0
 [[ ${TS_E2E_SKIP_FIXTURES:-} == 1 ]] && skip_fixtures=1
 ((skip_fixtures)) || [[ -f $ROOT/$FIXTURE ]] || die "fixture missing: $ROOT/$FIXTURE"

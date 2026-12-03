@@ -13,6 +13,10 @@
   `tests/e2e/credential-key.test.ts` runs in its own new-key mode: the server is restarted
   on the same database with a new credential key between a before and an after run.
 
+In a git worktree, run `bun install --frozen-lockfile` there first. Without its own
+`node_modules`, Bun resolves `@token-splitwise/sdk` to the main checkout's `src/sdk`, so both
+scripts refuse to start, and `tests/guards/local-packages.test.ts` fails.
+
 Both scripts describe their modes, knobs and exit codes under `--help`. `GOCACHE` and
 `GOMODCACHE` default to `tmp/cache/go-build` and `tmp/cache/go-mod` under the repo root when
 unset; logs go to `tmp/logs/`.

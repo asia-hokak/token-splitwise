@@ -62,6 +62,10 @@ esac
 (($# == 1)) || usage_error "expected exactly one argument"
 [[ -f $1/src/server/go.mod ]] || usage_error "not a server worktree (no src/server/go.mod): $1"
 worktree=$(cd -- "$1" && pwd -P)
+if ! bun "$SCRIPT_DIR/check-local-packages.ts"; then
+  printf 'gate: error: refusing to start: the tests would not run against %s/src\n' "$ROOT" >&2
+  exit 1
+fi
 
 unset TS_E2E_BASE_URL TS_E2E_RATE_LIMIT
 LOG_DIR=$ROOT/tmp/logs/gate-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
