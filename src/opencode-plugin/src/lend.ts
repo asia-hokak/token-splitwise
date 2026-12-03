@@ -32,6 +32,7 @@ const ACTION_LABELS: Record<ShareAction, string> = {
 }
 const SHARE_DAYS = [1, 7, 30] as const
 const MAX_TERMS_MODELS = 100
+const CREDENTIAL_MISSING = 'credential missing — re-enter it in the dashboard'
 
 interface Page<Item> {
   readonly items: readonly Item[]
@@ -105,7 +106,11 @@ async function shareProvider(
     options: providers.items.map((item) => ({
       title: providerName(item),
       value: item,
-      description: `${item.kind} · ${modelSummary(item.models)}`,
+      description: [
+        ...(item.credential_set === false ? [CREDENTIAL_MISSING] : []),
+        item.kind,
+        modelSummary(item.models),
+      ].join(' · '),
     })),
   })
   if (provider === undefined) return
@@ -137,7 +142,11 @@ async function shareProvider(
     title: 'Share provider?',
     message: `Share ${providerName(provider)} with ${recipient.name}: ${termsSummary(terms)}, ${
       approval === 'auto' ? 'usable right away' : 'access on request'
-    }.`,
+    }.${
+      provider.credential_set === false
+        ? ' Its credential is missing — re-enter it in the dashboard, or their requests will fail.'
+        : ''
+    }`,
     label: { confirm: 'Share' },
   })
   if (confirmed !== true) return

@@ -207,6 +207,55 @@ describe('lend: share a provider', () => {
     expect(toasts).toEqual([])
   })
 
+  test('warns about a missing credential but still lets the lender share', async () => {
+    const { ctx, shown, toasts } = fakeContext([
+      'Share a provider',
+      'Work Claude',
+      'Bob',
+      'Claude A',
+      '7 days',
+      '',
+      'Right away',
+      true,
+    ])
+    const { fetchImpl, requests } = server({
+      providers: [{ ...PROVIDER, credential_set: false }],
+      reply: () => Response.json(SHARE, { status: 201 }),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown[1]?.options?.[0]?.description).toContain(
+      'credential missing — re-enter it in the dashboard'
+    )
+    const confirm = shown.at(-1)
+    expect(confirm?.kind).toBe('confirm')
+    expect(confirm?.message).toContain(
+      'Its credential is missing — re-enter it in the dashboard'
+    )
+    expect(posts(requests)).toHaveLength(1)
+    expect(toasts.map((toast) => toast.variant)).toEqual(['success'])
+  })
+
+  test('shows no credential warning when the credential is set', async () => {
+    const { ctx, shown } = fakeContext([
+      'Share a provider',
+      'Work Claude',
+      'Bob',
+      'Claude A',
+      '7 days',
+      '',
+      'Right away',
+      false,
+    ])
+    const { fetchImpl } = server()
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    const texts = [shown[1]?.options?.[0]?.description, shown.at(-1)?.message]
+    expect(texts.join('\n')).not.toContain('credential')
+  })
+
   test('points to the dashboard when there is no provider to share', async () => {
     const { ctx, toasts } = fakeContext(['Share a provider'])
     const { fetchImpl } = server({ providers: [] })
