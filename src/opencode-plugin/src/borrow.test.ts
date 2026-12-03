@@ -137,8 +137,7 @@ describe('/borrow', () => {
     ).toEqual([
       {
         title: 'Bob Anthropic',
-        description:
-          'from Bob · Claude Sonnet 4.5, Claude Haiku 4.5 · $4.25 left · until 2026-12-31 00:00 UTC',
+        description: 'from Bob · $4.25 left · until 2026-12-31 00:00 UTC',
         footer: 'ready',
         category: 'Friends',
       },
@@ -149,6 +148,30 @@ describe('/borrow', () => {
         category: 'Group: Alpha team',
       },
     ])
+  })
+
+  test('drops whole model details, not the expiry, from a row too long for the dialog', async () => {
+    const { ctx, shown } = fakeContext([undefined])
+    const { fetchImpl } = server([
+      {
+        ...usable,
+        provider: {
+          ...usable.provider,
+          models: [
+            { id: 'ts-newuser-title-with-a-much-longer-model-name' },
+            { id: 'another-model-with-a-long-name' },
+          ],
+        },
+      },
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    const [option] = shown[0]?.options ?? []
+    expect(option?.description).toBe(
+      'from Bob · $4.25 left · until 2026-12-31 00:00 UTC'
+    )
+    expect(option?.footer).toBe('ready')
   })
 
   test('says which token-splitwise model to pick for a usable share, without asking', async () => {

@@ -44,14 +44,18 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
     })
     return
   }
-  const item = await selectWide(ui, {
-    title:
-      typeof page.next_cursor === 'string'
-        ? `Shared with you (first ${PAGE_LIMIT})`
-        : 'Shared with you',
-    placeholder: 'Search providers',
-    options: page.items.map((item) => toOption(item, groupOf(item))),
-  })
+  const item = await selectWide(
+    ui,
+    {
+      title:
+        typeof page.next_cursor === 'string'
+          ? `Shared with you (first ${PAGE_LIMIT})`
+          : 'Shared with you',
+      placeholder: 'Search providers',
+      options: page.items.map((item) => toOption(item, groupOf(item))),
+    },
+    'xlarge'
+  )
   if (item === undefined) return
   if (item.usable && item.share !== undefined) {
     await ui.dialog.alert(readyNotice(item, item.share))
@@ -78,8 +82,8 @@ export function toOption(
 ): SelectOption<Borrowable> {
   const details = [
     `from ${ownerName(item)}`,
-    modelSummary(item.provider.models),
     ...(item.share ? limits(item, item.share) : []),
+    modelSummary(item.provider.models),
     ...(requestGroup === undefined
       ? []
       : [`requested for group ${requestGroup}`]),

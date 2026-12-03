@@ -10,6 +10,11 @@ import type { SelectOption, Ui } from './tui'
 type Model = components['schemas']['Model']
 
 const MODELS_SHOWN = 3
+// OpenCode 2.4.1 cuts a select row (title, description, footer) at the dialog's width, mid-word
+// and without an ellipsis: inner widths measured on a terminal wider than the dialog.
+const ROW_WIDTH = { large: 80, xlarge: 108 } as const
+const TITLE_WIDTH = 61
+const DETAIL_SEPARATOR = ' · '
 
 // Names and messages are written by other users: control, format (bidi, zero-width) and lone
 // surrogate characters could move the cursor, restyle or reorder the text around them.
@@ -46,10 +51,41 @@ export async function selectWide<Value>(
   },
   size: 'large' | 'xlarge' = 'large'
 ): Promise<Value | undefined> {
-  const picked = ui.dialog.select(options)
+  const picked = ui.dialog.select({
+    ...options,
+    options: options.options.map((option) =>
+      fitDescription(option, ROW_WIDTH[size])
+    ),
+  })
   // select opens its dialog synchronously; the default size truncates descriptions.
   ui.dialog.set({ size })
   return picked
+}
+
+function fitDescription<Value>(
+  option: SelectOption<Value>,
+  rowWidth: number
+): SelectOption<Value> {
+  if (option.description === undefined) return option
+  // While a search is typed, OpenCode shows the category in the footer's place.
+  const footer = Math.max(width(option.footer), width(option.category))
+  const room =
+    rowWidth -
+    Math.min(width(option.title), TITLE_WIDTH) -
+    1 -
+    (footer === 0 ? 0 : footer + 1)
+  const [first = '', ...rest] = option.description.split(DETAIL_SEPARATOR)
+  let description = first
+  for (const detail of rest) {
+    const longer = `${description}${DETAIL_SEPARATOR}${detail}`
+    if (width(longer) > room) break
+    description = longer
+  }
+  return { ...option, description }
+}
+
+function width(text: string | undefined): number {
+  return text === undefined ? 0 : Bun.stringWidth(text)
 }
 
 // Usage costs are often fractions of a cent: rounding to cents would show real debts as $0.00.

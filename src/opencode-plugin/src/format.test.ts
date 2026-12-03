@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { count, plain, usd } from './format'
+import { count, plain, selectWide, usd } from './format'
+import { fakeContext } from './test-support'
 
 describe('plain', () => {
   test('keeps an emoji at the cut point whole', () => {
@@ -50,5 +51,34 @@ describe('count', () => {
   test('uses the singular for one', () => {
     expect(count(1, 'model')).toBe('1 model')
     expect(count(2, 'model')).toBe('2 models')
+  })
+})
+
+describe('selectWide', () => {
+  test('cuts a description at a detail boundary so the row fits the dialog', async () => {
+    const { ctx, shown } = fakeContext([undefined, undefined])
+    const options = [
+      {
+        title: 'Carol Title Mock',
+        value: 1,
+        description: `from Carol · no USD cap · until 2026-12-05 20:41 UTC · ${'model, '.repeat(3)}more`,
+        footer: 'ready',
+        category: 'Friends',
+      },
+      { title: 'Short', value: 2, description: 'from Bob · gpt-5' },
+    ]
+
+    await selectWide(ctx.ui, { title: 'Pick', options })
+    await selectWide(ctx.ui, { title: 'Pick', options }, 'xlarge')
+
+    expect(
+      shown.map((dialog) => dialog.options?.map((o) => o.description))
+    ).toEqual([
+      [
+        'from Carol · no USD cap · until 2026-12-05 20:41 UTC',
+        'from Bob · gpt-5',
+      ],
+      [options[0]?.description, 'from Bob · gpt-5'],
+    ])
   })
 })
