@@ -1044,6 +1044,12 @@ paths:
         are unaffected. A started stream the server stops ends with an SSE error event using
         the admission code for the reason: `share_revoked` (revoked, member removed, provider
         deleted), `share_expired` or `limit_exhausted`.
+        A started stream on a share with a USD limit ends with `limit_exhausted` when the
+        share's recorded spend reaches the limit: priced usage plus the whole reservation of
+        any request that ended without final usage; in-flight reservations do not count. This
+        happens at once when another request on the share settles and pushes spend to or past
+        the limit, and otherwise within about a second. A request-count limit never stops a
+        started stream.
         SSE error event: `data: {"error": {"message": <text>, "type": <type>, "code": <code>}}`,
         all three always present; `message` is plain language a user can act on, and clients
         show it as is. `type` is the OpenAI error type, so OpenAI-compatible clients do not
