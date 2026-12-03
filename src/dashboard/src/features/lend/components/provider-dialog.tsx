@@ -127,11 +127,13 @@ const serverFields: Record<string, keyof ProviderForm> = {
 
 type ProviderDialogProps = {
   provider: Provider | null
+  focusCredential?: boolean
   onOpenChange: (open: boolean) => void
 }
 
 export function ProviderDialog({
   provider,
+  focusCredential = false,
   onOpenChange,
 }: ProviderDialogProps) {
   const isEdit = provider !== null
@@ -205,7 +207,14 @@ export function ProviderDialog({
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className='sm:max-w-xl'>
+      <DialogContent
+        className='sm:max-w-xl'
+        onOpenAutoFocus={(event) => {
+          if (!focusCredential) return
+          event.preventDefault()
+          form.setFocus('credential')
+        }}
+      >
         <DialogHeader className='text-start'>
           <DialogTitle>
             {isEdit ? `Edit ${provider.display_name}` : 'Add provider'}

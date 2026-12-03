@@ -224,6 +224,35 @@ describe('Lend lists', () => {
 describe('Providers', () => {
   const secret = 'synthetic-upstream-credential'
 
+  test('flags a provider whose credential is missing and jumps to re-entering it', async () => {
+    const broken: Provider = {
+      ...claude,
+      id: 'p_broken',
+      display_name: 'Broken Key',
+      credential_set: false,
+    }
+    serve({ providers: () => page([claude, broken]) })
+    renderPage(<Lend />)
+
+    const [ok, missing] = rowsOf(await table('Your providers'))
+    const flag = /^Credential missing or unreadable/
+    expect(within(ok!).queryByRole('button', { name: flag }) === null).toBe(
+      true
+    )
+    fireEvent.click(
+      within(missing!).getByRole('button', {
+        name: 'Credential missing or unreadable — re-enter it for Broken Key',
+      })
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    const credential = within(dialog).getByLabelText('API key')
+    await waitFor(() =>
+      expect(document.activeElement === credential).toBe(true)
+    )
+    expect((credential as HTMLInputElement).value).toBe('')
+  })
+
   test('creates a provider and never renders the API key back', async () => {
     let providers = [claude]
     const created: Provider = {

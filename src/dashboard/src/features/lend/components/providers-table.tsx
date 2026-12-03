@@ -16,6 +16,24 @@ type Provider = components['schemas']['Provider']
 
 const helper = createColumnHelper<DataTableFeatures, Provider>()
 
+function MissingCredential({ provider }: { provider: Provider }) {
+  const { setDialog } = useLend()
+  return (
+    <Button
+      size='sm'
+      variant='outline'
+      aria-label={`Credential missing or unreadable — re-enter it for ${provider.display_name}`}
+      className='h-auto border-warning py-1 text-start whitespace-normal text-warning hover:bg-background hover:text-warning hover:underline'
+      onClick={() =>
+        setDialog({ type: 'provider-edit', provider, focus: 'credential' })
+      }
+    >
+      <TriangleAlert aria-hidden />
+      Credential missing or unreadable — re-enter it
+    </Button>
+  )
+}
+
 function ProviderActions({ provider }: { provider: Provider }) {
   const { setDialog } = useLend()
   return (
@@ -79,10 +97,7 @@ const columns = helper.columns([
           Stored
         </span>
       ) : (
-        <span className='inline-flex items-center gap-1.5'>
-          <TriangleAlert aria-hidden className='size-4 text-warning' />
-          Missing
-        </span>
+        <MissingCredential provider={row.original} />
       ),
   }),
   helper.display({

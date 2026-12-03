@@ -38,7 +38,13 @@ export function LendDialogs() {
     case 'provider-create':
       return <ProviderDialog provider={null} onOpenChange={close} />
     case 'provider-edit':
-      return <ProviderDialog provider={dialog.provider} onOpenChange={close} />
+      return (
+        <ProviderDialog
+          provider={dialog.provider}
+          focusCredential={dialog.focus === 'credential'}
+          onOpenChange={close}
+        />
+      )
     case 'provider-delete': {
       const name = dialog.provider.display_name
       return (
