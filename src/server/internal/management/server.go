@@ -103,6 +103,7 @@ func wire(ctx context.Context, cfg Config, pool *pgxpool.Pool, deps *handlerDeps
 	routes := []api.Route{healthRoute, hub.route()}
 	routes = append(routes, notificationRoutes(pool)...)
 	routes = append(routes, auth.Routes(authService)...)
+	routes = append(routes, resource.Routes(resources)...)
 	ledgerSvc := ledger.New(pool)
 	routes = append(routes, ledger.NewHandler(ledgerSvc).Routes()...)
 
