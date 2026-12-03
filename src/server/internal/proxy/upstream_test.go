@@ -53,7 +53,7 @@ func chatRequest(t *testing.T, body, upstreamModel string, maxOutput int) parsed
 	t.Helper()
 	req, err := parseChatRequest([]byte(body))
 	if err != nil {
-		t.Fatalf("ParseChatRequest: %v", err)
+		t.Fatalf("parseChatRequest: %v", err)
 	}
 	req.UpstreamModel, req.MaxOutputTokens = upstreamModel, maxOutput
 	return req
