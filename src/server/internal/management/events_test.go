@@ -141,7 +141,7 @@ func TestEventsReplayAfterLastEventID(t *testing.T) {
 	newest := notify(t, pool, alice, "newest")
 
 	s, _ := openStream(t, srv, alice, oldest)
-	for _, want := range []string{middle, newest} {
+	for _, want := range []string{oldest, middle, newest} {
 		f := s.next(t)
 		var ev struct {
 			Type         string `json:"type"`
@@ -157,6 +157,20 @@ func TestEventsReplayAfterLastEventID(t *testing.T) {
 		}
 	}
 	s.none(t, 300*time.Millisecond)
+	s.cancel()
+
+	s, _ = openStream(t, srv, alice, newest)
+	for _, want := range []string{oldest, middle, newest} {
+		if f := s.next(t); f.id != want {
+			t.Fatalf("resume at the latest id: frame %+v, want %s", f, want)
+		}
+	}
+	s.none(t, 300*time.Millisecond)
+	live := notify(t, pool, alice, "live")
+	if f := s.next(t); f.id != live {
+		t.Fatalf("frame %+v, want the live notification %s", f, live)
+	}
+	s.none(t, 300*time.Millisecond)
 }
 
 func TestEventsReplayNeedsAnIssuedLastEventID(t *testing.T) {
@@ -168,7 +182,7 @@ func TestEventsReplayNeedsAnIssuedLastEventID(t *testing.T) {
 	newest := notify(t, pool, alice, "newest")
 
 	s, _ := openStream(t, srv, alice, bobs)
-	for _, want := range []string{middle, newest} {
+	for _, want := range []string{oldest, middle, newest} {
 		if f := s.next(t); f.id != want {
 			t.Fatalf("another user's id: frame %+v, want %s", f, want)
 		}
@@ -181,26 +195,84 @@ func TestEventsReplayNeedsAnIssuedLastEventID(t *testing.T) {
 		last = '1'
 	}
 	mutated := oldest[:35] + string(last)
-	latest := newest
-	for _, tc := range []struct {
-		name string
-		id   func() string
-	}{
-		{"all-zero id", func() string { return zeroID }},
-		{"mutated real id", func() string { return mutated }},
-		{"latest issued id", func() string { return latest }},
+	for _, tc := range []struct{ name, id string }{
+		{"all-zero id", zeroID},
+		{"mutated real id", mutated},
+		{"uppercase never-issued id", strings.ToUpper(mutated)},
 	} {
-		s, resp := openStream(t, srv, alice, tc.id())
+		s, resp := openStream(t, srv, alice, tc.id)
 		if s == nil {
 			t.Fatalf("%s: status %d", tc.name, resp.StatusCode)
 		}
 		s.none(t, 300*time.Millisecond)
-		latest = notify(t, pool, alice, "live")
-		if f := s.next(t); f.id != latest {
-			t.Fatalf("%s: frame %+v, want the live notification %s", tc.name, f, latest)
+		live := notify(t, pool, alice, "live")
+		if f := s.next(t); f.id != live {
+			t.Fatalf("%s: frame %+v, want the live notification %s", tc.name, f, live)
 		}
 		s.cancel()
 	}
+}
+
+func TestEventsResumeReplaysALowerIDThatCommittedLate(t *testing.T) {
+	pool, _, srv := newEventServer(t)
+	alice := newUserID(t, pool, "alice")
+	ctx := context.Background()
+	slow, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slow.Rollback(ctx)
+	if err := storage.InsertNotification(ctx, slow, storage.Notification{UserID: alice, Kind: "friend_request", Title: "slow"}); err != nil {
+		t.Fatal(err)
+	}
+	var early string
+	if err := slow.QueryRow(ctx, `SELECT id::text FROM notifications WHERE user_id = $1`, alice).Scan(&early); err != nil {
+		t.Fatal(err)
+	}
+
+	s, _ := openStream(t, srv, alice, "")
+	s.none(t, 300*time.Millisecond)
+	late := notify(t, pool, alice, "fast")
+	if f := s.next(t); f.id != late {
+		t.Fatalf("frame %+v, want the committed notification %s", f, late)
+	}
+	s.cancel()
+	<-s.closed
+	if err := slow.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	s, _ = openStream(t, srv, alice, late)
+	for _, want := range []string{early, late} {
+		if f := s.next(t); f.id != want {
+			t.Fatalf("resume after %s: frame %+v, want %s", late, f, want)
+		}
+	}
+	s.none(t, 300*time.Millisecond)
+}
+
+func TestEventsResumeReplaysOnlyTheWindow(t *testing.T) {
+	pool, _, srv := newEventServer(t)
+	alice := newUserID(t, pool, "alice")
+	at := func(shift string) string {
+		var id string
+		if err := pool.QueryRow(context.Background(), `INSERT INTO notifications (id, user_id, kind, title)
+			VALUES (uuidv7($2::interval), $1, 'friend_request', 'shifted') RETURNING id::text`, alice, shift).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	at("-20 seconds")
+	inside := at("-5 seconds")
+	resume := notify(t, pool, alice, "resume point")
+
+	s, _ := openStream(t, srv, alice, resume)
+	for _, want := range []string{inside, resume} {
+		if f := s.next(t); f.id != want {
+			t.Fatalf("frame %+v, want %s", f, want)
+		}
+	}
+	s.none(t, 300*time.Millisecond)
 }
 
 func TestEventsSendALowerIDThatCommitsLate(t *testing.T) {

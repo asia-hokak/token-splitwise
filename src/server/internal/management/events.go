@@ -177,9 +177,10 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 	defer h.unsubscribe(userID, wake)
 
 	// Subscribe before taking the starting point, so nothing committed in between is lost.
-	// Replay starts after Last-Event-ID only if this server issued it, to anyone: an id it never
-	// issued replays nothing, so the stream starts after the caller's latest notification.
-	// One snapshot: a row committing after it is live even if its id is below the cursor.
+	// Replay starts lateCommitWindow before Last-Event-ID only if this server issued it, to
+	// anyone, so a row that committed late is replayed rather than lost. An id it never issued
+	// replays nothing: the stream starts after the caller's latest notification, and one
+	// snapshot marks the rows already visible as sent, so only rows committing later are live.
 	var cursor string
 	sent := map[string]struct{}{}
 	err := pgx.BeginTxFunc(ctx, h.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -188,6 +189,9 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 				(SELECT id FROM notifications WHERE user_id = $1 ORDER BY id DESC LIMIT 1),
 				$2::uuid)::text`, userID, zeroID, lastEventID).Scan(&cursor); err != nil {
 			return err
+		}
+		if cursor == lastEventID {
+			return nil
 		}
 		rows, err := tx.Query(ctx, `SELECT id::text FROM notifications
 			WHERE user_id = $1 AND id > $2::uuid AND id <= $3::uuid`, userID, windowStart(cursor), cursor)
