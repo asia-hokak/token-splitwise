@@ -1,17 +1,4 @@
-/* Token Splitwise — semantic colour tokens.
- * GENERATED. Do not hand-edit: edit the palette source and regenerate, and read
- * the design guideline's palette table, which documents the raw-colour -> token
- * mapping, the sources, and the chart-palette validation behind --chart-*.
- *
- * Sources: Catppuccin palette.json (catppuccin/palette), Nord (nordtheme/nord),
- * Dracula (dracula/dracula-theme README), One Dark (atom/one-dark-syntax),
- * Tokyo Night Storm (folke/tokyonight.nvim).
- *
- * SPEC requires Catppuccin Mocha/Latte: those are :root and .dark. The rest are
- * opt-in via data-theme on <html>.
- */
-
-/* Light default — Catppuccin Latte */
+/* Semantic colour tokens: :root is Catppuccin Latte, .dark is Mocha, data-theme on <html> selects the rest. */
 :root {
   --radius: 0.625rem;
   --background: #e6e9ef;
@@ -54,8 +41,6 @@
   --chart-5: #8b1a74;
 }
 
-
-/* Dark default — Catppuccin Mocha */
 .dark {
   --background: #181825;
   --foreground: #cdd6f4;
@@ -97,8 +82,6 @@
   --chart-5: #ac79e4;
 }
 
-
-/* Catppuccin, explicit */
 [data-theme='catppuccin'] {
   --background: #e6e9ef;
   --foreground: #4c4f69;
@@ -181,8 +164,6 @@
   --chart-5: #ac79e4;
 }
 
-
-/* Catppuccin Frappé — dark only */
 [data-theme='catppuccin-frappe'],
 [data-theme='catppuccin-frappe'].dark {
   --background: #292c3c;
@@ -225,8 +206,6 @@
   --chart-5: #b675dc;
 }
 
-
-/* Catppuccin Macchiato — dark only */
 [data-theme='catppuccin-macchiato'],
 [data-theme='catppuccin-macchiato'].dark {
   --background: #1e2030;
@@ -269,8 +248,6 @@
   --chart-5: #ab79e4;
 }
 
-
-/* Mono — strictly achromatic chrome; see palettes.md for the status-colour caveat */
 [data-theme='mono'] {
   --background: #ffffff;
   --foreground: #000000;
@@ -353,8 +330,6 @@
   --chart-5: #4a4a4a;
 }
 
-
-/* One Dark — dark only */
 [data-theme='one-dark'],
 [data-theme='one-dark'].dark {
   --background: #282c34;
@@ -397,8 +372,6 @@
   --chart-5: #bf71d5;
 }
 
-
-/* Nord — dark only */
 [data-theme='nord'],
 [data-theme='nord'].dark {
   --background: #2e3440;
@@ -441,8 +414,6 @@
   --chart-5: #cd6cc0;
 }
 
-
-/* Dracula — dark only */
 [data-theme='dracula'],
 [data-theme='dracula'].dark {
   --background: #282a36;
@@ -485,8 +456,6 @@
   --chart-5: #e15eab;
 }
 
-
-/* Tokyo Night (Storm) — dark only */
 [data-theme='tokyo-night'],
 [data-theme='tokyo-night'].dark {
   --background: #24283b;
@@ -528,7 +497,6 @@
   --chart-4: #9c6900;
   --chart-5: #a57ce9;
 }
-
 
 @theme inline {
   --font-inter: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
