@@ -11,6 +11,7 @@ import plugin, {
   MAX_MODELS,
   type ModelInfo,
   type PluginContext,
+  type ProviderEditor,
   type ProviderInfo,
   parseModelList,
   setupProvider,
@@ -30,18 +31,41 @@ interface Added {
   models: readonly ModelInfo[]
 }
 
+/** `reload` reruns the registered transform, as OpenCode does, so each reload appends to `added`. */
 function fakeContext(options: Record<string, unknown> = {}) {
   const added: Added[] = []
+  const editor: ProviderEditor = { add: (input) => added.push(input) }
+  const transforms: ((editor: ProviderEditor) => void)[] = []
   const ctx: PluginContext = {
     options,
     provider: {
       transform: async (callback) => {
-        callback({ add: (input) => added.push(input) })
+        transforms.push(callback)
+        callback(editor)
         return { dispose: async () => {} }
       },
+      reload: async () => transforms.forEach((callback) => callback(editor)),
     },
   }
   return { ctx, added }
+}
+
+const stops: (() => void)[] = []
+
+async function setup(
+  ctx: PluginContext,
+  env: Record<string, string>,
+  fetchImpl: typeof fetch,
+  refreshMs?: number
+) {
+  const stop = await setupProvider(ctx, env, fetchImpl, refreshMs)
+  if (stop) stops.push(stop)
+  return stop
+}
+
+async function waitFor(condition: () => boolean) {
+  for (let tries = 0; tries < 400 && !condition(); tries++) await Bun.sleep(5)
+  expect(condition()).toBe(true)
 }
 
 function stubFetch(
@@ -74,6 +98,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  stops.splice(0).forEach((stop) => stop())
   const printed = [warnSpy, logSpy, errorSpy]
     .flatMap((spy) => spy.mock.calls.flat())
     .join('\n')
@@ -92,7 +117,7 @@ describe('setupProvider', () => {
       modelList(['01JD/claude-sonnet-4-5', 'prov_1/gpt-5'])
     )
 
-    await setupProvider(ctx, ENV, fetchImpl)
+    await setup(ctx, ENV, fetchImpl)
 
     expect(requests).toHaveLength(1)
     expect(requests[0]?.url).toBe('https://splitwise.test/v1/models')
@@ -130,7 +155,7 @@ describe('setupProvider', () => {
       throw new TypeError(`connect ECONNREFUSED; Authorization: Bearer ${KEY}`)
     })
 
-    await setupProvider(ctx, ENV, fetchImpl)
+    await setup(ctx, ENV, fetchImpl)
 
     expect(added).toHaveLength(1)
     expect(added[0]?.models).toEqual([])
@@ -145,7 +170,7 @@ describe('setupProvider', () => {
       throw new DOMException('The operation timed out.', 'TimeoutError')
     })
 
-    await setupProvider(ctx, ENV, fetchImpl)
+    await setup(ctx, ENV, fetchImpl)
 
     expect(added[0]?.models).toEqual([])
     expect(warnSpy.mock.calls[0]?.[0]).toContain(
@@ -162,7 +187,7 @@ describe('setupProvider', () => {
       )
     )
 
-    await setupProvider(ctx, ENV, fetchImpl)
+    await setup(ctx, ENV, fetchImpl)
 
     expect(added[0]?.models).toEqual([])
     expect(warnSpy.mock.calls[0]?.[0]).toContain(
@@ -185,7 +210,7 @@ describe('setupProvider', () => {
     const { ctx, added } = fakeContext()
     const { fetchImpl } = stubFetch(respond)
 
-    await setupProvider(ctx, ENV, fetchImpl)
+    await setup(ctx, ENV, fetchImpl)
 
     expect(added[0]?.models).toEqual([])
     expect(warnSpy.mock.calls[0]?.[0]).toContain(expected)
@@ -195,7 +220,7 @@ describe('setupProvider', () => {
     const { ctx, added } = fakeContext()
     const { fetchImpl, requests } = stubFetch(() => modelList([]))
 
-    await setupProvider(
+    await setup(
       ctx,
       { TOKEN_SPLITWISE_URL: 'https://splitwise.test' },
       fetchImpl
@@ -212,13 +237,115 @@ describe('setupProvider', () => {
     const { ctx, added } = fakeContext({ apiKey: KEY })
     const { fetchImpl, requests } = stubFetch(() => modelList([]))
 
-    await setupProvider(ctx, ENV, fetchImpl)
+    await setup(ctx, ENV, fetchImpl)
 
     expect(requests).toHaveLength(0)
     expect(added).toHaveLength(0)
     expect(warnSpy.mock.calls[0]?.[0]).toContain(
       'not configured: unknown plugin option "apiKey"'
     )
+  })
+
+  test('reloads the provider with the new models when the list changes', async () => {
+    const { ctx, added } = fakeContext()
+    let ids = ['s1/model-a']
+    const { fetchImpl, requests } = stubFetch(() => modelList(ids))
+
+    await setup(ctx, ENV, fetchImpl, 1)
+    ids = ['s1/model-a', 's2/model-b']
+    await waitFor(() => added.length === 2)
+    const requestsBefore = requests.length
+    await waitFor(() => requests.length >= requestsBefore + 3)
+
+    expect(added).toHaveLength(2)
+    expect(added[1]?.models.map((model) => model.id)).toEqual([
+      's1/model-a',
+      's2/model-b',
+    ])
+    expect(requests.every((request) => request.redirect === 'error')).toBe(true)
+    expect(warnSpy).not.toHaveBeenCalled()
+  })
+
+  test('keeps the current models while the refresh fails, quietly', async () => {
+    const { ctx, added } = fakeContext()
+    let up = true
+    const { fetchImpl, requests } = stubFetch(() => {
+      if (up) return modelList(['s1/model-a'])
+      throw new TypeError('connect ECONNREFUSED')
+    })
+
+    await setup(ctx, ENV, fetchImpl, 1)
+    up = false
+    await waitFor(() => requests.length >= 4)
+
+    expect(added).toHaveLength(1)
+    expect(added[0]?.models.map((model) => model.id)).toEqual(['s1/model-a'])
+    expect(warnSpy).not.toHaveBeenCalled()
+  })
+
+  test('adds the models once the server answers after a failed start', async () => {
+    const { ctx, added } = fakeContext()
+    let up = false
+    const { fetchImpl } = stubFetch(() => {
+      if (up) return modelList(['s1/model-a'])
+      throw new TypeError('connect ECONNREFUSED')
+    })
+
+    await setup(ctx, ENV, fetchImpl, 1)
+    expect(added[0]?.models).toEqual([])
+    up = true
+    await waitFor(() => added.length === 2)
+
+    expect(added[1]?.models.map((model) => model.id)).toEqual(['s1/model-a'])
+  })
+
+  test('retries a failed reload at the next refresh', async () => {
+    const { ctx, added } = fakeContext()
+    let failures = 1
+    const flaky: PluginContext = {
+      ...ctx,
+      provider: {
+        ...ctx.provider,
+        reload: async () => {
+          if (failures-- > 0) throw new Error('reload failed')
+          await ctx.provider.reload()
+        },
+      },
+    }
+    let ids = ['s1/model-a']
+    const { fetchImpl } = stubFetch(() => modelList(ids))
+
+    await setup(flaky, ENV, fetchImpl, 1)
+    ids = ['s1/model-a', 's2/model-b']
+    await waitFor(() => added.length === 2)
+
+    expect(added[1]?.models.map((model) => model.id)).toEqual([
+      's1/model-a',
+      's2/model-b',
+    ])
+    expect(warnSpy.mock.calls).toEqual([
+      [
+        '[token-splitwise] reloading the model list failed; retrying at the next refresh',
+      ],
+    ])
+  })
+
+  test('stops refreshing when unloaded mid-refresh, without reloading', async () => {
+    const { ctx, added } = fakeContext()
+    const { promise: answered, resolve: answer } =
+      Promise.withResolvers<Response>()
+    const { fetchImpl, requests } = stubFetch(() =>
+      requests.length === 1 ? modelList(['s1/model-a']) : answered
+    )
+
+    const stop = await setup(ctx, ENV, fetchImpl, 1)
+    await waitFor(() => requests.length === 2)
+    stop?.()
+    answer(modelList(['s1/model-a', 's2/model-b']))
+    await Bun.sleep(30)
+
+    expect(requests).toHaveLength(2)
+    expect(added).toHaveLength(1)
   })
 
   test('the default export is a plugin with id token-splitwise', () => {

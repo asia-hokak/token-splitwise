@@ -2,12 +2,14 @@ import { type Env, loadConfig } from './config'
 
 export const PROVIDER_ID = 'token-splitwise'
 export const MAX_MODELS = 200
+export const MODELS_REFRESH_MS = 30_000
 const MODELS_TIMEOUT_MS = 5_000
 // No "#": OpenCode parses `provider/model#variant`, so a "#" would split the id.
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$/
 
-// Hand-typed slice of @opencode/plugin 2.4.1 (Context, ProviderEditor.add) and @opencode/schema
-// (Provider.Info, Model.Info): the real package would pull effect and the AI SDK into devDeps.
+// Hand-typed slice of @opencode/plugin 2.4.1 (Context, ProviderEditor.add, provider.reload) and
+// @opencode/schema (Provider.Info, Model.Info): the real package would pull effect and the AI SDK
+// into devDeps.
 export interface ProviderInfo {
   id: string
   name: string
@@ -38,6 +40,7 @@ export interface PluginContext {
   readonly options: Readonly<Record<string, unknown>>
   readonly provider: {
     transform(callback: (editor: ProviderEditor) => void): Promise<unknown>
+    reload(): Promise<void>
   }
 }
 
@@ -54,12 +57,17 @@ export default {
   setup: (ctx: PluginContext) => setupProvider(ctx, process.env, fetch),
 }
 
-/** If GET /v1/models fails, the provider is still added, without models. */
+/**
+ * If GET /v1/models fails, the provider is still added, without models. The list is fetched
+ * again every `refreshMs` and the provider reloaded when it changed; a failed fetch keeps the
+ * current list. Returns the function that stops refreshing.
+ */
 export async function setupProvider(
   ctx: PluginContext,
   env: Env,
-  fetchImpl: typeof fetch
-): Promise<void> {
+  fetchImpl: typeof fetch,
+  refreshMs = MODELS_REFRESH_MS
+): Promise<(() => void) | undefined> {
   const loaded = loadConfig(ctx.options, env)
   if (loaded.status === 'not_configured') {
     warn(`not configured: ${loaded.reason}`)
@@ -81,7 +89,7 @@ export async function setupProvider(
       `ignored ${models.skipped} model entries from GET /v1/models (invalid id, duplicate or over ${MAX_MODELS})`
     )
   }
-  const ids = models.ok ? models.ids : []
+  let ids = models.ok ? models.ids : []
 
   await ctx.provider.transform((editor) => {
     editor.add({
@@ -95,6 +103,32 @@ export async function setupProvider(
       models: ids.map(toModelInfo),
     })
   })
+
+  let stopped = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const refresh = async () => {
+    const next = await fetchModelList(proxyBaseUrl, apiKey, fetchImpl)
+    if (!stopped && next.ok && !sameIds(next.ids, ids)) {
+      const previous = ids
+      ids = next.ids
+      try {
+        await ctx.provider.reload()
+      } catch {
+        ids = previous
+        warn('reloading the model list failed; retrying at the next refresh')
+      }
+    }
+    if (!stopped) timer = setTimeout(refresh, refreshMs)
+  }
+  timer = setTimeout(refresh, refreshMs)
+  return () => {
+    stopped = true
+    clearTimeout(timer)
+  }
+}
+
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, index) => id === b[index])
 }
 
 export async function fetchModelList(
