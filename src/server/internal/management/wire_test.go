@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -16,12 +17,18 @@ import (
 
 func wiredHandler(t *testing.T) (http.Handler, *pgxpool.Pool) {
 	t.Helper()
+	h, pool, _ := wiredHub(t)
+	return h, pool
+}
+
+func wiredHub(t *testing.T) (http.Handler, *pgxpool.Pool, *eventHub) {
+	t.Helper()
 	pool := storagetest.NewDB(t)
 	deps := testDeps()
 	deps.pool = pool
 	cfg := Config{CredentialKey: make([]byte, 32)}
 	rand.Read(cfg.CredentialKey)
-	routes, _, err := wire(t.Context(), cfg, pool, deps)
+	routes, hub, err := wire(t.Context(), cfg, pool, deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +36,7 @@ func wiredHandler(t *testing.T) (http.Handler, *pgxpool.Pool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return h, pool
+	return h, pool, hub
 }
 
 func serveJSON(h http.Handler, method, path, bearer string, body any) *httptest.ResponseRecorder {
@@ -99,5 +106,31 @@ func TestWiredShareRevocationLetsFriendsPart(t *testing.T) {
 	var n int
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM friendships`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("friendship rows = %d, %v", n, err)
+	}
+}
+
+func TestWiredEventStreamFollowsItsSession(t *testing.T) {
+	h, _, hub := wiredHub(t)
+	hub.recheck = 50 * time.Millisecond
+	srv := httptest.NewServer(h)
+	t.Cleanup(func() { hub.close(); srv.Close() })
+	_, token := register(t, h, "alice")
+
+	s, resp := openStream(t, srv, token, "")
+	if s == nil {
+		t.Fatalf("open stream = %d", resp.StatusCode)
+	}
+	select {
+	case <-s.closed:
+		t.Fatal("stream with a valid session ended at a re-check")
+	case <-time.After(300 * time.Millisecond):
+	}
+	if rec := serveJSON(h, http.MethodPost, "/api/auth/logout", token, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("logout = %d %s", rec.Code, rec.Body)
+	}
+	select {
+	case <-s.closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream outlived logout")
 	}
 }

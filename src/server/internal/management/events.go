@@ -19,7 +19,9 @@ import (
 const (
 	notifyChannel      = "ts_notifications"
 	maxStreamsPerUser  = 5
+	maxStreamsTotal    = 1000
 	heartbeatEvery     = 25 * time.Second
+	sessionRecheck     = time.Minute
 	replayBatch        = 100
 	listenBackoffStart = 100 * time.Millisecond
 	listenBackoffMax   = 10 * time.Second
@@ -31,21 +33,28 @@ const (
 type eventHub struct {
 	pool *pgxpool.Pool
 	done chan struct{}
+	// sessionAuth re-checks a stream's session at most once per recheck, before a send and on
+	// a timer, so logout or expiry ends the stream. Unset, every stream ends at its first recheck.
+	sessionAuth SessionAuthenticator
+	recheck     time.Duration
+	maxStreams  int
 
 	mu        sync.Mutex
 	streams   map[string]map[chan struct{}]struct{}
+	total     int
 	closeOnce sync.Once
 }
 
 func newEventHub(pool *pgxpool.Pool) *eventHub {
-	return &eventHub{pool: pool, done: make(chan struct{}), streams: map[string]map[chan struct{}]struct{}{}}
+	return &eventHub{pool: pool, done: make(chan struct{}), streams: map[string]map[chan struct{}]struct{}{},
+		recheck: sessionRecheck, maxStreams: maxStreamsTotal}
 }
 
 // subscribe returns a wake channel; it holds at most one pending wake-up, so bursts coalesce.
 func (h *eventHub) subscribe(userID string) (chan struct{}, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if len(h.streams[userID]) >= maxStreamsPerUser {
+	if len(h.streams[userID]) >= maxStreamsPerUser || h.total >= h.maxStreams {
 		return nil, false
 	}
 	if h.streams[userID] == nil {
@@ -53,6 +62,7 @@ func (h *eventHub) subscribe(userID string) (chan struct{}, bool) {
 	}
 	wake := make(chan struct{}, 1)
 	h.streams[userID][wake] = struct{}{}
+	h.total++
 	return wake, true
 }
 
@@ -60,6 +70,7 @@ func (h *eventHub) unsubscribe(userID string, wake chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.streams[userID], wake)
+	h.total--
 	if len(h.streams[userID]) == 0 {
 		delete(h.streams, userID)
 	}
@@ -174,7 +185,16 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 
 	heartbeat := time.NewTicker(heartbeatEvery)
 	defer heartbeat.Stop()
+	recheck := time.NewTicker(h.recheck)
+	defer recheck.Stop()
+	checkedAt := time.Now() // the middleware just authenticated this request
 	for {
+		if time.Since(checkedAt) >= h.recheck {
+			if !h.sessionValid(r, userID) {
+				return
+			}
+			checkedAt = time.Now()
+		}
 		next, err := h.send(ctx, w, rc, userID, cursor)
 		if err != nil {
 			if ctx.Err() == nil && !errors.Is(err, errClientGone) {
@@ -189,12 +209,31 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 		case <-h.done:
 			return
 		case <-wake:
+		case <-recheck.C:
+			checkedAt = time.Time{}
 		case <-heartbeat.C:
 			if _, err := fmt.Fprint(w, ": heartbeat\n\n"); err != nil || rc.Flush() != nil {
 				return
 			}
 		}
 	}
+}
+
+func (h *eventHub) sessionValid(r *http.Request, userID string) bool {
+	if h.sessionAuth == nil {
+		return false
+	}
+	token, hasBearer := bearerToken(r)
+	if !hasBearer {
+		if c, err := r.Cookie(api.SessionCookie); err == nil {
+			token = c.Value
+		}
+	}
+	id, _, err := h.sessionAuth(r.Context(), token)
+	if err != nil && !errors.Is(err, api.ErrUnauthenticated) && r.Context().Err() == nil {
+		slog.WarnContext(r.Context(), "event stream session check", "request_id", api.RequestID(r.Context()), "error", err)
+	}
+	return err == nil && id == userID
 }
 
 var errClientGone = errors.New("client gone")

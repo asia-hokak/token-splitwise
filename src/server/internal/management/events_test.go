@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,10 +92,15 @@ func (s *stream) none(t *testing.T, wait time.Duration) {
 	}
 }
 
-func newEventServer(t *testing.T) (*pgxpool.Pool, *eventHub, *httptest.Server) {
+// configure runs before the server starts, so the handlers never race with it.
+func newEventServer(t *testing.T, configure ...func(*eventHub)) (*pgxpool.Pool, *eventHub, *httptest.Server) {
 	t.Helper()
 	pool := storagetest.NewDB(t)
 	hub := newEventHub(pool)
+	hub.sessionAuth = userIDAuth
+	for _, c := range configure {
+		c(hub)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
 	go func() { hub.listen(ctx); close(stopped) }()
@@ -233,6 +239,74 @@ func TestEventsCloseEndsStreams(t *testing.T) {
 	case <-s.closed:
 	case <-time.After(2 * time.Second):
 		t.Fatal("stream still open after hub.close")
+	}
+}
+
+func TestEventsSessionCheckIsCached(t *testing.T) {
+	var checks atomic.Int32
+	pool, _, srv := newEventServer(t, func(h *eventHub) {
+		h.sessionAuth = func(ctx context.Context, token string) (string, string, error) {
+			checks.Add(1)
+			return userIDAuth(ctx, token)
+		}
+	})
+	alice := newUserID(t, pool, "alice")
+	s, _ := openStream(t, srv, alice, "")
+	for range 5 {
+		live := notify(t, pool, alice, "live")
+		if f := s.next(t); f.id != live {
+			t.Fatalf("frame %+v, want %s", f, live)
+		}
+	}
+	if n := checks.Load(); n != 0 {
+		t.Fatalf("session re-checked %d times within one interval", n)
+	}
+}
+
+func TestEventsEndWhenSessionEnds(t *testing.T) {
+	var revoked atomic.Bool
+	pool, _, srv := newEventServer(t, func(h *eventHub) {
+		h.recheck = 50 * time.Millisecond
+		h.sessionAuth = func(ctx context.Context, token string) (string, string, error) {
+			if revoked.Load() {
+				return "", "", api.ErrUnauthenticated
+			}
+			return userIDAuth(ctx, token)
+		}
+	})
+	s, _ := openStream(t, srv, newUserID(t, pool, "alice"), "")
+	select {
+	case <-s.closed:
+		t.Fatal("stream ended while the session was valid")
+	case <-time.After(300 * time.Millisecond):
+	}
+	revoked.Store(true)
+	select {
+	case <-s.closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream outlived its session")
+	}
+}
+
+func TestEventsGlobalStreamCap(t *testing.T) {
+	pool, _, srv := newEventServer(t, func(h *eventHub) { h.maxStreams = 2 })
+	alice, bob, carol := newUserID(t, pool, "alice"), newUserID(t, pool, "bob"), newUserID(t, pool, "carol")
+	first, _ := openStream(t, srv, alice, "")
+	if s, resp := openStream(t, srv, bob, ""); s == nil {
+		t.Fatalf("second stream = %d", resp.StatusCode)
+	}
+	if _, resp := openStream(t, srv, carol, ""); resp.StatusCode != 429 || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("stream over the global cap = %d", resp.StatusCode)
+	}
+	first.cancel()
+	<-first.closed
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if s, _ := openStream(t, srv, carol, ""); s != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a closed stream never freed its slot")
+		}
 	}
 }
 
