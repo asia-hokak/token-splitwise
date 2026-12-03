@@ -23,6 +23,8 @@ export const PRICED_MODEL = "ts-mock-priced";
 export const UNPRICED_MODEL = "ts-mock-unpriced";
 // nano-USD per token: input 1000, output 2000, cache_read 500, cache_write 1250, reasoning 2000.
 export const RATE_CARD = { source: "synthetic-test-fixture", version: "synthetic-v1" } as const;
+export const INPUT_TOKEN_NANO = 1_000n;
+export const OUTPUT_TOKEN_NANO = 2_000n;
 
 // Untyped JSON: each test asserts the fields it relies on.
 export type Json = any;
@@ -155,7 +157,7 @@ export async function befriend(from: User, to: User): Promise<Json> {
 export type Lent = { provider: Json; credential: string };
 
 // A unique credential per provider lets tests count that provider's upstream calls.
-export async function createMockProvider(owner: User, models: string[]): Promise<Lent> {
+export async function createMockProvider(owner: User, models: string[], fields: Json = {}): Promise<Lent> {
   const mock = await mockUpstream();
   const credential = `mock-cred-${crypto.randomUUID()}`;
   const res = await call("POST", "/providers", {
@@ -167,6 +169,7 @@ export async function createMockProvider(owner: User, models: string[]): Promise
       credential,
       models,
       visibility: "friends",
+      ...fields,
     },
   });
   if (res.status !== 201) {

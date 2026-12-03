@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   BASE,
+  INPUT_TOKEN_NANO,
   PRICED_MODEL,
   PROBE_TERMS,
   TEST_TIMEOUT_MS,
@@ -41,8 +42,6 @@ import {
 
 const STOP_WITHIN_MS = 10_000;
 const HOUR_MS = 3_600_000;
-// The rate card prices an input token at 1000 nano-USD.
-const INPUT_TOKEN_NANO = 1_000n;
 const PRICED_INPUT_TOKENS = 10;
 const PRICED_COST = BigInt(PRICED_INPUT_TOKENS) * INPUT_TOKEN_NANO;
 
