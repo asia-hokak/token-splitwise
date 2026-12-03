@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
 import { ApiError, type ClientAuth } from './client'
-import { streamEvents, type StreamedEvent, type StreamEventsOptions } from './event-stream'
+import {
+  MAX_MESSAGE_CHARS,
+  streamEvents,
+  type StreamedEvent,
+  type StreamEventsOptions,
+} from './event-stream'
 import type { Notification } from './events'
 import { useSpecRequest } from './test-support'
 
@@ -44,8 +49,15 @@ function body(chunks: Array<string | Uint8Array>, { end = true } = {}) {
   return { stream, isCancelled: () => cancelled }
 }
 
-const ok = (stream: ReadableStream<Uint8Array>) =>
-  new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+/** A 200; `contentType` null sends no Content-Type header at all. */
+const ok = (
+  stream: ReadableStream<Uint8Array>,
+  contentType: string | null = 'text/event-stream'
+) =>
+  new Response(stream, {
+    status: 200,
+    headers: contentType === null ? {} : { 'Content-Type': contentType },
+  })
 
 /** Answers each connection from `responses` in turn; records every Request. */
 function mockFetch(responses: Array<Response | Error>) {
@@ -319,6 +331,94 @@ describe('resuming', () => {
     expect(mock.requests[0]?.headers.get('Last-Event-ID')).toBe('n_7')
     expect(sleep.delays).toEqual([])
   })
+})
+
+describe('bounds', () => {
+  test('a line with no end stops being read past the limit; resumes from the last id', async () => {
+    // 4x the limit with no newline, as from a wrong baseUrl streaming a file. Cancelled means
+    // reading stopped while data was left; reading it all would end the body instead.
+    const filler = Array(4 * (MAX_MESSAGE_CHARS / 65_536)).fill('x'.repeat(65_536))
+    const source = body([message('n_1'), 'id: n_big\ndata: ', ...filler])
+    const mock = mockFetch([ok(source.stream), ok(body([message('n_2')]).stream)])
+    const sleep = fakeSleep()
+
+    const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 2)
+
+    expect(events.map((item) => item.id)).toEqual(['n_1', 'n_2'])
+    expect(source.isCancelled()).toBe(true)
+    expect(mock.requests[1]?.headers.get('Last-Event-ID')).toBe('n_1')
+    expect(sleep.delays).toEqual([1000])
+  })
+
+  test('oversized accumulated data lines drop the connection, even within one chunk', async () => {
+    // Whitespace lines joined by newlines are valid JSON padding before the event.
+    const padding = `data: ${' '.repeat(1023)}\n`.repeat(MAX_MESSAGE_CHARS / 1024 + 1)
+    const huge = `id: n_big\n${padding}data: ${payload('n_big')}\n\n`
+    const source = body([message('n_1'), huge], { end: false })
+    const mock = mockFetch([ok(source.stream), ok(body([message('n_2')]).stream)])
+    const sleep = fakeSleep()
+
+    const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 2)
+
+    expect(events.map((item) => item.id)).toEqual(['n_1', 'n_2'])
+    expect(source.isCancelled()).toBe(true)
+    expect(mock.requests[1]?.headers.get('Last-Event-ID')).toBe('n_1')
+    expect(sleep.delays).toEqual([1000])
+  })
+
+  test('messages just under the limit are delivered; the count restarts per message', async () => {
+    const title = 'x'.repeat(MAX_MESSAGE_CHARS - 1024)
+    const large = (id: string) => [`id: ${id}\ndata: ${payload(id, title)}`, '\n\n']
+    const mock = mockFetch([ok(body([...large('n_1'), ...large('n_2')], { end: false }).stream)])
+    const sleep = fakeSleep()
+    const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 2)
+    expect(events.map((item) => item.event)).toEqual([
+      { type: 'notification', notification: notification('n_1', title) },
+      { type: 'notification', notification: notification('n_2', title) },
+    ])
+    expect(sleep.delays).toEqual([])
+  })
+})
+
+describe('content type', () => {
+  test('a 2xx that is not an event stream is cancelled and retried with backoff', async () => {
+    // An SPA fallback or captive portal; the body even looks like SSE, and must not be read.
+    const html = body([message('n_0')], { end: false })
+    const mock = mockFetch([
+      ok(html.stream, 'text/html'),
+      ok(body([message('n_0')]).stream, 'text/html; charset=utf-8'),
+      ok(body([message('n_1')]).stream),
+    ])
+    const sleep = fakeSleep()
+
+    const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 1)
+
+    expect(events.map((item) => item.id)).toEqual(['n_1'])
+    expect(html.isCancelled()).toBe(true)
+    expect(sleep.delays).toEqual([1000, 2000])
+  })
+
+  test('a missing Content-Type is rejected: our server always sends one', async () => {
+    const mock = mockFetch([
+      ok(body([message('n_0')]).stream, null),
+      ok(body([message('n_1')]).stream),
+    ])
+    const sleep = fakeSleep()
+    const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 1)
+    expect(events.map((item) => item.id)).toEqual(['n_1'])
+    expect(sleep.delays).toEqual([1000])
+  })
+
+  test.each(['text/event-stream; charset=utf-8', 'TEXT/EVENT-STREAM', 'Text/Event-Stream ;x=y'])(
+    'accepts %p',
+    async (contentType) => {
+      const mock = mockFetch([ok(body([message('n_1')]).stream, contentType)])
+      const sleep = fakeSleep()
+      const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 1)
+      expect(events.map((item) => item.id)).toEqual(['n_1'])
+      expect(sleep.delays).toEqual([])
+    }
+  )
 })
 
 describe('auth', () => {

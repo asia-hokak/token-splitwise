@@ -32,13 +32,18 @@ export interface StreamEventsOptions extends ClientOptions {
 
 const INITIAL_DELAY_MS = 1_000
 const MAX_DELAY_MS = 30_000
+// One Event is a notification of a few hundred characters. 1 Mi characters (at most ~2 MiB as
+// UTF-16) is ample headroom, and bounds what a body that never ends a message can make us hold,
+// such as a wrong baseUrl streaming a file with no newline.
+export const MAX_MESSAGE_CHARS = 1 << 20
 
 /**
  * Yields every Event from `GET /events` and reconnects until `signal` aborts or the consumer
  * stops iterating.
- * - A stream that ends, a network error, or a non-2xx other than the ones below: reconnect
- *   with `Last-Event-ID` set to the last id seen, after 1 s doubling to at most 30 s. The delay
- *   resets once an event arrives.
+ * - A stream that ends, a network error, a 2xx whose Content-Type is not `text/event-stream`
+ *   (a missing one included: our server always sends it), a message over `MAX_MESSAGE_CHARS`,
+ *   or a non-2xx other than the ones below: reconnect with `Last-Event-ID` set to the last id
+ *   seen, after 1 s doubling to at most 30 s. The delay resets once an event arrives.
  * - 429: wait `Retry-After` seconds when it is valid, else the backoff above.
  * - 400, 401 or 403: throws `ApiError`. A 400 means the server rejected the request or its
  *   `Last-Event-ID`, and resending the same header would loop; a credential will not start
@@ -78,7 +83,7 @@ export async function* streamEvents(
     }
 
     let delayMs = backoffDelay(failures)
-    if (response?.ok && response.body) {
+    if (response?.ok && response.body && isEventStream(response)) {
       for await (const message of readMessages(response.body, signal, lastEventId)) {
         lastEventId = message.id
         if (message.data === undefined) continue
@@ -110,6 +115,12 @@ export async function* streamEvents(
   }
 }
 
+/** Media type match per RFC 9110: case-insensitive, parameters such as charset allowed. */
+function isEventStream(response: Response): boolean {
+  const mediaType = response.headers.get('Content-Type')?.split(';')[0]
+  return mediaType?.trim().toLowerCase() === 'text/event-stream'
+}
+
 function backoffDelay(failures: number): number {
   return Math.min(MAX_DELAY_MS, INITIAL_DELAY_MS * 2 ** failures)
 }
@@ -123,7 +134,8 @@ interface RawMessage {
 
 /**
  * Splits one connection's body into SSE messages, one per blank line. Ends quietly when the
- * body ends, the read fails, or `signal` aborts; an unterminated last message is dropped.
+ * body ends, the read fails, `signal` aborts, or a message outgrows `MAX_MESSAGE_CHARS`; an
+ * unterminated or oversized message is dropped.
  */
 async function* readMessages(
   body: ReadableStream<Uint8Array>,
@@ -138,6 +150,8 @@ async function* readMessages(
   let pending = ''
   let idBuffer = initialId
   let dataLines: string[] = []
+  // Characters of the current message's data, counting the joining newlines.
+  let dataChars = 0
   try {
     while (true) {
       let chunk: Awaited<ReturnType<typeof reader.read>>
@@ -153,6 +167,7 @@ async function* readMessages(
         if (line === '') {
           yield { id: idBuffer, data: dataLines.length > 0 ? dataLines.join('\n') : undefined }
           dataLines = []
+          dataChars = 0
           continue
         }
         if (line.startsWith(':')) continue
@@ -160,14 +175,19 @@ async function* readMessages(
         const field = colon === -1 ? line : line.slice(0, colon)
         let value = colon === -1 ? '' : line.slice(colon + 1)
         if (value.startsWith(' ')) value = value.slice(1)
-        if (field === 'data') dataLines.push(value)
+        if (field === 'data') {
+          dataLines.push(value)
+          dataChars += value.length + 1
+          if (dataChars > MAX_MESSAGE_CHARS) return
+        }
         // The spec ignores ids containing NUL; we also ignore any id the contract would reject
         // as `Last-Event-ID`, so a bad id cannot break resuming. Empty resets it.
         else if (field === 'id' && (value === '' || ID_PATTERN.test(value))) idBuffer = value
         // `event`, `retry` and unknown fields are ignored: the contract has one event type and
         // the reconnect delay is ours.
       }
-      if (chunk.done) return
+      // `pending` is the start of the current message's next line, so it counts toward it.
+      if (chunk.done || dataChars + pending.length > MAX_MESSAGE_CHARS) return
     }
   } finally {
     signal?.removeEventListener('abort', cancel)
