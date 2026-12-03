@@ -53,7 +53,7 @@ export function LendDialogs() {
           onOpenChange={close}
           destructive
           title={`Delete ${name}?`}
-          description='Every share of this provider is revoked and its active requests are cancelled. Usage already incurred stays billable.'
+          description="Every share of this provider is revoked, borrowers' in-flight requests are cancelled and open share requests for it are declined. Usage already incurred stays billable."
           confirmLabel='Delete provider'
           onConfirm={async () => {
             await deleteProvider.mutateAsync(dialog.provider.id)
