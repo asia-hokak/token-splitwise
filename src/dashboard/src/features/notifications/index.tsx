@@ -1,9 +1,13 @@
-import { ComingSoon } from '@/components/coming-soon'
+import { useState } from 'react'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { ThemeSwitch } from '@/components/theme-switch'
+import { NotificationList } from './components/notification-list'
 
 export function Notifications() {
+  const [view, setView] = useState('all')
+
   return (
     <>
       <Header fixed>
@@ -17,7 +21,19 @@ export function Notifications() {
             Share requests, decisions and limits.
           </p>
         </div>
-        <ComingSoon />
+
+        <Tabs value={view} onValueChange={setView} className='gap-4'>
+          <TabsList>
+            <TabsTrigger value='all'>All</TabsTrigger>
+            <TabsTrigger value='unread'>Unread</TabsTrigger>
+          </TabsList>
+          <TabsContent value='all'>
+            <NotificationList unreadOnly={false} />
+          </TabsContent>
+          <TabsContent value='unread'>
+            <NotificationList unreadOnly onShowAll={() => setView('all')} />
+          </TabsContent>
+        </Tabs>
       </Main>
     </>
   )
