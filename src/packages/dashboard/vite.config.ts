@@ -14,4 +14,12 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  server: {
+    // Same origin in development keeps the SameSite=Strict session cookie
+    // working. The trailing slash leaves dashboard routes like /api-keys alone.
+    proxy: {
+      '/api/': 'http://localhost:8080',
+      '/v1/': 'http://localhost:8080',
+    },
+  },
 })
