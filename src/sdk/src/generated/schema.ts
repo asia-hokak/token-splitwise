@@ -1108,8 +1108,8 @@ export interface components {
         /**
          * @description Scoped to the caller. Retrying with the same key and the same body returns the original
          *     status and body instead of acting twice; a retry that arrives while the first request
-         *     is still running waits for it. Reusing a key with a different body is 409
-         *     `idempotency_conflict`.
+         *     is still running waits for it, and gets 409 `conflict` if the first does not finish in
+         *     time (retry later). Reusing a key with a different body is 409 `idempotency_conflict`.
          */
         IdempotencyKey: string;
         KeyId: components["schemas"]["Id"];
@@ -1811,8 +1811,8 @@ export interface operations {
                 /**
                  * @description Scoped to the caller. Retrying with the same key and the same body returns the original
                  *     status and body instead of acting twice; a retry that arrives while the first request
-                 *     is still running waits for it. Reusing a key with a different body is 409
-                 *     `idempotency_conflict`.
+                 *     is still running waits for it, and gets 409 `conflict` if the first does not finish in
+                 *     time (retry later). Reusing a key with a different body is 409 `idempotency_conflict`.
                  */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
@@ -1985,8 +1985,8 @@ export interface operations {
                 /**
                  * @description Scoped to the caller. Retrying with the same key and the same body returns the original
                  *     status and body instead of acting twice; a retry that arrives while the first request
-                 *     is still running waits for it. Reusing a key with a different body is 409
-                 *     `idempotency_conflict`.
+                 *     is still running waits for it, and gets 409 `conflict` if the first does not finish in
+                 *     time (retry later). Reusing a key with a different body is 409 `idempotency_conflict`.
                  */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
@@ -2210,8 +2210,8 @@ export interface operations {
                 /**
                  * @description Scoped to the caller. Retrying with the same key and the same body returns the original
                  *     status and body instead of acting twice; a retry that arrives while the first request
-                 *     is still running waits for it. Reusing a key with a different body is 409
-                 *     `idempotency_conflict`.
+                 *     is still running waits for it, and gets 409 `conflict` if the first does not finish in
+                 *     time (retry later). Reusing a key with a different body is 409 `idempotency_conflict`.
                  */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
