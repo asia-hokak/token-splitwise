@@ -47,9 +47,10 @@ git tag -a v0.1.0 -m "v0.1.0"
 cd - && git worktree remove ../ts-release
 ```
 
-`release-check.sh` runs every gate (Bun, Go, image build, Compose smoke test) under a timeout
-and prints one PASS/FAIL line per gate; it exits non-zero on any failure. It needs Go, Bun,
-Docker with Compose v2, `openssl`, `curl` and `timeout`.
+`release-check.sh` runs every gate (Bun, Go, the black-box suites in `tests/`, image build,
+Compose smoke test) under a timeout and prints one PASS/FAIL line per gate; it exits non-zero on
+any failure. The black-box suites take most of the run, a few minutes. It needs Go, Bun, Docker
+with Compose v2, `openssl`, `curl` and `timeout`.
 
 ## Pushing
 
