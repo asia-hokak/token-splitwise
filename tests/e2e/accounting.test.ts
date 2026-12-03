@@ -9,6 +9,7 @@ import {
   TEST_TIMEOUT_MS,
   type User,
   balances,
+  befriend,
   call,
   chat,
   createMockProvider,
@@ -20,6 +21,7 @@ import {
   must,
   nano,
   netWith,
+  newUser,
   newUsageEvent,
   once,
   openStream,
@@ -39,6 +41,7 @@ const MIXED_USAGE: MockUsage = { prompt_tokens: 1000, cached_tokens: 200, comple
 const MIXED_TOKENS = { input: 800, cache_read: 200, cache_write: 0, output: 400, reasoning: 100 };
 // 300×1000 + 40×2000 nano-USD
 const SMALL_USAGE: MockUsage = { prompt_tokens: 300, completion_tokens: 40 };
+const NO_BALANCE = { total: 0n, you_owe: 0n, you_are_owed: 0n, entries: [] };
 
 describe.skipIf(!BASE)("accounting", () => {
   const pair = once(friendsPair);
@@ -72,6 +75,19 @@ describe.skipIf(!BASE)("accounting", () => {
     const seen = await usageIds(borrower);
     must(await chat(borrower.key, `${shareId}/${PRICED_MODEL}`), 200, `chat via ${shareId}`);
     return nano((await resolvedUsageEvent(borrower, seen, PRICED_MODEL)).cost);
+  }
+
+  async function settle(from: User, to: User, body: Json): Promise<void> {
+    const proposed = must(
+      await call("POST", "/settlements", {
+        session: from.session,
+        headers: { "idempotency-key": crypto.randomUUID() },
+        body: { to_user_id: to.id, ...body },
+      }),
+      201,
+      "propose settlement",
+    );
+    must(await call("POST", `/settlements/${proposed.id}/confirm`, { session: to.session }), 200, "recipient confirms");
   }
 
   async function confirmedSettlementsNano(from: User, to: User): Promise<bigint> {
@@ -202,56 +218,121 @@ describe.skipIf(!BASE)("accounting", () => {
         ]),
       );
 
-      const proposed = must(
-        await call("POST", "/settlements", {
-          session: b.session,
-          headers: { "idempotency-key": crypto.randomUUID() },
-          body: { to_user_id: a.id, amount: usd(net) },
-        }),
-        201,
-        "propose settlement",
-      );
-      must(await call("POST", `/settlements/${proposed.id}/confirm`, { session: a.session }), 200, "recipient confirms");
+      await settle(b, a, { amount: usd(net) });
       expect(netWith(await balances(a), b.id)).toBe(0n);
       expect(netWith(await balances(b), a.id)).toBe(0n);
     },
     TEST_TIMEOUT_MS,
   );
 
+  async function directAndGroupDebt() {
+    const { lender: owner, borrower: member } = await friendsPair();
+    const [g1, g2] = await Promise.all(
+      [1, 2].map(async (i) => {
+        const group = must(await call("POST", "/groups", { session: owner.session, body: { name: `e2e g${i}` } }), 201, "create group");
+        must(await call("POST", `/groups/${group.id}/members`, { session: owner.session, body: { user_id: member.id } }), 201, "add member");
+        return group.id as string;
+      }),
+    );
+    const { provider } = await createMockProvider(owner, [PRICED_MODEL]);
+    const direct = await createShare(owner, provider.id, member, { models: [PRICED_MODEL] });
+    const viaG1 = await createShare(owner, provider.id, { groupId: g1 }, { models: [PRICED_MODEL] });
+    const directCost = await borrowPriced(member, direct.id, SMALL_USAGE);
+    const groupCost = await borrowPriced(member, viaG1.id, MIXED_USAGE);
+    expect([directCost, groupCost]).toEqual([380_000n, 1_900_000n]);
+    return { owner, member, g1, g2, direct, viaG1, directCost, groupCost };
+  }
+
+  function debtorView(debt: bigint, entries: string[]) {
+    return { total: -debt, you_owe: debt, you_are_owed: 0n, entries: entries.sort() };
+  }
+
+  function creditorView(credit: bigint, entries: string[]) {
+    return { total: credit, you_owe: 0n, you_are_owed: credit, entries: entries.sort() };
+  }
+
   test(
     "usage on a group share is owed within that group only, apart from the pair's direct and other-group balances",
     async () => {
+      const { owner, member, g1, g2, direct, viaG1, directCost, groupCost } = await directAndGroupDebt();
+      const debt = directCost + groupCost;
+      expect(moneyView(await balances(member))).toEqual(debtorView(debt, [`user:${owner.id}=${-directCost}`, `group:${g1}=${-groupCost}`]));
+      expect(moneyView(await balances(owner))).toEqual(creditorView(debt, [`user:${member.id}=${directCost}`, `group:${g1}=${groupCost}`]));
+
+      const expenses = async (query: string) =>
+        must(await call("GET", `/expenses?${query}&limit=100`, { session: member.session }), 200, "list expenses")
+          .items.map((e: Json) => [e.kind, e.group_id, e.debtor.id, e.creditor.id, nano(e.amount)]);
+      const groupRow = ["usage", g1, member.id, owner.id, groupCost];
+      expect(await expenses(`group_id=${g1}`)).toEqual([groupRow]);
+      expect(await expenses(`group_id=${g2}`)).toEqual([]);
+      expect(await expenses(`counterparty_id=${owner.id}&group_id=${g1}`)).toEqual([groupRow]);
+      const withOwner = await expenses(`counterparty_id=${owner.id}`);
+      expect(withOwner).toHaveLength(2);
+      expect(withOwner).toEqual(expect.arrayContaining([groupRow, ["usage", undefined, member.id, owner.id, directCost]]));
+
+      const events = await usageEvents(member);
+      expect(events.find((e) => e.share_id === viaG1.id).group_id).toBe(g1);
+      expect(events.find((e) => e.share_id === direct.id).group_id).toBeUndefined();
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "the totals count every entry by its own sign, so a group debt and a direct credit do not cancel",
+    async () => {
+      const { owner, member, g1, directCost, groupCost } = await directAndGroupDebt();
+      const { share } = await lend({ lender: member, borrower: owner }, [PRICED_MODEL], { models: [PRICED_MODEL] });
+      const credit = (await borrowPriced(owner, share.id, MIXED_USAGE)) - directCost;
+      expect(credit).toBe(1_520_000n);
+
+      expect(moneyView(await balances(member))).toEqual({
+        total: credit - groupCost,
+        you_owe: groupCost,
+        you_are_owed: credit,
+        entries: [`group:${g1}=${-groupCost}`, `user:${owner.id}=${credit}`].sort(),
+      });
+      expect(moneyView(await balances(owner))).toEqual({
+        total: groupCost - credit,
+        you_owe: credit,
+        you_are_owed: groupCost,
+        entries: [`group:${g1}=${groupCost}`, `user:${member.id}=${-credit}`].sort(),
+      });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "group usage is owed only by the member who used it, not split among the group's members",
+    async () => {
       const { lender: owner, borrower: member } = await friendsPair();
-      const [g1, g2] = await Promise.all(
-        [1, 2].map(async (i) => {
-          const group = must(await call("POST", "/groups", { session: owner.session, body: { name: `e2e g${i}` } }), 201, "create group");
-          must(await call("POST", `/groups/${group.id}/members`, { session: owner.session, body: { user_id: member.id } }), 201, "add member");
-          return group.id as string;
-        }),
-      );
-      const { provider } = await createMockProvider(owner, [PRICED_MODEL]);
-      const direct = await createShare(owner, provider.id, member, { models: [PRICED_MODEL] });
-      const viaG1 = await createShare(owner, provider.id, { groupId: g1 }, { models: [PRICED_MODEL] });
-      const directCost = await borrowPriced(member, direct.id, SMALL_USAGE);
-      const groupCost = await borrowPriced(member, viaG1.id, MIXED_USAGE);
-      expect([directCost, groupCost]).toEqual([380_000n, 1_900_000n]);
-
-      for (const [user, other, sign] of [
-        [member, owner, -1n],
-        [owner, member, 1n],
-      ] as const) {
-        const summary = await balances(user);
-        expect(netWith(summary, other.id)).toBe(sign * directCost);
-        expect(netWith(summary, g1, "group")).toBe(sign * groupCost);
-        expect(netWith(summary, g2, "group")).toBe(0n);
+      const bystander = await newUser();
+      await befriend(bystander, owner);
+      const group = must(await call("POST", "/groups", { session: owner.session, body: { name: "e2e g3" } }), 201, "create group");
+      for (const user of [member, bystander]) {
+        must(await call("POST", `/groups/${group.id}/members`, { session: owner.session, body: { user_id: user.id } }), 201, "add member");
       }
+      const { provider } = await createMockProvider(owner, [PRICED_MODEL]);
+      const share = await createShare(owner, provider.id, { groupId: group.id }, { models: [PRICED_MODEL] });
+      const cost = await borrowPriced(member, share.id, MIXED_USAGE);
 
-      const inGroup = async (groupId: string) =>
-        must(await call("GET", `/expenses?group_id=${groupId}&limit=100`, { session: member.session }), 200, "list group expenses").items;
-      expect((await inGroup(g1)).map((e: Json) => [e.kind, e.group_id, e.debtor.id, e.creditor.id, nano(e.amount)])).toEqual([
-        ["usage", g1, member.id, owner.id, groupCost],
-      ]);
-      expect(await inGroup(g2)).toEqual([]);
+      expect(moneyView(await balances(member))).toEqual(debtorView(cost, [`group:${group.id}=${-cost}`]));
+      expect(moneyView(await balances(owner))).toEqual(creditorView(cost, [`group:${group.id}=${cost}`]));
+      expect(moneyView(await balances(bystander))).toEqual(NO_BALANCE);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a settlement in a group moves only that group's balance, and one without a group only the direct balance",
+    async () => {
+      const { owner, member, g1, directCost, groupCost } = await directAndGroupDebt();
+      await settle(member, owner, { group_id: g1, amount: usd(groupCost) });
+      expect(moneyView(await balances(member))).toEqual(debtorView(directCost, [`user:${owner.id}=${-directCost}`]));
+      expect(moneyView(await balances(owner))).toEqual(creditorView(directCost, [`user:${member.id}=${directCost}`]));
+
+      await settle(member, owner, { amount: usd(directCost) });
+      expect(moneyView(await balances(member))).toEqual(NO_BALANCE);
+      expect(moneyView(await balances(owner))).toEqual(NO_BALANCE);
     },
     TEST_TIMEOUT_MS,
   );
