@@ -1009,6 +1009,7 @@ paths:
                         object: { type: string, const: model }
                         owned_by: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
   /v1/chat/completions:
     servers: [{ url: "http://localhost:8080" }]
     post:
@@ -1022,7 +1023,7 @@ paths:
         paused, revoked or expired, or the model is not allowed → 403 with code
         `share_paused`, `share_revoked`, `share_expired` or `model_not_allowed`; the share's
         limit cannot cover the reservation → 402 `limit_exhausted`.
-        429: `rate_limited` is this server's per-key limit; `upstream_rate_limited` passes on
+        429: `rate_limited` is this server's per-user limit, shared by all of a user's keys; `upstream_rate_limited` passes on
         the provider's own 429, with its Retry-After capped at 3600, or 1 when it sends none.
         Timeouts: no response headers within `TS_UPSTREAM_HEADER_TIMEOUT` (default 300s), or a
         stream silent for `TS_UPSTREAM_IDLE_TIMEOUT` (default 120s) → 502 `upstream_error`
@@ -1043,9 +1044,12 @@ paths:
         are unaffected. A started stream the server stops ends with an SSE error event using
         the admission code for the reason: `share_revoked` (revoked, member removed, provider
         deleted), `share_expired` or `limit_exhausted`.
-        SSE error event: `data: {"error": {"message": <text>, "type": <code>, "code": <code>}}`,
+        SSE error event: `data: {"error": {"message": <text>, "type": <type>, "code": <code>}}`,
         all three always present; `message` is plain language a user can act on, and clients
-        show it as is.
+        show it as is. `type` is the OpenAI error type, so OpenAI-compatible clients do not
+        retry a stop that a retry cannot fix: `permission_denied` for `share_revoked` and
+        `share_expired`, `insufficient_quota` for `limit_exhausted`, and the code itself
+        otherwise (`upstream_error`).
         Errors that a retry cannot fix (400, 402, 403, 404, and 502 `credential_unavailable` or
         `upstream_blocked`)
         carry `x-should-retry: false`; `upstream_error`, `upstream_rate_limited` and
@@ -1118,7 +1122,7 @@ components:
         Scoped to the caller. Retrying with the same key and the same body returns the original
         status and body instead of acting twice; a retry that arrives while the first request
         is still running waits for it, and gets 409 `conflict` if the first does not finish in
-        time (retry later). Reusing a key with a different body is 409 `idempotency_conflict`.
+        time, or if the caller already has 4 retries waiting (retry later). Reusing a key with a different body is 409 `idempotency_conflict`.
       schema: { type: string, minLength: 8, maxLength: 128 }
     KeyId: { name: keyId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
     UserId: { name: userId, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
