@@ -3,8 +3,10 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -154,6 +156,9 @@ func TestNewPage(t *testing.T) {
 	}
 }
 
+// responseAmount is the contract's Money pattern; ParseMoney enforces the narrower PositiveMoney.
+var responseAmount = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,9})(\.[0-9]{1,9})?$`)
+
 func TestParseMoney(t *testing.T) {
 	tests := []struct {
 		amount, currency string
@@ -168,6 +173,8 @@ func TestParseMoney(t *testing.T) {
 		{"1", "usd", false, 0, errMoneyCurrency},
 		{"1", "", false, 0, errMoneyCurrency},
 		{"1000000000", "USD", false, 0, errMoneyAmount}, // 10 integer digits
+		{"1000000000", "USD", true, 0, errMoneyAmount},
+		{"9223372036.854775807", "USD", true, 0, errMoneyAmount},
 		{"0.0000000001", "USD", false, 0, errMoneyAmount},
 		{"01", "USD", false, 0, errMoneyAmount},
 		{"1.", "USD", false, 0, errMoneyAmount},
@@ -188,14 +195,21 @@ func TestParseMoney(t *testing.T) {
 }
 
 func TestMoneyOf(t *testing.T) {
-	for nanos, want := range map[int64]string{0: "0", 12_500_000_000: "12.5", -1: "-0.000000001"} {
+	for nanos, want := range map[int64]string{
+		0: "0", 12_500_000_000: "12.5", -1: "-0.000000001",
+		math.MaxInt64: "9223372036.854775807", math.MinInt64: "-9223372036.854775808",
+		1_000_000_000_000_000_000: "1000000000",
+	} {
 		got := MoneyOf(accounting.FromNanos(nanos))
 		if got != (Money{Amount: want, Currency: "USD"}) {
 			t.Errorf("MoneyOf(%d) = %+v", nanos, got)
 		}
-		back, err := ParseMoney(got, false)
+		back, err := accounting.ParseUSD(got.Amount)
 		if err != nil || back.Nanos() != nanos {
 			t.Errorf("round trip %d = %d, %v", nanos, back.Nanos(), err)
+		}
+		if !responseAmount.MatchString(got.Amount) {
+			t.Errorf("MoneyOf(%d) = %q breaks the response Money pattern", nanos, got.Amount)
 		}
 	}
 }

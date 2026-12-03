@@ -24,8 +24,9 @@ var (
 	errMoneyNotPositive = errors.New("amount must be greater than zero")
 )
 
-// ParseMoney validates an amount against the contract pattern (USD only). With positive,
-// amounts <= 0 are rejected. err.Error() is safe to return as a field message.
+// ParseMoney validates a request amount (USD only) against PositiveMoney's cap of 9 integer
+// digits; response Money allows 10. With positive, amounts <= 0 are rejected. err.Error()
+// is safe to return as a field message.
 func ParseMoney(m Money, positive bool) (accounting.Money, error) {
 	if m.Currency != "USD" {
 		return accounting.Money{}, errMoneyCurrency
