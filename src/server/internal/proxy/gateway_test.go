@@ -40,6 +40,7 @@ const (
 	modelLimitedBare  = "gw-limited-bare"
 	modelSlowHeaders  = "gw-slow-headers"
 	modelSilentBody   = "gw-silent-body"
+	modelPing         = "gw-ping"
 	upstreamSecret    = "upstream-internal-detail"
 )
 
@@ -82,6 +83,18 @@ func mockOpenAI(stalled chan<- struct{}, release <-chan struct{}) http.HandlerFu
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 			return
+		case modelPing:
+			// Keep-alive comments reset the idle timer forever.
+			writeSSE(w, "", `{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hi"}}]}`)
+			for {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(20 * time.Millisecond):
+				}
+				fmt.Fprint(w, ": ping\n\n")
+				w.(http.Flusher).Flush()
+			}
 		case modelInconsistent:
 			usage = `{"prompt_tokens":5,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":9}}`
 		}
@@ -175,7 +188,7 @@ func newGateway(t *testing.T) *gateway {
 
 	var cards []accounting.RateCard
 	priced := map[string][]string{
-		kindOpenAICompatible: {modelPriced, modelInconsistent, modelStall, modelHold, modelFail, modelLimited, modelLimitedBare, modelSlowHeaders, modelSilentBody},
+		kindOpenAICompatible: {modelPriced, modelInconsistent, modelStall, modelHold, modelFail, modelLimited, modelLimitedBare, modelSlowHeaders, modelSilentBody, modelPing},
 		kindAnthropic:        {modelPriced, modelStall},
 	}
 	for kind, models := range priced {
@@ -866,6 +879,63 @@ func TestGatewayUpstreamTimeouts(t *testing.T) {
 			}
 			if spent, reserved := g.spentReserved(); g.releases != 0 || spent != g.settles[0].reserved || reserved != 0 {
 				t.Fatalf("releases %d spent %d reserved %d; want the reservation %d held", g.releases, spent, reserved, g.settles[0].reserved)
+			}
+		})
+	}
+}
+
+// The cap ends a request however the upstream keeps it alive, with the idle timeout's outcome.
+func TestGatewayUpstreamMaxDuration(t *testing.T) {
+	for _, tc := range []struct {
+		name, model string
+		stream      bool
+		wantStatus  int
+		wantBody    string
+	}{
+		{"pings mid-stream", modelPing, true, http.StatusOK, `"code":"upstream_error"`},
+		{"pings in a non-stream body", modelPing, false, http.StatusBadGateway, `"upstream_error"`},
+		{"no headers", modelSlowHeaders, false, http.StatusBadGateway, `"upstream_error"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const maxDuration, deadline = 300 * time.Millisecond, 3 * time.Second
+			g := newGateway(t)
+			g.h.client = newClient((&net.Dialer{Timeout: 5 * time.Second}).DialContext, 5*time.Second)
+			g.h.d.IdleTimeout = time.Second
+			g.h.d.MaxDuration = maxDuration
+
+			ctx, cancel := context.WithCancel(g.ctx)
+			defer cancel()
+			done := make(chan *httptest.ResponseRecorder, 1)
+			start := time.Now()
+			go func() {
+				done <- g.chatAs(ctx, g.borrower, fmt.Sprintf(`{"model":%q,"stream":%v,"messages":[{"role":"user","content":"hi"}]}`, g.shareID+"/"+tc.model, tc.stream))
+			}()
+			var rec *httptest.ResponseRecorder
+			select {
+			case rec = <-done:
+			case <-time.After(deadline):
+				cancel()
+				<-done
+				t.Fatalf("request still running at the %v deadline (max duration %v)", deadline, maxDuration)
+			}
+			t.Logf("ended after %v (max duration %v)", time.Since(start).Round(time.Millisecond), maxDuration)
+
+			if rec.Code != tc.wantStatus || !strings.Contains(rec.Body.String(), tc.wantBody) {
+				t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
+			}
+			if tc.stream {
+				assertGenericErrorEnd(t, rec.Body.String(), "upstream_error")
+			}
+			evs := g.events()
+			if len(evs) != 1 || evs[0].outcome != outcomeUpstreamError || evs[0].resolution != "unresolved_usage" ||
+				evs[0].input != nil || evs[0].cost != nil {
+				t.Fatalf("events = %+v, want one unresolved upstream_error event", evs)
+			}
+			g.h.slots.mu.Lock()
+			inUse := g.h.slots.inUse
+			g.h.slots.mu.Unlock()
+			if inUse != 0 {
+				t.Fatalf("%d slots in use, want 0", inUse)
 			}
 		})
 	}

@@ -76,6 +76,8 @@ type upstream struct {
 	Client *http.Client
 	// The longest silence allowed while reading a response body; 0 means none.
 	IdleTimeout time.Duration
+	// The longest the whole exchange may take; 0 means none.
+	MaxDuration time.Duration
 }
 
 type ChatRequest struct {
@@ -309,7 +311,14 @@ func (u upstream) send(ctx context.Context, res *result, endpoint string, body [
 			wrote.Store(true)
 		}
 	}}
-	ctx, cancel := context.WithCancel(ctx)
+	// Keep-alive comments reset the idle timer, so only this deadline bounds a stream. It
+	// cancels the same request context the idle timer does, so it fails the same way.
+	var cancel context.CancelFunc
+	if u.MaxDuration > 0 {
+		ctx, cancel = context.WithTimeout(ctx, u.MaxDuration)
+	} else {
+		ctx, cancel = context.WithCancel(ctx)
+	}
 	hr, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		cancel()

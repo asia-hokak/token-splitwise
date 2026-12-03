@@ -147,6 +147,7 @@ func wire(ctx context.Context, cfg config, pool *pgxpool.Pool, deps *handlerDeps
 		Dial:          guard.DialContext,
 		HeaderTimeout: cfg.UpstreamHeaderTimeout,
 		IdleTimeout:   cfg.UpstreamIdleTimeout,
+		MaxDuration:   cfg.UpstreamMaxDuration,
 	})
 	resources.OnSharesStopped = cancelShares
 	routes = append(routes, proxyRoutes...)
