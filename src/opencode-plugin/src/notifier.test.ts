@@ -7,13 +7,13 @@ import {
   type Toast,
   startNotifier,
 } from './notifier'
+import { SESSION, stubFetch, waitFor } from './test-support'
 
 const CONFIG: Config = {
   apiBaseUrl: 'http://api.test/api',
   proxyBaseUrl: 'http://api.test/v1',
   dashboardUrl: 'http://api.test',
-  // Synthetic placeholder, not a credential.
-  sessionToken: 'test-session-placeholder',
+  sessionToken: SESSION,
   apiKey: undefined,
 }
 
@@ -77,12 +77,9 @@ function start(
   const toasts: Toast[] = []
   const states: NotifierState[] = []
   const saved: Array<string | undefined> = []
-  const requests: Request[] = []
   const controller = new AbortController()
   const events = [...routes.events]
-  const fetchStub = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request = new Request(input, init)
-    requests.push(request)
+  const { fetchImpl, requests } = stubFetch((request) => {
     const path = new URL(request.url).pathname
     if (path === '/api/notifications')
       return (routes.notifications ?? (() => unreadPage([])))()
@@ -90,7 +87,7 @@ function start(
     if (path !== '/api/events' || !next)
       throw new Error(`unexpected request ${path}`)
     return next()
-  }
+  })
   const done = startNotifier({
     config: CONFIG,
     signal: controller.signal,
@@ -100,8 +97,7 @@ function start(
       states.push(state)
       saved.push(state.lastEventId)
     },
-    // Bun's `typeof fetch` also requires `preconnect`, which the SDK never calls.
-    fetch: fetchStub as typeof fetch,
+    fetch: fetchImpl,
     sleep: abortable(10),
     ...overrides,
   })
@@ -110,17 +106,12 @@ function start(
   return { toasts, states, saved, requests, eventRequests, controller, done }
 }
 
-async function until(condition: () => boolean) {
-  for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(2)
-  expect(condition()).toBe(true)
-}
-
 test('resumes from the saved id and shows the missed notification', async () => {
   const run = start(
     { events: [() => openStream(notification('n7'))] },
     { saved: { lastEventId: 'n6' } }
   )
-  await until(() => run.toasts.length === 1)
+  await waitFor(() => run.toasts.length === 1)
   expect(run.eventRequests()[0]?.headers.get('Last-Event-ID')).toBe('n6')
   expect(run.requests.some((r) => r.url.includes('/notifications'))).toBe(false)
   expect(run.toasts).toEqual([
@@ -136,7 +127,7 @@ test('first run summarises unread notifications and resumes after the newest', a
     notifications: () => unreadPage(['n9', 'n8', 'n7'], 'cursor'),
     events: [() => openStream()],
   })
-  await until(() => run.eventRequests().length === 1)
+  await waitFor(() => run.eventRequests().length === 1)
   const list = new URL(run.requests[0]?.url ?? '')
   expect(list.searchParams.get('unread')).toBe('true')
   expect(run.toasts).toEqual([
@@ -154,7 +145,7 @@ test('first run summarises unread notifications and resumes after the newest', a
 
 test('first run with nothing unread streams live events without a toast', async () => {
   const run = start({ events: [() => openStream()] })
-  await until(() => run.eventRequests().length === 1)
+  await waitFor(() => run.eventRequests().length === 1)
   expect(run.eventRequests()[0]?.headers.get('Last-Event-ID')).toBeNull()
   expect(run.toasts).toEqual([])
   run.controller.abort()
@@ -167,7 +158,7 @@ test('coalesces a burst into one toast and saves the last id', async () => {
     { events: [() => openStream(...burst)] },
     { saved: { lastEventId: 'n0' } }
   )
-  await until(() => run.saved.length === 1)
+  await waitFor(() => run.saved.length === 1)
   expect(run.toasts).toEqual([
     {
       title: 'Token Splitwise',
@@ -186,7 +177,7 @@ test('counts a burst whose first title is blank', async () => {
     { events: [() => openStream(...burst)] },
     { saved: { lastEventId: 'n0' } }
   )
-  await until(() => run.saved.length === 1)
+  await waitFor(() => run.saved.length === 1)
   expect(run.toasts).toEqual([
     {
       title: 'Token Splitwise',
@@ -204,7 +195,7 @@ test('skips replayed notifications that were already read', async () => {
     { events: [() => openStream(read, notification('n2'))] },
     { saved: { lastEventId: 'n0' } }
   )
-  await until(() => run.saved.length === 1)
+  await waitFor(() => run.saved.length === 1)
   expect(run.toasts.map((t) => t.message)).toEqual(['Title n2'])
   expect(run.saved).toEqual(['n2'])
   run.controller.abort()
@@ -225,7 +216,7 @@ test('toasts a notification redelivered after a reconnect only once', async () =
     },
     { saved: { lastEventId: 'n0' }, sleep: scaledSleep }
   )
-  await until(() => run.saved.length === 2)
+  await waitFor(() => run.saved.length === 2)
   expect(run.toasts.map((t) => t.message)).toEqual(['Title n1'])
   expect(run.saved).toEqual(['n1', 'n1'])
   run.controller.abort()
@@ -247,7 +238,7 @@ test('counts only unseen notifications in a burst', async () => {
     },
     { saved: { lastEventId: 'n0' }, sleep: scaledSleep }
   )
-  await until(() => run.saved.length === 2)
+  await waitFor(() => run.saved.length === 2)
   expect(run.toasts.map((t) => t.message)).toEqual([
     'Title n1 (+1 more)',
     'Title n3',
@@ -267,7 +258,7 @@ test('still toasts a lower id that arrives after a higher one', async () => {
     },
     { saved: { lastEventId: 'n0' }, sleep: scaledSleep }
   )
-  await until(() => run.saved.length === 2)
+  await waitFor(() => run.saved.length === 2)
   expect(run.toasts.map((t) => t.message)).toEqual(['Title n2', 'Title n1'])
   expect(run.saved).toEqual(['n2', 'n1'])
   run.controller.abort()
@@ -279,7 +270,7 @@ test('after a restart, toasts only what the replay adds to the previous run', as
     { events: [() => openStream(notification('n1'), notification('n2'))] },
     { saved: { lastEventId: 'n0' } }
   )
-  await until(() => first.saved.length === 1)
+  await waitFor(() => first.saved.length === 1)
   first.controller.abort()
   await first.done
   expect(first.toasts.map((t) => t.message)).toEqual(['Title n1 (+1 more)'])
@@ -289,7 +280,7 @@ test('after a restart, toasts only what the replay adds to the previous run', as
     { events: [() => openStream(...replay)] },
     { saved: first.states.at(-1) }
   )
-  await until(() => second.saved.length === 1)
+  await waitFor(() => second.saved.length === 1)
   expect(second.eventRequests()[0]?.headers.get('Last-Event-ID')).toBe('n2')
   expect(second.toasts.map((t) => t.message)).toEqual(['Title n3'])
   expect(second.saved).toEqual(['n3'])
@@ -305,7 +296,7 @@ test('never toasts a notification already counted in the start-up summary', asyn
         openStream(notification('n1'), notification('n2'), notification('n3')),
     ],
   })
-  await until(() => run.saved.at(-1) === 'n3')
+  await waitFor(() => run.saved.at(-1) === 'n3')
   expect(run.eventRequests()[0]?.headers.get('Last-Event-ID')).toBe('n2')
   expect(run.toasts.map((t) => t.message)).toEqual([
     '2 unread notifications',
@@ -329,7 +320,7 @@ test.each<[string, unknown]>([
     { events: [() => openStream(notification('n1'))] },
     { saved }
   )
-  await until(() => run.toasts.length === 1)
+  await waitFor(() => run.toasts.length === 1)
   expect(run.toasts.map((t) => t.message)).toEqual(['Title n1'])
   run.controller.abort()
   await run.done
@@ -340,7 +331,7 @@ test('keeps the valid saved ids when others are corrupt', async () => {
     { events: [() => openStream(notification('n1'), notification('n2'))] },
     { saved: { lastEventId: 'n0', seenIds: [7, 'bad id!', 'n1'] } }
   )
-  await until(() => run.saved.length === 1)
+  await waitFor(() => run.saved.length === 1)
   expect(run.toasts.map((t) => t.message)).toEqual(['Title n2'])
   run.controller.abort()
   await run.done
@@ -352,7 +343,7 @@ test('bounds an oversized list of saved ids, keeping the newest', async () => {
     { events: [() => openStream(notification('n1'), notification('n2'))] },
     { saved: { lastEventId: 'n0', seenIds } }
   )
-  await until(() => run.saved.length === 1)
+  await waitFor(() => run.saved.length === 1)
   expect(run.toasts.map((t) => t.message)).toEqual(['Title n2'])
   const persisted = run.states.at(-1)?.seenIds ?? []
   expect(persisted.length).toBeLessThanOrEqual(100)
@@ -370,7 +361,7 @@ test('shows server text only as bounded plain text', async () => {
     { events: [() => openStream(hostile)] },
     { saved: { lastEventId: 'n0' } }
   )
-  await until(() => run.toasts.length === 1)
+  await waitFor(() => run.toasts.length === 1)
   const [toast] = run.toasts
   expect(toast?.title).toBe('[31mAlice wants your share')
   expect(toast?.message).toBe(`${'x'.repeat(299)}…`)
@@ -395,7 +386,7 @@ test('shows the longest removed-from-group body whole', async () => {
     { events: [() => openStream(removed('n1'))] },
     { saved: { lastEventId: 'n0' } }
   )
-  await until(() => run.toasts.length === 1)
+  await waitFor(() => run.toasts.length === 1)
   expect(run.toasts[0]?.message).toBe(body)
   run.controller.abort()
   await run.done
@@ -406,7 +397,7 @@ async function burstToasts(...burst: Notification[]) {
     { events: [() => openStream(...burst)] },
     { saved: { lastEventId: 'n0' } }
   )
-  await until(() => run.saved.length === 1)
+  await waitFor(() => run.saved.length === 1)
   run.controller.abort()
   await run.done
   return run.toasts
@@ -513,7 +504,7 @@ test('abort during reconnect backoff stops without another request', async () =>
     { events: [() => status(503)] },
     { saved: { lastEventId: 'n1' }, sleep: untilAborted }
   )
-  await until(() => sleeping)
+  await waitFor(() => sleeping)
   run.controller.abort()
   await run.done
   expect(run.eventRequests()).toHaveLength(1)

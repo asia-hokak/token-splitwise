@@ -50,23 +50,17 @@ export class ApiError extends Error {
   /** `body` is the already-parsed response body, if any. */
   static fromResponse(response: Response, body: unknown): ApiError {
     const { status } = response
-    const retryAfter = parseRetryAfter(response.headers.get('Retry-After'))
-    const envelope = readErrorEnvelope(body)
-    if (envelope) {
-      return new ApiError(
-        status,
-        envelope.code,
-        envelope.message,
-        envelope.fields,
-        retryAfter
-      )
+    const { code, message, fields } = readErrorEnvelope(body) ?? {
+      code: `http_${status}`,
+      message: `Request failed with status ${status}`,
+      fields: {},
     }
     return new ApiError(
       status,
-      `http_${status}`,
-      `Request failed with status ${status}`,
-      {},
-      retryAfter
+      code,
+      message,
+      fields,
+      parseRetryAfter(response.headers.get('Retry-After'))
     )
   }
 }

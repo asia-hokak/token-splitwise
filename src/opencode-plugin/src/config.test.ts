@@ -5,10 +5,7 @@ import {
   createApiClient,
   loadConfig,
 } from './config'
-
-// Synthetic placeholders, not credentials.
-const KEY = 'tsk_test_0123456789abcdef'
-const SESSION = 'test-session-placeholder'
+import { KEY, SESSION, stubFetch } from './test-support'
 
 function configured(result: ConfigResult): Config {
   if (result.status !== 'configured')
@@ -211,19 +208,16 @@ describe('createApiClient', () => {
         }
       )
     )
-    const seen: Request[] = []
-    // Bun's `typeof fetch` also requires `preconnect`, which the client never calls.
-    const fetchStub = (async (input: RequestInfo | URL) => {
-      seen.push(new Request(input))
-      return Response.json({
+    const { fetchImpl, requests } = stubFetch(() =>
+      Response.json({
         id: 'u_1',
         handle: 'alice',
         display_name: 'Alice',
         created_at: '2026-01-01T00:00:00Z',
       })
-    }) as unknown as typeof fetch
-    await createApiClient(config, fetchStub).GET('/me')
-    expect(seen[0]?.url).toBe('https://api.test/api/me')
-    expect(seen[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
+    )
+    await createApiClient(config, fetchImpl).GET('/me')
+    expect(requests[0]?.url).toBe('https://api.test/api/me')
+    expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
   })
 })

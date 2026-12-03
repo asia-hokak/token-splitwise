@@ -16,10 +16,14 @@ import plugin, {
   parseModelList,
   setupProvider,
 } from './server'
-import { SESSION, ENV as SESSION_ENV, stubFetch } from './test-support'
+import {
+  KEY,
+  SESSION,
+  ENV as SESSION_ENV,
+  stubFetch,
+  waitFor,
+} from './test-support'
 
-// Synthetic placeholder, not a credential.
-const KEY = 'tsk_test_0123456789abcdef'
 const ENV = { ...SESSION_ENV, TOKEN_SPLITWISE_API_KEY: KEY }
 
 interface Added {
@@ -57,11 +61,6 @@ async function setup(
   const stop = await setupProvider(ctx, env, fetchImpl, refreshMs)
   if (stop) stops.push(stop)
   return stop
-}
-
-async function waitFor(condition: () => boolean) {
-  for (let tries = 0; tries < 400 && !condition(); tries++) await Bun.sleep(5)
-  expect(condition()).toBe(true)
 }
 
 const modelList = (ids: unknown[]) =>

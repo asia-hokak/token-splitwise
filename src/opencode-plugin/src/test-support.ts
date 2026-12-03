@@ -1,7 +1,9 @@
+import { expect } from 'bun:test'
 import type { SelectOption, TuiContext, Ui } from './tui'
 
 // Synthetic placeholders, not credentials.
 export const SESSION = 'test-session-placeholder'
+export const KEY = 'tsk_test_0123456789abcdef'
 export const ENV = {
   TOKEN_SPLITWISE_URL: 'https://splitwise.test/',
   TOKEN_SPLITWISE_SESSION_TOKEN: SESSION,
@@ -78,6 +80,11 @@ export function stubFetch(
     return respond(request)
   }) as unknown as typeof fetch
   return { fetchImpl, requests }
+}
+
+export async function waitFor(condition: () => boolean) {
+  for (let tries = 0; tries < 1000 && !condition(); tries++) await Bun.sleep(2)
+  expect(condition()).toBe(true)
 }
 
 export function posts(requests: Request[]): Request[] {
