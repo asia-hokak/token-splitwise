@@ -75,6 +75,9 @@ function fitDescription<Value>(
     1 -
     (footer === 0 ? 0 : footer + 1)
   const [first = '', ...rest] = option.description.split(DETAIL_SEPARATOR)
+  if (width(first) > room) {
+    return { ...option, description: wholeWordsThatFit(first, room) }
+  }
   let description = first
   for (const detail of rest) {
     const longer = `${description}${DETAIL_SEPARATOR}${detail}`
@@ -82,6 +85,15 @@ function fitDescription<Value>(
     description = longer
   }
   return { ...option, description }
+}
+
+function wholeWordsThatFit(text: string, room: number): string | undefined {
+  const words = text.split(' ')
+  for (let kept = words.length - 1; kept > 0; kept--) {
+    const shortened = `${words.slice(0, kept).join(' ')}…`
+    if (width(shortened) <= room) return shortened
+  }
+  return undefined
 }
 
 function width(text: string | undefined): number {

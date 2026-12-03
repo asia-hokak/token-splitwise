@@ -463,6 +463,56 @@ describe('lend: requests for access', () => {
     expect(shown.map((dialog) => dialog.kind)).not.toContain('confirm')
   })
 
+  test('opens wide enough to keep a short request message whole', async () => {
+    const provider = {
+      ...PROVIDER,
+      id: 'p-2',
+      display_name:
+        "Bob's Second Provider For Requests From Friends And Groups",
+    }
+    const terms = {
+      ends_at: '2026-12-13T20:59:00Z',
+      models: ['bob-second-model-long-identifier-one'],
+    }
+    const { ctx, shown } = fakeContext(['Requests for access', undefined])
+    const { fetchImpl } = server({
+      providers: [provider],
+      requests: [
+        {
+          ...REQUEST,
+          provider_id: 'p-2',
+          requester: {
+            id: 'u-a',
+            handle: 'lender',
+            display_name: 'Alexandra Northwood-Lindqvist',
+          },
+          terms,
+          message: 'Quick personal experiment',
+        },
+        {
+          ...GROUP_REQUEST,
+          id: 'r-2',
+          provider_id: 'p-2',
+          requester: {
+            id: 'u-c',
+            handle: 'carol',
+            display_name: 'Carolina Featherstonehaugh-Smythe',
+          },
+          terms,
+          message:
+            'Could the whole cooperative borrow this for the benchmark sprint next month please',
+        },
+      ],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown[1]?.options?.map((option) => option.description)).toEqual([
+      '“Quick personal experiment”',
+      '“Could the whole cooperative borrow this for…',
+    ])
+  })
+
   test('a request that can no longer be accepted says why', async () => {
     const { ctx, toasts } = fakeContext([
       'Requests for access',

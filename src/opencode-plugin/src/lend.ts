@@ -345,17 +345,21 @@ async function answerRequest(
     const group = groupOf(request)
     return group === undefined ? line : `${line} for group ${group}`
   }
-  const request = await selectWide(ui, {
-    title: firstPage('Requests for access', requests),
-    options: requests.items.map((item) => ({
-      title: asks(item),
-      value: item,
-      description:
-        item.message === undefined
-          ? termsSummary(item.terms)
-          : `“${plain(item.message)}” · ${termsSummary(item.terms)}`,
-    })),
-  })
+  const request = await selectWide(
+    ui,
+    {
+      title: firstPage('Requests for access', requests),
+      options: requests.items.map((item) => ({
+        title: asks(item),
+        value: item,
+        description:
+          item.message === undefined
+            ? termsSummary(item.terms)
+            : `“${plain(item.message)}” · ${termsSummary(item.terms)}`,
+      })),
+    },
+    'xlarge'
+  )
   if (request === undefined) return
   const requester = label(
     request.requester.display_name,

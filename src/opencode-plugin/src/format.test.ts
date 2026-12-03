@@ -81,4 +81,57 @@ describe('selectWide', () => {
       [options[0]?.description, 'from Bob · gpt-5'],
     ])
   })
+
+  test('ends a first detail wider than the room at a whole word and an ellipsis', async () => {
+    const { ctx, shown } = fakeContext([undefined, undefined])
+    const options = [
+      {
+        title: 'You paid Alexandra Northwood-Lindqvist $0.01',
+        value: 1,
+        description:
+          'waiting for Alexandra Northwood-Lindqvist to confirm · Paying back the borrowed tokens',
+        footer: '2026-12-03 20:59 UTC',
+        category: 'History',
+      },
+      {
+        title:
+          "Alexandra Northwood-Lindqvist asks for Bob's Second Provider For Requests From Friends And Groups",
+        value: 2,
+        description:
+          '“Quick personal experiment” · bob-second-model-long-identifier-one · no USD cap',
+      },
+    ]
+
+    await selectWide(ctx.ui, { title: 'Pick', options })
+    await selectWide(ctx.ui, { title: 'Pick', options }, 'xlarge')
+
+    expect(
+      shown.map((dialog) => dialog.options?.map((o) => o.description))
+    ).toEqual([
+      ['waiting for…', '“Quick personal…'],
+      [
+        'waiting for Alexandra Northwood-Lindqvist…',
+        '“Quick personal experiment”',
+      ],
+    ])
+  })
+
+  test('drops the description when not even its first word fits', async () => {
+    const { ctx, shown } = fakeContext([undefined])
+
+    await selectWide(ctx.ui, {
+      title: 'Pick',
+      options: [
+        {
+          title: 'Alexandra Northwood-Lindqvist paid you $0.02',
+          value: 1,
+          description: 'confirm or reject · lunch money',
+          footer: '2026-12-03 20:59 UTC',
+          category: 'Waiting for your confirmation',
+        },
+      ],
+    })
+
+    expect(shown[0]?.options?.[0]?.description).toBeUndefined()
+  })
 })

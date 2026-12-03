@@ -164,10 +164,14 @@ async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
     })
     return
   }
-  const picked = await selectWide(ui, {
-    title: listTitle('Settlements', page.next_cursor),
-    options: settlementChoices(page.items, me.id),
-  })
+  const picked = await selectWide(
+    ui,
+    {
+      title: listTitle('Settlements', page.next_cursor),
+      options: settlementChoices(page.items, me.id),
+    },
+    'xlarge'
+  )
   if (picked === undefined || !awaitsMe(picked, me.id)) return
   const from = person(picked.from)
   const amount = usd(picked.amount)

@@ -520,6 +520,40 @@ describe('/splitwise', () => {
     }
   )
 
+  test('Settlements opens wide and never cuts a status mid-word', async () => {
+    const alexandra = {
+      id: 'u_alexandra',
+      handle: 'lender',
+      display_name: 'Alexandra Northwood-Lindqvist',
+    }
+    const { ctx, shown } = fakeContext(['Settlements', undefined])
+    const { fetchImpl } = server({
+      settlements: [
+        settlement({
+          from: alexandra,
+          amount: usd('0.02'),
+          note: 'lunch money',
+          created_at: '2026-12-03T20:59:00Z',
+        }),
+        settlement({
+          id: 'st_out',
+          from: me,
+          to: alexandra,
+          amount: usd('0.01'),
+          note: 'Paying back the borrowed northwood reasoning tokens',
+          created_at: '2026-12-03T20:59:00Z',
+        }),
+      ],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expect(shown[1]?.options?.map((option) => option.description)).toEqual([
+      'confirm or reject · lunch money',
+      'waiting for Alexandra Northwood-Lindqvist…',
+    ])
+  })
+
   test('Settlements: picking history or my own pending payment sends nothing', async () => {
     const outgoing = settlement({ id: 'st_out', from: me, to: carol })
     const { ctx } = fakeContext(['Settlements', 'You paid Carol $1.25'])
