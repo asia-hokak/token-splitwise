@@ -7,7 +7,7 @@ import { useSpecRequest } from './test-support'
 
 useSpecRequest()
 
-const BASE_URL = 'http://api.test'
+const BASE_URL = 'http://api.test/api'
 // Synthetic placeholder, not a credential.
 const SESSION = 'test-session-placeholder'
 const BEARER: ClientAuth = { type: 'bearer', getToken: () => SESSION }
@@ -325,7 +325,7 @@ describe('auth', () => {
   test('sends the bearer token and omits cookies', async () => {
     const mock = mockFetch([ok(body([message('n_1')]).stream)])
     await take(streamEvents(options(mock.fetch)), 1)
-    expect(mock.requests[0]?.url).toBe(`${BASE_URL}/events`)
+    expect(mock.requests[0]?.url).toBe('http://api.test/api/events')
     expect(mock.requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
     expect(mock.requests[0]?.headers.get('Accept')).toBe('text/event-stream')
     expect(mock.requests[0]?.credentials).toBe('omit')

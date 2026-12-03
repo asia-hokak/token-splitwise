@@ -12,7 +12,7 @@ import { useSpecRequest } from './test-support'
 
 useSpecRequest()
 
-const BASE_URL = 'http://api.test'
+const BASE_URL = 'http://api.test/api'
 // Synthetic placeholder, not a credential.
 const SESSION = 'test-session-placeholder'
 const BEARER: ClientAuth = { type: 'bearer', getToken: () => SESSION }
@@ -51,7 +51,7 @@ describe('bearer auth', () => {
 
     expect(me).toEqual(user)
     expect(mock.requests).toHaveLength(1)
-    expect(mock.requests[0]?.url).toBe(`${BASE_URL}/me`)
+    expect(mock.requests[0]?.url).toBe('http://api.test/api/me')
     expect(mock.requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
     expect(mock.requests[0]?.credentials).toBe('omit')
   })

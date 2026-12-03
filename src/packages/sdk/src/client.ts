@@ -18,17 +18,21 @@ type TokenSource = () =>
  * - `cookie`: browsers. `credentials: 'include'` so the httpOnly `ts_session` cookie rides
  *   along; no Authorization header.
  * - `bearer`: the plugin and other non-browser clients. `Authorization: Bearer <token>`
- *   (a session token, or a `tsk_` key for `/v1/*`) and `credentials: 'omit'`.
- *   An empty token sends no header.
+ *   and `credentials: 'omit'`. The management API takes a session token, never a `tsk_`
+ *   proxy key. An empty token sends no header.
  */
 export type ClientAuth =
   | { type: 'cookie' }
   | { type: 'bearer'; getToken: TokenSource }
 
 export interface ClientOptions {
-  /** Server origin, e.g. `http://localhost:8080`. Credentials are only ever sent here. */
+  /**
+   * Management API base, e.g. `http://localhost:8080/api`; credentials go only to its origin.
+   * `/healthz` and `/v1/*` are served at the origin root, so a client with this base cannot
+   * reach them: it would request `/api/healthz` and `/api/v1/...`.
+   */
   baseUrl: string
-  /** Absent: requests carry no credential (e.g. a bare `/healthz` probe). */
+  /** Absent: requests carry no credential. */
   auth?: ClientAuth
   /** Injectable for tests. Defaults to the global `fetch`. */
   fetch?: typeof fetch
