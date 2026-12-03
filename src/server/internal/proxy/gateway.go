@@ -207,6 +207,7 @@ func writeAdmitError(w http.ResponseWriter, r *http.Request, err error) {
 		{resource.ErrModelNotAllowed, http.StatusForbidden, "model_not_allowed", "the model is not allowed"},
 		{resource.ErrPricingUnavailable, http.StatusForbidden, "pricing_unavailable", "the model has no price for this share's USD limit"},
 		{resource.ErrLimitExhausted, http.StatusPaymentRequired, "limit_exhausted", "the share's limit cannot cover this request"},
+		{resource.ErrCredentialUnavailable, http.StatusBadGateway, "credential_unavailable", "the provider's credential cannot be used; ask its owner to re-enter it"},
 	}
 	if errors.Is(err, resource.ErrNotFound) {
 		api.NotFound(w)

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -833,6 +834,28 @@ func TestGatewayRefusedDialIsBlockedAndReleases(t *testing.T) {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
 	}
 	g.assertReleasedUnsent()
+}
+
+func TestGatewayUnusableCredentialSendsNothing(t *testing.T) {
+	g := newGateway(t)
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	t.Cleanup(upstream.Close)
+	g.h.d.Resources.(*fakeResources).baseURL = upstream.URL
+	g.mu.Lock()
+	g.admitErr = resource.ErrCredentialUnavailable
+	g.mu.Unlock()
+
+	rec := g.chat(g.shareID, modelPriced, false)
+	if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "credential_unavailable" {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+	if hits.Load() != 0 || len(g.events()) != 0 || len(g.settles) != 0 {
+		t.Fatalf("upstream hits %d events %d settles %d; want none", hits.Load(), len(g.events()), len(g.settles))
+	}
+	if spent, reserved := g.spentReserved(); spent != 0 || reserved != 0 {
+		t.Fatalf("spent %d reserved %d; want 0 and 0", spent, reserved)
+	}
 }
 
 // A request that was never written cannot have been billed: the reservation is released,
