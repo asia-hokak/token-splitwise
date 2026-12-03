@@ -131,6 +131,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/ApiKey" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       tags: [auth]
@@ -183,6 +184,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/Friend" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /friends/{userId}:
     delete:
@@ -216,6 +218,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/FriendRequest" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       tags: [friends]
@@ -281,6 +284,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/Group" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       tags: [groups]
@@ -350,6 +354,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/GroupMember" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
     post:
@@ -413,6 +418,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/Provider" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       tags: [providers]
@@ -495,6 +501,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/Share" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       tags: [shares]
@@ -599,6 +606,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/Borrowable" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   # ---------------------------------------------------------------- share requests (Ask)
@@ -627,6 +635,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/ShareRequest" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       tags: [share-requests]
@@ -735,6 +744,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/UsageEvent" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /balances:
     get:
@@ -773,6 +783,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/Expense" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /settlements:
     get:
@@ -793,6 +804,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/Settlement" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       tags: [accounting]
@@ -863,6 +875,7 @@ paths:
                     required: [items]
                     properties:
                       items: { type: array, items: { $ref: "#/components/schemas/Notification" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /notifications/read:
     post:
@@ -894,8 +907,8 @@ paths:
         Server-Sent Events. Each `data:` line is one `Event` JSON object; the SSE `id` is the
         notification id. With `Last-Event-ID` the server first replays the caller's
         notifications with a later id, oldest first (ids are time-ordered), then streams live
-        ones; an id the caller never received still orders correctly, and a malformed id is a
-        400. Without it, only live events are sent. Browsers authenticate with the session
+        ones; an id the caller never received still orders correctly, a well-formed id that was
+        never issued by this server replays nothing, and a malformed id is a 400. Without it, only live events are sent. Browsers authenticate with the session
         cookie (EventSource cannot send headers).
       parameters:
         - name: Last-Event-ID
@@ -967,10 +980,10 @@ paths:
               type: object
               required: [model, messages]
               properties:
-                model: { type: string }
+                model: { type: string, minLength: 1, maxLength: 128 }
                 messages: { type: array, items: { type: object } }
                 stream: { type: boolean }
-                max_tokens: { type: integer, minimum: 1 }
+                max_tokens: { type: integer, minimum: 1, maximum: 1000000 }
       responses:
         "200":
           description: Upstream response, normalised to the OpenAI shape.
@@ -1256,6 +1269,7 @@ components:
         base_url:
           type: string
           format: uri
+          maxLength: 2048
           description: |
             Required for `openai_compatible`, ignored otherwise. The API root in OpenAI SDK
             convention: the server calls `{base_url}/chat/completions`, e.g.
@@ -1265,18 +1279,18 @@ components:
             `TS_UPSTREAM_ALLOW_INSECURE_HOSTS`, which is empty by default and never set in a
             shared deployment.
         credential: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
-        models: { type: array, minItems: 1, maxItems: 100, items: { type: string } }
+        models: { type: array, minItems: 1, maxItems: 100, items: { type: string, minLength: 1, maxLength: 128 } }
         visibility: { $ref: "#/components/schemas/ProviderVisibility" }
-        visible_group_ids: { type: array, items: { $ref: "#/components/schemas/Id" } }
+        visible_group_ids: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/Id" } }
     ProviderUpdate:
       type: object
       additionalProperties: false
       properties:
         display_name: { type: string, minLength: 1, maxLength: 64 }
         credential: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
-        models: { type: array, minItems: 1, maxItems: 100, items: { type: string } }
+        models: { type: array, minItems: 1, maxItems: 100, items: { type: string, minLength: 1, maxLength: 128 } }
         visibility: { $ref: "#/components/schemas/ProviderVisibility" }
-        visible_group_ids: { type: array, items: { $ref: "#/components/schemas/Id" } }
+        visible_group_ids: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/Id" } }
     Provider:
       type: object
       required: [id, kind, display_name, models, visibility, credential_set, created_at]
@@ -1309,9 +1323,9 @@ components:
         starts_at: { $ref: "#/components/schemas/Timestamp" }
         ends_at: { $ref: "#/components/schemas/Timestamp" }
         usd_limit: { $ref: "#/components/schemas/PositiveMoney", description: Absent means no USD cap. }
-        request_limit: { type: integer, minimum: 1 }
-        max_output_tokens: { type: integer, minimum: 1, description: Per-request output cap; reduces limit overshoot. }
-        models: { type: array, minItems: 1, items: { type: string } }
+        request_limit: { type: integer, minimum: 1, maximum: 1000000000 }
+        max_output_tokens: { type: integer, minimum: 1, maximum: 1000000, description: Per-request output cap; reduces limit overshoot. }
+        models: { type: array, minItems: 1, maxItems: 100, items: { type: string, minLength: 1, maxLength: 128 } }
     ApprovalMode:
       type: string
       description: "`auto`: grantees may use it immediately. `ask`: each grantee must request access first."
@@ -1333,9 +1347,9 @@ components:
       properties:
         ends_at: { $ref: "#/components/schemas/Timestamp" }
         usd_limit: { oneOf: [{ $ref: "#/components/schemas/PositiveMoney" }, { type: "null" }] }
-        request_limit: { type: [integer, "null"], minimum: 1 }
-        max_output_tokens: { type: [integer, "null"], minimum: 1 }
-        models: { type: array, minItems: 1, items: { type: string } }
+        request_limit: { type: [integer, "null"], minimum: 1, maximum: 1000000000 }
+        max_output_tokens: { type: [integer, "null"], minimum: 1, maximum: 1000000 }
+        models: { type: array, minItems: 1, maxItems: 100, items: { type: string, minLength: 1, maxLength: 128 } }
         approval_mode: { $ref: "#/components/schemas/ApprovalMode" }
     Share:
       type: object
