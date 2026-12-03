@@ -28,7 +28,7 @@ type borrowable struct {
 	Provider         providerRef
 	Models           []string
 	Owner            userRef
-	Via              Grantee
+	Via              granteeRef
 	Usable           bool
 	Share            *share
 	Remaining        *accounting.Money
@@ -39,7 +39,7 @@ type borrowable struct {
 func usableNow(sh share, friends bool, now time.Time) bool {
 	return (sh.Status == statusActive || sh.Status == statusScheduled) && sh.ApprovalMode == approvalAuto &&
 		!now.Before(*sh.Terms.StartsAt) && now.Before(sh.Terms.EndsAt) &&
-		(sh.Grantee.Type == GranteeGroup || friends)
+		(sh.Grantee.Type == granteeTypeGroup || friends)
 }
 
 func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int, cursor string) ([]borrowable, error) {
@@ -70,14 +70,14 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 	type row struct {
 		b       borrowable
 		friends bool
-		via     Grantee
+		via     granteeRef
 	}
 	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
 		var it row
 		err := r.Scan(&it.b.Provider.ID, &it.b.Provider.Kind, &it.b.Provider.DisplayName,
 			&it.b.Owner.ID, &it.b.Owner.Handle, &it.b.Owner.DisplayName, &it.b.Models, &it.friends,
 			&it.via.ID, &it.via.DisplayName)
-		it.via.Type = GranteeGroup
+		it.via.Type = granteeTypeGroup
 		return it, err
 	})
 	if err != nil {
@@ -110,9 +110,9 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 				b.Share, b.Usable = &sh, usable
 			}
 		}
-		friendship := Grantee{Type: GranteeUser, ID: b.Owner.ID, DisplayName: b.Owner.DisplayName}
+		friendship := granteeRef{Type: granteeTypeUser, ID: b.Owner.ID, DisplayName: b.Owner.DisplayName}
 		switch {
-		case b.Share != nil && b.Share.Grantee.Type == GranteeGroup:
+		case b.Share != nil && b.Share.Grantee.Type == granteeTypeGroup:
 			b.Via = b.Share.Grantee
 		case b.Share != nil || it.friends:
 			b.Via = friendship

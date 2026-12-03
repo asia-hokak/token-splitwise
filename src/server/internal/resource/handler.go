@@ -174,7 +174,7 @@ type granteeJSON struct {
 	DisplayName string `json:"display_name,omitempty"`
 }
 
-func granteeOf(g Grantee) granteeJSON { return granteeJSON{g.Type, g.ID, g.DisplayName} }
+func granteeOf(g granteeRef) granteeJSON { return granteeJSON{g.Type, g.ID, g.DisplayName} }
 
 func userRefOf(u userRef) api.UserRef {
 	return api.UserRef{ID: u.ID, Handle: u.Handle, DisplayName: u.DisplayName}
@@ -193,7 +193,7 @@ func termsOf(t shareTerms) termsJSON {
 	}
 	if t.USDLimit != nil {
 		m := api.MoneyOf(*t.USDLimit)
-		j.USDLimit = &moneyJSON{m.Amount, m.Currency}
+		j.USDLimit = &m
 	}
 	return j
 }
@@ -417,7 +417,7 @@ func (h *handler) createShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sh, err := h.svc.createShare(r.Context(), api.UserID(r.Context()), shareCreate{
-		ProviderID: normID(b.ProviderID), Grantee: Grantee{Type: b.Grantee.Type, ID: normID(b.Grantee.ID)},
+		ProviderID: normID(b.ProviderID), Grantee: granteeRef{Type: b.Grantee.Type, ID: normID(b.Grantee.ID)},
 		ApprovalMode: b.ApprovalMode, Terms: terms,
 	})
 	if err != nil {

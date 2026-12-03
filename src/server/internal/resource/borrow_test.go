@@ -38,7 +38,7 @@ func TestBorrowVisibilityAndUsability(t *testing.T) {
 		t.Fatalf("bob sees %d providers, want only the friends-visible one", len(seen))
 	}
 	b := seen[friendsOnly.ID]
-	if b.Usable || b.Share != nil || b.Via.Type != GranteeUser || b.Via.ID != alice || b.Owner.Handle != "alice" ||
+	if b.Usable || b.Share != nil || b.Via.Type != granteeTypeUser || b.Via.ID != alice || b.Owner.Handle != "alice" ||
 		len(b.Models) != 2 {
 		t.Fatalf("visible without a share = %+v", b)
 	}
@@ -48,7 +48,7 @@ func TestBorrowVisibilityAndUsability(t *testing.T) {
 	if own := f.borrow(alice, ""); len(own) != 1 {
 		t.Fatalf("alice sees her own providers: %v", own)
 	}
-	if got := f.borrow(carol, ""); len(got) != 1 || got[groupOnly.ID].Via.ID != g || got[groupOnly.ID].Via.Type != GranteeGroup {
+	if got := f.borrow(carol, ""); len(got) != 1 || got[groupOnly.ID].Via.ID != g || got[groupOnly.ID].Via.Type != granteeTypeGroup {
 		t.Fatalf("carol via group = %+v", got)
 	}
 	if got := f.borrow(dave, ""); len(got) != 0 {
@@ -233,7 +233,7 @@ func TestShareRequestFlows(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sh, err := f.s.getShare(f.ctx, carol, r.ShareID); err != nil || sh.Grantee.Type != GranteeGroup || sh.Grantee.ID != g {
+		if sh, err := f.s.getShare(f.ctx, carol, r.ShareID); err != nil || sh.Grantee.Type != granteeTypeGroup || sh.Grantee.ID != g {
 			t.Fatalf("group share = %+v, %v", sh, err)
 		}
 	})

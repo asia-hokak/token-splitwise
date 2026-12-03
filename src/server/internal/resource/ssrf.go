@@ -16,8 +16,7 @@ import (
 var (
 	// errInvalidBaseURL wraps every validateBaseURL rejection. The wrapped message
 	// says which rule failed and never echoes the input, which may carry userinfo.
-	errInvalidBaseURL = errors.New("invalid base_url")
-	// errInvalidHostPort means an allow-list entry is not an exact host:port.
+	errInvalidBaseURL  = errors.New("invalid base_url")
 	errInvalidHostPort = errors.New("resource: allow-list entry must be host:port with a port from 1 to 65535")
 )
 
@@ -50,8 +49,7 @@ type Guard struct {
 }
 
 // NewGuard returns a Guard that exempts exactly the given host:port pairs.
-// Validate each entry with parseHostPort first; an entry it rejects never
-// matches anything, so a bad entry cannot widen the exemption.
+// Entries it cannot parse are ignored, so a bad entry cannot widen the exemption.
 func NewGuard(allowInsecureHosts []string) *Guard {
 	g := &Guard{allow: make(map[string]struct{}), resolver: net.DefaultResolver}
 	for _, e := range allowInsecureHosts {
@@ -89,7 +87,6 @@ func canonicalHostPort(host, port string) (string, error) {
 	return net.JoinHostPort(host, port), nil
 }
 
-// exempt reports whether host:port is on the operator's allow-list.
 func (g *Guard) exempt(host, port string) bool {
 	hp, err := canonicalHostPort(host, port)
 	if err != nil {

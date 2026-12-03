@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
@@ -50,22 +51,18 @@ type shareRequestCreate struct {
 type termsJSON struct {
 	StartsAt        *time.Time `json:"starts_at,omitempty"`
 	EndsAt          time.Time  `json:"ends_at"`
-	USDLimit        *moneyJSON `json:"usd_limit,omitempty"`
+	USDLimit        *api.Money `json:"usd_limit,omitempty"`
 	RequestLimit    *int       `json:"request_limit,omitempty"`
 	MaxOutputTokens *int       `json:"max_output_tokens,omitempty"`
 	Models          []string   `json:"models"`
-}
-
-type moneyJSON struct {
-	Amount   string `json:"amount"`
-	Currency string `json:"currency"`
 }
 
 func encodeTerms(t shareTerms) ([]byte, error) {
 	j := termsJSON{StartsAt: t.StartsAt, EndsAt: t.EndsAt, RequestLimit: t.RequestLimit,
 		MaxOutputTokens: t.MaxOutputTokens, Models: t.Models}
 	if t.USDLimit != nil {
-		j.USDLimit = &moneyJSON{Amount: t.USDLimit.String(), Currency: "USD"}
+		m := api.MoneyOf(*t.USDLimit)
+		j.USDLimit = &m
 	}
 	return json.Marshal(j)
 }
@@ -282,9 +279,9 @@ func (s *Service) acceptShareRequest(ctx context.Context, userID, id string) (sh
 		if other == r.Owner.ID {
 			otherRole = "provider's owner"
 		}
-		grantee := Grantee{Type: GranteeUser, ID: r.Requester.ID}
+		grantee := granteeRef{Type: granteeTypeUser, ID: r.Requester.ID}
 		if r.GroupID != "" {
-			grantee = Grantee{Type: GranteeGroup, ID: r.GroupID}
+			grantee = granteeRef{Type: granteeTypeGroup, ID: r.GroupID}
 			for _, u := range []string{userID, other} {
 				if ok, err := isMember(ctx, tx, r.GroupID, u); err != nil {
 					return err

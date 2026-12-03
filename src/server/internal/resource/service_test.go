@@ -135,7 +135,7 @@ func (f *fixture) terms(models ...string) shareTerms {
 	return shareTerms{EndsAt: f.now.Add(24 * time.Hour), Models: models}
 }
 
-func (f *fixture) share(lender, providerID string, grantee Grantee, mode string, t shareTerms) share {
+func (f *fixture) share(lender, providerID string, grantee granteeRef, mode string, t shareTerms) share {
 	f.t.Helper()
 	sh, err := f.s.createShare(f.ctx, lender, shareCreate{ProviderID: providerID, Grantee: grantee, ApprovalMode: mode, Terms: t})
 	if err != nil {
@@ -144,8 +144,8 @@ func (f *fixture) share(lender, providerID string, grantee Grantee, mode string,
 	return sh
 }
 
-func toUser(id string) Grantee  { return Grantee{Type: GranteeUser, ID: id} }
-func toGroup(id string) Grantee { return Grantee{Type: GranteeGroup, ID: id} }
+func toUser(id string) granteeRef  { return granteeRef{Type: granteeTypeUser, ID: id} }
+func toGroup(id string) granteeRef { return granteeRef{Type: granteeTypeGroup, ID: id} }
 
 func (f *fixture) notifications(user, kind string) int {
 	f.t.Helper()

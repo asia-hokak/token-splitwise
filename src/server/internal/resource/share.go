@@ -24,8 +24,8 @@ const (
 	approvalAuto = "auto"
 	approvalAsk  = "ask"
 
-	GranteeUser  = "user"
-	GranteeGroup = "group"
+	granteeTypeUser  = "user"
+	granteeTypeGroup = "group"
 
 	maxRequestLimit = 1_000_000_000
 	maxOutputTokens = 1_000_000
@@ -40,7 +40,7 @@ type shareTerms struct {
 	Models          []string
 }
 
-type Grantee struct {
+type granteeRef struct {
 	Type        string
 	ID          string
 	DisplayName string
@@ -54,7 +54,7 @@ type share struct {
 	ID           string
 	Provider     providerRef
 	Lender       userRef
-	Grantee      Grantee
+	Grantee      granteeRef
 	Status       string
 	ApprovalMode string
 	Terms        shareTerms
@@ -82,7 +82,7 @@ func (sh share) remaining() (remaining accounting.Money, ok bool) {
 
 type shareCreate struct {
 	ProviderID   string
-	Grantee      Grantee
+	Grantee      granteeRef
 	ApprovalMode string
 	Terms        shareTerms
 }
@@ -125,9 +125,9 @@ func scanShare(row pgx.Row) (share, error) {
 	if err != nil {
 		return share{}, err
 	}
-	sh.Grantee.Type, sh.Grantee.ID = GranteeUser, granteeUser
+	sh.Grantee.Type, sh.Grantee.ID = granteeTypeUser, granteeUser
 	if group != "" {
-		sh.Grantee.Type, sh.Grantee.ID = GranteeGroup, group
+		sh.Grantee.Type, sh.Grantee.ID = granteeTypeGroup, group
 	}
 	sh.Terms.StartsAt = &startsAt
 	if usdLimit != nil {
@@ -228,10 +228,10 @@ func nanosOrNil(m *accounting.Money) *int64 {
 	return &n
 }
 
-func insertShare(ctx context.Context, tx pgx.Tx, providerID, lenderID string, grantee Grantee, mode string,
+func insertShare(ctx context.Context, tx pgx.Tx, providerID, lenderID string, grantee granteeRef, mode string,
 	t shareTerms, starts, now time.Time) (string, error) {
 	var granteeUser, granteeGroup *string
-	if grantee.Type == GranteeGroup {
+	if grantee.Type == granteeTypeGroup {
 		granteeGroup = &grantee.ID
 	} else {
 		granteeUser = &grantee.ID
@@ -267,7 +267,7 @@ func (s *Service) createShare(ctx context.Context, lenderID string, in shareCrea
 	if in.ApprovalMode != approvalAuto && in.ApprovalMode != approvalAsk {
 		f.add("approval_mode", "must be auto or ask")
 	}
-	if in.Grantee.Type != GranteeUser && in.Grantee.Type != GranteeGroup {
+	if in.Grantee.Type != granteeTypeUser && in.Grantee.Type != granteeTypeGroup {
 		f.add("grantee.type", "must be user or group")
 	} else if !isID(in.Grantee.ID) {
 		f.add("grantee.id", "must be an id")
@@ -284,7 +284,7 @@ func (s *Service) createShare(ctx context.Context, lenderID string, in shareCrea
 		if err != nil {
 			return err
 		}
-		if in.Grantee.Type == GranteeUser {
+		if in.Grantee.Type == granteeTypeUser {
 			ok, err := areFriends(ctx, tx, lenderID, in.Grantee.ID)
 			if err != nil {
 				return err
@@ -398,7 +398,7 @@ func lockLenderShare(ctx context.Context, tx pgx.Tx, lenderID, id string) (share
 
 func partiesOf(sh share) shareParties {
 	p := shareParties{id: sh.ID, lender: sh.Lender.ID}
-	if sh.Grantee.Type == GranteeGroup {
+	if sh.Grantee.Type == granteeTypeGroup {
 		p.group, p.groupName = sh.Grantee.ID, sh.Grantee.DisplayName
 	} else {
 		p.user = sh.Grantee.ID
@@ -456,7 +456,6 @@ func (s *Service) updateShare(ctx context.Context, lenderID, id string, in share
 		}
 		if in.Models != nil {
 			checkModelSubset(f, in.Models, providerModels)
-			next.Models = in.Models
 		}
 		if err := f.err(); err != nil {
 			return err

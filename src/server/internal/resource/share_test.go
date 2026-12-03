@@ -21,7 +21,7 @@ func TestCreateShareRules(t *testing.T) {
 	p := f.provider(alice, visibilityPrivate)
 	bobs := f.provider(bob, visibilityPrivate)
 
-	create := func(lender, providerID string, g Grantee, t shareTerms) error {
+	create := func(lender, providerID string, g granteeRef, t shareTerms) error {
 		_, err := f.s.createShare(f.ctx, lender, shareCreate{ProviderID: providerID, Grantee: g, ApprovalMode: approvalAuto, Terms: t})
 		return err
 	}
@@ -37,7 +37,7 @@ func TestCreateShareRules(t *testing.T) {
 	zero := f.terms()
 	zero.USDLimit = usd("0")
 	wantFields(t, create(alice, p.ID, toUser(bob), zero), "usd_limit")
-	wantFields(t, create(alice, p.ID, Grantee{Type: "team", ID: bob}, f.terms()), "grantee.type")
+	wantFields(t, create(alice, p.ID, granteeRef{Type: "team", ID: bob}, f.terms()), "grantee.type")
 
 	sh := f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms())
 	if sh.Status != statusActive || sh.Lender.ID != alice || sh.Grantee.ID != bob || sh.Grantee.DisplayName != "bob" ||

@@ -15,12 +15,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// credentialKeyVersion is the version stored with every sealed credential. A key
-// rotation adds a second key under a new version; Sealer.open dispatches on it.
+// credentialKeyVersion is the version stored with every sealed credential; Sealer.open
+// rejects any other. A key rotation would add a second key under a new version.
 const credentialKeyVersion = 1
 
 var (
-	// errCredentialKey means the encryption key is not exactly 32 bytes.
 	errCredentialKey = errors.New("resource: credential encryption key must be 32 bytes")
 	// errCredentialSeal means a credential could not be encrypted or decrypted:
 	// wrong provider id, tampered ciphertext or nonce, or an unknown key version.
@@ -74,8 +73,7 @@ func (s *Sealer) seal(providerID string, plaintext []byte) (ciphertext, nonce []
 	return ciphertext, nonce, credentialKeyVersion, nil
 }
 
-// open decrypts a credential sealed for providerID. Every failure returns
-// errCredentialSeal. The result is a secret: never log or persist it.
+// Every failure returns errCredentialSeal. The result is a secret: never log or persist it.
 func (s *Sealer) open(providerID string, ciphertext, nonce []byte, keyVersion int) ([]byte, error) {
 	// cipher.AEAD.Open panics on a wrong nonce length, so check it first.
 	if keyVersion != credentialKeyVersion || providerID == "" || len(nonce) != s.aead.NonceSize() {
