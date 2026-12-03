@@ -137,10 +137,9 @@ const providerBody = async (fields: Json) => ({
   ...fields,
 });
 const sharedGroup = once(async (): Promise<string> => must(await post("/groups", { name: "bnd group" }), 201, "create group").id);
-// Fresh per send: the PATCH cases change a provider's models and visibility, which would break later shares.
-const freshProvider = async (): Promise<string> => must(await post("/providers", await providerBody({})), 201, "create provider").id;
+const patchedProvider = once(async (): Promise<string> => must(await post("/providers", await providerBody({})), 201, "create provider").id);
 const shareBody = async (fields: Json) => ({
-  provider_id: await freshProvider(),
+  provider_id: (await providerOffering([MODEL])).id,
   grantee: { type: "user", id: B.id },
   approval_mode: "auto",
   ends_at: inOneHour(),
@@ -148,10 +147,9 @@ const shareBody = async (fields: Json) => ({
   ...fields,
 });
 
-// A fresh provider per request, so an open request never collides with the next one.
 async function askFor(fields: Json, headers: Record<string, string>): Promise<HttpResult> {
-  const provider = must(await post("/providers", await providerBody({})), 201, "create a provider to ask for");
-  return post("/share-requests", { provider_id: provider.id, terms: { ends_at: inOneHour(), models: [MODEL] }, ...fields }, requester(), headers);
+  const provider = await providerOffering([MODEL]);
+  return closed(await post("/share-requests", { provider_id: provider.id, terms: { ends_at: inOneHour(), models: [MODEL] }, ...fields }, requester(), headers));
 }
 
 const modelId = (i: number) => `bnd-model-${String(i).padStart(3, "0")}`;
@@ -181,13 +179,26 @@ const sortedGroups = (body: Json) => [...body.visible_group_ids].sort();
 
 const terms = (fields: Json) => ({ ends_at: inOneHour(), models: [MODEL], ...fields });
 
+// Provider creation is rate-limited per user, so A reuses one provider per offering and B sends the createProvider
+// cases. A requester may hold only one open request per provider, so every share request is declined once sent.
+const offerings = new Map<string, Promise<string>>();
+const createOffering = async (models: string[]) =>
+  must(await post("/providers", await providerBody({ models })), 201, "create a provider offering the models").id;
+const decline = async (request: Json, by: User) =>
+  must(await call("POST", `/share-requests/${request.id}/decline`, { session: by.session }), 200, "decline the request");
+async function closed(res: HttpResult): Promise<HttpResult> {
+  if (res.status === 201) await decline(res.body, A);
+  return res;
+}
+
 // A model outside the provider's own bounds can't be offered, so those one-beyond 400s are unattributable.
 async function providerOffering(models: string[]): Promise<{ id: string; models: string[] }> {
   const fits = (m: string) => [...m].length >= limit("createProvider body:models[] minLength") && [...m].length <= limit("createProvider body:models[] maxLength");
   const usable = [...new Set(models)].filter(fits);
   const offered = usable.length ? usable.slice(0, limit("createProvider body:models maxItems")) : [MODEL];
-  const provider = must(await post("/providers", await providerBody({ models: offered })), 201, "create a provider offering the models");
-  return { id: provider.id, models: offered };
+  const key = JSON.stringify(offered);
+  if (!offerings.has(key)) offerings.set(key, createOffering(offered));
+  return { id: await offerings.get(key)!, models: offered };
 }
 
 async function shareOffering(models: string[]): Promise<Json> {
@@ -224,7 +235,7 @@ const TERMS_OPS: TermsOp[] = [
     terms: (b) => b.terms,
     send: async (fields) => {
       const t = terms(fields);
-      return post("/share-requests", { provider_id: (await providerOffering(t.models)).id, terms: t }, requester(), idempotent());
+      return closed(await post("/share-requests", { provider_id: (await providerOffering(t.models)).id, terms: t }, requester(), idempotent()));
     },
   },
   {
@@ -235,12 +246,15 @@ const TERMS_OPS: TermsOp[] = [
     send: async (fields) => {
       const t = terms(fields);
       const provider = await providerOffering(t.models);
+      const asker = requester();
       const asked = must(
-        await post("/share-requests", { provider_id: provider.id, terms: terms({ models: [provider.models[0]] }) }, requester(), idempotent()),
+        await post("/share-requests", { provider_id: provider.id, terms: terms({ models: [provider.models[0]] }) }, asker, idempotent()),
         201,
         "ask for a share to counter",
       );
-      return post(`/share-requests/${asked.id}/counter`, t, A);
+      const countered = await post(`/share-requests/${asked.id}/counter`, t, A);
+      await decline(asked, countered.status === 200 ? asker : A);
+      return countered;
     },
   },
 ];
@@ -342,40 +356,40 @@ const UPPER_CASES: Case[] = [
     key: "createProvider body:display_name maxLength",
     make: text,
     ok: 201,
-    send: async (v) => post("/providers", await providerBody({ display_name: v })),
+    send: async (v) => post("/providers", await providerBody({ display_name: v }), B),
     echo: (b) => b.display_name,
   },
   {
     key: "createProvider body:credential maxLength",
     make: (k) => text(k, true),
     ok: 201,
-    send: async (v) => post("/providers", await providerBody({ credential: v })),
+    send: async (v) => post("/providers", await providerBody({ credential: v }), B),
   },
   {
     key: "createProvider body:models maxItems",
     make: (k) => items(k, modelId),
     ok: 201,
-    send: async (v) => post("/providers", await providerBody({ models: v })),
+    send: async (v) => post("/providers", await providerBody({ models: v }), B),
     echo: modelIds,
   },
   {
     key: "updateProvider body:display_name maxLength",
     make: text,
     ok: 200,
-    send: async (v) => patch(`/providers/${await freshProvider()}`, { display_name: v }),
+    send: async (v) => patch(`/providers/${await patchedProvider()}`, { display_name: v }),
     echo: (b) => b.display_name,
   },
   {
     key: "updateProvider body:credential maxLength",
     make: (k) => text(k, true),
     ok: 200,
-    send: async (v) => patch(`/providers/${await freshProvider()}`, { credential: v }),
+    send: async (v) => patch(`/providers/${await patchedProvider()}`, { credential: v }),
   },
   {
     key: "updateProvider body:models maxItems",
     make: (k) => items(k, modelId),
     ok: 200,
-    send: async (v) => patch(`/providers/${await freshProvider()}`, { models: v }),
+    send: async (v) => patch(`/providers/${await patchedProvider()}`, { models: v }),
     echo: modelIds,
   },
   {
@@ -423,21 +437,21 @@ const UPPER_CASES: Case[] = [
     values: { at: [urlOfLength(PLACEHOLDER_ORIGIN, limit(baseUrlKey))], beyond: urlOfLength(PLACEHOLDER_ORIGIN, limit(baseUrlKey) + 1) },
     ok: 201,
     prepare: async (v) => urlOfLength((await mockUpstream()).url, v.length),
-    send: async (v) => post("/providers", await providerBody({ base_url: v })),
+    send: async (v) => post("/providers", await providerBody({ base_url: v }), B),
     echo: (b) => b.base_url,
   },
   {
     key: "createProvider body:models[] maxLength",
     make: text,
     ok: 201,
-    send: async (v) => post("/providers", await providerBody({ models: [v] })),
+    send: async (v) => post("/providers", await providerBody({ models: [v] }), B),
     echo: (b) => modelIds(b)[0],
   },
   {
     key: "updateProvider body:models[] maxLength",
     make: text,
     ok: 200,
-    send: async (v) => patch(`/providers/${await freshProvider()}`, { models: [v] }),
+    send: async (v) => patch(`/providers/${await patchedProvider()}`, { models: [v] }),
     echo: (b) => modelIds(b)[0],
   },
   {
@@ -453,7 +467,7 @@ const UPPER_CASES: Case[] = [
     make: groupValues,
     ok: 200,
     prepare: realGroups,
-    send: async (v) => patch(`/providers/${await freshProvider()}`, { visibility: "groups", visible_group_ids: v }),
+    send: async (v) => patch(`/providers/${await patchedProvider()}`, { visibility: "groups", visible_group_ids: v }),
     echo: sortedGroups,
   },
   {
