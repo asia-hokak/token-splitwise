@@ -140,3 +140,18 @@ func TestLoadConfigRejects(t *testing.T) {
 		})
 	}
 }
+
+// Browsers omit a scheme's default port from Origin; keeping it would 403 every dashboard POST.
+func TestLoadConfigDropsDefaultPortsFromOrigins(t *testing.T) {
+	env := validEnv()
+	env["TS_PUBLIC_URL"] = "https://splitwise.example.org:443/"
+	env["TS_ALLOWED_ORIGINS"] = "http://localhost:80,https://app.example:8443,http://app.example:443"
+	c, err := LoadConfig(getenvFrom(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://splitwise.example.org", "http://localhost", "https://app.example:8443", "http://app.example:443"}
+	if !slices.Equal(c.AllowedOrigins, want) {
+		t.Errorf("origins = %v, want %v", c.AllowedOrigins, want)
+	}
+}

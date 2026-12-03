@@ -191,8 +191,13 @@ func parseOrigin(raw string, allowPath bool) (string, bool) {
 	if !allowPath && u.Path != "" {
 		return "", false
 	}
-	if port := u.Port(); port != "" && !validPort(port) {
+	port := u.Port()
+	if port != "" && !validPort(port) {
 		return "", false
 	}
-	return strings.ToLower(u.Scheme + "://" + u.Host), true
+	host := u.Host
+	if port == "443" && u.Scheme == "https" || port == "80" && u.Scheme == "http" {
+		host = strings.TrimSuffix(host, ":"+port)
+	}
+	return strings.ToLower(u.Scheme + "://" + host), true
 }
