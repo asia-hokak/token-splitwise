@@ -2,11 +2,16 @@ package management
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
@@ -23,17 +28,12 @@ func TestIdempotency(t *testing.T) {
 
 	var calls atomic.Int32
 	status := http.StatusCreated
-	release := make(chan struct{})
-	block := false
 	d := testDeps()
 	d.pool = pool
 	d.sessionAuth = func(context.Context, string) (string, string, error) { return userID, "s", nil }
 	h := newTestHandler(t, d, []api.Route{
 		{Pattern: "POST /groups", Auth: api.Session, Idempotent: true, Handler: func(w http.ResponseWriter, r *http.Request) {
 			n := calls.Add(1)
-			if block {
-				<-release
-			}
 			if status == http.StatusNoContent {
 				w.WriteHeader(status)
 				return
@@ -95,29 +95,6 @@ func TestIdempotency(t *testing.T) {
 		}
 	})
 
-	t.Run("in flight is 409", func(t *testing.T) {
-		calls.Store(0)
-		block = true
-		done := make(chan *httptest.ResponseRecorder)
-		go func() { done <- post("key-inflight-1", `{}`) }()
-		for calls.Load() == 0 {
-			select {
-			case <-done:
-				t.Fatal("first request finished early")
-			default:
-			}
-		}
-		rec := post("key-inflight-1", `{}`)
-		close(release)
-		if first := <-done; first.Code != 201 {
-			t.Fatalf("first = %d", first.Code)
-		}
-		block = false
-		if rec.Code != 409 || errorCode(t, rec) != "conflict" || calls.Load() != 1 {
-			t.Fatalf("concurrent duplicate: status=%d calls=%d", rec.Code, calls.Load())
-		}
-	})
-
 	t.Run("expired key is replaced", func(t *testing.T) {
 		calls.Store(0)
 		post("key-expiry-1", `{}`)
@@ -143,4 +120,132 @@ func TestIdempotency(t *testing.T) {
 			t.Fatalf("calls = %d", calls.Load())
 		}
 	})
+}
+
+func idempotentPost(t *testing.T, pool *pgxpool.Pool, userID string, handler http.HandlerFunc) func(key, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	d := testDeps()
+	d.pool = pool
+	d.sessionAuth = func(context.Context, string) (string, string, error) { return userID, "s", nil }
+	h := newTestHandler(t, d, []api.Route{{Pattern: "POST /groups", Auth: api.Session, Idempotent: true, Handler: handler}})
+	return func(key, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/groups", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+sessionToken)
+		req.Header.Set("Idempotency-Key", key)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+}
+
+func callOf(t *testing.T, rec *httptest.ResponseRecorder) float64 {
+	t.Helper()
+	var body struct{ Call float64 }
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body %q: %v", rec.Body, err)
+	}
+	return body.Call
+}
+
+func concurrently(n int, f func() *httptest.ResponseRecorder) []*httptest.ResponseRecorder {
+	out := make([]*httptest.ResponseRecorder, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { out[i] = f() })
+	}
+	wg.Wait()
+	return out
+}
+
+func TestIdempotencyConcurrentDuplicatesReplay(t *testing.T) {
+	pool := storagetest.NewDB(t)
+	var calls atomic.Int32
+	post := idempotentPost(t, pool, newUserID(t, pool, "idem_user"), func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		time.Sleep(100 * time.Millisecond)
+		api.WriteJSON(w, http.StatusCreated, map[string]any{"call": n})
+	})
+	recs := concurrently(10, func() *httptest.ResponseRecorder { return post("key-concurrent", `{"name":"a"}`) })
+	for _, rec := range recs {
+		if rec.Code != 201 || callOf(t, rec) != 1 {
+			t.Errorf("duplicate = %d %s", rec.Code, rec.Body)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("handler ran %d times", calls.Load())
+	}
+}
+
+func TestIdempotencyFailedHolderReleasesClaim(t *testing.T) {
+	pool := storagetest.NewDB(t)
+	var calls atomic.Int32
+	post := idempotentPost(t, pool, newUserID(t, pool, "idem_user"), func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		time.Sleep(100 * time.Millisecond)
+		if n == 1 {
+			api.Error(w, http.StatusInternalServerError, "internal", "first attempt fails")
+			return
+		}
+		api.WriteJSON(w, http.StatusCreated, map[string]any{"call": n})
+	})
+	var failed, created int
+	for _, rec := range concurrently(10, func() *httptest.ResponseRecorder { return post("key-fail-first", `{}`) }) {
+		switch {
+		case rec.Code == 500:
+			failed++
+		case rec.Code == 201 && callOf(t, rec) == 2:
+			created++
+		default:
+			t.Errorf("unexpected %d %s", rec.Code, rec.Body)
+		}
+	}
+	if failed != 1 || created != 9 || calls.Load() != 2 {
+		t.Fatalf("failed=%d created=%d calls=%d", failed, created, calls.Load())
+	}
+}
+
+func TestIdempotencyStaleClaim(t *testing.T) {
+	pool := storagetest.NewDB(t)
+	userID := newUserID(t, pool, "idem_user")
+	var calls atomic.Int32
+	post := idempotentPost(t, pool, userID, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		api.WriteJSON(w, http.StatusCreated, map[string]any{"ok": true})
+	})
+	seed := func(key string, age time.Duration) {
+		t.Helper()
+		if _, err := pool.Exec(context.Background(), `INSERT INTO idempotency_keys (user_id, key, request_hash, created_at)
+			VALUES ($1, $2, $3, now() - make_interval(secs => $4))`,
+			userID, key, requestHash("POST", "/api/groups", []byte(`{}`)), age.Seconds()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	seed("key-abandoned", 2*idempotencyStale)
+	if rec := post("key-abandoned", `{}`); rec.Code != 201 || calls.Load() != 1 {
+		t.Fatalf("stale claim not taken over: %d calls=%d", rec.Code, calls.Load())
+	}
+	if rec := post("key-abandoned", `{}`); rec.Code != 201 || calls.Load() != 1 {
+		t.Fatalf("taken-over claim not stored for replay: %d calls=%d", rec.Code, calls.Load())
+	}
+
+	calls.Store(0)
+	seed("key-abandoned-race", 2*idempotencyStale)
+	for _, rec := range concurrently(10, func() *httptest.ResponseRecorder { return post("key-abandoned-race", `{}`) }) {
+		if rec.Code != 201 {
+			t.Errorf("concurrent takeover = %d %s", rec.Code, rec.Body)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("stale claim taken over %d times", calls.Load())
+	}
+
+	defer func(old time.Duration) { idempotencyWait = old }(idempotencyWait)
+	idempotencyWait = 300 * time.Millisecond
+	seed("key-holder-gone", 0)
+	start := time.Now()
+	rec := post("key-holder-gone", `{}`)
+	if rec.Code != 409 || errorCode(t, rec) != "conflict" || time.Since(start) > 2*time.Second || calls.Load() != 1 {
+		t.Fatalf("fresh in-flight claim: %d after %v, calls=%d", rec.Code, time.Since(start), calls.Load())
+	}
 }
