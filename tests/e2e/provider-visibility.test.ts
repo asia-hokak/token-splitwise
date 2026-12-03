@@ -1,16 +1,15 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { BASE, TEST_TIMEOUT_MS, befriend, call, createMockProvider, listed, must, newUser, type Json, type User } from "./helpers";
+import { BASE, TEST_TIMEOUT_MS, befriend, call, createMockProvider, displayName, listed, must, newUser, type Json, type User } from "./helpers";
 
 const MODEL = "e2e-visibility";
 
-describe.skipIf(!BASE)("provider visibility in GET /borrow", () => {
-  let owner: User, friend: User, member: User;
+describe.skipIf(!BASE)("what friends and fellow group members see", () => {
+  let host: User, owner: User, friend: User, member: User;
   let groupId: string;
 
   // Members are added only as the group owner's friends, so `member` shares a group with `owner` without being their friend.
   beforeAll(async () => {
-    const host = await newUser();
-    [owner, friend, member] = [await newUser(), await newUser(), await newUser()];
+    [host, owner, friend, member] = [await newUser(), await newUser(), await newUser(), await newUser()];
     await befriend(friend, owner);
     await befriend(host, owner);
     await befriend(host, member);
@@ -75,6 +74,31 @@ describe.skipIf(!BASE)("provider visibility in GET /borrow", () => {
       await expectVisibleNotUsable(friend, id);
       await patch("private");
       await expectHidden(friend, id);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "every member's members list is exactly the group's members, with each one's user ref, role and joined_at",
+    async () => {
+      const everyone = [host, owner, member];
+      const expected = await Promise.all(
+        everyone.map(async (user) => ({
+          user: { id: user.id, handle: user.handle, display_name: await displayName(user) },
+          role: must(await call("GET", `/groups/${groupId}`, { session: user.session }), 200, "get group").my_role,
+          joined_at: true,
+        })),
+      );
+      expect(expected.filter((m) => m.role === "owner").map((m) => m.user.id)).toEqual([host.id]);
+      const byId = (a: Json, b: Json) => a.user.id.localeCompare(b.user.id);
+      for (const viewer of everyone) {
+        const seen = (await listed(viewer, `/groups/${groupId}/members`)).map((m: Json) => ({
+          user: { id: m.user?.id, handle: m.user?.handle, display_name: m.user?.display_name },
+          role: m.role,
+          joined_at: !Number.isNaN(Date.parse(m.joined_at)),
+        }));
+        expect(seen.sort(byId)).toEqual(expected.toSorted(byId));
+      }
     },
     TEST_TIMEOUT_MS,
   );
