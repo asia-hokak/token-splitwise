@@ -37,8 +37,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Dashboard:** form dialogs and inline forms load only when opened or shown, so Borrow,
   Lend, Splitwise and Settings each load about 40 kB (gzip) less on first visit.
-- **Server, proxy:** `/v1` error messages, including those in stream error events, are plain
-  sentences that say what to do next. Error codes are unchanged.
+- **Server, proxy:** `/v1` error messages, including those in stream error events and the
+  401 for a missing or invalid API key, 429 `rate_limited` and 500 `internal`, are plain
+  sentences that say what to do next. Error codes, statuses and headers are unchanged, and
+  the management API keeps its wording.
 
 ### Removed
 
@@ -67,6 +69,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Dashboard:** after the event stream reconnects, every list an event can change is
   refetched, not only notifications, so changes made while it was down appear.
 - **Dashboard:** Lend's incoming requests table fits at 1280px, with Decline in view.
+- **Dashboard:** a request rejected with 400 `validation_failed` now names each rejected
+  field and why, for example `Ends at: must be in the future.`, instead of `request
+  validation failed`. The provider dialog, which shows these next to their fields, no longer
+  repeats a generic message above them.
 - **SDK:** event timestamps with an impossible date (such as `2024-04-31`) or hour 24 are
   rejected instead of rolled over.
 
