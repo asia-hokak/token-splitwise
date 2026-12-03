@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { LoaderCircle, Send } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
+import { isStatus } from '@/lib/api'
 import { z } from '@/lib/zod'
 import { Button } from '@/components/ui/button'
 import {
@@ -14,7 +15,7 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { useSendFriendRequest } from '../queries'
-import { describeError, isStatus } from '../utils'
+import { describeError } from '../utils'
 
 const formSchema = z.object({
   handle: z

@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Copy, LoaderCircle, TriangleAlert } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
+import { isStatus } from '@/lib/api'
 import { z } from '@/lib/zod'
 import { useReturnFocus } from '@/hooks/use-return-focus'
 import { Button } from '@/components/ui/button'
@@ -24,7 +25,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useCreateApiKey } from '../queries'
-import { describeError, isStatus } from '../utils'
+import { describeError } from '../utils'
 
 const formSchema = z.object({
   name: z

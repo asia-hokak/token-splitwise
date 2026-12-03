@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { LoaderCircle, UserPlus } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
+import { isStatus } from '@/lib/api'
 import { z } from '@/lib/zod'
 import { useFriendOptions } from '@/hooks/use-options'
 import { Button } from '@/components/ui/button'
@@ -15,7 +16,7 @@ import {
 } from '@/components/ui/form'
 import { NativeSelect } from '@/components/ui/native-select'
 import { useAddGroupMember } from '../queries'
-import { describeError, isStatus } from '../utils'
+import { describeError } from '../utils'
 
 const addMemberSchema = z.object({
   userId: z.string().min(1, 'Choose a friend to add.'),

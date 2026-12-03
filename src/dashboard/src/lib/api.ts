@@ -18,6 +18,10 @@ export const api = createClient({
   auth: { type: 'cookie' },
 })
 
+export function isStatus(error: unknown, status: number): error is ApiError {
+  return error instanceof ApiError && error.status === status
+}
+
 export function isUnauthorized(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 401
+  return isStatus(error, 401)
 }

@@ -1,6 +1,7 @@
 import { Suspense, lazy, useState } from 'react'
 import { ArrowLeft, Pencil } from 'lucide-react'
 import { toast } from 'sonner'
+import { isStatus } from '@/lib/api'
 import { useMe } from '@/hooks/use-me'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -28,7 +29,7 @@ import {
   useRemoveGroupMember,
   useUpdateGroup,
 } from '../queries'
-import { describeError, isStatus } from '../utils'
+import { describeError } from '../utils'
 import { RoleBadge } from './role-badge'
 
 const AddMemberForm = lazy(() =>

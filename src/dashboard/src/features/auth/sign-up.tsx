@@ -1,10 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Link, getRouteApi } from '@tanstack/react-router'
-import { ApiError, unwrap } from '@token-splitwise/sdk'
+import { unwrap } from '@token-splitwise/sdk'
 import { Loader2 } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
-import { api } from '@/lib/api'
+import { api, isStatus } from '@/lib/api'
 import { z } from '@/lib/zod'
 import { Button } from '@/components/ui/button'
 import {
@@ -74,7 +74,7 @@ export function SignUp() {
       toast.success('Your account is ready.')
       await finishSignIn(session.user, redirect)
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
+      if (isStatus(error, 409)) {
         form.setError('handle', {
           message: 'That handle is already taken. Choose another one.',
         })
