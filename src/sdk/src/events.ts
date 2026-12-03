@@ -40,7 +40,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function readId(value: unknown, field: string): string {
-  if (typeof value !== 'string' || !ID_PATTERN.test(value)) fail(`${field} is not an Id`)
+  if (typeof value !== 'string' || !ID_PATTERN.test(value))
+    fail(`${field} is not an Id`)
   return value
 }
 
@@ -70,7 +71,8 @@ function readOneOf<T extends string>(
 
 function readNotification(value: unknown): Notification {
   if (!isRecord(value)) fail('notification is not an object')
-  if (typeof value.title !== 'string') fail('notification.title is not a string')
+  if (typeof value.title !== 'string')
+    fail('notification.title is not a string')
   const notification: Notification = {
     id: readId(value.id, 'notification.id'),
     kind: readOneOf(value.kind, NOTIFICATION_KINDS, 'notification.kind'),
@@ -78,13 +80,18 @@ function readNotification(value: unknown): Notification {
     created_at: readTimestamp(value.created_at, 'notification.created_at'),
   }
   if (value.body !== undefined) {
-    if (typeof value.body !== 'string') fail('notification.body is not a string')
+    if (typeof value.body !== 'string')
+      fail('notification.body is not a string')
     notification.body = value.body
   }
   if (value.subject !== undefined) {
     if (!isRecord(value.subject)) fail('notification.subject is not an object')
     notification.subject = {
-      type: readOneOf(value.subject.type, SUBJECT_TYPES, 'notification.subject.type'),
+      type: readOneOf(
+        value.subject.type,
+        SUBJECT_TYPES,
+        'notification.subject.type'
+      ),
       id: readId(value.subject.id, 'notification.subject.id'),
     }
   }
@@ -104,5 +111,8 @@ export function parseEvent(data: string): Event {
   }
   if (!isRecord(raw)) fail('payload is not an object')
   if (raw.type !== 'notification') fail('type is not "notification"')
-  return { type: 'notification', notification: readNotification(raw.notification) }
+  return {
+    type: 'notification',
+    notification: readNotification(raw.notification),
+  }
 }

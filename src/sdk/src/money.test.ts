@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-
 import {
+  type Money,
   addMoney,
   compareMoney,
   formatAmount,
@@ -9,7 +9,6 @@ import {
   negateMoney,
   parseAmount,
   toNano,
-  type Money,
 } from './money'
 
 const usd = (amount: string): Money => ({ amount, currency: 'USD' })
@@ -75,15 +74,21 @@ describe('arithmetic', () => {
   })
 
   test('keeps nano-USD precision at large magnitudes', () => {
-    expect(addMoney(usd('999999998.999999999'), usd('0.000000001'))).toEqual(usd('999999999'))
-    expect(addMoney(usd('999999999'), usd('0.999999999'))).toEqual(usd('999999999.999999999'))
+    expect(addMoney(usd('999999998.999999999'), usd('0.000000001'))).toEqual(
+      usd('999999999')
+    )
+    expect(addMoney(usd('999999999'), usd('0.999999999'))).toEqual(
+      usd('999999999.999999999')
+    )
   })
 
   test('sum that leaves the contract range throws instead of wrapping', () => {
-    expect(() => addMoney(usd('999999999.999999999'), usd('0.000000001'))).toThrow(RangeError)
-    expect(() => addMoney(usd('-999999999.999999999'), usd('-0.000000001'))).toThrow(
-      RangeError
-    )
+    expect(() =>
+      addMoney(usd('999999999.999999999'), usd('0.000000001'))
+    ).toThrow(RangeError)
+    expect(() =>
+      addMoney(usd('-999999999.999999999'), usd('-0.000000001'))
+    ).toThrow(RangeError)
   })
 
   test('negate', () => {

@@ -7,7 +7,8 @@ const credentialsOf = new WeakMap<Request, RequestCredentials>()
 class SpecRequest extends Request {
   constructor(input: RequestInfo | URL, init?: RequestInit) {
     super(input, init)
-    const inherited = input instanceof Request ? input.credentials : 'same-origin'
+    const inherited =
+      input instanceof Request ? input.credentials : 'same-origin'
     credentialsOf.set(this, init?.credentials ?? inherited)
   }
 }

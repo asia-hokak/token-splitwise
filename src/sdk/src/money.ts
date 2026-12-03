@@ -21,7 +21,9 @@ export function parseAmount(amount: string): bigint {
     throw new TypeError(`Invalid Money amount: ${describe(amount)}`)
   }
   const negative = amount.startsWith('-')
-  const [whole = '0', fraction = ''] = (negative ? amount.slice(1) : amount).split('.')
+  const [whole = '0', fraction = ''] = (
+    negative ? amount.slice(1) : amount
+  ).split('.')
   const nano =
     BigInt(whole) * NANO_PER_USD + BigInt(fraction.padEnd(NANO_DIGITS, '0'))
   return negative ? -nano : nano
@@ -31,7 +33,9 @@ export function parseAmount(amount: string): bigint {
 export function formatAmount(nano: bigint): string {
   const magnitude = nano < 0n ? -nano : nano
   if (magnitude >= NANO_LIMIT) {
-    throw new RangeError('Money amount exceeds the contract range of 9 integer digits')
+    throw new RangeError(
+      'Money amount exceeds the contract range of 9 integer digits'
+    )
   }
   const whole = magnitude / NANO_PER_USD
   const fraction = (magnitude % NANO_PER_USD)
@@ -45,7 +49,9 @@ export function formatAmount(nano: bigint): string {
 /** Validates untrusted input despite the `Money` type. */
 export function toNano(money: Money): bigint {
   if (money?.currency !== 'USD') {
-    throw new TypeError(`Unsupported Money currency: ${describe(money?.currency)}`)
+    throw new TypeError(
+      `Unsupported Money currency: ${describe(money?.currency)}`
+    )
   }
   return parseAmount(money.amount)
 }

@@ -1,23 +1,18 @@
 // openapi-fetch (~6 kB): typed paths, params and bodies from the schema without re-deriving them.
 import createFetchClient, { type Client } from 'openapi-fetch'
-
 import type { paths } from './generated/schema'
 
 export type ApiClient = Client<paths>
 
 type TokenSource = () =>
-  | string
-  | null
-  | undefined
-  | Promise<string | null | undefined>
+  string | null | undefined | Promise<string | null | undefined>
 
 /**
  * One credential, sent only to `baseUrl`'s origin. `cookie` is for browsers (httpOnly session);
  * `bearer` never sends cookies and takes a session token, never a `tsk_` proxy key.
  */
 export type ClientAuth =
-  | { type: 'cookie' }
-  | { type: 'bearer'; getToken: TokenSource }
+  { type: 'cookie' } | { type: 'bearer'; getToken: TokenSource }
 
 export interface ClientOptions {
   /**
@@ -57,7 +52,13 @@ export class ApiError extends Error {
     const retryAfter = parseRetryAfter(response.headers.get('Retry-After'))
     const envelope = readErrorEnvelope(body)
     if (envelope) {
-      return new ApiError(status, envelope.code, envelope.message, envelope.fields, retryAfter)
+      return new ApiError(
+        status,
+        envelope.code,
+        envelope.message,
+        envelope.fields,
+        retryAfter
+      )
     }
     return new ApiError(
       status,
@@ -122,7 +123,8 @@ export async function withCredentials(
   if (new URL(request.url).origin !== allowedOrigin) {
     return new Request(request, { credentials: 'omit' })
   }
-  if (auth.type === 'cookie') return new Request(request, { credentials: 'include' })
+  if (auth.type === 'cookie')
+    return new Request(request, { credentials: 'include' })
   const token = await auth.getToken()
   if (token) request.headers.set('Authorization', `Bearer ${token}`)
   return new Request(request, { credentials: 'omit' })

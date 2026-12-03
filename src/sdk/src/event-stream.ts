@@ -1,11 +1,11 @@
 // fetch, not EventSource: EventSource cannot send the plugin's Authorization header.
 import {
   ApiError,
+  type ClientOptions,
   parseRetryAfter,
   withCredentials,
-  type ClientOptions,
 } from './client'
-import { ID_PATTERN, parseEvent, type Event } from './events'
+import { type Event, ID_PATTERN, parseEvent } from './events'
 
 export interface StreamedEvent {
   /** The SSE `id` in effect at dispatch; it may come from an earlier message. */
@@ -49,7 +49,9 @@ export async function* streamEvents(
     const headers = new Headers({ Accept: 'text/event-stream' })
     if (lastEventId !== '') headers.set('Last-Event-ID', lastEventId)
     const plain = new Request(url, { headers, signal, cache: 'no-store' })
-    const request = auth ? await withCredentials(plain, auth, allowedOrigin) : plain
+    const request = auth
+      ? await withCredentials(plain, auth, allowedOrigin)
+      : plain
 
     let response: Response | undefined
     try {
@@ -64,7 +66,11 @@ export async function* streamEvents(
 
     let delayMs = backoffDelay(failures)
     if (response?.ok && response.body && isEventStream(response)) {
-      for await (const message of readMessages(response.body, signal, lastEventId)) {
+      for await (const message of readMessages(
+        response.body,
+        signal,
+        lastEventId
+      )) {
         lastEventId = message.id
         if (message.data === undefined) continue
         let event: Event
@@ -86,7 +92,9 @@ export async function* streamEvents(
       }
       void response.body?.cancel().catch(ignoreCancelFailure)
       const retryAfter =
-        status === 429 ? parseRetryAfter(response.headers.get('Retry-After')) : undefined
+        status === 429
+          ? parseRetryAfter(response.headers.get('Retry-After'))
+          : undefined
       if (retryAfter !== undefined) delayMs = retryAfter * 1000
     }
 
@@ -136,12 +144,17 @@ async function* readMessages(
       } catch {
         return // The connection broke mid-stream; the caller reconnects.
       }
-      pending += chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true })
+      pending += chunk.done
+        ? decoder.decode()
+        : decoder.decode(chunk.value, { stream: true })
       const { lines, rest } = splitLines(pending, chunk.done)
       pending = rest
       for (const line of lines) {
         if (line === '') {
-          yield { id: idBuffer, data: dataLines.length > 0 ? dataLines.join('\n') : undefined }
+          yield {
+            id: idBuffer,
+            data: dataLines.length > 0 ? dataLines.join('\n') : undefined,
+          }
           dataLines = []
           dataChars = 0
           continue
@@ -157,7 +170,8 @@ async function* readMessages(
           if (dataChars > MAX_MESSAGE_CHARS) return
         }
         // Skip ids the contract would reject as `Last-Event-ID`, so one cannot break resuming.
-        else if (field === 'id' && (value === '' || ID_PATTERN.test(value))) idBuffer = value
+        else if (field === 'id' && (value === '' || ID_PATTERN.test(value)))
+          idBuffer = value
         // `event` and `retry` are ignored: one event type, and the reconnect delay is ours.
       }
       // `pending` is the start of the current message's next line, so it counts toward it.
@@ -171,7 +185,10 @@ async function* readMessages(
 }
 
 /** A trailing CR waits for the next chunk, which may start with its LF. */
-function splitLines(text: string, final: boolean): { lines: string[]; rest: string } {
+function splitLines(
+  text: string,
+  final: boolean
+): { lines: string[]; rest: string } {
   const lines: string[] = []
   let start = 0
   for (let index = 0; index < text.length; index++) {
@@ -201,7 +218,10 @@ function ignoreCancelFailure(): void {
   // Cancelling is teardown: a body that already errored or closed has nothing left to free.
 }
 
-function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<void> {
+function sleepUnlessAborted(
+  ms: number,
+  signal: AbortSignal | undefined
+): Promise<void> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve()
     // setTimeout fires immediately past 2^31-1 ms, so a huge Retry-After is clamped (~24.8 d).

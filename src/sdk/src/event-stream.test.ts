@@ -1,11 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-
 import { ApiError, type ClientAuth } from './client'
 import {
   MAX_MESSAGE_CHARS,
-  streamEvents,
-  type StreamedEvent,
   type StreamEventsOptions,
+  type StreamedEvent,
+  streamEvents,
 } from './event-stream'
 import type { Notification } from './events'
 import { useSpecRequest } from './test-support'
@@ -18,13 +17,22 @@ const SESSION = 'test-session-placeholder'
 const BEARER: ClientAuth = { type: 'bearer', getToken: () => SESSION }
 
 function notification(id: string, title = `Notification ${id}`): Notification {
-  return { id, kind: 'share_request', title, created_at: '2026-12-04T10:15:30Z' }
+  return {
+    id,
+    kind: 'share_request',
+    title,
+    created_at: '2026-12-04T10:15:30Z',
+  }
 }
 
 const payload = (id: string, title?: string) =>
-  JSON.stringify({ type: 'notification', notification: notification(id, title) })
+  JSON.stringify({
+    type: 'notification',
+    notification: notification(id, title),
+  })
 
-const message = (id: string, title?: string) => `id: ${id}\ndata: ${payload(id, title)}\n\n`
+const message = (id: string, title?: string) =>
+  `id: ${id}\ndata: ${payload(id, title)}\n\n`
 
 function body(chunks: Array<string | Uint8Array>, { end = true } = {}) {
   const encoder = new TextEncoder()
@@ -34,7 +42,9 @@ function body(chunks: Array<string | Uint8Array>, { end = true } = {}) {
     pull(controller) {
       const chunk = chunks[index++]
       if (chunk !== undefined) {
-        controller.enqueue(typeof chunk === 'string' ? encoder.encode(chunk) : chunk)
+        controller.enqueue(
+          typeof chunk === 'string' ? encoder.encode(chunk) : chunk
+        )
       } else if (end) {
         controller.close()
       } else {
@@ -62,7 +72,8 @@ function mockFetch(responses: Array<Response | Error>) {
   const fetch = (async (request: Request) => {
     requests.push(request)
     const next = responses.shift()
-    if (next === undefined) throw new Error('test made more connections than scripted')
+    if (next === undefined)
+      throw new Error('test made more connections than scripted')
     if (next instanceof Error) throw next
     return next
   }) as unknown as typeof globalThis.fetch
@@ -92,20 +103,37 @@ function options(
   fetch: typeof globalThis.fetch,
   extra: Partial<StreamEventsOptions> = {}
 ): StreamEventsOptions {
-  return { baseUrl: BASE_URL, auth: BEARER, fetch, sleep: fakeSleep().sleep, ...extra }
+  return {
+    baseUrl: BASE_URL,
+    auth: BEARER,
+    fetch,
+    sleep: fakeSleep().sleep,
+    ...extra,
+  }
 }
 
 describe('framing', () => {
   test('reassembles events split at every byte, including inside a UTF-8 sequence', async () => {
-    const bytes = new TextEncoder().encode(message('n_1', 'Café ☕ 🎉') + message('n_2'))
+    const bytes = new TextEncoder().encode(
+      message('n_1', 'Café ☕ 🎉') + message('n_2')
+    )
     const chunks = Array.from(bytes, (byte) => Uint8Array.of(byte))
     const mock = mockFetch([ok(body(chunks).stream)])
 
     const events = await take(streamEvents(options(mock.fetch)), 2)
 
     expect(events).toEqual([
-      { id: 'n_1', event: { type: 'notification', notification: notification('n_1', 'Café ☕ 🎉') } },
-      { id: 'n_2', event: { type: 'notification', notification: notification('n_2') } },
+      {
+        id: 'n_1',
+        event: {
+          type: 'notification',
+          notification: notification('n_1', 'Café ☕ 🎉'),
+        },
+      },
+      {
+        id: 'n_2',
+        event: { type: 'notification', notification: notification('n_2') },
+      },
     ])
   })
 
@@ -125,15 +153,23 @@ describe('framing', () => {
     // split after a comma, where the joining "\n" is valid JSON whitespace.
     const json = payload('n_1')
     const cut = json.indexOf(',') + 1
-    const chunks = [`id: n_1\r\ndata: ${json.slice(0, cut)}\r`, `\ndata: ${json.slice(cut)}\r\n\r\n`]
+    const chunks = [
+      `id: n_1\r\ndata: ${json.slice(0, cut)}\r`,
+      `\ndata: ${json.slice(cut)}\r\n\r\n`,
+    ]
     const mock = mockFetch([ok(body(chunks).stream)])
     const invalid: TypeError[] = []
     const events = await take(
-      streamEvents(options(mock.fetch, { onInvalidEvent: (error) => invalid.push(error) })),
+      streamEvents(
+        options(mock.fetch, { onInvalidEvent: (error) => invalid.push(error) })
+      ),
       1
     )
     expect(invalid).toEqual([])
-    expect(events[0]?.event).toEqual({ type: 'notification', notification: notification('n_1') })
+    expect(events[0]?.event).toEqual({
+      type: 'notification',
+      notification: notification('n_1'),
+    })
   })
 
   test('ignores comments, event, retry and unknown fields; space after the colon is optional', async () => {
@@ -146,12 +182,18 @@ describe('framing', () => {
     const mock = mockFetch([ok(body(chunks).stream)])
     const events = await take(streamEvents(options(mock.fetch)), 1)
     expect(events).toEqual([
-      { id: 'n_1', event: { type: 'notification', notification: notification('n_1') } },
+      {
+        id: 'n_1',
+        event: { type: 'notification', notification: notification('n_1') },
+      },
     ])
   })
 
   test('joins multiple data lines with a newline', async () => {
-    const event = { type: 'notification' as const, notification: notification('n_1') }
+    const event = {
+      type: 'notification' as const,
+      notification: notification('n_1'),
+    }
     const pretty = JSON.stringify(event, null, 2).split('\n')
     const chunk = `id: n_1\n${pretty.map((line) => `data: ${line}`).join('\n')}\n\n`
     const mock = mockFetch([ok(body([chunk]).stream)])
@@ -166,7 +208,9 @@ describe('framing', () => {
     const mock = mockFetch([ok(body([chunk, message('n_2')]).stream)])
     const invalid: TypeError[] = []
     const events = await take(
-      streamEvents(options(mock.fetch, { onInvalidEvent: (error) => invalid.push(error) })),
+      streamEvents(
+        options(mock.fetch, { onInvalidEvent: (error) => invalid.push(error) })
+      ),
       1
     )
     // JSON forbids a raw newline inside a string, so the first payload must be rejected.
@@ -188,7 +232,9 @@ describe('malformed payloads', () => {
     const invalid: TypeError[] = []
 
     const events = await take(
-      streamEvents(options(mock.fetch, { onInvalidEvent: (error) => invalid.push(error) })),
+      streamEvents(
+        options(mock.fetch, { onInvalidEvent: (error) => invalid.push(error) })
+      ),
       1
     )
 
@@ -199,7 +245,10 @@ describe('malformed payloads', () => {
   })
 
   test('are skipped without a callback', async () => {
-    const chunks = [`data: ${JSON.stringify({ type: 'ping' })}\n\n`, message('n_2')]
+    const chunks = [
+      `data: ${JSON.stringify({ type: 'ping' })}\n\n`,
+      message('n_2'),
+    ]
     const mock = mockFetch([ok(body(chunks).stream)])
     const events = await take(streamEvents(options(mock.fetch)), 1)
     expect(events.map((item) => item.id)).toEqual(['n_2'])
@@ -229,7 +278,10 @@ describe('resuming', () => {
     ])
     const sleep = fakeSleep()
 
-    const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 3)
+    const events = await take(
+      streamEvents(options(mock.fetch, { sleep: sleep.sleep })),
+      3
+    )
 
     expect(events.map((item) => item.id)).toEqual(['n_1', 'n_2', 'n_3'])
     expect(mock.requests).toHaveLength(2)
@@ -246,15 +298,21 @@ describe('resuming', () => {
 
   test('rejects a lastEventId the contract would not accept', async () => {
     const mock = mockFetch([])
-    await expect(take(streamEvents(options(mock.fetch, { lastEventId: '../x' })), 1)).rejects.toThrow(
-      TypeError
-    )
+    await expect(
+      take(streamEvents(options(mock.fetch, { lastEventId: '../x' })), 1)
+    ).rejects.toThrow(TypeError)
     expect(mock.requests).toHaveLength(0)
   })
 
   test('does not apply the id of an unterminated message, nor ids with NUL', async () => {
     const mock = mockFetch([
-      ok(body([message('n_1'), 'id: n_bad\u0000\n\n', `id: n_2\ndata: ${payload('n_2')}`]).stream),
+      ok(
+        body([
+          message('n_1'),
+          'id: n_bad\u0000\n\n',
+          `id: n_2\ndata: ${payload('n_2')}`,
+        ]).stream
+      ),
       ok(body([message('n_3')]).stream),
     ])
     const events = await take(streamEvents(options(mock.fetch)), 2)
@@ -284,7 +342,10 @@ describe('resuming', () => {
     ])
     const sleep = fakeSleep()
 
-    const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 2)
+    const events = await take(
+      streamEvents(options(mock.fetch, { sleep: sleep.sleep })),
+      2
+    )
 
     expect(events.map((item) => item.id)).toEqual(['n_1', 'n_2'])
     expect(sleep.delays).toEqual([1000, 2000, 4000, 8000, 1000, 2000])
@@ -313,13 +374,17 @@ describe('resuming', () => {
   test('a 400 for a rejected Last-Event-ID stops with ApiError and does not reconnect', async () => {
     const mock = mockFetch([
       new Response(
-        JSON.stringify({ error: { code: 'validation_failed', message: 'Bad Last-Event-ID.' } }),
+        JSON.stringify({
+          error: { code: 'validation_failed', message: 'Bad Last-Event-ID.' },
+        }),
         { status: 400, headers: { 'Content-Type': 'application/json' } }
       ),
     ])
     const sleep = fakeSleep()
     const failure = await take(
-      streamEvents(options(mock.fetch, { lastEventId: 'n_7', sleep: sleep.sleep })),
+      streamEvents(
+        options(mock.fetch, { lastEventId: 'n_7', sleep: sleep.sleep })
+      ),
       1
     ).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(ApiError)
@@ -329,29 +394,43 @@ describe('resuming', () => {
     expect(sleep.delays).toEqual([])
   })
 
-  test.each([404, 405])('%p stops with ApiError and does not reconnect', async (status) => {
-    const mock = mockFetch([new Response('<html>Not here</html>', { status })])
-    const sleep = fakeSleep()
-    const failure = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 1).catch(
-      (error: unknown) => error
-    )
-    expect(failure).toBeInstanceOf(ApiError)
-    expect(failure).toMatchObject({ status, code: `http_${status}` })
-    expect(mock.requests).toHaveLength(1)
-    expect(sleep.delays).toEqual([])
-  })
+  test.each([404, 405])(
+    '%p stops with ApiError and does not reconnect',
+    async (status) => {
+      const mock = mockFetch([
+        new Response('<html>Not here</html>', { status }),
+      ])
+      const sleep = fakeSleep()
+      const failure = await take(
+        streamEvents(options(mock.fetch, { sleep: sleep.sleep })),
+        1
+      ).catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(ApiError)
+      expect(failure).toMatchObject({ status, code: `http_${status}` })
+      expect(mock.requests).toHaveLength(1)
+      expect(sleep.delays).toEqual([])
+    }
+  )
 })
 
 describe('bounds', () => {
   test('a line with no end stops being read past the limit; resumes from the last id', async () => {
     // 4x the limit with no newline, as from a wrong baseUrl streaming a file. Cancelled means
     // reading stopped while data was left; reading it all would end the body instead.
-    const filler = Array(4 * (MAX_MESSAGE_CHARS / 65_536)).fill('x'.repeat(65_536))
+    const filler = Array(4 * (MAX_MESSAGE_CHARS / 65_536)).fill(
+      'x'.repeat(65_536)
+    )
     const source = body([message('n_1'), 'id: n_big\ndata: ', ...filler])
-    const mock = mockFetch([ok(source.stream), ok(body([message('n_2')]).stream)])
+    const mock = mockFetch([
+      ok(source.stream),
+      ok(body([message('n_2')]).stream),
+    ])
     const sleep = fakeSleep()
 
-    const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 2)
+    const events = await take(
+      streamEvents(options(mock.fetch, { sleep: sleep.sleep })),
+      2
+    )
 
     expect(events.map((item) => item.id)).toEqual(['n_1', 'n_2'])
     expect(source.isCancelled()).toBe(true)
@@ -361,13 +440,21 @@ describe('bounds', () => {
 
   test('oversized accumulated data lines drop the connection, even within one chunk', async () => {
     // Whitespace lines joined by newlines are valid JSON padding before the event.
-    const padding = `data: ${' '.repeat(1023)}\n`.repeat(MAX_MESSAGE_CHARS / 1024 + 1)
+    const padding = `data: ${' '.repeat(1023)}\n`.repeat(
+      MAX_MESSAGE_CHARS / 1024 + 1
+    )
     const huge = `id: n_big\n${padding}data: ${payload('n_big')}\n\n`
     const source = body([message('n_1'), huge], { end: false })
-    const mock = mockFetch([ok(source.stream), ok(body([message('n_2')]).stream)])
+    const mock = mockFetch([
+      ok(source.stream),
+      ok(body([message('n_2')]).stream),
+    ])
     const sleep = fakeSleep()
 
-    const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 2)
+    const events = await take(
+      streamEvents(options(mock.fetch, { sleep: sleep.sleep })),
+      2
+    )
 
     expect(events.map((item) => item.id)).toEqual(['n_1', 'n_2'])
     expect(source.isCancelled()).toBe(true)
@@ -377,10 +464,18 @@ describe('bounds', () => {
 
   test('messages just under the limit are delivered; the count restarts per message', async () => {
     const title = 'x'.repeat(MAX_MESSAGE_CHARS - 1024)
-    const large = (id: string) => [`id: ${id}\ndata: ${payload(id, title)}`, '\n\n']
-    const mock = mockFetch([ok(body([...large('n_1'), ...large('n_2')], { end: false }).stream)])
+    const large = (id: string) => [
+      `id: ${id}\ndata: ${payload(id, title)}`,
+      '\n\n',
+    ]
+    const mock = mockFetch([
+      ok(body([...large('n_1'), ...large('n_2')], { end: false }).stream),
+    ])
     const sleep = fakeSleep()
-    const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 2)
+    const events = await take(
+      streamEvents(options(mock.fetch, { sleep: sleep.sleep })),
+      2
+    )
     expect(events.map((item) => item.event)).toEqual([
       { type: 'notification', notification: notification('n_1', title) },
       { type: 'notification', notification: notification('n_2', title) },
@@ -400,7 +495,10 @@ describe('content type', () => {
     ])
     const sleep = fakeSleep()
 
-    const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 1)
+    const events = await take(
+      streamEvents(options(mock.fetch, { sleep: sleep.sleep })),
+      1
+    )
 
     expect(events.map((item) => item.id)).toEqual(['n_1'])
     expect(html.isCancelled()).toBe(true)
@@ -413,21 +511,28 @@ describe('content type', () => {
       ok(body([message('n_1')]).stream),
     ])
     const sleep = fakeSleep()
-    const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 1)
+    const events = await take(
+      streamEvents(options(mock.fetch, { sleep: sleep.sleep })),
+      1
+    )
     expect(events.map((item) => item.id)).toEqual(['n_1'])
     expect(sleep.delays).toEqual([1000])
   })
 
-  test.each(['text/event-stream; charset=utf-8', 'TEXT/EVENT-STREAM', 'Text/Event-Stream ;x=y'])(
-    'accepts %p',
-    async (contentType) => {
-      const mock = mockFetch([ok(body([message('n_1')]).stream, contentType)])
-      const sleep = fakeSleep()
-      const events = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 1)
-      expect(events.map((item) => item.id)).toEqual(['n_1'])
-      expect(sleep.delays).toEqual([])
-    }
-  )
+  test.each([
+    'text/event-stream; charset=utf-8',
+    'TEXT/EVENT-STREAM',
+    'Text/Event-Stream ;x=y',
+  ])('accepts %p', async (contentType) => {
+    const mock = mockFetch([ok(body([message('n_1')]).stream, contentType)])
+    const sleep = fakeSleep()
+    const events = await take(
+      streamEvents(options(mock.fetch, { sleep: sleep.sleep })),
+      1
+    )
+    expect(events.map((item) => item.id)).toEqual(['n_1'])
+    expect(sleep.delays).toEqual([])
+  })
 })
 
 describe('auth', () => {
@@ -435,34 +540,48 @@ describe('auth', () => {
     const mock = mockFetch([ok(body([message('n_1')]).stream)])
     await take(streamEvents(options(mock.fetch)), 1)
     expect(mock.requests[0]?.url).toBe('http://api.test/api/events')
-    expect(mock.requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
+    expect(mock.requests[0]?.headers.get('Authorization')).toBe(
+      `Bearer ${SESSION}`
+    )
     expect(mock.requests[0]?.headers.get('Accept')).toBe('text/event-stream')
     expect(mock.requests[0]?.credentials).toBe('omit')
   })
 
   test('cookie mode includes credentials and sends no Authorization header', async () => {
     const mock = mockFetch([ok(body([message('n_1')]).stream)])
-    await take(streamEvents(options(mock.fetch, { auth: { type: 'cookie' } })), 1)
+    await take(
+      streamEvents(options(mock.fetch, { auth: { type: 'cookie' } })),
+      1
+    )
     expect(mock.requests[0]?.credentials).toBe('include')
     expect(mock.requests[0]?.headers.has('Authorization')).toBe(false)
   })
 
-  test.each([401, 403])('%p stops with ApiError and does not reconnect', async (status) => {
-    const mock = mockFetch([
-      new Response(JSON.stringify({ error: { code: 'unauthorized', message: 'Sign in.' } }), {
-        status,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    ])
-    const sleep = fakeSleep()
-    const failure = await take(streamEvents(options(mock.fetch, { sleep: sleep.sleep })), 1).catch(
-      (error: unknown) => error
-    )
-    expect(failure).toBeInstanceOf(ApiError)
-    expect(failure).toMatchObject({ status, code: 'unauthorized' })
-    expect(mock.requests).toHaveLength(1)
-    expect(sleep.delays).toEqual([])
-  })
+  test.each([401, 403])(
+    '%p stops with ApiError and does not reconnect',
+    async (status) => {
+      const mock = mockFetch([
+        new Response(
+          JSON.stringify({
+            error: { code: 'unauthorized', message: 'Sign in.' },
+          }),
+          {
+            status,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        ),
+      ])
+      const sleep = fakeSleep()
+      const failure = await take(
+        streamEvents(options(mock.fetch, { sleep: sleep.sleep })),
+        1
+      ).catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(ApiError)
+      expect(failure).toMatchObject({ status, code: 'unauthorized' })
+      expect(mock.requests).toHaveLength(1)
+      expect(sleep.delays).toEqual([])
+    }
+  )
 })
 
 describe('cancellation', () => {

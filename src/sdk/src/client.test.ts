@@ -1,11 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-
 import {
   ApiError,
+  type ClientAuth,
   createClient,
   parseRetryAfter,
   unwrap,
-  type ClientAuth,
 } from './client'
 import type { components } from './generated/schema'
 import { useSpecRequest } from './test-support'
@@ -25,7 +24,11 @@ const user: components['schemas']['User'] = {
   created_at: '2026-01-01T00:00:00Z',
 }
 
-function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+function json(
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {}
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json', ...headers },
@@ -44,14 +47,20 @@ function mockFetch(respond: (request: Request) => Response) {
 describe('bearer auth', () => {
   test('sends Authorization: Bearer from getToken and omits cookies', async () => {
     const mock = mockFetch(() => json(200, user))
-    const api = createClient({ baseUrl: BASE_URL, auth: BEARER, fetch: mock.fetch })
+    const api = createClient({
+      baseUrl: BASE_URL,
+      auth: BEARER,
+      fetch: mock.fetch,
+    })
 
     const me: components['schemas']['User'] = await unwrap(api.GET('/me'))
 
     expect(me).toEqual(user)
     expect(mock.requests).toHaveLength(1)
     expect(mock.requests[0]?.url).toBe('http://api.test/api/me')
-    expect(mock.requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
+    expect(mock.requests[0]?.headers.get('Authorization')).toBe(
+      `Bearer ${SESSION}`
+    )
     expect(mock.requests[0]?.credentials).toBe('omit')
   })
 
@@ -63,7 +72,9 @@ describe('bearer auth', () => {
       fetch: mock.fetch,
     })
     await unwrap(api.GET('/me'))
-    expect(mock.requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
+    expect(mock.requests[0]?.headers.get('Authorization')).toBe(
+      `Bearer ${SESSION}`
+    )
   })
 
   test('omits the header when there is no token', async () => {
@@ -79,7 +90,11 @@ describe('bearer auth', () => {
 
   test('never sends the token to a per-request baseUrl on another origin', async () => {
     const mock = mockFetch(() => json(200, user))
-    const api = createClient({ baseUrl: BASE_URL, auth: BEARER, fetch: mock.fetch })
+    const api = createClient({
+      baseUrl: BASE_URL,
+      auth: BEARER,
+      fetch: mock.fetch,
+    })
     await unwrap(api.GET('/me', { baseUrl: 'http://elsewhere.test' }))
     expect(mock.requests[0]?.url).toBe('http://elsewhere.test/me')
     expect(mock.requests[0]?.headers.has('Authorization')).toBe(false)
@@ -88,8 +103,15 @@ describe('bearer auth', () => {
 
   test('keeps the request body and caller headers', async () => {
     const mock = mockFetch(() => json(201, {}))
-    const api = createClient({ baseUrl: BASE_URL, auth: BEARER, fetch: mock.fetch })
-    const body = { to_user_id: 'u_2', amount: { amount: '2', currency: 'USD' as const } }
+    const api = createClient({
+      baseUrl: BASE_URL,
+      auth: BEARER,
+      fetch: mock.fetch,
+    })
+    const body = {
+      to_user_id: 'u_2',
+      amount: { amount: '2', currency: 'USD' as const },
+    }
     await api.POST('/settlements', {
       params: { header: { 'Idempotency-Key': 'settle-0002' } },
       body,
@@ -102,7 +124,11 @@ describe('bearer auth', () => {
 describe('cookie auth', () => {
   test('includes credentials and sends no Authorization header', async () => {
     const mock = mockFetch(() => json(200, user))
-    const api = createClient({ baseUrl: BASE_URL, auth: COOKIE, fetch: mock.fetch })
+    const api = createClient({
+      baseUrl: BASE_URL,
+      auth: COOKIE,
+      fetch: mock.fetch,
+    })
     await unwrap(api.GET('/me'))
     expect(mock.requests[0]?.credentials).toBe('include')
     expect(mock.requests[0]?.headers.has('Authorization')).toBe(false)
@@ -110,7 +136,11 @@ describe('cookie auth', () => {
 
   test('omits credentials for a per-request baseUrl on another origin', async () => {
     const mock = mockFetch(() => json(200, user))
-    const api = createClient({ baseUrl: BASE_URL, auth: COOKIE, fetch: mock.fetch })
+    const api = createClient({
+      baseUrl: BASE_URL,
+      auth: COOKIE,
+      fetch: mock.fetch,
+    })
     await unwrap(api.GET('/me', { baseUrl: 'http://elsewhere.test' }))
     expect(mock.requests[0]?.credentials).toBe('omit')
   })
@@ -159,28 +189,43 @@ describe('ApiError mapping', () => {
       () => new Response('<html>upstream stack trace</html>', { status: 502 })
     )
     const api = createClient({ baseUrl: BASE_URL, fetch: mock.fetch })
-    const failure = await unwrap(api.GET('/balances')).catch((error: unknown) => error)
+    const failure = await unwrap(api.GET('/balances')).catch(
+      (error: unknown) => error
+    )
     expect(failure).toMatchObject({ status: 502, code: 'http_502', fields: {} })
     expect((failure as ApiError).message).not.toContain('stack trace')
   })
 
   test('maps an empty-body 401 (openapi-fetch reports it as error: undefined)', async () => {
     const mock = mockFetch(
-      () => new Response(null, { status: 401, headers: { 'Content-Length': '0' } })
+      () =>
+        new Response(null, { status: 401, headers: { 'Content-Length': '0' } })
     )
     const api = createClient({ baseUrl: BASE_URL, fetch: mock.fetch })
-    const failure = await unwrap(api.GET('/me')).catch((error: unknown) => error)
+    const failure = await unwrap(api.GET('/me')).catch(
+      (error: unknown) => error
+    )
     expect(failure).toMatchObject({ status: 401, code: 'http_401' })
   })
 
   test('passes a 429 Retry-After through unwrap', async () => {
     const mock = mockFetch(() =>
-      json(429, { error: { code: 'rate_limited', message: 'Slow down.' } }, { 'Retry-After': '30' })
+      json(
+        429,
+        { error: { code: 'rate_limited', message: 'Slow down.' } },
+        { 'Retry-After': '30' }
+      )
     )
     const api = createClient({ baseUrl: BASE_URL, fetch: mock.fetch })
-    const failure = await unwrap(api.GET('/me')).catch((error: unknown) => error)
+    const failure = await unwrap(api.GET('/me')).catch(
+      (error: unknown) => error
+    )
     expect(failure).toBeInstanceOf(ApiError)
-    expect(failure).toMatchObject({ status: 429, code: 'rate_limited', retryAfterSeconds: 30 })
+    expect(failure).toMatchObject({
+      status: 429,
+      code: 'rate_limited',
+      retryAfterSeconds: 30,
+    })
   })
 
   test('leaves retryAfterSeconds undefined for an invalid Retry-After', async () => {
@@ -188,7 +233,9 @@ describe('ApiError mapping', () => {
       () => new Response(null, { status: 429, headers: { 'Retry-After': '0' } })
     )
     const api = createClient({ baseUrl: BASE_URL, fetch: mock.fetch })
-    const failure = await unwrap(api.GET('/me')).catch((error: unknown) => error)
+    const failure = await unwrap(api.GET('/me')).catch(
+      (error: unknown) => error
+    )
     expect(failure).toMatchObject({ status: 429, code: 'http_429' })
     expect((failure as ApiError).retryAfterSeconds).toBeUndefined()
   })
@@ -199,7 +246,11 @@ describe('ApiError mapping', () => {
     )
     const api = createClient({ baseUrl: BASE_URL, fetch: mock.fetch })
     await expect(
-      unwrap(api.POST('/auth/login', { body: { handle: 'alice', password: 'placeholder' } }))
+      unwrap(
+        api.POST('/auth/login', {
+          body: { handle: 'alice', password: 'placeholder' },
+        })
+      )
     ).rejects.toBeInstanceOf(ApiError)
     expect(mock.requests).toHaveLength(1)
   })

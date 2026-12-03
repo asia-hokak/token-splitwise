@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-
-import { parseEvent, type Notification } from './events'
+import { type Notification, parseEvent } from './events'
 
 const notification: Notification = {
   id: '01JD0000000000000000000000',
@@ -26,9 +25,10 @@ describe('parseEvent accepts', () => {
       subject: { type: 'share_request', id: 'sr_1' },
       read_at: '2026-12-04T11:00:00+08:00',
     }
-    expect(parseEvent(encode({ type: 'notification', notification: full })).notification).toEqual(
-      full
-    )
+    expect(
+      parseEvent(encode({ type: 'notification', notification: full }))
+        .notification
+    ).toEqual(full)
   })
 
   test('and drops unknown fields at every level', () => {
@@ -45,7 +45,10 @@ describe('parseEvent accepts', () => {
     )
     expect(event).toEqual({
       type: 'notification',
-      notification: { ...notification, subject: { type: 'share' as const, id: 's_1' } },
+      notification: {
+        ...notification,
+        subject: { type: 'share' as const, id: 's_1' },
+      },
     })
   })
 
@@ -60,7 +63,10 @@ describe('parseEvent accepts', () => {
 
 describe('parseEvent rejects', () => {
   const withNotification = (patch: Record<string, unknown>) =>
-    encode({ type: 'notification', notification: { ...notification, ...patch } })
+    encode({
+      type: 'notification',
+      notification: { ...notification, ...patch },
+    })
 
   test.each([
     ['invalid JSON', '{"type":'],
@@ -70,7 +76,10 @@ describe('parseEvent rejects', () => {
     ['null', 'null'],
     ['an unknown type', encode({ type: 'ping', notification })],
     ['a missing notification', encode({ type: 'notification' })],
-    ['a notification that is an array', encode({ type: 'notification', notification: [] })],
+    [
+      'a notification that is an array',
+      encode({ type: 'notification', notification: [] }),
+    ],
     ['a missing id', withNotification({ id: undefined })],
     ['an id with a slash', withNotification({ id: '../etc' })],
     ['an id that is too long', withNotification({ id: 'a'.repeat(65) })],
@@ -79,10 +88,19 @@ describe('parseEvent rejects', () => {
     ['a numeric title', withNotification({ title: 7 })],
     ['a numeric body', withNotification({ body: 7 })],
     ['a date-only created_at', withNotification({ created_at: '2026-12-04' })],
-    ['a nonsense created_at', withNotification({ created_at: '2026-13-45T99:99:99Z' })],
+    [
+      'a nonsense created_at',
+      withNotification({ created_at: '2026-13-45T99:99:99Z' }),
+    ],
     ['a null read_at', withNotification({ read_at: null })],
-    ['a subject with an unknown type', withNotification({ subject: { type: 'user', id: 'u_1' } })],
-    ['a subject without an id', withNotification({ subject: { type: 'share' } })],
+    [
+      'a subject with an unknown type',
+      withNotification({ subject: { type: 'user', id: 'u_1' } }),
+    ],
+    [
+      'a subject without an id',
+      withNotification({ subject: { type: 'share' } }),
+    ],
   ])('%s', (_label, data) => {
     expect(() => parseEvent(data)).toThrow(TypeError)
   })
