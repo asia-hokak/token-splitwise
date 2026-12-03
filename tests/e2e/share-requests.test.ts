@@ -6,6 +6,7 @@ import {
   call,
   chat,
   createMockProvider,
+  createShare,
   expectRejected,
   friendsPair,
   mockUpstream,
@@ -32,12 +33,16 @@ async function ask(forGroup = false): Promise<Asked> {
   const p = await friendsPair();
   const lent = await createMockProvider(p.lender, [ASKED_MODEL, COUNTER_MODEL]);
   const group = forGroup ? await groupOf(p) : undefined;
+  return { p, lent, request: await requestAccess(p, lent.provider.id, group?.id), groupName: group?.name };
+}
+
+async function requestAccess({ borrower }: Pair, providerId: string, groupId?: string): Promise<Json> {
   const res = await call("POST", "/share-requests", {
-    session: p.borrower.session,
+    session: borrower.session,
     headers: { "idempotency-key": crypto.randomUUID() },
-    body: { provider_id: lent.provider.id, group_id: group?.id, terms: ASKED },
+    body: { provider_id: providerId, group_id: groupId, terms: ASKED },
   });
-  return { p, lent, request: must(res, 201, "ask for access"), groupName: group?.name };
+  return must(res, 201, "ask for access");
 }
 
 async function groupOf({ lender, borrower }: Pair): Promise<Json> {
@@ -91,6 +96,11 @@ async function sharesOn({ p, lent }: Asked): Promise<Json[]> {
 
 async function modelIds(user: User): Promise<string[]> {
   return must(await call("GET", "/v1/models", { key: user.key }), 200, "list models").data.map((m: Json) => m.id);
+}
+
+async function usableOn(user: User, providerId: string): Promise<boolean[]> {
+  const items = must(await call("GET", "/borrow?limit=100", { session: user.session }), 200, "list borrowable").items;
+  return items.filter((b: Json) => b.provider.id === providerId).map((b: Json) => b.usable);
 }
 
 async function expectNoAccess(asked: Asked): Promise<void> {
@@ -153,6 +163,29 @@ describe.skipIf(!BASE)("share requests", () => {
       expectRejected(await decide(p.borrower, asked.request.id, "accept"), 409);
       expect((await sharesOn(asked)).map((s) => s.id)).toEqual([share.id]);
       await expectTold(asked, [notice(asked, "requester", "accepted your counter-proposal")], [counterNotice(asked)]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "an ask share is not usable, listed or proxied until the owner accepts the grantee's request",
+    async () => {
+      const p = await friendsPair();
+      const lent = await createMockProvider(p.lender, [ASKED_MODEL]);
+      const share = await createShare(p.lender, lent.provider.id, p.borrower, { models: [ASKED_MODEL] }, "ask");
+      const mock = await mockUpstream();
+
+      expect(await usableOn(p.borrower, lent.provider.id)).toEqual([false]);
+      expect(await modelIds(p.borrower)).toEqual([]);
+      expectRejected(await chat(p.borrower.key, `${share.id}/${ASKED_MODEL}`), 403, "share_requires_approval");
+      expect(upstreamCalls(mock, lent.credential)).toEqual([]);
+
+      const request = await requestAccess(p, lent.provider.id);
+      const accepted = must(await decide(p.lender, request.id, "accept"), 200, "accept");
+      expect(await usableOn(p.borrower, lent.provider.id)).toContain(true);
+      expect(await modelIds(p.borrower)).toContain(`${accepted.share_id}/${ASKED_MODEL}`);
+      must(await chat(p.borrower.key, `${accepted.share_id}/${ASKED_MODEL}`), 200, "chat once accepted");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
     },
     TEST_TIMEOUT_MS,
   );
