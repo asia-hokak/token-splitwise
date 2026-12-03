@@ -21,7 +21,6 @@ const PAGE_SIZE = 50
 // ['groups'] keys; the sub-keys keep the infinite-query shape apart while a
 // prefix invalidation still refreshes both.
 export const settingsKeys = {
-  me: ['me'] as const,
   apiKeys: ['api-keys'] as const,
   friends: ['friends'] as const,
   friendList: ['friends', 'list'] as const,
@@ -38,13 +37,6 @@ const nextCursor = (page: { next_cursor?: string | null }) =>
   page.next_cursor ?? undefined
 
 const firstCursor = undefined as string | undefined
-
-export function useMe() {
-  return useQuery({
-    queryKey: settingsKeys.me,
-    queryFn: () => unwrap(api.GET('/me')),
-  })
-}
 
 export function useApiKeys() {
   return useInfiniteQuery({

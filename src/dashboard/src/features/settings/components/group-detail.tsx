@@ -4,6 +4,7 @@ import { ArrowLeft, LoaderCircle, Pencil, UserPlus } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 import { z } from 'zod'
+import { useMe } from '@/hooks/use-me'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -35,7 +36,6 @@ import {
   useFriends,
   useGroup,
   useGroupMembers,
-  useMe,
   useRemoveGroupMember,
   useUpdateGroup,
 } from '../queries'
