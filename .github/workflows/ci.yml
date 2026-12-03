@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: server
+        working-directory: src/server
     services:
       postgres:
         image: postgres:18-alpine
@@ -39,9 +39,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: server/go.mod
-          # Only a cache warning until server/go.sum exists.
-          cache-dependency-path: server/go.sum
+          go-version-file: src/server/go.mod
+          # Only a cache warning until src/server/go.sum exists.
+          cache-dependency-path: src/server/go.sum
       - name: gofmt
         run: |
           unformatted="$(gofmt -l .)"
@@ -66,8 +66,8 @@ jobs:
       # does. After that every gate is mandatory: a script that no package defines fails.
       - name: Install, lint, typecheck, test, build
         run: |
-          if ! compgen -G 'packages/*/package.json' > /dev/null; then
-            echo "::notice::No packages/*/package.json yet; Bun checks skipped."
+          if ! compgen -G 'src/packages/*/package.json' > /dev/null; then
+            echo "::notice::No src/packages/*/package.json yet; Bun checks skipped."
             exit 0
           fi
           bun install --frozen-lockfile

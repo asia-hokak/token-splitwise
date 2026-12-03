@@ -29,7 +29,7 @@ type migration struct {
 	checksum [sha256.Size]byte
 }
 
-// Migrate applies the embedded server/migrations/*.sql files that have not been applied yet,
+// Migrate applies the embedded src/server/migrations/*.sql files that have not been applied yet,
 // in filename order, each in its own transaction. It is safe to call on every start and
 // from several processes at once.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {

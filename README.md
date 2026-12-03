@@ -16,10 +16,10 @@ Four subsystems in one Bun monorepo, deployed as a modular monolith:
 
 | Subsystem | Path | Role |
 |---|---|---|
-| Server | `server/` | Go. Proxy API, management API, events, and it serves the compiled dashboard |
-| Dashboard | `packages/dashboard/` | React + TypeScript + Vite + Tailwind v4 + shadcn/ui |
-| OpenCode plugin | `packages/opencode-plugin/` | `/borrow`, `/lend`, `/splitwise`, notifications, custom provider |
-| Shared SDK | `packages/sdk/` | Generated-from-contract API client, types and event interfaces |
+| Server | `src/server/` | Go. Proxy API, management API, events, and it serves the compiled dashboard |
+| Dashboard | `src/packages/dashboard/` | React + TypeScript + Vite + Tailwind v4 + shadcn/ui |
+| OpenCode plugin | `src/packages/opencode-plugin/` | `/borrow`, `/lend`, `/splitwise`, notifications, custom provider |
+| Shared SDK | `src/packages/sdk/` | Generated-from-contract API client, types and event interfaces |
 
 PostgreSQL is the authoritative store. The Go server serves everything itself — no Nginx,
 Caddy, Redis or Kubernetes. `contracts/openapi.yaml` is the source of truth for the HTTP
@@ -34,7 +34,7 @@ Go 1.27+, Bun 1.4+, Docker with Compose v2+ (for PostgreSQL). No global installs
 ```sh
 cp .env.example .env     # then fill in the CHANGE_ME values
 bun install              # installs every workspace
-go build ./...           # from server/
+go build -o /dev/null ./...   # from src/server/
 ```
 
 Generate the two secrets with `openssl rand -base64 32` each. `.env` is git-ignored; it must
@@ -43,21 +43,22 @@ never be committed.
 ## Repository layout
 
 ```text
-server/                  Go server
-  cmd/server/            entrypoint
-  internal/proxy/        gateway, upstream adapters
-  internal/resource/     sharing, scheduling, quota
-  internal/accounting/   usage, pricing, USD ledger
-  internal/auth/         users, friends, groups
-  internal/storage/      persistence
-  internal/management/   management API, events
-  migrations/            sequentially numbered, immutable once merged
-packages/dashboard/      web dashboard
-packages/opencode-plugin/ OpenCode integration
-packages/sdk/            shared API client
-packages/design-tokens/  theme tokens
+src/                     all application source code
+  server/                Go server (module root)
+    cmd/server/          entrypoint
+    internal/proxy/      gateway, upstream adapters
+    internal/resource/   sharing, scheduling, quota
+    internal/accounting/ usage, pricing, USD ledger
+    internal/auth/       users, friends, groups
+    internal/storage/    persistence
+    internal/management/ management API, events
+    migrations/          sequentially numbered, immutable once merged
+  packages/
+    dashboard/           web dashboard
+    opencode-plugin/     OpenCode integration
+    sdk/                 shared API client (follows the contract)
 contracts/openapi.yaml   API contract (leads the SDK)
-tests/                   unit, integration, e2e, security, performance, fixtures, mocks, scripts
+tests/                   e2e, integration, security, mocks, fixtures, scripts
 deploy/                  Docker Compose and runtime config
 docs/                    product, architecture, API and deployment docs
 tmp/                     scratch space — git-ignored, never committed

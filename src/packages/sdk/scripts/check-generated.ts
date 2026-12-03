@@ -11,7 +11,7 @@ const fresh = join(scratch, 'schema.ts')
 
 try {
   const generate = Bun.spawnSync(
-    ['bunx', '--no-install', 'openapi-typescript', '../../contracts/openapi.yaml', '-o', fresh],
+    ['bunx', '--no-install', 'openapi-typescript', '../../../contracts/openapi.yaml', '-o', fresh],
     { cwd: packageDir, stdout: 'inherit', stderr: 'inherit' }
   )
   if (generate.exitCode !== 0) {

@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Self-hosted LLM resource sharing and expense management platform",
-  "workspaces": ["packages/*"],
+  "workspaces": ["src/packages/*"],
   "engines": {
     "bun": ">=1.4.0"
   },

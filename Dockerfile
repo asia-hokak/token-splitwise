@@ -5,33 +5,33 @@
 
 # ---- Stage A: dashboard (Vite build via Bun) -----------------------------------------------
 FROM oven/bun:1.4.5 AS dashboard
-WORKDIR /src
+WORKDIR /build
 
-# packages/ and bun.lock may not exist yet. A bracket glob that matches nothing is a no-op in
+# src/packages/ and bun.lock may not exist yet. A bracket glob that matches nothing is a no-op in
 # BuildKit COPY, whereas a plain missing path fails the build; package.json always exists.
 COPY package.json bun.loc[k] ./
-COPY package[s] ./packages/
+COPY src/package[s] ./src/packages/
 
-# Without packages/dashboard the image still builds and ships an empty dashboard directory;
+# Without src/packages/dashboard the image still builds and ships an empty dashboard directory;
 # the server keeps serving its API. Once the package exists the build is mandatory and any
 # failure (including a stale lockfile) fails the image build.
 RUN mkdir -p /out/dashboard \
- && if [ -f packages/dashboard/package.json ]; then \
+ && if [ -f src/packages/dashboard/package.json ]; then \
       bun install --frozen-lockfile \
-      && bun run --cwd packages/dashboard build \
-      && cp -a packages/dashboard/dist/. /out/dashboard/; \
+      && bun run --cwd src/packages/dashboard build \
+      && cp -a src/packages/dashboard/dist/. /out/dashboard/; \
     else \
-      echo "packages/dashboard not present: shipping an empty dashboard directory"; \
+      echo "src/packages/dashboard not present: shipping an empty dashboard directory"; \
     fi
 
 # ---- Stage B: server (static Go binary) ----------------------------------------------------
 FROM golang:1.27 AS server
-WORKDIR /src/server
+WORKDIR /build/server
 
-COPY server/go.mod server/go.su[m] ./
+COPY src/server/go.mod src/server/go.su[m] ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
-COPY server/ ./
+COPY src/server/ ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server

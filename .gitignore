@@ -27,12 +27,13 @@ vendor/
 # ---- Build output ----
 dist/
 build/
-server/cmd/server/server
+src/server/cmd/server/server
+src/server/server
 *.exe
 *.so
 *.dylib
-packages/dashboard/dist/
-packages/*/tsconfig.tsbuildinfo
+src/packages/dashboard/dist/
+src/packages/*/tsconfig.tsbuildinfo
 
 # ---- Test and coverage output ----
 coverage/
