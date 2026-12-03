@@ -1,0 +1,15 @@
+# Load after compose.yaml: -f deploy/compose.yaml -f deploy/compose.tls.yaml
+services:
+  server:
+    environment:
+      # Required here so loading this file can never fall back to plain HTTP.
+      TS_TLS_CERT_FILE: ${TS_TLS_CERT_FILE:?set TS_TLS_CERT_FILE in .env, e.g. /run/tls/fullchain.pem}
+      TS_TLS_KEY_FILE: ${TS_TLS_KEY_FILE:?set TS_TLS_KEY_FILE in .env, e.g. /run/tls/privkey.pem}
+    volumes:
+      - type: bind
+        source: ${TS_TLS_DIR:?set TS_TLS_DIR in .env to the host directory holding the certificate and key}
+        target: /run/tls
+        read_only: true
+        bind:
+          # A missing or mistyped directory fails the start instead of being created empty.
+          create_host_path: false
