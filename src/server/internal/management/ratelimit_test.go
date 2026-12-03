@@ -1,13 +1,16 @@
 package management
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
+	"github.com/asia-hokak/token-splitwise/server/internal/storage/storagetest"
 )
 
 func TestRateLimitMiddleware(t *testing.T) {
@@ -80,5 +83,36 @@ func TestProxyLimitBurstAndRate(t *testing.T) {
 	ok, retry := lim.Allow(testUser)
 	if ok || retry <= 0 || retry > 100*time.Millisecond {
 		t.Fatalf("request 601 = %v retry %v, want limited for at most 100ms (600/min)", ok, retry)
+	}
+}
+
+func TestIdempotentReplaySpendsNoToken(t *testing.T) {
+	pool := storagetest.NewDB(t)
+	userID := newUserID(t, pool, "limited_user")
+	d := testDeps()
+	d.pool = pool
+	d.sessionAuth = func(context.Context, string) (string, string, error) { return userID, "s", nil }
+	d.limiters[api.ShareRequestLimit] = api.NewLimiter(1, time.Hour)
+	var calls atomic.Int32
+	h := newTestHandler(t, d, []api.Route{{Pattern: "POST /share-requests", Auth: api.Session, Idempotent: true, RateLimit: api.ShareRequestLimit,
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			api.WriteJSON(w, http.StatusCreated, map[string]any{"call": calls.Add(1)})
+		}}})
+	post := func(key string) *httptest.ResponseRecorder {
+		return do(h, "POST", "/api/share-requests", withHeader("Authorization", "Bearer "+sessionToken), withHeader("Idempotency-Key", key))
+	}
+
+	for _, rec := range concurrently(10, func() *httptest.ResponseRecorder { return post("key-first") }) {
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("duplicate = %d %s", rec.Code, rec.Body)
+		}
+	}
+	for range 2 {
+		if rec := post("key-second"); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("new key = %d %s, want 429 (and its claim released, not 409)", rec.Code, rec.Body)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("handler ran %d times", calls.Load())
 	}
 }

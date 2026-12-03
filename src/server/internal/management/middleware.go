@@ -134,6 +134,10 @@ func (d *handlerDeps) cors(w http.ResponseWriter, r *http.Request) (handled bool
 
 func (d *handlerDeps) route(rt api.Route) http.Handler {
 	var next http.Handler = rt.Handler
+	if lim := d.limiters[rt.RateLimit]; lim != nil {
+		next = withRateLimit(lim, perIP(rt.RateLimit), next)
+	}
+	// Outside the limit, so a replayed duplicate spends no token and a 429 releases its key.
 	if rt.Idempotent {
 		next = withIdempotency(d.pool, next)
 	}
@@ -141,7 +145,6 @@ func (d *handlerDeps) route(rt api.Route) http.Handler {
 	if rt.Auth == api.ProxyKey {
 		bodyLimit = maxProxyBodyBytes
 	}
-	lim := d.limiters[rt.RateLimit]
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
@@ -149,15 +152,19 @@ func (d *handlerDeps) route(rt api.Route) http.Handler {
 		if !ok {
 			return
 		}
-		if lim != nil {
-			key := api.UserID(r.Context())
-			if perIP(rt.RateLimit) {
-				key = api.ClientIP(r)
-			}
-			if allowed, retryAfter := lim.Allow(key); !allowed {
-				api.RateLimited(w, retryAfter)
-				return
-			}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func withRateLimit(lim api.Limiter, byIP bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := api.UserID(r.Context())
+		if byIP {
+			key = api.ClientIP(r)
+		}
+		if allowed, retryAfter := lim.Allow(key); !allowed {
+			api.RateLimited(w, retryAfter)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
