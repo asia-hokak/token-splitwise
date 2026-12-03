@@ -30,8 +30,12 @@ func TestAnthropicRateCardsAreValidAndUnique(t *testing.T) {
 // (token lines only): 50,000 input + 15,000 output on Claude Opus 5.5 is $0.20 + $0.30,
 // and with 40,000 of the input as cache reads it is $0.04 + $0.008 + $0.30.
 func TestAnthropicOpus55MatchesPricingPageExample(t *testing.T) {
-	at := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
-	card := selectRateCard(AnthropicRateCards(), "anthropic", "claude-opus-5-5", at)
+	var card *RateCard
+	for _, c := range AnthropicRateCards() {
+		if c.Model == "claude-opus-5-5" {
+			card = &c
+		}
+	}
 	if card == nil {
 		t.Fatal("no card for claude-opus-5-5")
 	}
@@ -56,8 +60,10 @@ func TestAnthropicOpus55MatchesPricingPageExample(t *testing.T) {
 
 func TestAnthropicRateCardsNotBeforeRetrieval(t *testing.T) {
 	before := time.Date(2026, 12, 3, 23, 59, 59, 0, time.UTC)
-	if selectRateCard(AnthropicRateCards(), "anthropic", "claude-opus-5-5", before) != nil {
-		t.Fatal("rates must not apply before they were verified")
+	for _, c := range AnthropicRateCards() {
+		if !c.EffectiveFrom.After(before) {
+			t.Fatalf("%s: rates must not apply before they were verified", c.Model)
+		}
 	}
 }
 

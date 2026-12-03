@@ -222,28 +222,3 @@ func Price(usage *TokenUsage, card *RateCard) Valuation {
 	v.Cost = &cost
 	return v
 }
-
-// selectRateCard returns a copy of the card in force at at (latest EffectiveFrom not after
-// it), sharing its rate maps. It returns nil when none applies or when two cards tie for
-// it: picking one arbitrarily would make historical valuations irreproducible.
-func selectRateCard(cards []RateCard, providerKind, model string, at time.Time) *RateCard {
-	var best *RateCard
-	tied := false
-	for i := range cards {
-		c := &cards[i]
-		if c.ProviderKind != providerKind || c.Model != model || c.EffectiveFrom.After(at) {
-			continue
-		}
-		switch {
-		case best == nil || c.EffectiveFrom.After(best.EffectiveFrom):
-			best, tied = c, false
-		case c.EffectiveFrom.Equal(best.EffectiveFrom):
-			tied = true
-		}
-	}
-	if best == nil || tied {
-		return nil
-	}
-	selected := *best
-	return &selected
-}
