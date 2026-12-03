@@ -156,6 +156,20 @@ func TestSchemaConstraints(t *testing.T) {
 		requireViolation(t, err, checkViolation, "shares_period_valid")
 	})
 
+	t.Run("compatible provider base_url must be http or https", func(t *testing.T) {
+		const insertCompatible = `INSERT INTO providers
+			(owner_id, kind, display_name, base_url, credential_ciphertext, credential_nonce, credential_key_version)
+			VALUES ($1, 'openai_compatible', 'Mock upstream', $2, '\x01', '\x02', 1)`
+		for _, url := range []string{"https://api.example.com/v1", "http://127.0.0.1:18080/v1"} {
+			if err := f.exec(insertCompatible, f.bob, url); err != nil {
+				t.Errorf("%s rejected: %v", url, err)
+			}
+		}
+		for _, url := range []string{"ftp://example.com/v1", "example.com/v1"} {
+			requireViolation(t, f.exec(insertCompatible, f.bob, url), checkViolation, "providers_base_url_scheme")
+		}
+	})
+
 	// ---- usage
 
 	t.Run("resolved usage without a cost is rejected", func(t *testing.T) {
