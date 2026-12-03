@@ -80,11 +80,12 @@ export function useSettlements() {
   })
 }
 
+// Friend.net is ledger-derived, so the Friends list moves with the balances.
 function useInvalidateLedger() {
   const queryClient = useQueryClient()
   return () =>
     Promise.all(
-      ['balances', 'expenses', 'settlements'].map((key) =>
+      ['balances', 'expenses', 'settlements', 'friends'].map((key) =>
         queryClient.invalidateQueries({ queryKey: [key] })
       )
     )

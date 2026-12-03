@@ -366,6 +366,28 @@ describe('Splitwise settlements', () => {
     }
   )
 
+  test('confirming marks the cached friend balances stale', async () => {
+    serve({
+      'POST /api/settlements/s_in/confirm': () =>
+        Response.json({ ...TO_ME, status: 'confirmed' }),
+    })
+    const { queryClient } = renderSplitwise()
+    queryClient.setQueryData(['friends', 'list'], { pages: [], pageParams: [] })
+    openTab('Settlements')
+
+    const incoming = (await screen.findByText('Ana paid you')).closest('tr')!
+    fireEvent.click(within(incoming).getByRole('button', { name: 'Confirm' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Confirm payment' })
+    )
+
+    await screen.findByText("Confirmed Ana's $7.25 payment.")
+    expect(queryClient.getQueryState(['friends', 'list'])?.isInvalidated).toBe(
+      true
+    )
+  })
+
   test('keeps the dialog open with the reason when the decision conflicts', async () => {
     serve({
       'POST /api/settlements/s_in/confirm': () =>

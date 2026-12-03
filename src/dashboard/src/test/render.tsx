@@ -8,7 +8,7 @@ export function renderPage(page: React.ReactNode) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <SidebarProvider>{page}</SidebarProvider>
@@ -16,4 +16,5 @@ export function renderPage(page: React.ReactNode) {
       </ThemeProvider>
     </QueryClientProvider>
   )
+  return { ...view, queryClient }
 }
