@@ -3,6 +3,7 @@ import { Coins } from 'lucide-react'
 import {
   Sidebar,
   SidebarContent,
+  SidebarFooter,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -11,6 +12,7 @@ import {
 } from '@/components/ui/sidebar'
 import { navGroups } from './data/sidebar-data'
 import { NavGroup } from './nav-group'
+import { NavUser } from './nav-user'
 
 export function AppSidebar() {
   return (
@@ -36,6 +38,9 @@ export function AppSidebar() {
           ))}
         </nav>
       </SidebarContent>
+      <SidebarFooter>
+        <NavUser />
+      </SidebarFooter>
       <SidebarRail />
     </Sidebar>
   )

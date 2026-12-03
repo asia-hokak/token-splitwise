@@ -1,0 +1,144 @@
+import { zodResolver } from '@hookform/resolvers/zod'
+import { Link, getRouteApi } from '@tanstack/react-router'
+import { unwrap } from '@token-splitwise/sdk'
+import { Loader2 } from 'lucide-react'
+import { useForm } from 'react-hook-form'
+import { z } from 'zod'
+import { api, isUnauthorized } from '@/lib/api'
+import { Button } from '@/components/ui/button'
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@/components/ui/form'
+import { Input } from '@/components/ui/input'
+import { AuthLayout } from '@/components/layout/auth-layout'
+import {
+  authErrorMessage,
+  handlePattern,
+  handleRuleMessage,
+  setServerFieldErrors,
+  useFinishSignIn,
+} from './auth-form'
+
+const route = getRouteApi('/sign-in')
+
+const formSchema = z.object({
+  handle: z
+    .string()
+    .min(1, 'Handle is required.')
+    .regex(handlePattern, handleRuleMessage),
+  password: z
+    .string()
+    .min(1, 'Password is required.')
+    .max(256, 'Password must be at most 256 characters.'),
+})
+type SignInForm = z.infer<typeof formSchema>
+
+export function SignIn() {
+  const { redirect } = route.useSearch()
+  const finishSignIn = useFinishSignIn()
+  const form = useForm<SignInForm>({
+    resolver: zodResolver(formSchema),
+    defaultValues: { handle: '', password: '' },
+  })
+
+  async function onSubmit(values: SignInForm) {
+    try {
+      const session = await unwrap(
+        api.POST('/auth/login', {
+          body: { ...values, session_mode: 'cookie' },
+        })
+      )
+      await finishSignIn(session.user, redirect)
+    } catch (error) {
+      if (isUnauthorized(error)) {
+        form.setError('root', { message: 'Handle or password is incorrect.' })
+      } else if (!setServerFieldErrors(form, error, ['handle', 'password'])) {
+        form.setError('root', { message: authErrorMessage(error) })
+      }
+    }
+  }
+
+  const rootError = form.formState.errors.root?.message
+
+  return (
+    <AuthLayout>
+      <div className='flex flex-col gap-6'>
+        <div className='flex flex-col gap-1'>
+          <h1 className='text-2xl font-bold tracking-tight'>Sign in</h1>
+          <p className='text-sm text-muted-foreground'>
+            Enter your handle and password to continue.
+          </p>
+        </div>
+        <Form {...form}>
+          <form
+            noValidate
+            onSubmit={form.handleSubmit(onSubmit)}
+            className='flex flex-col gap-4'
+          >
+            <FormField
+              control={form.control}
+              name='handle'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Handle</FormLabel>
+                  <FormControl>
+                    <Input
+                      autoComplete='username'
+                      autoCapitalize='none'
+                      spellCheck={false}
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='password'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Password</FormLabel>
+                  <FormControl>
+                    <Input
+                      type='password'
+                      autoComplete='current-password'
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            {rootError && (
+              <p role='alert' className='text-sm text-destructive'>
+                {rootError}
+              </p>
+            )}
+            <Button type='submit' disabled={form.formState.isSubmitting}>
+              {form.formState.isSubmitting && (
+                <Loader2 className='animate-spin' aria-hidden />
+              )}
+              Sign in
+            </Button>
+          </form>
+        </Form>
+        <p className='text-center text-sm text-muted-foreground'>
+          New to Token Splitwise?{' '}
+          <Link
+            to='/sign-up'
+            search={{ redirect }}
+            className='font-medium text-foreground underline underline-offset-4'
+          >
+            Create an account
+          </Link>
+        </p>
+      </div>
+    </AuthLayout>
+  )
+}

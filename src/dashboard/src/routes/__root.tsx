@@ -1,8 +1,9 @@
-import { createRootRoute } from '@tanstack/react-router'
-import { AppShell } from '@/components/layout/app-shell'
-import { NotFoundError } from '@/features/errors/not-found-error'
+import type { QueryClient } from '@tanstack/react-query'
+import { createRootRouteWithContext } from '@tanstack/react-router'
+import { RootLayout } from '@/components/layout/root-layout'
 
-export const Route = createRootRoute({
-  component: AppShell,
-  notFoundComponent: NotFoundError,
+export const Route = createRootRouteWithContext<{
+  queryClient: QueryClient
+}>()({
+  component: RootLayout,
 })

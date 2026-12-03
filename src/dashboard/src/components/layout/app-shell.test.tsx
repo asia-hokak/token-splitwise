@@ -1,22 +1,11 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { RouterProvider, createMemoryHistory } from '@tanstack/react-router'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { mockFetch } from '@/test/fetch-mock'
+import { renderApp, testUser } from '@/test/render-app'
+import { fireEvent, screen, within } from '@testing-library/react'
 import { describe, expect, test } from 'bun:test'
-import { createAppRouter } from '@/lib/router'
 
 function renderAt(path: string) {
-  const router = createAppRouter(
-    createMemoryHistory({ initialEntries: [path] })
-  )
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
-  render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
-  )
-  return router
+  mockFetch(() => Response.json(testUser))
+  return renderApp(path).router
 }
 
 describe('app shell', () => {
@@ -71,6 +60,7 @@ describe('app shell', () => {
     const { happyDOM } = window as unknown as {
       happyDOM: { setURL: (url: string) => void }
     }
+    const previousUrl = window.location.href
     happyDOM.setURL('http://localhost/')
     try {
       renderAt('/lend')
@@ -86,7 +76,7 @@ describe('app shell', () => {
       expect(sidebar()?.getAttribute('data-state')).toBe('collapsed')
       expect(document.cookie).toBe('')
     } finally {
-      happyDOM.setURL('about:blank')
+      happyDOM.setURL(previousUrl)
     }
   })
 

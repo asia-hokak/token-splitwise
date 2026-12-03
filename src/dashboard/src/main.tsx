@@ -7,7 +7,7 @@ import { createQueryClient } from '@/lib/query-client'
 import { createAppRouter } from '@/lib/router'
 
 const queryClient = createQueryClient()
-const router = createAppRouter()
+const router = createAppRouter({ queryClient })
 const rootElement = document.getElementById('root')
 if (!rootElement) throw new Error('index.html is missing #root')
 

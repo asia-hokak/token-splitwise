@@ -1,8 +1,15 @@
 import { routeTree } from '@/routeTree.gen'
+import type { QueryClient } from '@tanstack/react-query'
 import { type RouterHistory, createRouter } from '@tanstack/react-router'
 
-export function createAppRouter(history?: RouterHistory) {
-  return createRouter({ routeTree, history })
+export function createAppRouter({
+  queryClient,
+  history,
+}: {
+  queryClient: QueryClient
+  history?: RouterHistory
+}) {
+  return createRouter({ routeTree, history, context: { queryClient } })
 }
 
 declare module '@tanstack/react-router' {
