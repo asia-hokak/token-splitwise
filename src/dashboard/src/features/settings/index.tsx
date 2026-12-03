@@ -3,6 +3,7 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { ApiKeysSection } from './components/api-keys-section'
+import { ConnectOpenCodeCard } from './components/connect-opencode-card'
 import { FriendRequests } from './components/friend-requests'
 import { FriendsList } from './components/friends-list'
 import { GroupsSection } from './components/groups-section'
@@ -34,7 +35,8 @@ export function Settings() {
             <ProfileCard />
             <SecurityCard />
           </TabsContent>
-          <TabsContent value='api-keys'>
+          <TabsContent value='api-keys' className='flex flex-col gap-4'>
+            <ConnectOpenCodeCard />
             <ApiKeysSection />
           </TabsContent>
           <TabsContent value='friends' className='flex flex-col gap-4'>

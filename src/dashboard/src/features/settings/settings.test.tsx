@@ -9,11 +9,12 @@ import {
   within,
 } from '@testing-library/react'
 import type { components } from '@token-splitwise/sdk'
-import { afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { Toaster } from '@/components/ui/sonner'
 import { ThemeProvider } from '@/components/theme-provider'
 import { ApiKeysSection } from './components/api-keys-section'
+import { ConnectOpenCodeCard } from './components/connect-opencode-card'
 import { FriendRequests } from './components/friend-requests'
 import { FriendsList } from './components/friends-list'
 import { GroupsSection } from './components/groups-section'
@@ -796,5 +797,133 @@ describe('Security', () => {
       expect(queryClient.getMutationCache().getAll().length).toBe(0)
     )
     expect(document.body.innerHTML.includes(NEXT)).toBe(false)
+  })
+})
+
+describe('Connect OpenCode', () => {
+  const TOKEN = 'tss_fake_session_for_tests_only'
+  const PASSWORD = 'correct horse battery'
+  const EXPIRES_AT = '2026-12-18T10:00:00Z'
+
+  function serveLogin(login: Handler) {
+    serve({
+      'GET /api/me': () => Response.json(ME),
+      'POST /api/auth/login': login,
+    })
+  }
+
+  const issued = () =>
+    Response.json({ token: TOKEN, expires_at: EXPIRES_AT, user: ME })
+
+  async function submitPassword() {
+    await click(await screen.findByRole('button', { name: 'Connect OpenCode' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Connect OpenCode',
+    })
+    const password = within(dialog).getByLabelText(
+      'Password'
+    ) as HTMLInputElement
+    type(password, PASSWORD)
+    await click(within(dialog).getByRole('button', { name: 'Get token' }))
+    return { dialog, password }
+  }
+
+  test('signs in as the current user in bearer mode', async () => {
+    serveLogin(issued)
+    renderWithProviders(<ConnectOpenCodeCard />)
+
+    await submitPassword()
+    await screen.findByRole('dialog', { name: 'Copy your session token' })
+
+    expect(JSON.stringify(callsTo('POST', '/api/auth/login')[0]?.body)).toBe(
+      JSON.stringify({
+        handle: ME.handle,
+        password: PASSWORD,
+        session_mode: 'bearer',
+      })
+    )
+  })
+
+  test('shows the token once and drops it on Done', async () => {
+    serveLogin(issued)
+    const queryClient = renderWithProviders(<ConnectOpenCodeCard />)
+
+    await submitPassword()
+    const reveal = await screen.findByRole('dialog', {
+      name: 'Copy your session token',
+    })
+    expect(
+      (within(reveal).getByLabelText('Session token') as HTMLInputElement)
+        .value === TOKEN
+    ).toBe(true)
+    expect(reveal.textContent?.includes('TOKEN_SPLITWISE_SESSION_TOKEN')).toBe(
+      true
+    )
+    expect(reveal.textContent?.includes('14 days')).toBe(true)
+
+    fireEvent.keyDown(reveal, { key: 'Escape' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(
+      screen.queryByRole('dialog', { name: 'Copy your session token' }) !== null
+    ).toBe(true)
+
+    await click(within(reveal).getByRole('button', { name: 'Done' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog') === null).toBe(true)
+    )
+    expect(document.body.innerHTML.includes(TOKEN)).toBe(false)
+    const cached = JSON.stringify([
+      queryClient
+        .getQueryCache()
+        .getAll()
+        .map((query) => query.state),
+      queryClient
+        .getMutationCache()
+        .getAll()
+        .map((mutation) => mutation.state),
+    ])
+    expect(cached.includes(TOKEN)).toBe(false)
+    expect(cached.includes(PASSWORD)).toBe(false)
+  })
+
+  test('a wrong password shows a field error and clears the field', async () => {
+    serveLogin(() =>
+      Response.json(
+        { error: { code: 'unauthenticated', message: 'invalid credentials' } },
+        { status: 401 }
+      )
+    )
+    renderWithProviders(<ConnectOpenCodeCard />)
+
+    const { dialog, password } = await submitPassword()
+
+    await within(dialog).findByText('Password is incorrect.')
+    expect(password.value).toBe('')
+    expect(password.getAttribute('aria-invalid')).toBe('true')
+    expect(document.body.innerHTML.includes(TOKEN)).toBe(false)
+    expect(
+      screen.queryByRole('dialog', { name: 'Copy your session token' }) === null
+    ).toBe(true)
+  })
+
+  test('writes nothing to web storage', async () => {
+    serveLogin(issued)
+    renderWithProviders(<ConnectOpenCodeCard />)
+    const local = spyOn(window.localStorage, 'setItem')
+    const session = spyOn(window.sessionStorage, 'setItem')
+    try {
+      await submitPassword()
+      await screen.findByRole('dialog', { name: 'Copy your session token' })
+
+      expect(
+        Array.from(document.querySelectorAll('input')).some(
+          (input) => input.value === PASSWORD
+        )
+      ).toBe(false)
+      expect(local.mock.calls.length + session.mock.calls.length).toBe(0)
+    } finally {
+      local.mockRestore()
+      session.mockRestore()
+    }
   })
 })
