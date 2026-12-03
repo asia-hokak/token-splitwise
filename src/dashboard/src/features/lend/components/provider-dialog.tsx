@@ -195,13 +195,15 @@ export function ProviderDialog({
       )
       onOpenChange(false)
     } catch (error) {
-      if (error instanceof ApiError) {
-        for (const [key, message] of Object.entries(error.fields)) {
-          const name = serverFields[key]
-          if (name) form.setError(name, { message })
-        }
+      const fields = error instanceof ApiError ? error.fields : {}
+      let placed = false
+      for (const [key, message] of Object.entries(fields)) {
+        const name = serverFields[key]
+        if (!name) continue
+        form.setError(name, { message })
+        placed = true
       }
-      form.setError('root', { message: errorMessage(error) })
+      if (!placed) form.setError('root', { message: errorMessage(error) })
     }
   }
 

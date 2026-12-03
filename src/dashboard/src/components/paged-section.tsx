@@ -18,9 +18,23 @@ type PagedSectionProps<T> = {
   children: (items: T[]) => React.ReactNode
 }
 
+// A validation failure's message is generic; the reasons are in its fields.
+function fieldErrors(fields: Readonly<Record<string, string>>) {
+  return Object.entries(fields)
+    .map(([field, message]) => {
+      const name = field.replace(/[_.]/g, ' ')
+      const reason = message.replace(/\.$/, '')
+      return `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${reason}.`
+    })
+    .join(' ')
+}
+
 export function errorMessage(error: unknown) {
   if (error instanceof ApiError && error.code === 'idempotency_conflict') {
     return 'This request was already sent with different data. Close the dialog and try again.'
+  }
+  if (error instanceof ApiError && Object.keys(error.fields).length > 0) {
+    return fieldErrors(error.fields)
   }
   return error instanceof Error && error.message
     ? error.message

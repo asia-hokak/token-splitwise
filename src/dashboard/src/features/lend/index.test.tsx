@@ -391,9 +391,7 @@ describe('Providers', () => {
     )
 
     await within(dialog).findByText('Private addresses are not allowed.')
-    expect(within(dialog).getByRole('alert').textContent).toBe(
-      'Validation failed.'
-    )
+    expect(within(dialog).queryByRole('alert') === null).toBe(true)
   })
 
   test('editing without a new key leaves the credential out of the patch', async () => {
