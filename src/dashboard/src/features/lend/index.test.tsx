@@ -519,6 +519,45 @@ describe('Shares', () => {
     })
   })
 
+  test('editing has no start date, never sends starts_at, and still checks the end against the stored start', async () => {
+    const scheduled: Share = {
+      ...activeShare,
+      status: 'scheduled',
+      terms: { ...activeShare.terms, starts_at: '2099-01-10T12:00:00Z' },
+    }
+    const api = serve({
+      shares: () => page([scheduled]),
+      mutate: () => Response.json(scheduled),
+    })
+    renderPage(<Lend />)
+
+    await table('Your shares')
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Edit share of Claude Team for Bob',
+      })
+    )
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).queryByLabelText('Starts on') === null).toBe(true)
+    const save = within(dialog).getByRole('button', { name: 'Save changes' })
+
+    change(dialog, 'Ends on', '2099-01-05')
+    fireEvent.click(save)
+    await within(dialog).findByText(
+      'End date must be on or after the start date.'
+    )
+    expect(api.mutations.length).toBe(0)
+
+    change(dialog, 'Ends on', '2099-02-28')
+    fireEvent.click(save)
+    await waitFor(() => expect(api.mutations.length).toBe(1))
+    expect(api.mutations[0]?.method).toBe('PATCH')
+    expect(Object.keys(api.mutations[0]?.body ?? {})).not.toContain('starts_at')
+    expect((api.mutations[0]?.body as { ends_at?: string }).ends_at).toBe(
+      new Date('2099-02-28T23:59:59.999').toISOString()
+    )
+  })
+
   test('pause runs at once and refetches; revoke asks first', async () => {
     const api = serve({
       shares: () => page([activeShare]),

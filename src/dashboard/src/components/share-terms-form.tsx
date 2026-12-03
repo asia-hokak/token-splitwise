@@ -146,6 +146,7 @@ export function defaultShareTermsValues(models: string[]): ShareTermsValues {
 type ShareTermsFieldsProps<T extends FieldValues> = {
   control: Control<T>
   models: readonly Model[]
+  showStart?: boolean
 }
 
 // The form's values must extend ShareTermsValues; react-hook-form cannot
@@ -153,26 +154,29 @@ type ShareTermsFieldsProps<T extends FieldValues> = {
 export function ShareTermsFields<T extends FieldValues>({
   control,
   models,
+  showStart = true,
 }: ShareTermsFieldsProps<T>) {
   const name = (field: keyof ShareTermsValues) => field as Path<T>
 
   return (
     <>
       <div className='grid gap-4 sm:grid-cols-2'>
-        <FormField
-          control={control}
-          name={name('startsOn')}
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>Starts on</FormLabel>
-              <FormControl>
-                <Input type='date' {...field} />
-              </FormControl>
-              <FormDescription>Leave empty to start now.</FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+        {showStart && (
+          <FormField
+            control={control}
+            name={name('startsOn')}
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Starts on</FormLabel>
+                <FormControl>
+                  <Input type='date' {...field} />
+                </FormControl>
+                <FormDescription>Leave empty to start now.</FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
         <FormField
           control={control}
           name={name('endsOn')}

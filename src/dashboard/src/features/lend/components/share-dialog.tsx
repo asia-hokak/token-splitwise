@@ -272,7 +272,11 @@ export function ShareDialog({ share, onOpenChange }: ShareDialogProps) {
                 </FormItem>
               )}
             />
-            <ShareTermsFields control={form.control} models={models} />
+            <ShareTermsFields
+              control={form.control}
+              models={models}
+              showStart={!share}
+            />
             {form.formState.errors.root && (
               <p role='alert' className='text-sm text-destructive'>
                 {form.formState.errors.root.message}
