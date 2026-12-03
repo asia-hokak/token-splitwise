@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,14 +45,19 @@ type Deps struct {
 	RateCard      func(ctx context.Context, q storage.Querier, kind, model string, at time.Time) (*accounting.RateCard, error)
 	Dial          func(ctx context.Context, network, addr string) (net.Conn, error)
 	WatchdogEvery time.Duration // 0 means one second
+	// Until the upstream's response headers, and the longest silence within a response;
+	// 0 means DefaultHeaderTimeout and DefaultIdleTimeout.
+	HeaderTimeout, IdleTimeout time.Duration
 }
+
+const (
+	DefaultHeaderTimeout = 300 * time.Second
+	DefaultIdleTimeout   = 120 * time.Second
+)
 
 // Routes serves /v1 and, until ctx ends, polls StoppedShares to cancel in-flight requests.
 // cancelShares cancels them at once, for a revoke that should not wait for the next poll.
 func Routes(ctx context.Context, d Deps) (routes []api.Route, cancelShares func(shareIDs []string)) {
-	if d.WatchdogEvery <= 0 {
-		d.WatchdogEvery = time.Second
-	}
 	h := newHandler(d)
 	go h.runWatchdog(ctx)
 	return h.routes(), h.registry.CancelShares
@@ -64,7 +70,16 @@ type handler struct {
 }
 
 func newHandler(d Deps) *handler {
-	return &handler{d: d, client: NewClient(d.Dial), registry: &Registry{}}
+	if d.WatchdogEvery <= 0 {
+		d.WatchdogEvery = time.Second
+	}
+	if d.HeaderTimeout <= 0 {
+		d.HeaderTimeout = DefaultHeaderTimeout
+	}
+	if d.IdleTimeout <= 0 {
+		d.IdleTimeout = DefaultIdleTimeout
+	}
+	return &handler{d: d, client: NewClient(d.Dial, d.HeaderTimeout), registry: &Registry{}}
 }
 
 func (h *handler) routes() []api.Route {
@@ -144,7 +159,7 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	unregister := h.registry.Register(adm.ShareID, cancel)
-	up := Upstream{Kind: adm.ProviderKind, BaseURL: adm.BaseURL, Credential: adm.Credential, Client: h.client}
+	up := Upstream{Kind: adm.ProviderKind, BaseURL: adm.BaseURL, Credential: adm.Credential, Client: h.client, IdleTimeout: h.d.IdleTimeout}
 	res, err := up.Do(ctx, w, req)
 	unregister()
 	clear(adm.Credential)
@@ -198,7 +213,8 @@ func writeError(w http.ResponseWriter, r *http.Request, res Result, err error) {
 		api.Validation(w, map[string]string{ve.Field: ve.Message})
 	case r.Context().Err() != nil: // the client is gone
 	case errors.Is(err, ErrUpstreamRateLimited):
-		api.RateLimited(w, time.Duration(res.RetryAfter)*time.Second)
+		w.Header().Set("Retry-After", strconv.Itoa(max(res.RetryAfter, 1)))
+		api.Error(w, http.StatusTooManyRequests, "upstream_rate_limited", "the upstream provider is rate limiting")
 	case errors.Is(err, resource.ErrUnsafeDial):
 		api.Error(w, http.StatusBadGateway, "upstream_blocked", "the upstream address is not public")
 	case errors.Is(err, ErrUpstream), errors.Is(err, context.Canceled):

@@ -33,6 +33,10 @@ const (
 	modelStall        = "gw-stall"
 	modelFail         = "gw-fail"
 	modelUnpriced     = "gw-unpriced"
+	modelLimited      = "gw-limited"
+	modelLimitedBare  = "gw-limited-bare"
+	modelSlowHeaders  = "gw-slow-headers"
+	modelSilentBody   = "gw-silent-body"
 	upstreamSecret    = "upstream-internal-detail"
 )
 
@@ -59,6 +63,20 @@ func mockOpenAI(stalled chan<- struct{}) http.HandlerFunc {
 		case modelFail:
 			w.WriteHeader(http.StatusInternalServerError)
 			fmt.Fprintf(w, `{"error":{"message":%q}}`, upstreamSecret)
+			return
+		case modelLimited, modelLimitedBare:
+			if req.Model == modelLimited {
+				w.Header().Set("Retry-After", "7200")
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		case modelSlowHeaders:
+			<-r.Context().Done()
+			return
+		case modelSilentBody:
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
 			return
 		case modelInconsistent:
 			usage = `{"prompt_tokens":5,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":9}}`
@@ -119,7 +137,7 @@ func newGateway(t *testing.T) *gateway {
 		VALUES ($1, $2, $3, 'auto', 'active', now() + interval '1 day', 1000000000) RETURNING id`, g.provider, g.lender, g.borrower)
 
 	var cards []accounting.RateCard
-	for _, m := range []string{modelPriced, modelInconsistent, modelStall, modelFail} {
+	for _, m := range []string{modelPriced, modelInconsistent, modelStall, modelFail, modelLimited, modelLimitedBare, modelSlowHeaders, modelSilentBody} {
 		cards = append(cards, accounting.RateCard{
 			ProviderKind: KindOpenAICompatible, Model: m, Source: "synthetic", Version: "v1",
 			EffectiveFrom: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -519,9 +537,53 @@ func TestGatewayUpstreamFailureIsGeneric(t *testing.T) {
 	}
 }
 
+func TestGatewayUpstreamRateLimitPassesRetryAfter(t *testing.T) {
+	g := newGateway(t)
+	for model, want := range map[string]string{modelLimited: "3600", modelLimitedBare: "1"} {
+		rec := g.chat(g.shareID, model, false)
+		if rec.Code != http.StatusTooManyRequests || decodeErrorCode(t, rec) != "upstream_rate_limited" || rec.Header().Get("Retry-After") != want {
+			t.Errorf("%s: %d %s Retry-After %q; want 429 upstream_rate_limited %s", model, rec.Code, rec.Body.String(), rec.Header().Get("Retry-After"), want)
+		}
+	}
+}
+
+// Both timeouts fire after contact: the reservation settles with no cost and the event is
+// unresolved, whether or not the client already saw bytes.
+func TestGatewayUpstreamTimeouts(t *testing.T) {
+	for _, tc := range []struct {
+		name, model string
+		stream      bool
+		wantStatus  int
+		wantBody    string
+	}{
+		{"no headers", modelSlowHeaders, false, http.StatusBadGateway, `"upstream_error"`},
+		{"silent before any byte", modelSilentBody, false, http.StatusBadGateway, `"upstream_error"`},
+		{"silent mid-stream", modelStall, true, http.StatusOK, `"code":"upstream_error"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newGateway(t)
+			g.h.client = NewClient((&net.Dialer{Timeout: 5 * time.Second}).DialContext, 200*time.Millisecond)
+			g.h.d.IdleTimeout = 200 * time.Millisecond
+
+			rec := g.chat(g.shareID, tc.model, tc.stream)
+			if rec.Code != tc.wantStatus || !strings.Contains(rec.Body.String(), tc.wantBody) {
+				t.Fatalf("status %d body %q", rec.Code, rec.Body.String())
+			}
+			evs := g.events()
+			if len(evs) != 1 || evs[0].outcome != OutcomeUpstreamError || evs[0].resolution != "unresolved_usage" ||
+				evs[0].input != nil || evs[0].cost != nil {
+				t.Fatalf("events = %+v, want one unresolved upstream_error event", evs)
+			}
+			if spent, reserved := g.spentReserved(); spent != 0 || reserved != 0 {
+				t.Fatalf("spent %d reserved %d; want 0 and 0", spent, reserved)
+			}
+		})
+	}
+}
+
 func TestGatewayRefusedDialIsBlockedAndReleases(t *testing.T) {
 	g := newGateway(t)
-	g.h.client = NewClient(resource.NewGuard(nil).DialContext) // the mock listens on loopback
+	g.h.client = NewClient(resource.NewGuard(nil).DialContext, time.Minute) // the mock listens on loopback
 
 	rec := g.chat(g.shareID, modelPriced, false)
 	if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "upstream_blocked" {

@@ -46,7 +46,7 @@ func (s *sseReader) next() ([]byte, error) {
 		seen = true
 	}
 	if err := s.sc.Err(); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUpstream, err)
+		return nil, fmt.Errorf("%w: %w", ErrUpstream, err)
 	}
 	return nil, io.EOF
 }

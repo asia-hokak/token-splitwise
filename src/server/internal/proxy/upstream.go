@@ -72,6 +72,8 @@ type Upstream struct {
 	Credential []byte
 	// From NewClient; never http.DefaultClient, which follows redirects.
 	Client *http.Client
+	// The longest silence allowed while reading a response body; 0 means none.
+	IdleTimeout time.Duration
 }
 
 type ChatRequest struct {
@@ -103,14 +105,14 @@ type Result struct {
 
 // NewClient never follows redirects and ignores proxy env; dial must re-check SSRF
 // at connect time. No overall timeout: streams are long-lived.
-func NewClient(dial func(ctx context.Context, network, addr string) (net.Conn, error)) *http.Client {
+func NewClient(dial func(ctx context.Context, network, addr string) (net.Conn, error), headerTimeout time.Duration) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy:                 nil,
 			DialContext:           dial,
 			ForceAttemptHTTP2:     true,
 			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 10 * time.Minute, // non-stream completions answer only when done
+			ResponseHeaderTimeout: headerTimeout, // non-stream completions answer only when done
 			ExpectContinueTimeout: time.Second,
 			IdleConnTimeout:       90 * time.Second,
 			MaxIdleConns:          100,
@@ -211,14 +213,21 @@ func (u Upstream) Do(ctx context.Context, w http.ResponseWriter, req ChatRequest
 	if req.UpstreamModel == "" || req.MaxOutputTokens < 1 {
 		return Result{}, errors.New("proxy: upstream model and max output tokens must be set")
 	}
+	var res Result
+	var err error
 	switch u.Kind {
 	case KindOpenAI, KindOpenAICompatible:
-		return u.doOpenAI(ctx, w, req)
+		res, err = u.doOpenAI(ctx, w, req)
 	case KindAnthropic:
-		return u.doAnthropic(ctx, w, req)
+		res, err = u.doAnthropic(ctx, w, req)
 	default:
 		return Result{}, fmt.Errorf("proxy: unknown provider kind %q", u.Kind)
 	}
+	if errors.Is(err, errIdleTimeout) {
+		// Counts seen before the stall may be partial: unresolved, never a low cost.
+		res.Usage, res.UsageInconsistent = nil, false
+	}
+	return res, err
 }
 
 func (u Upstream) endpoint(path string) (string, error) {
@@ -248,8 +257,10 @@ func (u Upstream) send(ctx context.Context, res *Result, endpoint string, body [
 			wrote.Store(true)
 		}
 	}}
+	ctx, cancel := context.WithCancel(ctx)
 	hr, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
+		cancel()
 		return nil, fmt.Errorf("%w: cannot build request", ErrUpstream)
 	}
 	hr.Header.Set("Content-Type", "application/json")
@@ -257,6 +268,7 @@ func (u Upstream) send(ctx context.Context, res *Result, endpoint string, body [
 	resp, err := u.Client.Do(hr)
 	res.Contacted = wrote.Load() || resp != nil
 	if err != nil {
+		cancel()
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			err = ue.Err // drop the URL from the message
@@ -264,6 +276,7 @@ func (u Upstream) send(ctx context.Context, res *Result, endpoint string, body [
 		return nil, fmt.Errorf("%w: %w", ErrUpstream, err)
 	}
 	res.UpstreamStatus = resp.StatusCode
+	resp.Body = newIdleBody(resp.Body, u.IdleTimeout, cancel)
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
@@ -291,7 +304,7 @@ func failed(ctx context.Context, res Result, err error) (Result, error) {
 func readBody(r io.Reader) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUpstream, err)
+		return nil, fmt.Errorf("%w: %w", ErrUpstream, err)
 	}
 	if len(b) > maxResponseBytes {
 		return nil, fmt.Errorf("%w: response too large", ErrUpstream)
@@ -318,4 +331,47 @@ func split(total, part int64) (rest, p int64, ok bool) {
 		part, ok = total, false
 	}
 	return total - part, part, ok
+}
+
+var errIdleTimeout = fmt.Errorf("%w: idle timeout", ErrUpstream)
+
+// idleBody aborts the request once no byte arrives for every (0: never), which fails the
+// pending Read; cancelling the request is the documented way to interrupt a body read.
+type idleBody struct {
+	io.ReadCloser
+	every    time.Duration
+	cancel   context.CancelFunc
+	timer    *time.Timer
+	timedOut atomic.Bool
+}
+
+func newIdleBody(rc io.ReadCloser, every time.Duration, cancel context.CancelFunc) io.ReadCloser {
+	b := &idleBody{ReadCloser: rc, every: every, cancel: cancel}
+	if every > 0 {
+		b.timer = time.AfterFunc(every, func() {
+			b.timedOut.Store(true)
+			cancel()
+		})
+	}
+	return b
+}
+
+func (b *idleBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 && b.timer != nil {
+		b.timer.Reset(b.every)
+	}
+	if err != nil && b.timedOut.Load() {
+		return n, errIdleTimeout
+	}
+	return n, err
+}
+
+func (b *idleBody) Close() error {
+	if b.timer != nil {
+		b.timer.Stop()
+	}
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
 }

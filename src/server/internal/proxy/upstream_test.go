@@ -45,7 +45,7 @@ func testUpstream(kind, baseURL string) Upstream {
 		Kind:       kind,
 		BaseURL:    baseURL,
 		Credential: []byte(fakeCredential),
-		Client:     NewClient((&net.Dialer{Timeout: 5 * time.Second}).DialContext),
+		Client:     NewClient((&net.Dialer{Timeout: 5 * time.Second}).DialContext, time.Minute),
 	}
 }
 
