@@ -71,13 +71,16 @@ const pending = item({
   pending_request_id: 'req_1',
 })
 
-function outgoing(group?: ShareRequest['group']): ShareRequest {
+function outgoing(
+  group?: ShareRequest['group'],
+  status: ShareRequest['status'] = 'pending'
+): ShareRequest {
   return {
     id: 'req_1',
     provider_id: 'prov_2',
     requester: { id: 'u_alice', handle: 'alice', display_name: 'Alice' },
     owner: bob,
-    status: 'pending',
+    status,
     terms: { ends_at: '2026-12-31T00:00:00Z', models: ['gpt-5'] },
     created_at: '2026-12-01T00:00:00Z',
     ...(group && { group }),
@@ -88,7 +91,7 @@ function server(
   items: Borrowable[],
   onPost: (request: Request) => Response = () =>
     Response.json({}, { status: 201 }),
-  onOutgoing: () => Response = () =>
+  onOutgoing: (request: Request) => Response = () =>
     Response.json({ items: [], next_cursor: null })
 ) {
   return stubFetch((request) => {
@@ -96,7 +99,7 @@ function server(
     if (request.method === 'GET' && pathname === '/api/borrow')
       return Response.json({ items, next_cursor: null })
     if (request.method === 'GET' && pathname === '/api/share-requests')
-      return onOutgoing()
+      return onOutgoing(request)
     if (request.method === 'POST' && pathname === '/api/share-requests')
       return onPost(request)
     return Response.json(
@@ -125,6 +128,7 @@ describe('/borrow', () => {
     ).toEqual([
       `/api/borrow?limit=${PAGE_LIMIT}`,
       `/api/share-requests?direction=outgoing&status=pending&limit=${PAGE_LIMIT}`,
+      `/api/share-requests?direction=outgoing&status=countered&limit=${PAGE_LIMIT}`,
     ])
     expect(shown[0]?.title).toBe('Shared with you')
     expect(
@@ -188,6 +192,28 @@ describe('/borrow', () => {
     const { fetchImpl } = server([pending], undefined, () =>
       Response.json({
         items: [outgoing({ id: 'g_2', name: 'Beta team' })],
+        next_cursor: null,
+      })
+    )
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[0]?.options?.[0]?.description).toBe(
+      'from Bob · gpt-5 · requested for group Beta team'
+    )
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'You already asked Bob for group Beta team. You will be notified of their decision.',
+    ])
+  })
+
+  test('says which group your own countered request is for', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Team OpenAI'])
+    const { fetchImpl } = server([pending], undefined, (request) =>
+      Response.json({
+        items:
+          new URL(request.url).searchParams.get('status') === 'countered'
+            ? [outgoing({ id: 'g_2', name: 'Beta team' }, 'countered')]
+            : [],
         next_cursor: null,
       })
     )

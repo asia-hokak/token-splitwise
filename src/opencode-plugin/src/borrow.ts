@@ -22,21 +22,13 @@ const ASK_DAYS = [1, 7, 30] as const
 const DAY_MS = 86_400_000
 const MAX_ASK_MODELS = 100
 const MAX_MODEL_ID_LENGTH = 128
+// The statuses that set Borrowable.pending_request_id.
+const OPEN_REQUEST_STATUSES = ['pending', 'countered'] as const
 
 export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
   const [page, requestGroups] = await Promise.all([
     unwrap(client.GET('/borrow', { params: { query: { limit: PAGE_LIMIT } } })),
-    unwrap(
-      client.GET('/share-requests', {
-        params: {
-          query: {
-            direction: 'outgoing',
-            status: 'pending',
-            limit: PAGE_LIMIT,
-          },
-        },
-      })
-    ).then(groupsByRequest, () => new Map<string, string>()),
+    openRequestGroups(client),
   ])
   const groupOf = (item: Borrowable) =>
     item.pending_request_id === undefined
@@ -221,13 +213,31 @@ function limits(item: Borrowable, share: Share): string[] {
   return parts
 }
 
-function groupsByRequest(page: { items: ShareRequest[] }): Map<string, string> {
-  return new Map(
-    page.items.flatMap((request) =>
-      request.group
-        ? [[request.id, plain(request.group.name, plain(request.group.id))]]
-        : []
+async function openRequestGroups(
+  client: ApiClient
+): Promise<Map<string, string>> {
+  const pages = await Promise.all(
+    OPEN_REQUEST_STATUSES.map((status) =>
+      unwrap(
+        client.GET('/share-requests', {
+          params: {
+            query: { direction: 'outgoing', status, limit: PAGE_LIMIT },
+          },
+        })
+      ).then(
+        (page) => page.items,
+        (): ShareRequest[] => []
+      )
     )
+  )
+  return new Map(
+    pages
+      .flat()
+      .flatMap((request) =>
+        request.group
+          ? [[request.id, plain(request.group.name, plain(request.group.id))]]
+          : []
+      )
   )
 }
 
