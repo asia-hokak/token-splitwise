@@ -9,10 +9,8 @@ import (
 	"time"
 )
 
-// TokenUsage is the billable usage of one request. The categories are disjoint:
-// Input excludes cache reads and cache writes, and Output excludes Reasoning, so the
-// categories sum without double counting. Other holds provider-specific billable units
-// (for example "web_search_requests") that none of the five categories covers.
+// TokenUsage categories are disjoint so they sum without double counting: Input excludes
+// cache reads and writes, and Output excludes Reasoning.
 type TokenUsage struct {
 	Input      int64
 	Output     int64
@@ -22,7 +20,7 @@ type TokenUsage struct {
 	Other      map[string]int64
 }
 
-// Category names one of the five standard token categories, spelled as in the API.
+// Category values are spelled as in the API.
 type Category string
 
 const (
@@ -33,8 +31,7 @@ const (
 	CategoryReasoning  Category = "reasoning"
 )
 
-// categories is the fixed pricing order; it also fixes which category an
-// unresolved_pricing Reason names when several are unpriced.
+// The order also picks which category an unresolved_pricing Reason names.
 var categories = []Category{CategoryInput, CategoryOutput, CategoryCacheRead, CategoryCacheWrite, CategoryReasoning}
 
 func (u *TokenUsage) count(c Category) int64 {
@@ -69,28 +66,23 @@ func (u *TokenUsage) validate() error {
 	return nil
 }
 
-// RateCard is one official price list for one model, effective from a point in time.
-// Rates are nano-USD per 1,000,000 tokens (or units). A category absent from
-// RatesPerMillion is unpriced, which is different from an explicit 0 (free): usage in
-// an unpriced category makes the request unresolved_pricing.
+// RateCard rates are nano-USD per million tokens (or units). An absent category is unpriced,
+// not free: usage in it makes the request unresolved_pricing. Free is an explicit 0.
 type RateCard struct {
-	ProviderKind  string // "anthropic", "openai" or "openai_compatible"
-	Model         string // upstream model id, matched exactly
-	Source        string // where the rates came from, e.g. the official pricing page URL
-	Version       string // effective version of this card
+	ProviderKind  string
+	Model         string // matched exactly
+	Source        string // e.g. the official pricing page URL
+	Version       string
 	EffectiveFrom time.Time
 
 	RatesPerMillion      map[Category]int64
 	OtherRatesPerMillion map[string]int64 // keyed like TokenUsage.Other
 
-	// ReasoningAtOutputRate bills reasoning tokens at the output rate, for providers
-	// that document reasoning as billed output. It must not be combined with an
-	// explicit reasoning rate, and it needs an output rate.
+	// Excludes an explicit reasoning rate and requires an output rate.
 	ReasoningAtOutputRate bool
 }
 
-// Validate reports whether the card is complete enough to price with. Price treats an
-// invalid card as unresolved_pricing; loaders should call Validate to reject bad data.
+// Price treats an invalid card as unresolved_pricing; loaders call Validate to reject bad data.
 func (c *RateCard) Validate() error {
 	switch {
 	case c.ProviderKind == "":
@@ -139,8 +131,7 @@ func (c *RateCard) rate(cat Category) (int64, bool) {
 	return r, ok
 }
 
-// Resolution says whether a request has a cost. Unresolved requests have no cost and
-// are never counted as zero.
+// An unresolved request has no cost and is never counted as zero.
 type Resolution string
 
 const (
@@ -149,13 +140,12 @@ const (
 	UnresolvedPricing Resolution = "unresolved_pricing"
 )
 
-// Valuation is the priced result of one request.
 type Valuation struct {
 	Resolution Resolution
 	Cost       *Money // non-nil exactly when Resolution is Resolved; never negative
-	Source     string // the applied card's Source; empty if no valid card was given
-	Version    string // the applied card's Version; empty if no valid card was given
-	Reason     string // why the request is unresolved; empty when resolved
+	Source     string // empty if no valid card was given
+	Version    string // empty if no valid card was given
+	Reason     string
 }
 
 var (
@@ -163,18 +153,13 @@ var (
 	halfMillion      = big.NewInt(500_000)
 )
 
-// Price values usage against card.
+// Price returns unresolved_usage for missing or malformed usage, and unresolved_pricing for a
+// nil or invalid card, a non-zero count the card does not price, or a cost beyond int64
+// nano-USD. Zero-usage categories need no rate.
 //
-// Missing or malformed usage (nil, a negative count, an unnamed Other unit) is
-// unresolved_usage. A nil or invalid card, a non-zero count in a category the card
-// does not price, or a cost beyond int64 nano-USD is unresolved_pricing. Categories
-// with zero usage need no rate.
-//
-// Arithmetic is exact: Σ(count × rate per million) is summed in math/big, then divided
-// by 1,000,000 once, rounding half up to the nearest nano-USD. Because every term is
-// non-negative, half up is also half away from zero. Rounding once per request means
-// pricing k parts separately and adding can differ from pricing the whole, by at most
-// half a nano-USD per rounding: (k+1)/2 nano-USD.
+// Σ(count × rate) is exact in math/big, divided by 1,000,000 once and rounded half up, which
+// is half away from zero because no term is negative. Rounding once per request means pricing
+// k parts separately can differ from pricing the whole by at most (k+1)/2 nano-USD.
 func Price(usage *TokenUsage, card *RateCard) Valuation {
 	if usage == nil {
 		return Valuation{Resolution: UnresolvedUsage, Reason: "no usage reported"}
@@ -238,12 +223,9 @@ func Price(usage *TokenUsage, card *RateCard) Valuation {
 	return v
 }
 
-// SelectRateCard returns a copy of the card for providerKind and model with the latest
-// EffectiveFrom not after at, so a request is always valued with the rates in force
-// when it happened. It returns nil when no card applies, or when two cards for the
-// same model share that latest EffectiveFrom, because picking one arbitrarily would
-// make historical valuations irreproducible. The copy shares its rate maps with the
-// input.
+// SelectRateCard returns a copy of the card in force at at (latest EffectiveFrom not after
+// it), sharing its rate maps. It returns nil when none applies or when two cards tie for
+// it: picking one arbitrarily would make historical valuations irreproducible.
 func SelectRateCard(cards []RateCard, providerKind, model string, at time.Time) *RateCard {
 	var best *RateCard
 	tied := false

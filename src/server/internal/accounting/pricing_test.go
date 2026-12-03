@@ -19,11 +19,11 @@ func testCard() *RateCard {
 		Version:       "test-v1",
 		EffectiveFrom: jan1,
 		RatesPerMillion: map[Category]int64{
-			CategoryInput:      3_000_000_000,  // $3.00 / M
-			CategoryOutput:     15_000_000_000, // $15.00 / M
-			CategoryCacheRead:  300_000_000,    // $0.30 / M
-			CategoryCacheWrite: 3_750_000_000,  // $3.75 / M
-			CategoryReasoning:  12_000_000_000, // $12.00 / M
+			CategoryInput:      3_000_000_000,
+			CategoryOutput:     15_000_000_000,
+			CategoryCacheRead:  300_000_000,
+			CategoryCacheWrite: 3_750_000_000,
+			CategoryReasoning:  12_000_000_000,
 		},
 		OtherRatesPerMillion: map[string]int64{
 			"web_search_requests": 10_000_000_000_000, // $10 per 1,000 = $10,000 / M
@@ -71,15 +71,15 @@ func TestPriceRoundsHalfUpOnce(t *testing.T) {
 		want   int64
 	}{
 		{"zero usage costs zero", 0, 1, 0},
-		{"just below half", 499_999, 1, 0},        // 0.499999 nano
-		{"exactly half rounds up", 500_000, 1, 1}, // 0.5
-		{"just above half", 500_001, 1, 1},        // 0.500001
+		{"just below half", 499_999, 1, 0},
+		{"exactly half rounds up", 500_000, 1, 1},
+		{"just above half", 500_001, 1, 1},
 		{"below one and a half", 1_499_999, 1, 1},
 		{"one and a half rounds up", 1_500_000, 1, 2},
 		{"one token at one nano per M", 1, 1, 0},
-		{"one token at 500k nano per M", 1, 500_000, 1}, // exactly 0.5
-		{"product just below half", 166_666, 3, 0},      // 499_998 / 1e6
-		{"product just above half", 166_667, 3, 1},      // 500_001 / 1e6
+		{"one token at 500k nano per M", 1, 500_000, 1},
+		{"product just below half", 166_666, 3, 0},
+		{"product just above half", 166_667, 3, 1},
 		{"whole nanos need no rounding", 2_000_000, 7, 14},
 	}
 	for _, tt := range tests {
@@ -253,7 +253,7 @@ func TestPriceOtherUnits(t *testing.T) {
 		t.Fatalf("cost = %d, want 33_000_000", got)
 	}
 
-	// The reason names the unpriced unit, deterministically.
+	// Map order is random; the reason must name the first unpriced unit in sorted order.
 	usage.Other = map[string]int64{"b_units": 1, "a_units": 1}
 	v := Price(usage, testCard())
 	if !strings.Contains(v.Reason, `"a_units"`) {
@@ -296,8 +296,8 @@ func TestSelectRateCardAcrossPriceChange(t *testing.T) {
 	}
 	// Deliberately out of order: selection must not depend on slice order.
 	cards := []RateCard{
-		card("m", "v2", jul1, 2_000_000_000), // $2 / M from Jul 1
-		card("m", "v1", jan1, 3_000_000_000), // $3 / M from Jan 1
+		card("m", "v2", jul1, 2_000_000_000),
+		card("m", "v1", jan1, 3_000_000_000),
 		card("other", "o1", jan1, 9_000_000_000),
 	}
 
@@ -348,7 +348,6 @@ func TestSelectRateCardAcrossPriceChange(t *testing.T) {
 	if got := SelectRateCard(tied, "anthropic", "m", jul1); got != nil {
 		t.Fatalf("tied effective times selected %s; want nil", got.Version)
 	}
-	// An older tie does not block a newer unique card.
 	if got := SelectRateCard(tied, "anthropic", "m", jan1); got == nil || got.Version != "v1" {
 		t.Fatalf("selected %v at jan1, want v1", got)
 	}

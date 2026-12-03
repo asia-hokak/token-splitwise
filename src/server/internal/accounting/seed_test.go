@@ -20,7 +20,6 @@ func TestAnthropicRateCardsAreValidAndUnique(t *testing.T) {
 		}
 		seen[c.Model] = true
 	}
-	// Each call returns independent data.
 	cards[0].RatesPerMillion[CategoryInput] = 0
 	if AnthropicRateCards()[0].RatesPerMillion[CategoryInput] == 0 {
 		t.Fatal("AnthropicRateCards shares state between calls")

@@ -1,7 +1,4 @@
-// Package accounting values LLM requests in exact USD.
-//
-// It is pure: no database, no HTTP, no clock. Money is an int64 count of nano-USD
-// (1 USD = 1_000_000_000 nano-USD); floats never touch an amount.
+// Package accounting is pure (no database, HTTP or clock), and floats never touch an amount.
 package accounting
 
 import (
@@ -10,27 +7,20 @@ import (
 	"strings"
 )
 
-// NanosPerUSD is the number of storage units in one US dollar.
 const NanosPerUSD = 1_000_000_000
 
 var (
-	// ErrInvalidAmount means a string is not an exact USD decimal in the API form.
 	ErrInvalidAmount = errors.New("accounting: invalid USD amount")
-	// ErrOverflow means a result does not fit in int64 nano-USD.
-	ErrOverflow = errors.New("accounting: USD amount out of range")
+	ErrOverflow      = errors.New("accounting: USD amount out of range")
 )
 
-// Money is an exact USD amount stored as int64 nano-USD. The zero value is 0 USD.
-// It is a struct so that callers cannot use unchecked + and -; use Add and Sub.
+// Money is a struct so callers cannot use unchecked + and -; use Add and Sub.
 type Money struct{ nanos int64 }
 
-// FromNanos returns the Money for n nano-USD.
 func FromNanos(n int64) Money { return Money{nanos: n} }
 
-// Nanos returns the amount in nano-USD, the storage unit.
 func (m Money) Nanos() int64 { return m.nanos }
 
-// Add returns m+o, or ErrOverflow if the sum leaves the int64 range.
 func (m Money) Add(o Money) (Money, error) {
 	sum := m.nanos + o.nanos
 	if (o.nanos > 0 && sum < m.nanos) || (o.nanos < 0 && sum > m.nanos) {
@@ -39,7 +29,6 @@ func (m Money) Add(o Money) (Money, error) {
 	return Money{nanos: sum}, nil
 }
 
-// Sub returns m-o, or ErrOverflow if the difference leaves the int64 range.
 func (m Money) Sub(o Money) (Money, error) {
 	diff := m.nanos - o.nanos
 	if (o.nanos > 0 && diff > m.nanos) || (o.nanos < 0 && diff < m.nanos) {
@@ -48,10 +37,8 @@ func (m Money) Sub(o Money) (Money, error) {
 	return Money{nanos: diff}, nil
 }
 
-// String returns the canonical decimal form: an optional "-", the integer dollars
-// without leading zeros, then "." and the fraction with trailing zeros removed. The
-// "." is omitted when the fraction is zero, and zero is always "0", never "-0".
-// Examples: "0", "12.5", "-0.000000001". ParseUSD(m.String()) == m for every m.
+// String is canonical ("0", "12.5", "-0.000000001"; never "-0" or trailing zeros), and
+// ParseUSD(m.String()) == m for every m.
 func (m Money) String() string {
 	// Work on the magnitude as uint64 so that math.MinInt64 negates safely.
 	mag := uint64(m.nanos)
@@ -73,11 +60,8 @@ func (m Money) String() string {
 	return out
 }
 
-// ParseUSD parses the API decimal form ^-?(0|[1-9][0-9]{0,14})(\.[0-9]{1,9})?$.
-// It rejects exponents, "+", whitespace, leading zeros, a bare or trailing ".", more
-// than 9 fraction digits (no silent rounding), and values outside int64 nano-USD,
-// which is about ±9.22 billion USD and narrower than the pattern allows. "-0" parses
-// as zero.
+// ParseUSD accepts only ^-?(0|[1-9][0-9]{0,14})(\.[0-9]{1,9})?$, never rounds, and rejects
+// values outside int64 nano-USD (about ±9.22 billion USD, narrower than the pattern).
 func ParseUSD(s string) (Money, error) {
 	rest := s
 	neg := false
@@ -104,7 +88,7 @@ func ParseUSD(s string) (Money, error) {
 		}
 	}
 
-	limit := uint64(1<<63 - 1) // largest positive magnitude
+	limit := uint64(1<<63 - 1)
 	if neg {
 		limit = 1 << 63 // magnitude of math.MinInt64
 	}
@@ -121,7 +105,6 @@ func ParseUSD(s string) (Money, error) {
 	return Money{nanos: int64(mag)}, nil
 }
 
-// isDigits reports whether s is non-empty and only ASCII 0-9.
 func isDigits(s string) bool {
 	if s == "" {
 		return false
