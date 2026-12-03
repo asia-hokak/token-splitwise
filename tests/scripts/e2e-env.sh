@@ -42,12 +42,12 @@ Exported to the command:
                           <meta name="ts-e2e-dashboard" content="<marker>">), so a test can
                           tell the SPA fallback from a JSON 404.
 
-Server environment: only PATH, HOME, the TS_* settings generated here (fresh random keys,
-loopback ports, debug logging, request bodies not persisted, no TLS, the synthetic
-dashboard, the mock upstream allowed over plain http) and any other TS_*
-variable already in your environment that this script does not set itself, so a test-only
-server flag can be added without editing this script. TS_E2E_* is never passed to the server.
-Keys and the database password are never printed or written to disk.
+Server environment: only PATH, HOME, the TS_* settings generated here (a fresh random
+credential key, loopback ports, debug logging, request bodies not persisted, no TLS, the
+synthetic dashboard, the mock upstream allowed over plain http) and any other TS_* variable
+already in your environment that this script does not set itself, so a test-only server flag
+can be added without editing this script. TS_E2E_* is never passed to the server.
+The key and the database password are never printed or written to disk.
 
 Environment knobs:
   TS_E2E_SKIP_FIXTURES=1  do not apply $FIXTURE (for a server that does not
@@ -200,7 +200,6 @@ read -r server_port mock_port < <(bun -e '
 base_url=http://127.0.0.1:$server_port
 
 credential_key=$(rand_b64 32)
-signing_key=$(rand_b64 32)
 
 dashboard_marker=$(rand_hex 16)
 mkdir -- "$RUNTIME_DIR/dashboard"
@@ -231,7 +230,6 @@ log "starting server on $base_url (mock upstream port $mock_port)"
     TS_ALLOWED_ORIGINS=$ALLOWED_ORIGIN \
     TS_DATABASE_URL="postgres://ts:$pg_password@127.0.0.1:$pg_port/ts?sslmode=disable" \
     TS_CREDENTIAL_ENCRYPTION_KEY=$credential_key \
-    TS_TOKEN_SIGNING_KEY=$signing_key \
     TS_LOG_LEVEL=debug \
     TS_PERSIST_REQUEST_BODIES=false \
     TS_TLS_CERT_FILE= \
