@@ -341,7 +341,7 @@ func TestSelectRateCardAcrossPriceChange(t *testing.T) {
 	sel := selectRateCard(cards, "anthropic", "m", jul1)
 	sel.Version = "mutated"
 	if cards[0].Version != "v2" {
-		t.Fatal("SelectRateCard must return a copy")
+		t.Fatal("selectRateCard must return a copy")
 	}
 
 	tied := append(cards, card("m", "v2-dup", jul1, 1))
