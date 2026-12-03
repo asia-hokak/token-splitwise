@@ -1,5 +1,6 @@
 import {
   type ApiClient,
+  ApiError,
   type Money,
   type components,
   formatAmount,
@@ -133,7 +134,14 @@ async function settleUp(ui: Ui, client: ApiClient): Promise<void> {
       params: { header: { 'Idempotency-Key': crypto.randomUUID() } },
       body: { to_user_id: debt.userId, amount },
     })
-  )
+  ).catch((error: unknown) => {
+    // Removing a friend keeps the balance, but the server takes payments only between friends (404).
+    if (error instanceof ApiError && error.status === 404)
+      throw new CommandError(
+        `You can record a payment only to a friend. Add ${debt.name} as a friend again on the dashboard, then settle up.`
+      )
+    throw error
+  })
   ui.toast.show({
     title: 'Payment recorded',
     message: `Recorded ${usd(settlement.amount)} paid to ${debt.name}. Balances change once ${debt.name} confirms.`,

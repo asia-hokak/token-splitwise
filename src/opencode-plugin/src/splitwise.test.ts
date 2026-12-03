@@ -433,6 +433,23 @@ describe('/splitwise', () => {
     expect(keys[0]).not.toBe(keys[1])
   })
 
+  test('Settle up with someone who is no longer a friend says how to fix it', async () => {
+    const { ctx, toasts } = fakeContext(['Settle up', 'Carol', '1', true])
+    const { fetchImpl } = server({
+      onPost: () =>
+        Response.json(
+          { error: { code: 'not_found', message: 'not found' } },
+          { status: 404 }
+        ),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'You can record a payment only to a friend. Add Carol as a friend again on the dashboard, then settle up.',
+    ])
+  })
+
   test('declining the confirmation sends nothing', async () => {
     const { ctx, toasts } = fakeContext(['Settle up', 'Carol', '1', false])
     const { fetchImpl, requests } = server()
