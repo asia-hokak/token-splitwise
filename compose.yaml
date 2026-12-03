@@ -1,0 +1,82 @@
+# Token Splitwise: Go server + PostgreSQL, nothing else (no reverse proxy, no cache).
+#
+#   cp .env.example .env   # then fill in real values; see deploy/README.md
+#   docker compose up -d --build
+#
+# Every credential comes from .env through ${VAR:?}, so a missing value stops Compose
+# before any container starts instead of booting with an empty password.
+
+services:
+  server:
+    build: .
+    image: token-splitwise:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Exposure is decided by the published port below (loopback by default), not here.
+      TS_HTTP_ADDR: 0.0.0.0:8080
+      TS_PUBLIC_URL: ${TS_PUBLIC_URL:?set TS_PUBLIC_URL in .env}
+      TS_ALLOWED_ORIGINS: ${TS_ALLOWED_ORIGINS:-}
+      # Host must be the db service name, e.g. postgres://user:pass@db:5432/name?sslmode=disable
+      TS_DATABASE_URL: ${TS_DATABASE_URL:?set TS_DATABASE_URL in .env}
+      TS_CREDENTIAL_ENCRYPTION_KEY: ${TS_CREDENTIAL_ENCRYPTION_KEY:?set TS_CREDENTIAL_ENCRYPTION_KEY in .env}
+      TS_TOKEN_SIGNING_KEY: ${TS_TOKEN_SIGNING_KEY:?set TS_TOKEN_SIGNING_KEY in .env}
+      TS_LOG_LEVEL: ${TS_LOG_LEVEL:-info}
+      TS_PERSIST_REQUEST_BODIES: ${TS_PERSIST_REQUEST_BODIES:-false}
+    ports:
+      # Set TS_PUBLISH_ADDR=0.0.0.0:443 only once server-side TLS is configured.
+      - "${TS_PUBLISH_ADDR:-127.0.0.1:8080}:8080"
+    networks:
+      - backend
+      - egress
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    # Run as the image's postgres user (uid 70) so the entrypoint needs no root, no chown
+    # and no capabilities. The named volume inherits the image's ownership on first use.
+    user: "70:70"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    volumes:
+      # PostgreSQL 18 images keep PGDATA under /var/lib/postgresql/18/docker.
+      - pgdata:/var/lib/postgresql
+    # No ports: the database is reachable only from the server over the internal network.
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql:mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  # internal: no route to or from the host network; a container only on this network
+  # cannot publish ports.
+  backend:
+    internal: true
+  # Outbound access for the server (upstream LLM providers) and its published port.
+  egress: {}
+
+volumes:
+  pgdata: {}
