@@ -133,11 +133,7 @@ func (h *Handler) listUsage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	rows := make([]usageEventJSON, len(events))
-	for i, e := range events {
-		rows[i] = usageEventOf(e)
-	}
-	api.WriteJSON(w, http.StatusOK, api.NewPage(rows, p.Limit, func(e usageEventJSON) string { return e.ID }))
+	api.WritePage(w, p, events, usageEventOf, func(e usageEventJSON) string { return e.ID })
 }
 
 type counterpartyJSON struct {
@@ -207,12 +203,10 @@ func (h *Handler) listExpenses(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	rows := make([]expenseJSON, len(expenses))
-	for i, e := range expenses {
-		rows[i] = expenseJSON{e.ID, e.Kind, e.OccurredAt, e.Debtor, e.Creditor, e.GroupID,
+	api.WritePage(w, p, expenses, func(e Expense) expenseJSON {
+		return expenseJSON{e.ID, e.Kind, e.OccurredAt, e.Debtor, e.Creditor, e.GroupID,
 			api.MoneyOf(e.Amount), e.UsageEventID, e.SettlementID}
-	}
-	api.WriteJSON(w, http.StatusOK, api.NewPage(rows, p.Limit, func(e expenseJSON) string { return e.ID }))
+	}, func(e expenseJSON) string { return e.ID })
 }
 
 type settlementJSON struct {
@@ -241,11 +235,7 @@ func (h *Handler) listSettlements(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	rows := make([]settlementJSON, len(list))
-	for i, s := range list {
-		rows[i] = settlementOf(s)
-	}
-	api.WriteJSON(w, http.StatusOK, api.NewPage(rows, p.Limit, func(s settlementJSON) string { return s.ID }))
+	api.WritePage(w, p, list, settlementOf, func(s settlementJSON) string { return s.ID })
 }
 
 func (h *Handler) createSettlement(w http.ResponseWriter, r *http.Request) {
