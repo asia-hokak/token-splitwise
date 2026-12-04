@@ -61,7 +61,7 @@ export interface PluginContext {
 }
 
 export interface ReloadResult {
-  readonly status: 'ready' | 'no_key' | 'not_configured'
+  readonly status: 'ready' | 'no_key' | 'not_configured' | 'reload_failed'
   readonly models: number
   readonly reason?: string
 }
@@ -78,7 +78,7 @@ export const SETTINGS_RPC = {
         properties: {
           status: {
             type: 'string',
-            enum: ['ready', 'no_key', 'not_configured'],
+            enum: ['ready', 'no_key', 'not_configured', 'reload_failed'],
           },
           models: { type: 'integer', minimum: 0 },
           reason: { type: 'string' },
@@ -225,7 +225,7 @@ export async function setupProvider(
       target = previousTarget
       current = previousModels
       warn(RELOAD_FAILED)
-      return { ...result, reason: RELOAD_FAILED }
+      return { status: 'reload_failed', models: previousModels.length }
     }
     return result
   }

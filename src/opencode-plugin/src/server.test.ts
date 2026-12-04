@@ -415,6 +415,24 @@ describe('setupProvider', () => {
     ])
   })
 
+  test('the reload RPC says when the provider could not be reloaded', async () => {
+    const { ctx, rpc } = fakeContext()
+    const failing: PluginContext = {
+      ...ctx,
+      provider: {
+        ...ctx.provider,
+        reload: () => Promise.reject(new Error('reload failed')),
+      },
+    }
+    let ids = ['s1/model-a']
+    const { fetchImpl } = stubFetch(() => modelList(ids))
+
+    await setup(failing, ENV, fetchImpl, 60_000)
+    ids = ['s1/model-a', 's2/model-b']
+
+    expect(await rpc.reload?.()).toEqual({ status: 'reload_failed', models: 1 })
+  })
+
   test('stops refreshing when unloaded mid-refresh, without reloading', async () => {
     const { ctx, added } = fakeContext()
     const { promise: answered, resolve: answer } =

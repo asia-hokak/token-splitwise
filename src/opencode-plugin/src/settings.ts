@@ -521,6 +521,11 @@ function outcome(result: ReloadResult | undefined): [string, Variant] {
     return [`Token Splitwise is not set up: ${reason}.`, 'warning']
   if (result.status === 'no_key')
     return ['No API key; models from Token Splitwise are off.', 'info']
+  if (result.status === 'reload_failed')
+    return [
+      "The provider wasn't reloaded; it retries within about 30 s.",
+      'warning',
+    ]
   const models = `Provider updated: ${count(result.models, 'model')}`
   return reason === ''
     ? [`${models}.`, 'success']

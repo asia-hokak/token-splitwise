@@ -273,7 +273,8 @@ function parseReloadResult(answer: unknown): ReloadResult | undefined {
   if (
     (status !== 'ready' &&
       status !== 'no_key' &&
-      status !== 'not_configured') ||
+      status !== 'not_configured' &&
+      status !== 'reload_failed') ||
     typeof models !== 'number' ||
     !Number.isInteger(models) ||
     models < 0 ||
