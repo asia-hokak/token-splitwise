@@ -62,7 +62,15 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
 
   async function handle(req: Request, server: { timeout(req: Request, seconds: number): void }): Promise<Response> {
     const path = new URL(req.url).pathname;
-    const raw = await req.text();
+    // As the ChatGPT Codex backend: a zstd body is decoded; the header stays in the record.
+    const encoding = req.headers.get("content-encoding");
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    let raw: string;
+    try {
+      raw = new TextDecoder().decode(encoding === "zstd" ? Bun.zstdDecompressSync(bytes) : bytes);
+    } catch {
+      return Response.json(errorBody("request body is not valid zstd"), { status: 400 });
+    }
     let body: unknown = null;
     if (raw !== "") {
       try {

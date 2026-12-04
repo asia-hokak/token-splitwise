@@ -160,7 +160,7 @@ describe.skipIf(!BASE || !TEST_BASE)("subscription providers through the proxy",
   );
 
   test(
-    "ChatGPT Codex is called at {base_url}/responses with the account id and no output limit, streamed or not",
+    "ChatGPT Codex is called at {base_url}/responses with the account id and no output limit, always streamed",
     async () => {
       const { lender } = await ready();
       const p = await codex(lender, [M("codex")]);
@@ -183,7 +183,42 @@ describe.skipIf(!BASE || !TEST_BASE)("subscription providers through the proxy",
         for (const field of ["max_output_tokens", "max_tokens", "max_completion_tokens"]) expect(up.body).not.toHaveProperty(field);
       }
       expect(streamed.body).toMatchObject({ stream: true });
-      expect(plain.body).not.toHaveProperty("stream");
+      expect(plain.body).toMatchObject({ stream: true });
+      for (const up of [plain, streamed]) expect(up.headers).not.toHaveProperty("content-encoding");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a Codex request body over 1 MiB is sent zstd-encoded and answered as usual",
+    async () => {
+      const { lender } = await ready();
+      const p = await codex(lender, [M("codex-large")]);
+      const content = "x".repeat((1 << 20) + 1024);
+
+      expectCompletion(await proxy(lender.key, `${p.id}/${M("codex-large")}`, { messages: [{ role: "user", content }] }));
+      const up = await lastCall(p.credential);
+      expect(up.headers["content-encoding"]).toBe("zstd");
+      expect(up.body).toMatchObject({ model: M("codex-large"), stream: true, input: [{ type: "message", role: "user", content }] });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a Codex stream that fails for a non-stream client is the same 502 upstream_error as a failed response",
+    async () => {
+      const { lender } = await ready();
+      const mock = await mockUpstream();
+      const p = await codex(lender, [M("codex-cut"), M("codex-500")]);
+      mock.setScenario(M("codex-cut"), { endAfterChunks: 1 });
+      mock.setScenario(M("codex-500"), { status: 500 });
+
+      const cut = await proxy(lender.key, `${p.id}/${M("codex-cut")}`);
+      const failed = await proxy(lender.key, `${p.id}/${M("codex-500")}`);
+      expect([cut.status, cut.headers.get("content-type")]).toEqual([502, "application/json"]);
+      expect(cut.body.error.code).toBe("upstream_error");
+      expect(cut.body).toEqual(failed.body);
+      expect((await lastCall(p.credential)).body).toMatchObject({ stream: true });
     },
     TEST_TIMEOUT_MS,
   );

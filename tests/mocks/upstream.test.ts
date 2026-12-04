@@ -426,6 +426,24 @@ test("forced status applies to the Anthropic route", async () => {
   expect(typeof (await res.json()).error.message).toBe("string");
 });
 
+test("a zstd body is decoded and recorded as JSON, with its content-encoding header", async () => {
+  const body = { model: "m", input: [{ type: "message", role: "user", content: "x".repeat(2 << 20) }] };
+  const res = await fetch(mock.url + "/responses", {
+    method: "POST",
+    headers: { "content-type": "application/json", "content-encoding": "zstd" },
+    body: Bun.zstdCompressSync(JSON.stringify(body)),
+  });
+  expect(res.status).toBe(200);
+  expect((await res.json()).output[0].content[0].text).toBe(DEFAULT_CONTENT);
+  expect(mock.requests[0].headers["content-encoding"]).toBe("zstd");
+  expect(mock.requests[0].body).toEqual(body);
+});
+
+test("a body that claims zstd but is not is a 400", async () => {
+  const res = await post("/responses", { model: "m" }, { "content-encoding": "zstd" });
+  expect(res.status).toBe(400);
+});
+
 test("unprefixed path is served and recorded verbatim with lower-cased headers", async () => {
   const res = await post("/chat/completions", { model: "m", messages: [] }, { "X-Api-Key": "mock-forwarded-cred" });
   expect(res.status).toBe(200);
