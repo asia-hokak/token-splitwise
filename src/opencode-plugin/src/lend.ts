@@ -243,14 +243,14 @@ async function manageShare(
     title: firstPage('Your shares', shares),
     placeholder: 'Search shares',
     options: shares.items.map((item) => ({
-      title: `${label(item.provider.display_name, item.provider.id)} → ${granteeName(item.grantee)}`,
+      title: `${providerName(item.provider)} → ${granteeName(item.grantee)}`,
       value: item,
       description: `${usd(item.spent)} spent · ${termsSummary(item.terms)}`,
       footer: item.status,
     })),
   })
   if (share === undefined) return
-  const provider = label(share.provider.display_name, share.provider.id)
+  const provider = providerName(share.provider)
   const grantee = granteeName(share.grantee)
   const action = await ui.dialog.select({
     title: `${provider} → ${grantee} (${share.status})`,
@@ -406,7 +406,7 @@ function termsSummary(terms: ShareTerms): string {
   ].join(' · ')
 }
 
-function providerName(provider: Provider): string {
+function providerName(provider: Pick<Provider, 'id' | 'display_name'>): string {
   return label(provider.display_name, provider.id)
 }
 
