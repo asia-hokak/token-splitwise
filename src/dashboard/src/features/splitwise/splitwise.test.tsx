@@ -93,6 +93,8 @@ function renderSplitwise() {
   return renderPage(<Splitwise />)
 }
 
+const figure = (label: HTMLElement) => label.parentElement?.textContent
+
 const openTab = (name: string) =>
   fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 })
 
@@ -112,10 +114,8 @@ describe('Splitwise balances', () => {
     release()
 
     const total = await screen.findByText('Total balance')
-    expect(total.closest('[data-slot=card]')?.textContent).toContain('-$9.50')
-    expect(
-      screen.getByText('You are owed').closest('[data-slot=card]')?.textContent
-    ).toContain('$3.00')
+    expect(figure(total)).toContain('-$9.50')
+    expect(figure(screen.getByText('You are owed'))).toContain('$3.00')
     screen.getByText(
       "2 usage events couldn't be priced, so these balances leave them out."
     )
@@ -137,7 +137,7 @@ describe('Splitwise balances', () => {
     renderSplitwise()
 
     const row = async (name: string) =>
-      (await screen.findByText(name, { selector: 'p' })).closest('li')!
+      (await screen.findByText(name, { selector: 'li span' })).closest('li')!
     const ana = await row('Ana')
     expect(ana.textContent).toContain('You owe')
     expect(ana.textContent).toContain('-$12.50')
@@ -159,9 +159,9 @@ describe('Splitwise balances', () => {
     renderSplitwise()
 
     const label = async (name: string) =>
-      (await screen.findByText(name, { selector: 'p' }))
+      (await screen.findByText(name, { selector: 'li span' }))
         .closest('li')!
-        .querySelector('p.text-xs')?.textContent
+        .querySelector('span.text-xs')?.textContent
     await waitFor(async () =>
       expect(await label('Cy')).toBe('Former friend · You owe')
     )
@@ -172,14 +172,20 @@ describe('Splitwise balances', () => {
     serve({ 'GET /api/friends': () => apiError(500, 'Down.') })
     const { queryClient } = renderSplitwise()
 
-    const cy = (await screen.findByText('Cy', { selector: 'p' })).closest('li')!
-    expect(cy.querySelector('p.text-xs')?.textContent).toBe('Friend · You owe')
+    const cy = (await screen.findByText('Cy', { selector: 'li span' })).closest(
+      'li'
+    )!
+    expect(cy.querySelector('span.text-xs')?.textContent).toBe(
+      'Friend · You owe'
+    )
     await waitFor(() =>
       expect(queryClient.getQueryState(['friends', 'options'])?.status).toBe(
         'error'
       )
     )
-    expect(cy.querySelector('p.text-xs')?.textContent).toBe('Friend · You owe')
+    expect(cy.querySelector('span.text-xs')?.textContent).toBe(
+      'Friend · You owe'
+    )
   })
 
   test('splits balances into Friends and Groups, totals unchanged', async () => {
@@ -187,15 +193,17 @@ describe('Splitwise balances', () => {
     renderSplitwise()
 
     const names = (region: HTMLElement) =>
-      [...region.querySelectorAll('li p:first-child')].map((p) => p.textContent)
+      [...region.querySelectorAll('li span.font-medium')].map(
+        (span) => span.textContent
+      )
     const friends = await screen.findByRole('region', { name: 'Friends' })
     await within(friends).findByText('Ana')
     expect(names(friends)).toEqual(['Ana', 'Bob', 'Cy'])
     const groups = screen.getByRole('region', { name: 'Groups' })
     expect(names(groups)).toEqual(['Lab'])
-    expect(
-      screen.getByText('Total balance').closest('[data-slot=card]')?.textContent
-    ).toContain('-$9.50')
+    within(friends).getByRole('list', { name: 'Balances with friends' })
+    within(groups).getByRole('list', { name: 'Balances with groups' })
+    expect(figure(screen.getByText('Total balance'))).toContain('-$9.50')
   })
 
   test('says when one side has no balances', async () => {
