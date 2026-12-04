@@ -4,6 +4,7 @@ import { Page } from '@/components/page'
 import { Tabs } from '@/vendor/opencode-ui/src/navigation/tabs/tabs'
 import { ApiKeysSection, ConnectOpenCodeCard } from './api-keys'
 import { Appearance } from './appearance'
+import { FriendRequests, FriendsList } from './friends'
 import { ProfileCard, SecurityCard } from './profile'
 
 export const settingsTabs = [
@@ -45,7 +46,10 @@ export default function SettingsPage() {
           <ConnectOpenCodeCard />
           <ApiKeysSection />
         </Tabs.Content>
-        <Tabs.Content value='friends' class='pt-4' />
+        <Tabs.Content value='friends' class='flex flex-col gap-4 pt-4'>
+          <FriendRequests />
+          <FriendsList />
+        </Tabs.Content>
         <Tabs.Content value='groups' class='pt-4' />
         <Tabs.Content value='appearance' class='pt-4'>
           <Appearance />
