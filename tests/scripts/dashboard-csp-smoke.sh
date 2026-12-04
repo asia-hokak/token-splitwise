@@ -5,7 +5,7 @@ umask 077
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd -P)
 readonly SCRIPT_DIR ROOT
-readonly FIREFOX=/usr/bin/firefox
+readonly FIREFOX=${FIREFOX:-/usr/bin/firefox}
 readonly FIREFOX_READY_TIMEOUT=60
 readonly DRIVER=tests/scripts/dashboard-csp-smoke.ts
 
@@ -28,6 +28,7 @@ that turn off its background traffic, and every non-loopback request sent to a d
 
   --dist <dir>   serve this built dashboard instead of building one; must hold an index.html
 
+FIREFOX=<path> runs that Firefox binary instead of /usr/bin/firefox.
 TS_E2E_SERVER_BIN is passed on to e2e-env.sh, as gate.sh sets it.
 
 Files: Firefox's output is kept at \$ROOT/tmp/logs/csp-<id>-firefox.log; the runtime dir
@@ -73,7 +74,7 @@ done
 [[ -n $worktree ]] || usage_error "missing <server-worktree>"
 [[ -f $worktree/src/server/go.mod ]] || usage_error "not a server worktree (no src/server/go.mod): $worktree"
 worktree=$(cd -- "$worktree" && pwd -P)
-[[ -x $FIREFOX ]] || die "Firefox not found at $FIREFOX"
+[[ -f $FIREFOX && -x $FIREFOX ]] || die "no executable Firefox at $FIREFOX; set FIREFOX=<path>"
 for tool in bun curl od; do
   command -v "$tool" >/dev/null || die "required tool not found on PATH: $tool"
 done
