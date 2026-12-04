@@ -8,6 +8,7 @@ import { forGroup, pickTerms } from './borrow'
 import {
   PAGE_LIMIT,
   type Page,
+  allPages,
   count,
   day,
   firstPage,
@@ -65,10 +66,20 @@ interface Recipient {
 
 export async function lend(ui: Ui, client: ApiClient): Promise<void> {
   const [providers, shares, requests] = await Promise.all([
-    unwrap(
-      client.GET('/providers', { params: { query: { limit: PAGE_LIMIT } } })
+    allPages((cursor) =>
+      unwrap(
+        client.GET('/providers', {
+          params: { query: { limit: PAGE_LIMIT, cursor } },
+        })
+      )
     ),
-    unwrap(client.GET('/shares', { params: { query: { limit: PAGE_LIMIT } } })),
+    allPages((cursor) =>
+      unwrap(
+        client.GET('/shares', {
+          params: { query: { limit: PAGE_LIMIT, cursor } },
+        })
+      )
+    ),
     unwrap(
       client.GET('/share-requests', {
         params: {
@@ -197,10 +208,20 @@ async function pickRecipient(
   provider: string
 ): Promise<Recipient | undefined> {
   const [friends, groups] = await Promise.all([
-    unwrap(
-      client.GET('/friends', { params: { query: { limit: PAGE_LIMIT } } })
+    allPages((cursor) =>
+      unwrap(
+        client.GET('/friends', {
+          params: { query: { limit: PAGE_LIMIT, cursor } },
+        })
+      )
     ),
-    unwrap(client.GET('/groups', { params: { query: { limit: PAGE_LIMIT } } })),
+    allPages((cursor) =>
+      unwrap(
+        client.GET('/groups', {
+          params: { query: { limit: PAGE_LIMIT, cursor } },
+        })
+      )
+    ),
   ])
   const options: SelectOption<Recipient>[] = [
     ...friends.items.map(({ user }) => ({
@@ -230,9 +251,11 @@ async function pickRecipient(
     )
     return undefined
   }
-  const more = { next_cursor: friends.next_cursor ?? groups.next_cursor }
   return ui.dialog.select({
-    title: firstPage(`Share ${provider} with`, more),
+    title: firstPage(`Share ${provider} with`, {
+      items: options,
+      next_cursor: friends.next_cursor ?? groups.next_cursor,
+    }),
     placeholder: 'Search friends and groups',
     options,
   })

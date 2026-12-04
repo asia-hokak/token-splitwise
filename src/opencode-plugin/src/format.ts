@@ -19,6 +19,7 @@ const TITLE_WIDTH = 61
 const DETAIL_SEPARATOR = ' · '
 export const UNKNOWN_AMOUNT = 'an unknown amount'
 export const PAGE_LIMIT = 100
+export const MAX_PAGES = 10
 
 export interface Page<Item> {
   readonly items: readonly Item[]
@@ -153,13 +154,29 @@ export function parseUsd(text: string): Money | undefined {
   }
 }
 
-export function firstPage(
-  title: string,
-  page: Pick<Page<unknown>, 'next_cursor'>
-): string {
+export function firstPage(title: string, page: Page<unknown>): string {
   return typeof page.next_cursor === 'string'
-    ? `${title} (first ${PAGE_LIMIT})`
+    ? `${title} (first ${page.items.length})`
     : title
+}
+
+// A list filtered or searched here must not miss items past the first page.
+export async function allPages<Item>(
+  fetchPage: (cursor: string | undefined) => Promise<Page<Item>>,
+  maxPages = MAX_PAGES
+): Promise<Page<Item>> {
+  const items: Item[] = []
+  const seen = new Set<string>()
+  let cursor: string | undefined
+  for (let page = 0; page < maxPages; page++) {
+    const { items: batch, next_cursor } = await fetchPage(cursor)
+    items.push(...batch)
+    if (typeof next_cursor !== 'string') return { items, next_cursor: null }
+    if (seen.has(next_cursor)) break
+    seen.add(next_cursor)
+    cursor = next_cursor
+  }
+  return { items, next_cursor: cursor ?? null }
 }
 
 export function count(n: number, noun: string): string {

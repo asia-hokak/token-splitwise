@@ -140,6 +140,17 @@ export function stubFetch(
   return { fetchImpl, requests }
 }
 
+export function onePerPage(
+  request: Request,
+  items: readonly unknown[]
+): Response {
+  const at = Number(new URL(request.url).searchParams.get('cursor') ?? 0)
+  return Response.json({
+    items: items.slice(at, at + 1),
+    next_cursor: at + 1 < items.length ? String(at + 1) : null,
+  })
+}
+
 export async function waitFor(condition: () => boolean) {
   for (let tries = 0; tries < 1000 && !condition(); tries++) await Bun.sleep(2)
   expect(condition()).toBe(true)

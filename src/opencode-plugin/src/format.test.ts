@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import { count, plain, selectWide, usd } from './format'
+import {
+  MAX_PAGES,
+  allPages,
+  count,
+  firstPage,
+  plain,
+  selectWide,
+  usd,
+} from './format'
 import { fakeContext } from './test-support'
 
 describe('plain', () => {
@@ -157,5 +165,44 @@ describe('selectWide', () => {
     )
 
     expect(shown[0]?.options?.[0]?.description).toBe('confirm or reject')
+  })
+})
+
+describe('allPages', () => {
+  const page = (items: string[], next_cursor: string | null) => ({
+    items,
+    next_cursor,
+  })
+
+  test('follows next_cursor and returns every page', async () => {
+    const cursors: (string | undefined)[] = []
+
+    const all = await allPages(async (cursor) => {
+      cursors.push(cursor)
+      return cursor === undefined ? page(['a'], 'c2') : page(['b'], null)
+    })
+
+    expect(cursors).toEqual([undefined, 'c2'])
+    expect(all).toEqual({ items: ['a', 'b'], next_cursor: null })
+    expect(firstPage('List', all)).toBe('List')
+  })
+
+  test('stops after MAX_PAGES and keeps the truncation marker', async () => {
+    let calls = 0
+
+    const all = await allPages(async () => page([`i${++calls}`], `c${calls}`))
+
+    expect(calls).toBe(MAX_PAGES)
+    expect(all.items).toHaveLength(MAX_PAGES)
+    expect(firstPage('List', all)).toBe(`List (first ${MAX_PAGES})`)
+  })
+
+  test('stops when the server repeats a cursor', async () => {
+    let calls = 0
+
+    const all = await allPages(async () => page([`i${++calls}`], 'same'))
+
+    expect(calls).toBe(2)
+    expect(firstPage('List', all)).toBe('List (first 2)')
   })
 })

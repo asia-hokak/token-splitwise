@@ -2,7 +2,7 @@ import type { components } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
 import { askTerms, borrow, toOption } from './borrow'
 import { PAGE_LIMIT } from './format'
-import { ENV, fakeContext, posts, stubFetch } from './test-support'
+import { ENV, fakeContext, onePerPage, posts, stubFetch } from './test-support'
 import { runCommand } from './tui'
 
 type Borrowable = components['schemas']['Borrowable']
@@ -594,6 +594,22 @@ describe('/borrow', () => {
     ])
   })
 
+  test('finds your request for an item on a later page of your requests', async () => {
+    const { ctx, toasts } = fakeContext(['Team OpenAI'])
+    const { fetchImpl } = server([pending], undefined, (request) =>
+      onePerPage(request, [
+        { ...outgoing(), id: 'req_0' },
+        outgoing({ id: 'g_1', name: 'Alpha team' }),
+      ])
+    )
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'You already asked Bob for group Alpha team. You will be notified of their decision.',
+    ])
+  })
+
   test('a request without a group reads as before', async () => {
     const { ctx, shown, toasts } = fakeContext(['Team OpenAI'])
     const { fetchImpl } = server([pending], undefined, () =>
@@ -1169,7 +1185,7 @@ describe('/borrow', () => {
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
-    expect(shown[0]?.title).toBe(`Shared with you (first ${PAGE_LIMIT})`)
+    expect(shown[0]?.title).toBe('Shared with you (first 1)')
   })
 })
 

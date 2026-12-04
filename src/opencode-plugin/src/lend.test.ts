@@ -5,6 +5,7 @@ import {
   LONGEST_NAME,
   columnsThrough,
   fakeContext,
+  onePerPage,
   posts,
   stubFetch,
 } from './test-support'
@@ -54,6 +55,7 @@ interface Fixture {
   requests?: unknown[]
   friends?: unknown[]
   groups?: unknown[]
+  paged?: boolean
   reply?: (request: Request) => Response
 }
 
@@ -76,7 +78,9 @@ function server(fixture: Fixture = {}) {
       }
       const items = lists[path]
       if (items !== undefined)
-        return Response.json({ items, next_cursor: null })
+        return fixture.paged
+          ? onePerPage(request, items)
+          : Response.json({ items, next_cursor: null })
     }
     if (fixture.reply) return fixture.reply(request)
     return Response.json(
@@ -125,6 +129,35 @@ describe('lend: share a provider', () => {
         message: 'Bob can now ask for Work Claude.',
         variant: 'success',
       },
+    ])
+  })
+
+  test('offers friends and groups from every page', async () => {
+    const { ctx, shown } = fakeContext([
+      'Share a provider',
+      'Work Claude',
+      undefined,
+    ])
+    const { fetchImpl } = server({
+      friends: [
+        { user: { ...USER, id: 'u-0', display_name: 'Ann' } },
+        { user: USER },
+      ],
+      groups: [
+        { id: 'g-0', name: 'Day Owls', member_count: 2 },
+        { id: 'g-1', name: 'Night Owls', member_count: 3 },
+      ],
+      paged: true,
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown[2]?.title).toBe('Share Work Claude with')
+    expect(shown[2]?.options?.map((option) => option.title)).toEqual([
+      'Ann',
+      'Bob',
+      'Day Owls',
+      'Night Owls',
     ])
   })
 
@@ -384,6 +417,24 @@ describe('lend: share a provider', () => {
 })
 
 describe('lend: your shares', () => {
+  test('finds a live share behind a page of revoked ones', async () => {
+    const { ctx, shown } = fakeContext(['Your shares', undefined])
+    const { fetchImpl } = server({
+      shares: [{ ...SHARE, id: 's-0', status: 'revoked' }, SHARE],
+      paged: true,
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown[0]?.options?.[1]?.description).toBe(
+      '1 active, paused, scheduled or exhausted'
+    )
+    expect(shown[1]?.title).toBe('Your shares')
+    expect(shown[1]?.options?.map((option) => option.title)).toEqual([
+      'Work Claude → Bob',
+    ])
+  })
+
   test('skips a share with a status this client does not know', async () => {
     const { ctx, shown } = fakeContext([undefined])
     const { fetchImpl } = server({
@@ -735,6 +786,24 @@ describe('lend: requests for access', () => {
       variant: 'success',
     })
     expect(shown.map((dialog) => dialog.kind)).not.toContain('confirm')
+  })
+
+  test('names the provider of a request from a later page of providers', async () => {
+    const { ctx, shown } = fakeContext(['Requests for access', undefined])
+    const { fetchImpl } = server({
+      providers: [
+        { ...PROVIDER, id: 'p-0', display_name: 'Home GPT' },
+        PROVIDER,
+      ],
+      paged: true,
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown[0]?.options?.[0]?.description).toBe('2 providers')
+    expect(shown[1]?.options?.map((option) => option.title)).toEqual([
+      'Work Claude · asked by Bob',
+    ])
   })
 
   test('opens wide enough to keep a short request message whole', async () => {

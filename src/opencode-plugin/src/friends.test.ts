@@ -2,7 +2,7 @@ import type { components } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
 import { PAGE_LIMIT } from './format'
 import { friends } from './friends'
-import { ENV, fakeContext, posts, stubFetch } from './test-support'
+import { ENV, fakeContext, onePerPage, posts, stubFetch } from './test-support'
 import { runCommand } from './tui'
 
 type FriendRequest = components['schemas']['FriendRequest']
@@ -60,6 +60,7 @@ interface Fixture {
   friendList?: (typeof me)[]
   groups?: Group[]
   members?: GroupMember[]
+  paged?: boolean
   onWrite?: (
     request: Request
   ) => Response | undefined | Promise<Response | undefined>
@@ -71,10 +72,14 @@ function server({
   friendList = [],
   groups = [],
   members = [],
+  paged = false,
   onWrite = () => undefined,
 }: Fixture = {}) {
-  const page = (items: unknown[]) => Response.json({ items, next_cursor: null })
   return stubFetch(async (request) => {
+    const page = (items: unknown[]) =>
+      paged
+        ? onePerPage(request, items)
+        : Response.json({ items, next_cursor: null })
     const url = new URL(request.url)
     const route = `${request.method} ${url.pathname}`
     if (request.method !== 'GET') return (await onWrite(request)) ?? notFound()
@@ -215,6 +220,32 @@ describe('/friends → Friend requests', () => {
       `POST /api/friend-requests/fr_1/${decision}`,
     ])
     expect(messages(toasts)).toEqual([toast])
+  })
+
+  test('lists and answers requests on later pages', async () => {
+    const { ctx, shown, toasts } = fakeContext([
+      'Friend requests',
+      'Carol',
+      'Accept',
+    ])
+    const { fetchImpl } = server({
+      incoming: [{ ...fromCarol, id: 'fr_0', from: bob }, fromCarol],
+      outgoing: [{ ...toDave, id: 'fr_3', to: me }, toDave],
+      paged: true,
+      onWrite: () => Response.json({ ...fromCarol, status: 'accepted' }),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, friends)
+
+    expect(shown[0]?.title).toBe('Friends · 2 incoming requests')
+    expect(shown[1]?.title).toBe('Friend requests')
+    expect(shown[1]?.options?.map((option) => option.title)).toEqual([
+      'Bob',
+      'Carol',
+      'Alice',
+      'Dave',
+    ])
+    expect(messages(toasts)).toEqual(['You and Carol are now friends.'])
   })
 
   test('a sent request has no cancel: picking it sends nothing', async () => {
@@ -536,6 +567,31 @@ describe('/friends → Groups', () => {
     expect(writes(requests)).toEqual(['POST /api/groups/g_1/members'])
     expect(await bodies(requests)).toEqual([{ user_id: 'u_carol' }])
     expect(messages(toasts)).toEqual(['Added Carol.'])
+  })
+
+  test('Add a member checks every page of members and friends', async () => {
+    const { ctx, shown } = fakeContext([
+      'Groups',
+      'Alpha team',
+      'Add a member',
+      undefined,
+    ])
+    const { fetchImpl } = server({
+      groups: [group({ my_role: 'owner' })],
+      members: [member(me, 'owner'), member(bob)],
+      friendList: [bob, carol],
+      paged: true,
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, friends)
+
+    expect(shown[2]?.options?.map((option) => option.title)).toEqual([
+      'Add a member',
+      'Alice',
+      'Bob',
+    ])
+    expect(shown[3]?.title).toBe('Add to Alpha team')
+    expect(shown[3]?.options?.map((option) => option.title)).toEqual(['Carol'])
   })
 
   test('a plain member is not offered Add a member', async () => {

@@ -17,6 +17,7 @@ import {
   LONGEST_NAME,
   columnsThrough,
   fakeContext,
+  onePerPage,
   posts,
   stubFetch,
 } from './test-support'
@@ -118,6 +119,8 @@ interface Fixture {
   usage?: UsageEvent[]
   settlements?: Settlement[]
   members?: (typeof me)[]
+  groups?: Group[]
+  paged?: boolean
   notifications?: (cursor: string | null) => {
     items: Notification[]
     next_cursor: string | null
@@ -131,6 +134,8 @@ function server({
   usage: events = [],
   settlements = [],
   members = [me, bob],
+  groups = [alpha],
+  paged = false,
   notifications = () => ({ items: [], next_cursor: null }),
   nextCursor = null,
   onPost = (request) =>
@@ -147,17 +152,19 @@ function server({
       return Response.json({ items: events, next_cursor: nextCursor })
     if (route === 'GET /api/settlements')
       return Response.json({ items: settlements, next_cursor: nextCursor })
-    if (route === 'GET /api/groups')
-      return Response.json({ items: [alpha], next_cursor: null })
+    const list = (items: unknown[]) =>
+      paged
+        ? onePerPage(request, items)
+        : Response.json({ items, next_cursor: null })
+    if (route === 'GET /api/groups') return list(groups)
     if (route === `GET /api/groups/${alpha.id}/members`)
-      return Response.json({
-        items: members.map((user) => ({
+      return list(
+        members.map((user) => ({
           user,
           role: 'member',
           joined_at: '2026-01-01T00:00:00Z',
-        })),
-        next_cursor: null,
-      })
+        }))
+      )
     if (route === 'GET /api/notifications')
       return Response.json(
         notifications(new URL(request.url).searchParams.get('cursor'))
@@ -668,6 +675,16 @@ describe('/splitwise', () => {
     ])
   })
 
+  test('Settle up in a group offers members from later pages', async () => {
+    const { ctx, shown } = fakeContext(['Settle up', 'Alpha team', undefined])
+    const { fetchImpl } = server({ members: [me, bob], paged: true })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expect(shown[2]?.title).toBe('Pay whom in Alpha team?')
+    expect(shown[2]?.options?.map((option) => option.title)).toEqual(['Bob'])
+  })
+
   test('a group with no one else to pay says so and sends nothing', async () => {
     const { ctx, toasts } = fakeContext(['Settle up', 'Alpha team'])
     const { fetchImpl, requests } = server({ members: [me] })
@@ -768,6 +785,21 @@ describe('/splitwise', () => {
       ).toEqual([`/api/settlements/st_g/${decision}`])
     }
   )
+
+  test('Settlements names a group from a later page of groups', async () => {
+    const { ctx, shown } = fakeContext(['Settlements', undefined])
+    const { fetchImpl } = server({
+      settlements: [settlement({ group_id: alpha.id })],
+      groups: [{ ...alpha, id: 'g_0', name: 'Beta team' }, alpha],
+      paged: true,
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expect(shown[1]?.options?.[0]?.description).toBe(
+      'confirm or reject · Group: Alpha team'
+    )
+  })
 
   test('Settlements keeps the status when the other name is long', async () => {
     const alexandra = {

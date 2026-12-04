@@ -2,7 +2,7 @@ import { type components, createClient } from '@token-splitwise/sdk'
 import { expect, test } from 'bun:test'
 import { PAGE_LIMIT } from './format'
 import { warnOnModelFallback } from './model-fallback'
-import { fakeContext, stubFetch, waitFor } from './test-support'
+import { fakeContext, onePerPage, stubFetch, waitFor } from './test-support'
 import type { CatalogModel, ConfigEntry, ModelRef, TuiEvents } from './tui'
 
 const SCHEDULED = '01a23e4c-9aab-7690-8d5a-e7b9940b1991/ts-mock-priced'
@@ -263,6 +263,21 @@ test('names the configured model and its lender when the share is shared with yo
   expect(requests.map((request) => request.url)).toEqual([
     `https://splitwise.test/api/borrow?limit=${PAGE_LIMIT}`,
   ])
+})
+
+test('finds the share on a later page of what is shared with you', async () => {
+  const { toasts, step } = watch({
+    borrow: (request) =>
+      onePerPage(request, [
+        borrowable(OTHER.split('/')[0]!),
+        borrowable(SCHEDULED.split('/')[0]!),
+      ]),
+  })
+
+  await step('ses_1')
+  await waitFor(() => toasts.length > 0)
+
+  expect(toasts.map((toast) => toast.message)).toEqual([NAMED])
 })
 
 test('names the configured model by its id when the lookup fails or misses the share', async () => {

@@ -8,6 +8,7 @@ import { CommandError, failureMessage } from './errors'
 import {
   PAGE_LIMIT,
   type Page,
+  allPages,
   count,
   day,
   firstPage,
@@ -40,11 +41,7 @@ const ADD = {
 } as const
 
 export async function friends(ui: Ui, client: ApiClient): Promise<void> {
-  const incoming = await unwrap(
-    client.GET('/friend-requests', {
-      params: { query: { direction: 'incoming', limit: PAGE_LIMIT } },
-    })
-  )
+  const incoming = await friendRequests(client, 'incoming')
   const waiting = incoming.items.length
   const choice = await ui.dialog.select({
     title:
@@ -85,11 +82,7 @@ async function answerRequest(
   client: ApiClient,
   incoming: Page<FriendRequest>
 ): Promise<void> {
-  const outgoing = await unwrap(
-    client.GET('/friend-requests', {
-      params: { query: { direction: 'outgoing', limit: PAGE_LIMIT } },
-    })
-  )
+  const outgoing = await friendRequests(client, 'outgoing')
   if (incoming.items.length === 0 && outgoing.items.length === 0) {
     info(ui, 'Friend requests', 'No friend requests. Add a friend by handle.')
     return
@@ -105,14 +98,16 @@ async function answerRequest(
       category: isIncoming ? 'Incoming' : 'Sent',
     }
   }
+  const options = [
+    ...incoming.items.map((item) => request(item, true)),
+    ...outgoing.items.map((item) => request(item, false)),
+  ]
   const picked = await selectWide(ui, {
     title: firstPage('Friend requests', {
+      items: options,
       next_cursor: incoming.next_cursor ?? outgoing.next_cursor,
     }),
-    options: [
-      ...incoming.items.map((item) => request(item, true)),
-      ...outgoing.items.map((item) => request(item, false)),
-    ],
+    options,
   })
   // The contract has no way to withdraw a sent request: only its recipient may answer it.
   if (picked === undefined || !incoming.items.includes(picked)) return
@@ -274,10 +269,15 @@ async function showMembers(
 ): Promise<void> {
   const [me, page] = await Promise.all([
     unwrap(client.GET('/me')),
-    unwrap(
-      client.GET('/groups/{groupId}/members', {
-        params: { path: { groupId: group.id }, query: { limit: PAGE_LIMIT } },
-      })
+    allPages((cursor) =>
+      unwrap(
+        client.GET('/groups/{groupId}/members', {
+          params: {
+            path: { groupId: group.id },
+            query: { limit: PAGE_LIMIT, cursor },
+          },
+        })
+      )
     ),
   ])
   const name = label(group.name, group.id)
@@ -347,8 +347,12 @@ async function addMember(
   members: readonly GroupMember[]
 ): Promise<void> {
   const name = label(group.name, group.id)
-  const page = await unwrap(
-    client.GET('/friends', { params: { query: { limit: PAGE_LIMIT } } })
+  const page = await allPages((cursor) =>
+    unwrap(
+      client.GET('/friends', {
+        params: { query: { limit: PAGE_LIMIT, cursor } },
+      })
+    )
   )
   const inGroup = new Set(members.map((member) => member.user.id))
   const candidates = page.items
@@ -359,7 +363,7 @@ async function addMember(
     return
   }
   const user = await selectWide(ui, {
-    title: firstPage(`Add to ${name}`, page),
+    title: firstPage(`Add to ${name}`, { ...page, items: candidates }),
     placeholder: 'Search friends',
     options: candidates.map(userOption),
   })
@@ -380,6 +384,19 @@ async function addMember(
     throw error
   })
   success(ui, name, `Added ${who}.`)
+}
+
+function friendRequests(
+  client: ApiClient,
+  direction: 'incoming' | 'outgoing'
+): Promise<Page<FriendRequest>> {
+  return allPages((cursor) =>
+    unwrap(
+      client.GET('/friend-requests', {
+        params: { query: { direction, limit: PAGE_LIMIT, cursor } },
+      })
+    )
+  )
 }
 
 // A removal that finds nothing to remove already has the outcome asked for.

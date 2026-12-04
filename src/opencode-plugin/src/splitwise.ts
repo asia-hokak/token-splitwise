@@ -12,6 +12,7 @@ import { CommandError } from './errors'
 import {
   PAGE_LIMIT,
   UNKNOWN_AMOUNT,
+  allPages,
   day,
   firstPage,
   info,
@@ -186,10 +187,15 @@ async function groupMember(
 ): Promise<{ id: string; name: string } | undefined> {
   const [me, page] = await Promise.all([
     unwrap(client.GET('/me')),
-    unwrap(
-      client.GET('/groups/{groupId}/members', {
-        params: { path: { groupId: group.id }, query: { limit: PAGE_LIMIT } },
-      })
+    allPages((cursor) =>
+      unwrap(
+        client.GET('/groups/{groupId}/members', {
+          params: {
+            path: { groupId: group.id },
+            query: { limit: PAGE_LIMIT, cursor },
+          },
+        })
+      )
     ),
   ])
   const others = page.items.filter(({ user }) => user.id !== me.id)
@@ -198,7 +204,7 @@ async function groupMember(
     return undefined
   }
   return ui.dialog.select({
-    title: firstPage(`Pay whom in ${group.name}?`, page),
+    title: firstPage(`Pay whom in ${group.name}?`, { ...page, items: others }),
     options: others.map(({ user }) => ({
       title: userName(user),
       value: { id: user.id, name: userName(user) },
@@ -213,7 +219,13 @@ async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
     unwrap(
       client.GET('/settlements', { params: { query: { limit: LIST_LIMIT } } })
     ),
-    unwrap(client.GET('/groups', { params: { query: { limit: PAGE_LIMIT } } })),
+    allPages((cursor) =>
+      unwrap(
+        client.GET('/groups', {
+          params: { query: { limit: PAGE_LIMIT, cursor } },
+        })
+      )
+    ),
   ])
   if (page.items.length === 0) {
     info(ui, 'Settlements', 'No settlements yet.')
@@ -261,18 +273,15 @@ async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
 }
 
 async function showActivity(ui: Ui, client: ApiClient): Promise<void> {
-  const items: Notification[] = []
-  let cursor: string | undefined
-  for (let page = 0; page < ACTIVITY_PAGES; page++) {
-    const { items: batch, next_cursor } = await unwrap(
-      client.GET('/notifications', {
-        params: { query: { limit: LIST_LIMIT, ...(cursor && { cursor }) } },
-      })
-    )
-    items.push(...batch)
-    cursor = next_cursor ?? undefined
-    if (cursor === undefined) break
-  }
+  const { items, next_cursor } = await allPages(
+    (cursor) =>
+      unwrap(
+        client.GET('/notifications', {
+          params: { query: { limit: LIST_LIMIT, cursor } },
+        })
+      ),
+    ACTIVITY_PAGES
+  )
   if (items.length === 0) {
     info(ui, 'Activity', 'No notifications yet.')
     return
@@ -281,9 +290,9 @@ async function showActivity(ui: Ui, client: ApiClient): Promise<void> {
     ui,
     {
       title:
-        cursor === undefined
-          ? 'Activity'
-          : `Activity (latest ${items.length}; the dashboard has the rest)`,
+        typeof next_cursor === 'string'
+          ? `Activity (latest ${items.length}; the dashboard has the rest)`
+          : 'Activity',
       placeholder: 'Search notifications',
       options: items.map(activityChoice),
     },

@@ -1,6 +1,6 @@
 import { type ApiClient, unwrap } from '@token-splitwise/sdk'
 import { MAX_MODEL_ID_LENGTH } from './borrow'
-import { PAGE_LIMIT, plain, userName } from './format'
+import { PAGE_LIMIT, allPages, plain, userName } from './format'
 import { PROVIDER_ID } from './server'
 import type { ModelRef, TuiContext } from './tui'
 
@@ -77,8 +77,12 @@ async function modelName(
   const model = plain(id.slice(slash + 1), '', MAX_MODEL_ID_LENGTH)
   if (client === undefined || slash <= 0 || model === '') return raw
   try {
-    const page = await unwrap(
-      client.GET('/borrow', { params: { query: { limit: PAGE_LIMIT } } })
+    const page = await allPages((cursor) =>
+      unwrap(
+        client.GET('/borrow', {
+          params: { query: { limit: PAGE_LIMIT, cursor } },
+        })
+      )
     )
     const item = page.items.find(
       (item) => item.share?.id === id.slice(0, slash)
