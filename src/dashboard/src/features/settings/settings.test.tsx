@@ -947,7 +947,7 @@ describe('Security', () => {
 describe('Connect OpenCode', () => {
   const TOKEN = 'tss_fake_session_for_tests_only'
   const PASSWORD = 'correct horse battery'
-  const EXPIRES_AT = '2026-12-18T10:00:00Z'
+  const EXPIRES_AT = '2027-02-02T10:00:00Z'
 
   function serveLogin(login: Handler) {
     serve({
@@ -1003,7 +1003,7 @@ describe('Connect OpenCode', () => {
     expect(reveal.textContent?.includes('TOKEN_SPLITWISE_SESSION_TOKEN')).toBe(
       true
     )
-    expect(reveal.textContent?.includes('14 days')).toBe(true)
+    expect(reveal.textContent?.includes('60 days')).toBe(true)
 
     fireEvent.keyDown(reveal, { key: 'Escape' })
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -1104,7 +1104,7 @@ describe('dialog focus', () => {
       'POST /api/auth/login': () =>
         Response.json({
           token: 'tss_fake_session_for_tests_only',
-          expires_at: '2026-12-18T10:00:00Z',
+          expires_at: '2027-02-02T10:00:00Z',
           user: ME,
         }),
     })

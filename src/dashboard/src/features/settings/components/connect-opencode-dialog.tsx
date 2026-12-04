@@ -139,7 +139,7 @@ export function ConnectOpenCodeDialog({ onClose }: { onClose: () => void }) {
               </div>
             </div>
             <p className='text-sm text-muted-foreground'>
-              It lasts 14 days and expires <DateTime value={issued.expiresAt} />
+              It lasts 60 days and expires <DateTime value={issued.expiresAt} />
               . Log out other sessions or change your password to end it sooner.
             </p>
             <DialogFooter>
