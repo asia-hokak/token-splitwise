@@ -3,7 +3,9 @@ package proxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -14,7 +16,8 @@ import (
 )
 
 func (u upstream) doResponses(ctx context.Context, w http.ResponseWriter, req parsedRequest, endpoint string) (result, error) {
-	body, err := responsesRequestBody(req, u.Kind != kindChatGPTCodex)
+	codex := u.Kind == kindChatGPTCodex
+	body, err := responsesRequestBody(req, codex)
 	if err != nil {
 		return result{}, err
 	}
@@ -28,13 +31,14 @@ func (u upstream) doResponses(ctx context.Context, w http.ResponseWriter, req pa
 	defer resp.Body.Close()
 
 	if !req.Stream {
-		raw, err := readBody(resp.Body)
+		var r responsesResponse
+		if codex {
+			r, err = collectResponse(newSSEReader(resp.Body))
+		} else {
+			r, err = readResponse(resp.Body)
+		}
 		if err != nil {
 			return failed(ctx, res, err)
-		}
-		var r responsesResponse
-		if json.Unmarshal(raw, &r) != nil {
-			return failed(ctx, res, fmt.Errorf("%w: response is not a response object", errUpstream))
 		}
 		if r.Status != "completed" && r.Status != "incomplete" {
 			return failed(ctx, res, fmt.Errorf("%w: response did not finish", errUpstream))
@@ -82,13 +86,7 @@ func (u upstream) doResponses(ctx context.Context, w http.ResponseWriter, req pa
 		return chunk(map[string]any{"tool_calls": []map[string]any{call}}, nil)
 	}
 	res.Outcome, err = pump(ctx, newSSEReader(resp.Body), out, func(data []byte) (bool, error) {
-		var ev struct {
-			Type        string             `json:"type"`
-			Response    *responsesResponse `json:"response"`
-			OutputIndex int                `json:"output_index"`
-			Item        responsesItem      `json:"item"`
-			Delta       string             `json:"delta"`
-		}
+		var ev responsesEvent
 		if json.Unmarshal(data, &ev) != nil {
 			return false, fmt.Errorf("%w: stream event is not a JSON object", errUpstream)
 		}
@@ -168,6 +166,68 @@ func (u upstream) doResponses(ctx context.Context, w http.ResponseWriter, req pa
 		res.UnmodelledPricing = openAITierUnmodelled(final.ServiceTier)
 	}
 	return res, err
+}
+
+type responsesEvent struct {
+	Type        string             `json:"type"`
+	Response    *responsesResponse `json:"response"`
+	OutputIndex int                `json:"output_index"`
+	Item        responsesItem      `json:"item"`
+	Delta       string             `json:"delta"`
+}
+
+func readResponse(body io.Reader) (responsesResponse, error) {
+	var r responsesResponse
+	raw, err := readBody(body)
+	if err != nil {
+		return r, err
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return r, fmt.Errorf("%w: response is not a response object", errUpstream)
+	}
+	return r, nil
+}
+
+// collectResponse rebuilds from a stream the response object a non-stream request returns. The
+// output_item.done items, when any arrived, replace the terminal event's output, which a
+// stream need not repeat.
+func collectResponse(in *sseReader) (responsesResponse, error) {
+	items := map[int]responsesItem{}
+	read := 0
+	for {
+		data, err := in.next()
+		if errors.Is(err, io.EOF) {
+			return responsesResponse{}, fmt.Errorf("%w: stream ended early", errUpstream)
+		}
+		if err != nil {
+			return responsesResponse{}, err
+		}
+		if read += len(data); read > maxResponseBytes {
+			return responsesResponse{}, fmt.Errorf("%w: response too large", errUpstream)
+		}
+		var ev responsesEvent
+		if json.Unmarshal(data, &ev) != nil {
+			return responsesResponse{}, fmt.Errorf("%w: stream event is not a JSON object", errUpstream)
+		}
+		switch ev.Type {
+		case "response.output_item.done":
+			items[ev.OutputIndex] = ev.Item
+		case "response.completed", "response.incomplete":
+			if ev.Response == nil {
+				return responsesResponse{}, fmt.Errorf("%w: %s without response", errUpstream, ev.Type)
+			}
+			r := *ev.Response
+			if len(items) > 0 {
+				r.Output = make([]responsesItem, 0, len(items))
+				for _, i := range slices.Sorted(maps.Keys(items)) {
+					r.Output = append(r.Output, items[i])
+				}
+			}
+			return r, nil
+		case "response.failed", "error":
+			return responsesResponse{}, errStreamEvent
+		}
+	}
 }
 
 type responsesResponse struct {
@@ -281,8 +341,10 @@ var responsesFields = []string{
 
 const responsesMinOutputTokens = 16
 
-// The ChatGPT Codex backend rejects any output limit, so it gets none (outputLimit false).
-func responsesRequestBody(req parsedRequest, outputLimit bool) ([]byte, error) {
+// The ChatGPT Codex backend rejects any output limit, so it gets none, and it is always asked
+// to stream, as OpenCode always asks it.
+func responsesRequestBody(req parsedRequest, codex bool) ([]byte, error) {
+	outputLimit := !codex
 	for _, name := range slices.Sorted(maps.Keys(req.Fields)) {
 		if present(req.Fields, name) && !slices.Contains(responsesFields, name) {
 			return nil, invalid(name, "not supported for Responses API providers")
@@ -338,7 +400,7 @@ func responsesRequestBody(req parsedRequest, outputLimit bool) ([]byte, error) {
 	if outputLimit {
 		body["max_output_tokens"] = req.MaxOutputTokens
 	}
-	if req.Stream {
+	if req.Stream || codex {
 		body["stream"] = true
 	}
 	if present(req.Fields, "service_tier") {

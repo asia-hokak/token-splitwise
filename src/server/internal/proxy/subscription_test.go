@@ -2,12 +2,19 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
 
 const fakeAccountID = "test-account"
@@ -20,6 +27,14 @@ func wireMock(t *testing.T) (*httptest.Server, <-chan captured) {
 			_, _ = w.Write([]byte(`{"id":"c1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],
 				"usage":{"prompt_tokens":10,"completion_tokens":5}}`))
 		case strings.HasSuffix(r.URL.Path, "/responses"):
+			var body struct {
+				Stream bool `json:"stream"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Stream {
+				streamResponse(t, w, responsesCompleted, false)
+				return
+			}
 			_, _ = w.Write([]byte(responsesCompleted))
 		case strings.HasSuffix(r.URL.Path, "/messages"):
 			_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"hi"}],
@@ -169,6 +184,170 @@ func TestCodexTranslatesAStream(t *testing.T) {
 	events := clientEvents(t, rec.Body.String())
 	if events[len(events)-1] != "[DONE]" || !strings.Contains(rec.Body.String(), `"content":"Hi"`) {
 		t.Fatalf("client stream %s", rec.Body.String())
+	}
+}
+
+const responsesToolCalls = `{"id":"resp_t","status":"completed","output":[
+ {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Checking."}]},
+ {"type":"function_call","id":"fc_1","call_id":"call_1","name":"get_weather","arguments":"{\"city\":\"Taipei\"}","status":"completed"},
+ {"type":"function_call","id":"fc_2","call_id":"call_2","name":"now","arguments":"{}","status":"completed"}],
+ "usage":{"input_tokens":5,"output_tokens":9}}`
+
+// Codex is always asked to stream; a non-stream client must get what the non-stream path returns.
+func TestCodexNonStreamClientGetsTheNonStreamCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		name, response, finish string
+	}{
+		{"text, reasoning and cached usage", responsesCompleted, "stop"},
+		{"tool calls", responsesToolCalls, "tool_calls"},
+		{"refusal", `{"id":"resp_r","status":"completed","output":[{"type":"message","role":"assistant",
+		 "content":[{"type":"refusal","refusal":"I can't help with that."}]}],"usage":{"input_tokens":5,"output_tokens":6}}`, "stop"},
+		{"incomplete", `{"id":"resp_i","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},
+		 "output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Partial"}]}],
+		 "usage":{"input_tokens":5,"output_tokens":64}}`, "length"},
+		{"no usage", `{"id":"resp_n","status":"completed","output":[]}`, "stop"},
+		{"priority tier", `{"id":"resp_p","status":"completed","service_tier":"priority","output":[],"usage":{"input_tokens":1,"output_tokens":1}}`, "stop"},
+	} {
+		for _, inline := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, output inline %v", tc.name, inline), func(t *testing.T) {
+				const body = `{"model":"share/gpt-test","messages":[{"role":"user","content":"hi"}]}`
+				plain, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(tc.response)) })
+				wantRec := httptest.NewRecorder()
+				want, err := responsesUpstream(plain.URL).do(context.Background(), wantRec, chatRequest(t, body, "gpt-test", 64))
+				if err != nil {
+					t.Fatalf("non-stream path: %v", err)
+				}
+
+				codex, seen := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) { streamResponse(t, w, tc.response, inline) })
+				rec := httptest.NewRecorder()
+				got, err := subscriptionUpstream(kindChatGPTCodex, "", codex.URL).do(context.Background(), rec, chatRequest(t, body, "gpt-test", 64))
+				if err != nil {
+					t.Fatalf("codex: %v", err)
+				}
+				if up := <-seen; up.body["stream"] != true {
+					t.Fatalf("codex upstream body = %v, want stream true", up.body)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("result = %+v usage %+v, want %+v usage %+v", got, got.Usage, want, want.Usage)
+				}
+				if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+					t.Errorf("Content-Type = %q", ct)
+				}
+				gotBody, wantBody := decode(t, rec.Body.String()), decode(t, wantRec.Body.String())
+				delete(gotBody, "created")
+				delete(wantBody, "created")
+				if !reflect.DeepEqual(gotBody, wantBody) {
+					t.Errorf("client body = %s\nwant %s", rec.Body.String(), wantRec.Body.String())
+				}
+				if finish := gotBody["choices"].([]any)[0].(map[string]any)["finish_reason"]; finish != tc.finish {
+					t.Errorf("finish_reason = %v, want %s", finish, tc.finish)
+				}
+			})
+		}
+	}
+}
+
+func TestCodexNonStreamClientToolCallsAndUsage(t *testing.T) {
+	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) { streamResponse(t, w, responsesToolCalls, false) })
+	rec := httptest.NewRecorder()
+	res, err := subscriptionUpstream(kindChatGPTCodex, "", srv.URL).do(context.Background(), rec,
+		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 64))
+	if err != nil || !reflect.DeepEqual(res.Usage, &accounting.TokenUsage{Input: 5, Output: 9}) || res.Outcome != outcomeCompleted {
+		t.Fatalf("err %v, result %+v", err, res)
+	}
+	got := decode(t, rec.Body.String())
+	want := map[string]any{
+		"id": "resp_t", "object": "chat.completion", "created": got["created"], "model": "s/m",
+		"choices": []any{map[string]any{"index": float64(0), "finish_reason": "tool_calls", "message": map[string]any{
+			"role": "assistant", "content": "Checking.", "tool_calls": []any{
+				map[string]any{"id": "call_1", "type": "function", "function": map[string]any{"name": "get_weather", "arguments": `{"city":"Taipei"}`}},
+				map[string]any{"id": "call_2", "type": "function", "function": map[string]any{"name": "now", "arguments": "{}"}},
+			}}}},
+		"usage": map[string]any{"prompt_tokens": float64(5), "completion_tokens": float64(9), "total_tokens": float64(14),
+			"prompt_tokens_details":     map[string]any{"cached_tokens": float64(0)},
+			"completion_tokens_details": map[string]any{"reasoning_tokens": float64(0)}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("client body = %s", rec.Body.String())
+	}
+}
+
+// A failed stream gives a non-stream client what a failed non-stream response gives it today:
+// nothing written, so the gateway answers with its own JSON error.
+func TestCodexNonStreamClientStreamFailures(t *testing.T) {
+	plain, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"id":"resp_f","status":"failed","error":{"code":"server_error","message":"internal detail"},"output":[]}`))
+	})
+	want, wantErr := responsesUpstream(plain.URL).do(context.Background(), httptest.NewRecorder(),
+		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 64))
+	if !errors.Is(wantErr, errUpstream) {
+		t.Fatalf("non-stream path err = %v", wantErr)
+	}
+
+	created := `{"type":"response.created","response":{"id":"resp_f","status":"in_progress"}}`
+	text := `{"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"m","delta":"Hi"}`
+	for name, events := range map[string][]string{
+		"response.failed": {created, text, `{"type":"response.failed","response":{"id":"resp_f","status":"failed",
+			"error":{"code":"server_error","message":"internal detail"},"usage":{"input_tokens":10,"output_tokens":3}}}`},
+		"error":                  {created, `{"type":"error","code":"server_error","message":"internal detail","param":null}`},
+		"no terminal":            {created, text},
+		"not JSON":               {created, `internal detail`},
+		"terminal with no body":  {created, `{"type":"response.completed"}`},
+		"terminal not finished":  {created, `{"type":"response.completed","response":{"id":"resp_f","status":"in_progress","usage":{"input_tokens":1,"output_tokens":1}}}`},
+		"over the response size": append([]string{created}, slices.Repeat([]string{`{"type":"response.output_text.delta","delta":"` + strings.Repeat("x", 1<<20-64) + `"}`}, 11)...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+				for _, ev := range events {
+					writeSSE(w, "", ev)
+				}
+			})
+			rec := httptest.NewRecorder()
+			res, err := subscriptionUpstream(kindChatGPTCodex, "", srv.URL).do(context.Background(), rec,
+				chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 64))
+			if !errors.Is(err, errUpstream) || strings.Contains(err.Error(), "internal detail") {
+				t.Fatalf("err = %v", err)
+			}
+			if !reflect.DeepEqual(res, want) || rec.Body.Len() != 0 || len(rec.Header()) != 0 {
+				t.Fatalf("result %+v, wrote %q; want %+v and nothing written", res, rec.Body.String(), want)
+			}
+		})
+	}
+}
+
+func TestCodexNonStreamClientCancelled(t *testing.T) {
+	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		writeResponsesEvent(w, `{"type":"response.created","response":{"id":"resp_c","status":"in_progress"}}`)
+		<-r.Context().Done()
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	rec := httptest.NewRecorder()
+	res, err := subscriptionUpstream(kindChatGPTCodex, "", srv.URL).do(ctx, rec,
+		chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 64))
+	if !errors.Is(err, context.Canceled) || res.Outcome != outcomeCancelled || res.WroteResponse || res.Usage != nil || rec.Body.Len() != 0 {
+		t.Fatalf("err %v, result %+v, wrote %q", err, res, rec.Body.String())
+	}
+}
+
+func TestOnlyCodexStreamsANonStreamRequest(t *testing.T) {
+	for _, tc := range []struct{ name, kind, wire string }{
+		{"github_copilot responses", kindGitHubCopilot, wireResponses},
+		{"opencode_go responses", kindOpenCodeGo, wireResponses},
+		{"openai responses", kindOpenAI, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, seen := wireMock(t)
+			u := subscriptionUpstream(tc.kind, tc.wire, srv.URL)
+			u.ResponsesAPI = tc.kind == kindOpenAI
+			rec := httptest.NewRecorder()
+			if _, err := u.do(context.Background(), rec, chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"hi"}]}`, "m", 64)); err != nil {
+				t.Fatal(err)
+			}
+			if up := <-seen; !strings.HasSuffix(up.path, "/responses") || up.body["stream"] != nil {
+				t.Fatalf("upstream got %s with stream %v", up.path, up.body["stream"])
+			}
+		})
 	}
 }
 

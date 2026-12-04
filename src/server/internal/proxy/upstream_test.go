@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ const fakeCredential = "test-credential"
 type captured struct {
 	path   string
 	header http.Header
+	raw    []byte
 	body   map[string]any
 }
 
@@ -31,9 +33,10 @@ func mockUpstream(t *testing.T, handler http.HandlerFunc) (*httptest.Server, <-c
 		var body map[string]any
 		_ = json.Unmarshal(raw, &body)
 		select {
-		case seen <- captured{path: r.URL.Path, header: r.Header.Clone(), body: body}:
+		case seen <- captured{path: r.URL.Path, header: r.Header.Clone(), raw: raw, body: body}:
 		default:
 		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
 		handler(w, r)
 	}))
 	t.Cleanup(srv.Close)

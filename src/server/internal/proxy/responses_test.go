@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -318,6 +319,31 @@ func writeResponsesEvent(w http.ResponseWriter, data string) {
 	}
 	_ = json.Unmarshal([]byte(data), &ev)
 	writeSSE(w, ev.Type, data)
+}
+
+// streamResponse sends a response object as a streaming upstream would: each output item in
+// its own output_item.done event, then the terminal event, whose response carries the output
+// only when inline.
+func streamResponse(t *testing.T, w http.ResponseWriter, response string, inline bool) {
+	t.Helper()
+	var r map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(response), &r); err != nil {
+		t.Fatal(err)
+	}
+	var output []json.RawMessage
+	_ = json.Unmarshal(r["output"], &output)
+	writeResponsesEvent(w, `{"type":"response.created","response":{"id":`+string(r["id"])+`,"status":"in_progress","output":[]}}`)
+	for i, item := range output {
+		writeResponsesEvent(w, fmt.Sprintf(`{"type":"response.output_item.done","output_index":%d,"item":%s}`, i, item))
+	}
+	if !inline {
+		r["output"] = json.RawMessage(`[]`)
+	}
+	terminal := "response.completed"
+	if string(r["status"]) == `"incomplete"` {
+		terminal = "response.incomplete"
+	}
+	writeResponsesEvent(w, fmt.Sprintf(`{"type":%q,"response":%s}`, terminal, mustJSON(r)))
 }
 
 func TestResponsesStream(t *testing.T) {
