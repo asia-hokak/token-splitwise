@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, mock, test } from 'bun:test'
+import { Inbox } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from './empty-state'
 import { ErrorState } from './error-state'
@@ -48,6 +49,13 @@ describe('EmptyState', () => {
   test('renders no action slot when none is given', () => {
     render(<EmptyState title='Nothing here' />)
     expect(screen.queryByRole('button') === null).toBe(true)
+  })
+
+  test('hides its icon from assistive technology', () => {
+    const { container } = render(<EmptyState icon={Inbox} title='No mail' />)
+    expect(container.querySelector('svg')?.getAttribute('aria-hidden')).toBe(
+      'true'
+    )
   })
 })
 
