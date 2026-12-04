@@ -9,6 +9,7 @@ import {
   chat,
   createMockProvider,
   createShare,
+  displayName,
   expectRejected,
   friendsPair,
   listed,
@@ -76,6 +77,11 @@ function decide(user: User, requestId: string, action: "accept" | "decline" | "c
 function notice(asked: Asked, actor: "owner" | "requester", did: string): string {
   const group = asked.groupName ? ` The request is for the group "${asked.groupName}".` : "";
   return `${asked.request[actor].display_name} ${did} for ${asked.lent.provider.display_name}.${group}`;
+}
+
+async function askedNotice({ p, lent, groupName }: Asked): Promise<string> {
+  const asked = `${await displayName(p.borrower)} asked to use ${lent.provider.display_name}`;
+  return groupName ? `${asked} for the group "${groupName}". Accepting shares it with every member of that group.` : `${asked}.`;
 }
 
 function counterNotice(asked: Asked): string {
@@ -189,13 +195,19 @@ describe.skipIf(!BASE)("share requests", () => {
     TEST_TIMEOUT_MS,
   );
 
-  test(
-    "asking tells the owner once, with the request as subject, and tells the requester nothing",
-    async () => {
-      const { p, request } = await ask();
+  test.each([
+    ["a request", false],
+    ["a group's request", true],
+  ] as const)(
+    "%s tells the owner once who asked for which provider, with the request as subject, and tells the requester nothing",
+    async (_, forGroup) => {
+      const asked = await ask(forGroup);
+      const { p, request } = asked;
       await poll("the owner's share_request notice", () => requestNotices(p.lender), (notices) => notices.length > 0);
       await Bun.sleep(QUIET_MS);
-      expect((await requestNotices(p.lender)).map((n) => n.subject)).toEqual([{ type: "share_request", id: request.id }]);
+      expect((await requestNotices(p.lender)).map(({ title, body, subject }) => ({ title, body, subject }))).toEqual([
+        { title: "Share request", body: await askedNotice(asked), subject: { type: "share_request", id: request.id } },
+      ]);
       const toRequester = (await listed(p.borrower, "/notifications")).filter((n) => n.kind === "share_request" || n.subject?.id === request.id);
       expect(toRequester).toEqual([]);
     },
