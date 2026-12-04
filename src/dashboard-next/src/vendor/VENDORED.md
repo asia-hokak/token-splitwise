@@ -85,7 +85,9 @@ ThemeProvider writes into its inline `<style>` (`getThemeCss` in `theme/context.
 OpenCode's TUI resolves a terminal theme with `parseTheme(source, name, { newDesigns })` and
 `resolveThemeDocument(document, mode)` (`packages/tui/src/context/theme.tsx`, `loadTheme`).
 `new-designs` is on unless the user's config turns it off, so v1 theme files go through
-`migrateV1NewDesigns`. A theme with one palette is painted in that palette whatever the mode.
+`migrateV1NewDesigns`. A theme with one palette is painted in that palette whatever the mode: aura,
+ayu, catppuccin-frappe, catppuccin-macchiato and nightowl have only a dark one, so their light
+rule paints dark too, with `color-scheme: dark`.
 
 That resolver needs `@opentui/core` (Bun FFI with native binaries) and `effect`, which this
 repository does not install. So it runs only when OpenCode is bumped, and its output is committed:
@@ -122,6 +124,10 @@ One exception: `surface-raised-stronger-non-alpha`, the popover and standard men
 `@dialog.background.base`, the colour the TUI paints dialogs. packages/ui has no other variable of
 its own for overlays: `dialog.css` paints `--v2-background-bg-layer-01`, which inputs, tooltips and
 toasts share. Overlays, shadows and the scrim copy oc-2's values (`OPENCODE_CONSTANTS`).
+
+Known difference, kept on purpose: the vendored dialog CSS is not changed, so a dialog paints
+`background.raised.high`, not the TUI's dialog colour. In tui-opencode dark that is `#202020`
+where the TUI paints `#141414`.
 
 ### Bumping OpenCode
 
