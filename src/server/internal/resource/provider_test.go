@@ -107,11 +107,15 @@ func TestCreateProviderValidation(t *testing.T) {
 		{"unknown kind", func(p *providerCreate) { p.Kind = "azure" }, []string{"kind"}},
 		{"empty display name", func(p *providerCreate) { p.DisplayName = "" }, []string{"display_name"}},
 		{"long display name", func(p *providerCreate) { p.DisplayName = strings.Repeat("x", 65) }, []string{"display_name"}},
+		{"blank display name", func(p *providerCreate) { p.DisplayName = "   " }, []string{"display_name"}},
+		{"whitespace display name", func(p *providerCreate) { p.DisplayName = "\t\n" }, []string{"display_name"}},
 		{"empty credential", func(p *providerCreate) { p.Credential = "" }, []string{"credential"}},
 		{"long credential", func(p *providerCreate) { p.Credential = strings.Repeat("x", 4097) }, []string{"credential"}},
 		{"no models", func(p *providerCreate) { p.Models = nil }, []string{"models"}},
 		{"duplicate models", func(p *providerCreate) { p.Models = []string{"m", "m"} }, []string{"models"}},
 		{"empty model", func(p *providerCreate) { p.Models = []string{""} }, []string{"models"}},
+		{"blank model", func(p *providerCreate) { p.Models = []string{"   "} }, []string{"models"}},
+		{"one blank model", func(p *providerCreate) { p.Models = []string{"gpt-4o", "\t"} }, []string{"models"}},
 		{"long model", func(p *providerCreate) { p.Models = []string{strings.Repeat("m", 201)} }, []string{"models"}},
 		{"101 models", func(p *providerCreate) { p.Models = many }, []string{"models"}},
 		{"unknown visibility", func(p *providerCreate) { p.Visibility = "public" }, []string{"visibility"}},
@@ -166,6 +170,12 @@ func TestCreateProviderValidation(t *testing.T) {
 	}
 
 	in := valid()
+	in.DisplayName, in.Models = " a ", []string{" gpt-4o "}
+	if p, err := f.s.createProvider(f.ctx, alice, in); err != nil || p.DisplayName != " a " || p.Models[0] != " gpt-4o " {
+		t.Fatalf("name and model with edge spaces = %+v, %v", p, err)
+	}
+
+	in = valid()
 	in.Visibility, in.VisibleGroupIDs = visibilityGroups, []string{mine, mine}
 	p, err := f.s.createProvider(f.ctx, alice, in)
 	if err != nil || fmt.Sprint(p.VisibleGroupIDs) != fmt.Sprint([]string{mine}) {
@@ -201,6 +211,16 @@ func TestUpdateProviderRules(t *testing.T) {
 	name := "kept groups"
 	if up, err = f.s.updateProvider(f.ctx, alice, p.ID, providerUpdate{DisplayName: &name}); err != nil || len(up.VisibleGroupIDs) != 1 {
 		t.Fatalf("unrelated update dropped groups: %+v, %v", up, err)
+	}
+	blank := "   "
+	_, err = f.s.updateProvider(f.ctx, alice, p.ID, providerUpdate{DisplayName: &blank})
+	wantFields(t, err, "display_name")
+	if got, err := f.s.getProvider(f.ctx, alice, p.ID); err != nil || got.DisplayName != name {
+		t.Fatalf("after blank rename = %+v, %v; want %q kept", got, err, name)
+	}
+	for _, models := range [][]string{{"   "}, {"gpt-4o", "\t"}} {
+		_, err = f.s.updateProvider(f.ctx, alice, p.ID, providerUpdate{Models: models})
+		wantFields(t, err, "models")
 	}
 	private := visibilityPrivate
 	if up, err = f.s.updateProvider(f.ctx, alice, p.ID, providerUpdate{Visibility: &private}); err != nil || len(up.VisibleGroupIDs) != 0 {

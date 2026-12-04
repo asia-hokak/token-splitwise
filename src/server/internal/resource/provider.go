@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -81,8 +82,7 @@ func (s *Service) scanProvider(row pgx.Row) (provider, error) {
 }
 
 func validDisplayName(s string) bool {
-	n := utf8.RuneCountInString(s)
-	return utf8.ValidString(s) && n >= 1 && n <= maxDisplayName
+	return utf8.ValidString(s) && strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= maxDisplayName
 }
 
 func validCredential(s string) bool {
@@ -96,8 +96,8 @@ func checkModels(f fieldErrors, models []string) {
 	}
 	seen := make(map[string]bool, len(models))
 	for _, m := range models {
-		if n := utf8.RuneCountInString(m); m == "" || n > maxModelLength || !utf8.ValidString(m) {
-			f.add("models", fmt.Sprintf("each model must be 1 to %d characters", maxModelLength))
+		if strings.TrimSpace(m) == "" || utf8.RuneCountInString(m) > maxModelLength || !utf8.ValidString(m) {
+			f.add("models", fmt.Sprintf("each model must not be blank and at most %d characters", maxModelLength))
 			return
 		}
 		if seen[m] {
@@ -185,7 +185,7 @@ func (s *Service) createProvider(ctx context.Context, ownerID string, in provide
 		f.add("kind", "must be anthropic, openai or openai_compatible")
 	}
 	if !validDisplayName(in.DisplayName) {
-		f.add("display_name", "must be 1 to 64 characters")
+		f.add("display_name", "must not be blank and at most 64 characters")
 	}
 	if !validCredential(in.Credential) {
 		f.add("credential", "must be 1 to 4096 characters")
@@ -282,7 +282,7 @@ func (s *Service) updateProvider(ctx context.Context, ownerID, id string, in pro
 	}
 	f := fieldErrors{}
 	if in.DisplayName != nil && !validDisplayName(*in.DisplayName) {
-		f.add("display_name", "must be 1 to 64 characters")
+		f.add("display_name", "must not be blank and at most 64 characters")
 	}
 	if in.Credential != nil && !validCredential(*in.Credential) {
 		f.add("credential", "must be 1 to 4096 characters")

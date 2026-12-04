@@ -129,6 +129,9 @@ func TestProviderRoutes(t *testing.T) {
 		{"sec_unknown", providerBody(credential, `,"sec_unknown":true`)},
 		{"models", strings.Replace(providerBody(credential, ""), `["model-a","model-b"]`, `[]`, 1)},
 		{"kind", strings.Replace(providerBody(credential, ""), `"anthropic"`, `"sec_kind"`, 1)},
+		{"display_name", strings.Replace(providerBody(credential, ""), `"Claude"`, `"   "`, 1)},
+		{"display_name", strings.Replace(providerBody(credential, ""), `"Claude"`, `"\t\n"`, 1)},
+		{"models", strings.Replace(providerBody(credential, ""), `"model-b"`, `"   "`, 1)},
 		{"base_url", strings.Replace(providerBody(credential, `,"base_url":"https://127.0.0.1/v1"`), `"anthropic"`, `"openai_compatible"`, 1)},
 		{"base_url", strings.Replace(providerBody(credential, ""), `"anthropic"`, `"openai_compatible"`, 1)},
 		{"base_url", providerBody(credential, `,"base_url":"https://example.com/`+strings.Repeat("a", 2048)+`"`)},
@@ -164,6 +167,8 @@ func TestProviderRoutes(t *testing.T) {
 	}
 	f.invalid("base_url", alice, "PATCH", "/providers/"+id, `{"base_url":"https://127.0.0.1/v1"}`)
 	f.invalid("models", alice, "PATCH", "/providers/"+id, `{"models":[]}`)
+	f.invalid("display_name", alice, "PATCH", "/providers/"+id, `{"display_name":"\t\n"}`)
+	f.invalid("models", alice, "PATCH", "/providers/"+id, `{"models":["model-a","\t"]}`)
 
 	f.want(http.StatusNoContent, alice, "DELETE", "/providers/"+id, "")
 	f.want(http.StatusNotFound, alice, "GET", "/providers/"+id, "")
