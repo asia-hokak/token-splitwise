@@ -281,7 +281,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** @description Owner/admin removes a member, or a member leaves. Their group shares are revoked; balances remain. */
+        /**
+         * @description Owner/admin removes a member, or a member leaves. Their group shares are revoked;
+         *     balances remain. The owner cannot leave their own group (409 `conflict`); ownership
+         *     cannot be transferred.
+         */
         delete: operations["removeGroupMember"];
         options?: never;
         head?: never;
@@ -558,7 +562,8 @@ export interface paths {
         /**
          * @description Record a payment you made to `to_user_id`. It moves balances only after they confirm.
          *     You may pay a friend or a member of a group you share, and also anyone you still have a
-         *     non-zero balance with in that scope after an unfriend, a leave or a removal.
+         *     non-zero balance with in that scope after an unfriend, a leave or a removal. Paying a
+         *     group member who is not your friend needs that group's `group_id`.
          *     `to_user_id` equal to yourself is 400 `validation_failed`. The recipient is notified with
          *     `settlement_proposed`; the proposer is notified with `settlement_decided` when the
          *     recipient confirms or rejects.
@@ -812,6 +817,7 @@ export interface components {
         };
         RegisterRequest: {
             handle: components["schemas"]["Handle"];
+            /** @description Must not be blank. */
             display_name: string;
             password: string;
             session_mode?: components["schemas"]["SessionMode"];
@@ -862,6 +868,7 @@ export interface components {
             created_at: components["schemas"]["Timestamp"];
         };
         GroupWrite: {
+            /** @description Must not be blank. */
             name: string;
             description?: string;
         };
@@ -897,6 +904,7 @@ export interface components {
         };
         ProviderCreate: {
             kind: components["schemas"]["ProviderKind"];
+            /** @description Must not be blank. */
             display_name: string;
             /**
              * Format: uri
@@ -923,6 +931,7 @@ export interface components {
             subscription?: boolean;
         };
         ProviderUpdate: {
+            /** @description Must not be blank. */
             display_name?: string;
             credential?: string;
             models?: string[];
@@ -1120,7 +1129,7 @@ export interface components {
             you_owe: components["schemas"]["Money"];
             you_are_owed: components["schemas"]["Money"];
             entries: components["schemas"]["BalanceEntry"][];
-            /** @description Usage events not yet valued; balances exclude them until resolved. */
+            /** @description Usage events on resources you do not own that could not be valued; balances exclude them. */
             unresolved_count: number;
         };
         Expense: {
@@ -1329,8 +1338,9 @@ export interface components {
         Limit: number;
         Cursor: string;
         /**
-         * @description Scoped to the caller. Retrying with the same key and the same body returns the original
-         *     status and body instead of acting twice; a retry that arrives while the first request
+         * @description Scoped to the caller. Retrying with the same key and the same body after a 2xx returns
+         *     the original status and body instead of acting twice; only a 2xx is kept, so a retry
+         *     after an error runs the request again; a retry that arrives while the first request
          *     is still running waits for it, and gets 409 `conflict` if the first does not finish in
          *     time, or if the caller already has 4 retries waiting (retry later). Reusing a key with a different body is 409 `idempotency_conflict`.
          */
@@ -1559,6 +1569,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description Must not be blank. */
                     name: string;
                 };
             };
@@ -1934,6 +1945,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listProviders: {
@@ -2098,8 +2110,9 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description Scoped to the caller. Retrying with the same key and the same body returns the original
-                 *     status and body instead of acting twice; a retry that arrives while the first request
+                 * @description Scoped to the caller. Retrying with the same key and the same body after a 2xx returns
+                 *     the original status and body instead of acting twice; only a 2xx is kept, so a retry
+                 *     after an error runs the request again; a retry that arrives while the first request
                  *     is still running waits for it, and gets 409 `conflict` if the first does not finish in
                  *     time, or if the caller already has 4 retries waiting (retry later). Reusing a key with a different body is 409 `idempotency_conflict`.
                  */
@@ -2274,8 +2287,9 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description Scoped to the caller. Retrying with the same key and the same body returns the original
-                 *     status and body instead of acting twice; a retry that arrives while the first request
+                 * @description Scoped to the caller. Retrying with the same key and the same body after a 2xx returns
+                 *     the original status and body instead of acting twice; only a 2xx is kept, so a retry
+                 *     after an error runs the request again; a retry that arrives while the first request
                  *     is still running waits for it, and gets 409 `conflict` if the first does not finish in
                  *     time, or if the caller already has 4 retries waiting (retry later). Reusing a key with a different body is 409 `idempotency_conflict`.
                  */
@@ -2402,7 +2416,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Usage events, newest first. */
+            /** @description Usage events, most recently recorded first (a long request is recorded when it ends). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2454,7 +2468,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Ledger entries that move balances, newest first. */
+            /** @description Ledger entries that move balances, most recently recorded first. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2501,8 +2515,9 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description Scoped to the caller. Retrying with the same key and the same body returns the original
-                 *     status and body instead of acting twice; a retry that arrives while the first request
+                 * @description Scoped to the caller. Retrying with the same key and the same body after a 2xx returns
+                 *     the original status and body instead of acting twice; only a 2xx is kept, so a retry
+                 *     after an error runs the request again; a retry that arrives while the first request
                  *     is still running waits for it, and gets 409 `conflict` if the first does not finish in
                  *     time, or if the caller already has 4 retries waiting (retry later). Reusing a key with a different body is 409 `idempotency_conflict`.
                  */

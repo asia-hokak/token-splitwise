@@ -193,7 +193,7 @@ paths:
               required: [name]
               additionalProperties: false
               properties:
-                name: { type: string, minLength: 1, maxLength: 64 }
+                name: { type: string, minLength: 1, maxLength: 64, description: Must not be blank. }
       responses:
         "201":
           description: Key created. `secret` is shown exactly once; only its hash is stored.
@@ -438,7 +438,10 @@ paths:
     delete:
       tags: [groups]
       operationId: removeGroupMember
-      description: Owner/admin removes a member, or a member leaves. Their group shares are revoked; balances remain.
+      description: |
+        Owner/admin removes a member, or a member leaves. Their group shares are revoked;
+        balances remain. The owner cannot leave their own group (409 `conflict`); ownership
+        cannot be transferred.
       parameters:
         - $ref: "#/components/parameters/GroupId"
         - $ref: "#/components/parameters/UserId"
@@ -447,6 +450,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
 
   # ---------------------------------------------------------------- providers
   /providers:
@@ -805,7 +809,7 @@ paths:
         - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
-          description: Usage events, newest first.
+          description: Usage events, most recently recorded first (a long request is recorded when it ends).
           content:
             application/json:
               schema:
@@ -853,7 +857,7 @@ paths:
         - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
-          description: Ledger entries that move balances, newest first.
+          description: Ledger entries that move balances, most recently recorded first.
           content:
             application/json:
               schema:
@@ -892,7 +896,8 @@ paths:
       description: |
         Record a payment you made to `to_user_id`. It moves balances only after they confirm.
         You may pay a friend or a member of a group you share, and also anyone you still have a
-        non-zero balance with in that scope after an unfriend, a leave or a removal.
+        non-zero balance with in that scope after an unfriend, a leave or a removal. Paying a
+        group member who is not your friend needs that group's `group_id`.
         `to_user_id` equal to yourself is 400 `validation_failed`. The recipient is notified with
         `settlement_proposed`; the proposer is notified with `settlement_decided` when the
         recipient confirms or rejects.
@@ -1191,8 +1196,9 @@ components:
       name: Idempotency-Key
       in: header
       description: |
-        Scoped to the caller. Retrying with the same key and the same body returns the original
-        status and body instead of acting twice; a retry that arrives while the first request
+        Scoped to the caller. Retrying with the same key and the same body after a 2xx returns
+        the original status and body instead of acting twice; only a 2xx is kept, so a retry
+        after an error runs the request again; a retry that arrives while the first request
         is still running waits for it, and gets 409 `conflict` if the first does not finish in
         time, or if the caller already has 4 retries waiting (retry later). Reusing a key with a different body is 409 `idempotency_conflict`.
       schema: { type: string, minLength: 8, maxLength: 128 }
@@ -1332,7 +1338,7 @@ components:
       additionalProperties: false
       properties:
         handle: { $ref: "#/components/schemas/Handle" }
-        display_name: { type: string, minLength: 1, maxLength: 64 }
+        display_name: { type: string, minLength: 1, maxLength: 64, description: Must not be blank. }
         password: { type: string, minLength: 12, maxLength: 256, writeOnly: true }
         session_mode: { $ref: "#/components/schemas/SessionMode" }
     LoginRequest:
@@ -1397,7 +1403,7 @@ components:
       required: [name]
       additionalProperties: false
       properties:
-        name: { type: string, minLength: 1, maxLength: 64 }
+        name: { type: string, minLength: 1, maxLength: 64, description: Must not be blank. }
         description: { type: string, maxLength: 500 }
     Group:
       type: object
@@ -1442,7 +1448,7 @@ components:
       additionalProperties: false
       properties:
         kind: { $ref: "#/components/schemas/ProviderKind" }
-        display_name: { type: string, minLength: 1, maxLength: 64 }
+        display_name: { type: string, minLength: 1, maxLength: 64, description: Must not be blank. }
         base_url:
           type: string
           format: uri
@@ -1474,7 +1480,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        display_name: { type: string, minLength: 1, maxLength: 64 }
+        display_name: { type: string, minLength: 1, maxLength: 64, description: Must not be blank. }
         credential: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
         models: { type: array, minItems: 1, maxItems: 100, items: { type: string, minLength: 1, maxLength: 128 } }
         visibility: { $ref: "#/components/schemas/ProviderVisibility" }
@@ -1702,7 +1708,7 @@ components:
         unresolved_count:
           type: integer
           minimum: 0
-          description: Usage events not yet valued; balances exclude them until resolved.
+          description: Usage events on resources you do not own that could not be valued; balances exclude them.
     Expense:
       type: object
       required: [id, kind, occurred_at, debtor, creditor, amount]
