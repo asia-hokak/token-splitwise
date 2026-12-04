@@ -2,6 +2,7 @@
   "name": "token-splitwise",
   "version": "0.0.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "Self-hosted LLM resource sharing and expense management platform",
   "workspaces": [
     "src/dashboard",

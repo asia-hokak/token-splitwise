@@ -128,4 +128,7 @@ by default.
 
 ## License
 
-Not yet chosen.
+GNU Affero General Public License v3.0 only (`AGPL-3.0-only`); see [LICENSE](LICENSE).
+If you run a modified version as a network service, offer its users the source of that
+version. Third-party code keeps its own licence: see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

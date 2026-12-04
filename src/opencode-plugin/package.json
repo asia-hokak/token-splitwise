@@ -2,6 +2,7 @@
   "name": "@token-splitwise/opencode-plugin",
   "version": "0.0.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "OpenCode plugin: the Token Splitwise proxy as a provider, and its TUI commands",
   "type": "module",
   "exports": {
