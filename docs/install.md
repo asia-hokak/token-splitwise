@@ -105,37 +105,87 @@ its directory under `plugins` in `opencode.json`:
 { "plugins": ["file:///absolute/path/to/token-splitwise/src/opencode-plugin"] }
 ```
 
-It reads its settings when OpenCode starts, so restart OpenCode after changing one.
+### Set it up
+
+In the OpenCode TUI, run `/splitwise` and choose Settings:
+
+1. **Server**: the server's origin, as in `TS_PUBLIC_URL`: https, or http on `localhost`,
+   `127.x.x.x` or `[::1]`; no path, query, fragment or credentials.
+2. **Session**: paste a session token from the dashboard's Settings → API keys → Connect
+   OpenCode, or the `token` that `POST /api/auth/login` returns for `handle`, `password` and
+   `"session_mode": "bearer"`. It lasts 60 days. The commands and notifications use it.
+3. **API key**: paste a `tsk_…` proxy key from the dashboard's Settings → API keys, or, while a
+   session token is set and no API key is, choose Create an API key for this computer. That key
+   is saved without being shown. The provider uses the API key.
+
+A pasted token or key is checked with the server before it is saved. Changes apply without
+restarting OpenCode; a toast says so if they could not. Forget saved settings revokes the API
+key this computer created (not a pasted one), signs the session out and deletes the settings
+file.
+
+OpenCode returns provider settings, including the API key, to any client authenticated to the
+OpenCode server.
+
+A user keeps at most 50 sessions; a sign-in beyond that ends the oldest, which can sign the
+plugin out. Then paste a new session token in Settings.
+
+### Environment variables and `opencode.json`
+
+The environment variables still work and win over saved values. The plugin reads them when
+OpenCode starts, so restart OpenCode after changing one. Settings shows where each value comes
+from and does not edit one set in the environment.
 
 | Variable | Needed for | Value |
 |---|---|---|
-| `TOKEN_SPLITWISE_URL` | everything | The server's origin, as in `TS_PUBLIC_URL`: https, or http on `localhost`, `127.x.x.x` or `[::1]`; no path, query, fragment or credentials |
-| `TOKEN_SPLITWISE_API_KEY` | the provider | A `tsk_…` proxy key from the dashboard's Settings → API keys |
-| `TOKEN_SPLITWISE_SESSION_TOKEN` | commands and notifications | A session token from the dashboard's Settings → API keys → Connect OpenCode, or the `token` that `POST /api/auth/login` returns for `handle`, `password` and `"session_mode": "bearer"`; it lasts 60 days |
+| `TOKEN_SPLITWISE_URL` | everything | The server URL, as above |
+| `TOKEN_SPLITWISE_API_KEY` | the provider | A `tsk_…` proxy key |
+| `TOKEN_SPLITWISE_SESSION_TOKEN` | commands and notifications | A session token |
 
-A user keeps at most 50 sessions; a sign-in beyond that ends the oldest, which can sign the
-plugin out. Then get a new token and restart OpenCode.
+The server URL comes from `TOKEN_SPLITWISE_URL`, then the saved settings, then the option
+`serverUrl`, in the entry's object form
+`{ "package": "file:///…", "options": { "serverUrl": "https://…" } }`. Each secret comes from
+its variable, then the saved settings. A saved API key or session token is used only while the
+server URL in effect is the one it was saved with. Secrets are never read from
+`opencode.json`: an unknown option, a secret included, leaves the plugin unconfigured.
 
-The option `serverUrl`, in the entry's object form
-`{ "package": "file:///…", "options": { "serverUrl": "https://…" } }`, sets the origin when
-`TOKEN_SPLITWISE_URL` is unset. Secrets are read only from the environment: an unknown
-option, a secret included, leaves the plugin unconfigured.
+### The settings file
+
+Settings saves to `$XDG_DATA_HOME/token-splitwise/plugin.json`, or to
+`~/.local/share/token-splitwise/plugin.json` when `XDG_DATA_HOME` is unset or not an absolute
+path. The file is written with mode 0600 in a 0700 directory. The plugin ignores it, with a
+warning, if it is a symlink, is owned by another user, can be read or changed by other users
+(`chmod 600` fixes that), or is larger than 16 KiB.
+
+### Desktop app and web UI
+
+The OpenCode desktop app and web UI load only the provider: the shared models work there, but
+`/borrow`, `/lend`, `/splitwise`, toasts and notifications are TUI-only. Set the plugin up in
+the TUI, or with the environment variables or the settings file. The provider rereads the
+settings every 30 seconds, so a saved change reaches the GUI within about 30 s without a
+restart.
+
+To give the OpenCode service the environment variables, run
+`opencode service set env <name> <value>` for each, or set them in the environment the service
+starts with, then run `opencode service restart`. `XDG_DATA_HOME` must be the same for the TUI
+and the service, or they use different settings files.
+
+### Using it
 
 The provider `token-splitwise` offers the models `GET /v1/models` returns, a borrowed one as
-`token-splitwise/<share_id>/<model>`, and rechecks the list every 30 seconds. Without the API
-key or with an invalid setting it is not added, and a `[token-splitwise]` warning says why.
+`token-splitwise/<share_id>/<model>`. Without the API key or with an invalid setting it is not
+added, and a `[token-splitwise]` warning says why.
 
 | Command | Does |
 |---|---|
 | `/borrow` | Lists providers shared with you. A ready one names its models as `/models` shows them; for another, asks the owner for models, 1, 7 or 30 days and an optional USD limit |
 | `/lend` | Shares a provider with a friend or group, pauses, resumes or revokes a share, and accepts, declines or counters a request. Providers are registered on the dashboard |
-| `/splitwise` | Shows balances and recent expenses, records a payment to a friend, and confirms or rejects one to you |
+| `/splitwise` | Shows balances and recent expenses, records a payment to a friend, and confirms or rejects one to you. Settings is here too |
 
 A command that fails shows one error toast saying why. Notifications arrive as toasts, several
 within half a second as one. The first start toasts the number of unread ones; later starts
 toast those that arrived while OpenCode was closed. Nothing is marked read. A dropped stream
-reconnects; an expired session token stops notifications with one warning toast until
-OpenCode restarts.
+reconnects; an expired session token stops notifications with one warning toast until a new
+token is saved in Settings or OpenCode restarts.
 
 ## Environment variables
 

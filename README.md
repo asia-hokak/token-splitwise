@@ -60,13 +60,18 @@ repository, then add the plugin to your `opencode.json`:
 { "plugins": ["file:///absolute/path/to/token-splitwise/src/opencode-plugin"] }
 ```
 
-Set these in the environment OpenCode starts from, then restart OpenCode:
+In the OpenCode TUI, run `/splitwise` and choose **Settings**:
 
-```sh
-export TOKEN_SPLITWISE_URL=http://localhost:8080        # your TS_PUBLIC_URL
-export TOKEN_SPLITWISE_API_KEY=tsk_...                  # Settings → API keys → Create
-export TOKEN_SPLITWISE_SESSION_TOKEN=...                # Settings → API keys → Connect OpenCode
-```
+1. **Server**: your `TS_PUBLIC_URL`, such as `http://localhost:8080`.
+2. **Session**: paste a session token from the dashboard's Settings → API keys → Connect
+   OpenCode.
+3. **API key**: paste a `tsk_...` key from the dashboard's Settings → API keys → Create, or
+   choose **Create an API key for this computer**.
+
+The values apply without a restart. The environment variables `TOKEN_SPLITWISE_URL`,
+`TOKEN_SPLITWISE_API_KEY` and `TOKEN_SPLITWISE_SESSION_TOKEN` still work and win over saved
+values, but need a restart. The OpenCode desktop app and web UI get the shared models only;
+the commands below are TUI-only. See [docs/install.md](docs/install.md#opencode-plugin).
 
 Then in OpenCode:
 
