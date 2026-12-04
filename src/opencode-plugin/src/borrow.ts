@@ -51,7 +51,7 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
     info(
       ui,
       'Shared with you',
-      'Nothing is shared with you yet. Add friends with /friends or on the dashboard, or ask to be added to a group.'
+      'Nothing is shared with you yet. Add friends on the dashboard or with /friends, or ask to be added to a group.'
     )
     return
   }

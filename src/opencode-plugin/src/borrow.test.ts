@@ -1154,7 +1154,7 @@ describe('/borrow', () => {
 
     expect(shown).toEqual([])
     expect(toasts[0]?.message).toBe(
-      'Nothing is shared with you yet. Add friends with /friends or on the dashboard, or ask to be added to a group.'
+      'Nothing is shared with you yet. Add friends on the dashboard or with /friends, or ask to be added to a group.'
     )
   })
 
