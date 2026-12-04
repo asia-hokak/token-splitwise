@@ -7,6 +7,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Tests and CI:** CI's `go` job runs `govulncheck` and the `bun` job runs
+  `bun audit --audit-level=high`; a finding fails the job. CI builds with the exact Go version
+  in `deploy/Dockerfile`, and `deploy/release-check.sh`'s `pinned-images` gate fails when they
+  differ or when any Postgres reference has a different tag or digest.
 - **Deploy:** `deploy/backup.sh` writes a dated, owner-only database dump after checking it
   with `pg_restore --list`, and restores one while the server is stopped. A restore runs in
   one transaction, so one that fails part-way leaves the database as it was.
@@ -104,6 +108,17 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Contract:** `contracts/openapi.yaml` states more of what the server already does, and
+  black-box tests pin each: `/v1/models` lists a share only while it is active and needs no
+  approval; `visible_group_ids` naming a group you are not in is 400 `validation_failed`;
+  `pending_request_id` names your newest open request on the provider; `/usage` `since` is
+  inclusive and `until` exclusive and must be after `since`; `unread=false` lists every
+  notification; own-resource use matches every `role`; share notices go to the share's user
+  or the group's members other than the lender; removing someone else from a group needs the
+  owner, or an admin removing a plain member (403 `forbidden`); and a failed password change
+  counts against the login rate limit.
+- **Dashboard:** toasts show top-center below the header, so they no longer cover the last
+  table row's actions.
 - **Contract:** `contracts/openapi.yaml` states who may act and the code otherwise: only a
   provider's owner may share it (404 `not_found` otherwise), only the owner may counter a
   share request (409 `conflict` for the requester, 404 for anyone else), only the recipient
@@ -204,11 +219,16 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- **OpenCode plugin:** the `dashboardUrl` option, which was parsed but never used. Setting it
+  is now refused as an unknown option.
 - **SDK:** `addMoney` and `compareMoney`, and the type exports `paths`, `ClientAuth`,
   `ClientOptions`, `Event` and `FormatUsdOptions`, are no longer exported.
 
 ### Fixed
 
+- **Dashboard:** Activity reads "Ana used your provider" instead of "Ana used You's provider".
+- **OpenCode plugin:** the toast after sharing with a group from `/lend` starts "Group …".
+- **Docs:** the README's Getting started makes `.env` readable only by its owner.
 - **Server:** a provider's `display_name` or a model id that is only whitespace is 400
   `validation_failed`, like other names. Before, it was stored and showed blank in `/borrow`
   and notices.
