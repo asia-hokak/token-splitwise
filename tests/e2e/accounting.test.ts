@@ -15,6 +15,7 @@ import {
   chat,
   createMockProvider,
   createShare,
+  expectRejected,
   friendsPair,
   lend,
   listed,
@@ -383,6 +384,36 @@ describe.skipIf(!BASE)("accounting", () => {
       await settle(member, owner, { group_id: g1, amount: usd(groupCost) });
       expect(moneyView(await balances(member))).toEqual(debtorView(directCost, [`user:${owner.id}=${-directCost}`]));
       expect(moneyView(await balances(owner))).toEqual(creditorView(directCost, [`user:${member.id}=${directCost}`]));
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    'a group-mate who is not a friend is paid only with the group_id: without it the payment is 404 not_found ("a payee you may not pay in the given scope is 404 `not_found`") and nothing is created',
+    async () => {
+      const [host, owner, member] = [await newUser(), await newUser(), await newUser()];
+      await befriend(host, owner);
+      await befriend(host, member);
+      const group = must(await call("POST", "/groups", { session: host.session, body: { name: "e2e scope" } }), 201, "create group");
+      for (const user of [owner, member]) {
+        must(await call("POST", `/groups/${group.id}/members`, { session: host.session, body: { user_id: user.id } }), 201, "add member");
+      }
+      const { provider } = await createMockProvider(owner, [PRICED_MODEL]);
+      const share = await createShare(owner, provider.id, { groupId: group.id }, { models: [PRICED_MODEL] });
+      const cost = await borrowPriced(member, share.id, SMALL_USAGE);
+      const settlementIds = async () => Promise.all([member, owner].map(async (u) => (await listed(u, "/settlements")).map((s) => s.id).sort()));
+      const before = await settlementIds();
+
+      const unscoped = await call("POST", "/settlements", {
+        session: member.session,
+        headers: { "idempotency-key": crypto.randomUUID() },
+        body: { to_user_id: owner.id, amount: usd(cost) },
+      });
+      expectRejected(unscoped, 404, "not_found");
+      expect(await settlementIds()).toEqual(before);
+
+      await settle(member, owner, { group_id: group.id, amount: usd(cost) });
+      expect(moneyView(await balances(member))).toEqual(NO_BALANCE);
     },
     TEST_TIMEOUT_MS,
   );
