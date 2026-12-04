@@ -7,12 +7,12 @@ import {
 import { CommandError } from './errors'
 import {
   PAGE_LIMIT,
-  allPages,
   count,
   day,
   firstPage,
   info,
   label,
+  listAll,
   modelSummary,
   parseUsd,
   plain,
@@ -591,17 +591,10 @@ async function openRequests(
 ): Promise<Map<string, ShareRequest>> {
   const pages = await Promise.all(
     OPEN_REQUEST_STATUSES.map((status) =>
-      allPages((cursor) =>
+      listAll((query) =>
         unwrap(
           client.GET('/share-requests', {
-            params: {
-              query: {
-                direction: 'outgoing',
-                status,
-                limit: PAGE_LIMIT,
-                cursor,
-              },
-            },
+            params: { query: { direction: 'outgoing', status, ...query } },
           })
         )
       ).then(

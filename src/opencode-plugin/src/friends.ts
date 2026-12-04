@@ -8,12 +8,12 @@ import { CommandError, failureMessage } from './errors'
 import {
   PAGE_LIMIT,
   type Page,
-  allPages,
   count,
   day,
   firstPage,
   info,
   label,
+  listAll,
   plain,
   selectWide,
   success,
@@ -269,13 +269,10 @@ async function showMembers(
 ): Promise<void> {
   const [me, page] = await Promise.all([
     unwrap(client.GET('/me')),
-    allPages((cursor) =>
+    listAll((query) =>
       unwrap(
         client.GET('/groups/{groupId}/members', {
-          params: {
-            path: { groupId: group.id },
-            query: { limit: PAGE_LIMIT, cursor },
-          },
+          params: { path: { groupId: group.id }, query },
         })
       )
     ),
@@ -347,12 +344,8 @@ async function addMember(
   members: readonly GroupMember[]
 ): Promise<void> {
   const name = label(group.name, group.id)
-  const page = await allPages((cursor) =>
-    unwrap(
-      client.GET('/friends', {
-        params: { query: { limit: PAGE_LIMIT, cursor } },
-      })
-    )
+  const page = await listAll((query) =>
+    unwrap(client.GET('/friends', { params: { query } }))
   )
   const inGroup = new Set(members.map((member) => member.user.id))
   const candidates = page.items
@@ -390,10 +383,10 @@ function friendRequests(
   client: ApiClient,
   direction: 'incoming' | 'outgoing'
 ): Promise<Page<FriendRequest>> {
-  return allPages((cursor) =>
+  return listAll((query) =>
     unwrap(
       client.GET('/friend-requests', {
-        params: { query: { direction, limit: PAGE_LIMIT, cursor } },
+        params: { query: { direction, ...query } },
       })
     )
   )
