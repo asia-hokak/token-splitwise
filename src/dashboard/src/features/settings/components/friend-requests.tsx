@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { DateOnly } from '@/components/date-time'
+import { ListRow, RowList } from '@/components/list-row'
 import { PagedSection, toastError } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import {
@@ -20,7 +21,7 @@ const SendFriendRequestForm = lazy(() =>
   }))
 )
 
-function IncomingRequestActions({ request }: { request: FriendRequest }) {
+function IncomingRequestRow({ request }: { request: FriendRequest }) {
   const respond = useRespondFriendRequest()
   const name = request.from.display_name
 
@@ -38,25 +39,31 @@ function IncomingRequestActions({ request }: { request: FriendRequest }) {
   }
 
   return (
-    <div className='flex gap-2'>
-      <Button
-        size='sm'
-        disabled={respond.isPending}
-        aria-label={`Accept ${name}'s request`}
-        onClick={() => void decide('accept')}
-      >
-        Accept
-      </Button>
-      <Button
-        size='sm'
-        variant='outline'
-        disabled={respond.isPending}
-        aria-label={`Decline ${name}'s request`}
-        onClick={() => void decide('decline')}
-      >
-        Decline
-      </Button>
-    </div>
+    <ListRow
+      title={name}
+      meta={
+        <>
+          @{request.from.handle} · <DateOnly value={request.created_at} />
+        </>
+      }
+      action={
+        <Button
+          size='sm'
+          disabled={respond.isPending}
+          aria-label={`Accept ${name}'s request`}
+          onClick={() => void decide('accept')}
+        >
+          Accept
+        </Button>
+      }
+      menu={[
+        {
+          label: 'Decline',
+          disabled: respond.isPending,
+          onSelect: () => void decide('decline'),
+        },
+      ]}
+    />
   )
 }
 
@@ -83,31 +90,29 @@ function RequestList({ direction }: { direction: 'incoming' | 'outgoing' }) {
       }
     >
       {(items) => (
-        <ul className='divide-y'>
-          {items.map((request) => {
-            const other = incoming ? request.from : request.to
-            return (
-              <li
+        <RowList label={incoming ? 'Incoming requests' : 'Sent requests'}>
+          {items.map((request) =>
+            incoming ? (
+              <IncomingRequestRow key={request.id} request={request} />
+            ) : (
+              <ListRow
                 key={request.id}
-                className='flex flex-wrap items-center justify-between gap-2 py-3'
-              >
-                <div className='min-w-40 flex-1 wrap-anywhere'>
-                  <p className='font-medium'>{other.display_name}</p>
-                  <p className='text-sm text-muted-foreground'>
-                    @{other.handle} · <DateOnly value={request.created_at} />
-                  </p>
-                </div>
-                {incoming ? (
-                  <IncomingRequestActions request={request} />
-                ) : (
-                  <span className='text-sm text-muted-foreground'>
+                title={request.to.display_name}
+                meta={
+                  <>
+                    @{request.to.handle} ·{' '}
+                    <DateOnly value={request.created_at} />
+                  </>
+                }
+                status={
+                  <span className='text-xs text-muted-foreground'>
                     Waiting for a reply
                   </span>
-                )}
-              </li>
+                }
+              />
             )
-          })}
-        </ul>
+          )}
+        </RowList>
       )}
     </PagedSection>
   )

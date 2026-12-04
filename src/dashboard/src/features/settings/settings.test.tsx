@@ -90,6 +90,15 @@ const click = (element: HTMLElement) =>
 const type = (element: HTMLElement, value: string) =>
   fireEvent.change(element, { target: { value } })
 
+async function chooseRowAction(row: string, action: string) {
+  const trigger = await screen.findByRole('button', {
+    name: `More actions for ${row}`,
+  })
+  fireEvent.keyDown(trigger, { key: 'Enter' })
+  await click(await screen.findByRole('menuitem', { name: action }))
+  return trigger
+}
+
 afterEach(() => {
   Reflect.deleteProperty(navigator, 'clipboard')
 })
@@ -576,14 +585,16 @@ describe('Friends', () => {
     await click(
       await screen.findByRole('button', { name: "Accept Ana's request" })
     )
-    await click(screen.getByRole('button', { name: "Decline Bob's request" }))
+    await chooseRowAction('Bob', 'Decline')
 
     expect(callsTo('POST', '/api/friend-requests/r_1/accept')).toEqual([
       expect.objectContaining({ body: undefined }),
     ])
-    expect(callsTo('POST', '/api/friend-requests/r_2/decline')).toEqual([
-      expect.objectContaining({ body: undefined }),
-    ])
+    await waitFor(() =>
+      expect(callsTo('POST', '/api/friend-requests/r_2/decline')).toEqual([
+        expect.objectContaining({ body: undefined }),
+      ])
+    )
     await screen.findByText('You and Ana are now friends.')
     await waitFor(() =>
       expect(
@@ -632,8 +643,10 @@ describe('Friends', () => {
     await screen.findByText('-$1.50')
     await screen.findByText('Laptop')
     const unrelatedFetches = callsTo('GET', '/api/me/api-keys').length
-    await click(screen.getByRole('button', { name: 'Remove Ana' }))
-    const confirm = screen.getByRole('alertdialog', { name: 'Remove Ana?' })
+    await chooseRowAction('Ana', 'Remove')
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Remove Ana?',
+    })
     await click(within(confirm).getByRole('button', { name: 'Remove friend' }))
 
     expect(callsTo('DELETE', '/api/friends/u_ana')).toHaveLength(1)
@@ -643,6 +656,24 @@ describe('Friends', () => {
         unrelatedFetches
       )
     )
+  })
+
+  test('cancelling a removal returns focus to the row menu', async () => {
+    serve({
+      'GET /api/friends': () =>
+        Response.json(
+          page([{ user: ANA, since: '2026-04-02T00:00:00Z', net: usd('0') }])
+        ),
+    })
+    renderPage(<FriendsList />)
+
+    const trigger = await chooseRowAction('Ana', 'Remove')
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Remove Ana?',
+    })
+    await click(within(confirm).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(document.activeElement === trigger).toBe(true))
   })
 
   test('removing a friend who is already gone closes and says so', async () => {
@@ -658,8 +689,10 @@ describe('Friends', () => {
     })
     renderPage(<FriendsList />)
 
-    await click(await screen.findByRole('button', { name: 'Remove Ana' }))
-    const confirm = screen.getByRole('alertdialog', { name: 'Remove Ana?' })
+    await chooseRowAction('Ana', 'Remove')
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Remove Ana?',
+    })
     await click(within(confirm).getByRole('button', { name: 'Remove friend' }))
 
     await screen.findByText('Ana was already removed.')
@@ -683,8 +716,10 @@ describe('Friends', () => {
     })
     renderPage(<FriendsList />)
 
-    await click(await screen.findByRole('button', { name: 'Remove Ana' }))
-    const confirm = screen.getByRole('alertdialog', { name: 'Remove Ana?' })
+    await chooseRowAction('Ana', 'Remove')
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Remove Ana?',
+    })
     await click(within(confirm).getByRole('button', { name: 'Remove friend' }))
 
     await within(confirm).findByText(
@@ -1420,8 +1455,8 @@ describe('long names wrap instead of being cut', () => {
     })
     renderPage(<FriendsList />)
 
-    const table = await screen.findByRole('table', { name: 'Friends' })
-    expect(wrapsText(cell(table, 'Friend'), 'Ana')).toBe(true)
+    const list = await screen.findByRole('list', { name: 'Friends' })
+    expect(wrapsText(list, 'Ana')).toBe(true)
   })
 
   test.each(['incoming', 'outgoing'])(
