@@ -8,6 +8,10 @@ const Toaster = lazy(() =>
   import('@/components/ui/sonner').then((m) => ({ default: m.Toaster }))
 )
 
+// Sonner stretches toasts edge to edge on phones; these side offsets keep
+// them at the 320 px desktop width, but at least 16 px from either edge.
+const MOBILE_SIDE = 'max(16px, calc(50% - 160px))'
+
 export function RootLayout() {
   return (
     <ThemeProvider>
@@ -18,7 +22,7 @@ export function RootLayout() {
         <Toaster
           position='top-center'
           offset={{ top: 88 }}
-          mobileOffset={{ top: 80 }}
+          mobileOffset={{ top: 80, left: MOBILE_SIDE, right: MOBILE_SIDE }}
         />
       </Suspense>
     </ThemeProvider>

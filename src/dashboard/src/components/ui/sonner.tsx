@@ -15,7 +15,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
       theme={resolvedTheme}
-      className='toaster group'
+      closeButton
+      // Sonner's stylesheet is unlayered and sets a system font, so only an
+      // important utility outranks it.
+      className='toaster group !font-sans'
       icons={{
         success: <CircleCheckIcon className='size-4' />,
         info: <InfoIcon className='size-4' />,
@@ -29,6 +32,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
           '--normal-text': 'var(--popover-foreground)',
           '--normal-border': 'var(--border)',
           '--border-radius': 'var(--radius)',
+          '--width': '320px',
         } as React.CSSProperties
       }
       {...props}
