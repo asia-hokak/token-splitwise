@@ -5,7 +5,9 @@ import {
   type Json,
   type Pair,
   PRICED_MODEL,
+  QUIET_MS,
   TEST_TIMEOUT_MS,
+  type User,
   call,
   createMockProvider,
   friendsPair,
@@ -18,32 +20,46 @@ import { envFor, scriptedTui } from "./helpers";
 
 const ASK_MODEL = "plugin-notifier-ask";
 
+function askFor(borrower: User, providerId: string, model: string) {
+  return call("POST", "/share-requests", {
+    session: borrower.session,
+    headers: { "idempotency-key": crypto.randomUUID() },
+    body: { provider_id: providerId, terms: { models: [model], ends_at: new Date(Date.now() + 86_400_000).toISOString() } },
+  });
+}
+
 describe.skipIf(!BASE)("the plugin's notifier against the server", () => {
   let pair: Pair;
   let share: Json;
   let request: Json;
   const tui = scriptedTui();
+  const lenderTui = scriptedTui();
   let stop: (() => Promise<void> | undefined) | undefined;
+  let stopLender: (() => Promise<void> | undefined) | undefined;
 
   // The plugin's setup reads its config from process.env, as it does inside OpenCode.
+  const launch = (user: User, on: typeof tui) => {
+    Object.assign(process.env, envFor(user));
+    const stopper = plugin.setup(on.ctx);
+    if (!stopper) throw new Error("the plugin did not start its notifier");
+    return stopper;
+  };
   const start = () => {
-    Object.assign(process.env, envFor(pair.borrower));
-    stop = plugin.setup(tui.ctx);
-    if (!stop) throw new Error("the plugin did not start its notifier");
+    stop = launch(pair.borrower, tui);
   };
   const halt = async () => {
     const stopping = stop?.();
     stop = undefined;
     await within(Promise.resolve(stopping), 5_000, "the notifier to stop");
   };
-  const savedId = () => (tui.stored.get("notifier") as { lastEventId?: string } | undefined)?.lastEventId;
-  const newestFirst = async (): Promise<Json[]> =>
-    must(await call("GET", "/notifications?limit=100", { session: pair.borrower.session }), 200, "list notifications").items;
-  const newest = async (): Promise<Json> => (await newestFirst())[0];
-  const toastCount = (n: number) =>
+  const savedId = (on = tui) => (on.stored.get("notifier") as { lastEventId?: string } | undefined)?.lastEventId;
+  const newestFirst = async (user = pair.borrower): Promise<Json[]> =>
+    must(await call("GET", "/notifications?limit=100", { session: user.session }), 200, "list notifications").items;
+  const newest = async (user = pair.borrower): Promise<Json> => (await newestFirst(user))[0];
+  const toastCount = (n: number, on = tui) =>
     poll(
       `${n} toast(s)`,
-      async () => tui.toasts.length,
+      async () => on.toasts.length,
       (length) => length >= n,
     );
 
@@ -51,19 +67,12 @@ describe.skipIf(!BASE)("the plugin's notifier against the server", () => {
     pair = await friendsPair();
     ({ share } = await lend(pair, [PRICED_MODEL], { models: [PRICED_MODEL] }));
     const { provider } = await createMockProvider(pair.lender, [ASK_MODEL]);
-    request = must(
-      await call("POST", "/share-requests", {
-        session: pair.borrower.session,
-        headers: { "idempotency-key": crypto.randomUUID() },
-        body: { provider_id: provider.id, terms: { models: [ASK_MODEL], ends_at: new Date(Date.now() + 86_400_000).toISOString() } },
-      }),
-      201,
-      "ask for access",
-    );
+    request = must(await askFor(pair.borrower, provider.id, ASK_MODEL), 201, "ask for access");
   });
 
   afterAll(async () => {
     await halt();
+    await within(Promise.resolve(stopLender?.()), 5_000, "the lender's notifier to stop");
     delete process.env.TOKEN_SPLITWISE_URL;
     delete process.env.TOKEN_SPLITWISE_SESSION_TOKEN;
   });
@@ -118,6 +127,43 @@ describe.skipIf(!BASE)("the plugin's notifier against the server", () => {
         async () => savedId(),
         (id) => id === missed.id,
       );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "toasts the owner a new share request as it happens, and the requester gets no toast",
+    async () => {
+      const pending = await newest(pair.lender);
+      stopLender = launch(pair.lender, lenderTui);
+      await toastCount(1, lenderTui);
+      await poll(
+        "the owner's summary id to be saved",
+        async () => savedId(lenderTui),
+        (id) => id === pending.id,
+      );
+      if (!stop) {
+        const latest = await newest();
+        start();
+        await toastCount(1);
+        await poll(
+          "the requester's summary id to be saved",
+          async () => savedId(),
+          (id) => id === latest.id,
+        );
+      }
+      const requesterToasts = tui.toasts.length;
+
+      const model = "plugin-notifier-ask-live";
+      const { provider } = await createMockProvider(pair.lender, [model]);
+      const asked = must(await askFor(pair.borrower, provider.id, model), 201, "ask for access");
+      const notice = await poll("the owner's share_request notice", () => newest(pair.lender), (n) => n.id !== pending.id);
+      expect([notice.kind, notice.subject]).toEqual(["share_request", { type: "share_request", id: asked.id }]);
+      await toastCount(2, lenderTui);
+      expect(lenderTui.toasts.slice(1)).toEqual([{ title: notice.title, message: notice.body, variant: "info" }]);
+
+      await Bun.sleep(QUIET_MS);
+      expect(tui.toasts.length).toBe(requesterToasts);
     },
     TEST_TIMEOUT_MS,
   );
