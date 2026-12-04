@@ -93,7 +93,7 @@ type upstream struct {
 	BaseURL    string
 	Credential []byte
 	AccountID  []byte // chatgpt_codex only
-	WireAPI    string // opencode_go only: the model's wire API
+	WireAPI    string // github_copilot and opencode_go only: the model's wire API
 	// Test-only (TS_UPSTREAM_TEST_BASE_URL): replaces every defaultBaseURLs base; BaseURL still wins.
 	TestBaseURL string
 	// From newClient; never http.DefaultClient, which follows redirects.
@@ -325,19 +325,29 @@ func (u upstream) do(ctx context.Context, w http.ResponseWriter, req parsedReque
 	return res, err
 }
 
-// route picks the wire API and its path below the base. An opencode_go model without a known
-// wire API is an error, never a guess.
+// route picks the wire API and its path below the base. A github_copilot or opencode_go model
+// without a known wire API is an error, never a guess.
 func (u upstream) route() (wire, path string, err error) {
 	if u.ResponsesAPI {
 		return wireResponses, "responses", nil
 	}
 	switch u.Kind {
-	case kindOpenAI, kindOpenAICompatible, kindGitHubCopilot:
+	case kindOpenAI, kindOpenAICompatible:
 		return wireChatCompletions, "chat/completions", nil
 	case kindAnthropic:
 		return wireAnthropicMessages, "messages", nil
 	case kindChatGPTCodex:
 		return wireResponses, "responses", nil
+	case kindGitHubCopilot:
+		switch u.WireAPI {
+		case wireChatCompletions:
+			return u.WireAPI, "chat/completions", nil
+		case wireResponses:
+			return u.WireAPI, "responses", nil
+		case wireAnthropicMessages:
+			return u.WireAPI, "v1/messages", nil
+		}
+		return "", "", fmt.Errorf("proxy: github_copilot model has unknown wire API %q", u.WireAPI)
 	case kindOpenCodeGo:
 		switch u.WireAPI {
 		case wireChatCompletions:
@@ -430,6 +440,9 @@ func (u upstream) send(ctx context.Context, res *result, endpoint string, body [
 func (u upstream) setKindHeaders(h http.Header) {
 	switch u.Kind {
 	case kindGitHubCopilot:
+		// An oauth token, so Bearer even on the Messages API, which would otherwise get x-api-key.
+		h.Del("x-api-key")
+		h.Set("Authorization", "Bearer "+string(u.Credential))
 		h.Set("Openai-Intent", "conversation-edits")
 		h.Set("X-GitHub-Api-Version", copilotAPIVersion)
 		h.Set("x-initiator", "user")

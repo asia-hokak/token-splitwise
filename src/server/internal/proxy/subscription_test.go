@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -40,15 +41,23 @@ func subscriptionUpstream(kind, wire, baseURL string) upstream {
 
 func TestSubscriptionKindsPathsAndHeaders(t *testing.T) {
 	bearer := map[string]string{"Authorization": "Bearer " + fakeCredential}
+	copilot := func(more map[string]string) map[string]string {
+		h := map[string]string{"Authorization": "Bearer " + fakeCredential, "Openai-Intent": "conversation-edits",
+			"X-GitHub-Api-Version": "2026-08-01", "x-initiator": "user", "User-Agent": "token-splitwise"}
+		maps.Copy(h, more)
+		return h
+	}
 	for _, tc := range []struct {
 		name, kind, wire, path string
 		headers                map[string]string
 		absent                 []string
 	}{
-		{"github_copilot", kindGitHubCopilot, "", "/chat/completions", map[string]string{
-			"Authorization": "Bearer " + fakeCredential, "Openai-Intent": "conversation-edits",
-			"X-GitHub-Api-Version": "2026-08-01", "x-initiator": "user", "User-Agent": "token-splitwise",
-		}, []string{"x-api-key", "chatgpt-account-id", "originator"}},
+		{"github_copilot chat_completions", kindGitHubCopilot, wireChatCompletions, "/chat/completions", copilot(nil),
+			[]string{"x-api-key", "anthropic-version", "chatgpt-account-id", "originator"}},
+		{"github_copilot responses", kindGitHubCopilot, wireResponses, "/responses", copilot(nil),
+			[]string{"x-api-key", "anthropic-version", "chatgpt-account-id", "originator"}},
+		{"github_copilot anthropic_messages", kindGitHubCopilot, wireAnthropicMessages, "/v1/messages",
+			copilot(map[string]string{"anthropic-version": anthropicVersion}), []string{"x-api-key", "chatgpt-account-id", "originator"}},
 		{"chatgpt_codex", kindChatGPTCodex, "", "/responses", map[string]string{
 			"Authorization": "Bearer " + fakeCredential, "chatgpt-account-id": fakeAccountID,
 			"originator": "opencode", "x-codex-beta-features": "remote_compaction_v2",
@@ -100,7 +109,9 @@ func TestSubscriptionOutputCapField(t *testing.T) {
 		name, kind, wire string
 		want             map[string]any // nil value: the field must be absent
 	}{
-		{"github_copilot sends max_tokens", kindGitHubCopilot, "", map[string]any{"max_tokens": float64(300), "max_completion_tokens": nil}},
+		{"github_copilot chat sends max_tokens", kindGitHubCopilot, wireChatCompletions, map[string]any{"max_tokens": float64(300), "max_completion_tokens": nil}},
+		{"github_copilot responses sends max_output_tokens", kindGitHubCopilot, wireResponses, map[string]any{"max_output_tokens": float64(300)}},
+		{"github_copilot messages sends max_tokens", kindGitHubCopilot, wireAnthropicMessages, map[string]any{"max_tokens": float64(300)}},
 		{"opencode_go chat sends max_tokens", kindOpenCodeGo, wireChatCompletions, map[string]any{"max_tokens": float64(300), "max_completion_tokens": nil}},
 		{"opencode_go responses sends max_output_tokens", kindOpenCodeGo, wireResponses, map[string]any{"max_output_tokens": float64(300)}},
 		{"opencode_go messages sends max_tokens", kindOpenCodeGo, wireAnthropicMessages, map[string]any{"max_tokens": float64(300)}},
@@ -168,8 +179,10 @@ func TestUpstreamBases(t *testing.T) {
 	}{
 		{"openai default", kindOpenAI, "", "", "", "https://api.openai.com/v1/chat/completions"},
 		{"anthropic fixed", kindAnthropic, "", "", "", "https://api.anthropic.com/v1/messages"},
-		{"copilot default", kindGitHubCopilot, "", "", "", "https://api.githubcopilot.com/chat/completions"},
-		{"copilot stored", kindGitHubCopilot, "", "https://copilot.example.githubcopilot.com", "", "https://copilot.example.githubcopilot.com/chat/completions"},
+		{"copilot chat", kindGitHubCopilot, wireChatCompletions, "", "", "https://api.githubcopilot.com/chat/completions"},
+		{"copilot responses", kindGitHubCopilot, wireResponses, "", "", "https://api.githubcopilot.com/responses"},
+		{"copilot messages", kindGitHubCopilot, wireAnthropicMessages, "", "", "https://api.githubcopilot.com/v1/messages"},
+		{"copilot stored", kindGitHubCopilot, wireAnthropicMessages, "https://copilot.example.githubcopilot.com", "", "https://copilot.example.githubcopilot.com/v1/messages"},
 		{"codex default", kindChatGPTCodex, "", "", "", "https://chatgpt.com/backend-api/codex/responses"},
 		{"go chat", kindOpenCodeGo, wireChatCompletions, "", "", "https://opencode.ai/inference/go/openai/v1/chat/completions"},
 		{"go responses", kindOpenCodeGo, wireResponses, "", "", "https://opencode.ai/inference/go/openai/v1/responses"},
@@ -177,12 +190,12 @@ func TestUpstreamBases(t *testing.T) {
 
 		{"test base replaces openai", kindOpenAI, "", "", testBase, testBase + "/chat/completions"},
 		{"test base replaces anthropic", kindAnthropic, "", "", testBase, testBase + "/messages"},
-		{"test base replaces copilot default", kindGitHubCopilot, "", "", testBase, testBase + "/chat/completions"},
+		{"test base replaces copilot default", kindGitHubCopilot, wireResponses, "", testBase, testBase + "/responses"},
 		{"test base replaces codex default", kindChatGPTCodex, "", "", testBase, testBase + "/responses"},
 		{"test base replaces go chat", kindOpenCodeGo, wireChatCompletions, "", testBase, testBase + "/openai/v1/chat/completions"},
 		{"test base replaces go responses", kindOpenCodeGo, wireResponses, "", testBase, testBase + "/openai/v1/responses"},
 		{"test base replaces go messages", kindOpenCodeGo, wireAnthropicMessages, "", testBase, testBase + "/anthropic/v1/messages"},
-		{"stored copilot base wins", kindGitHubCopilot, "", "https://api.githubcopilot.com", testBase, "https://api.githubcopilot.com/chat/completions"},
+		{"stored copilot base wins", kindGitHubCopilot, wireChatCompletions, "https://api.githubcopilot.com", testBase, "https://api.githubcopilot.com/chat/completions"},
 		{"stored codex base wins", kindChatGPTCodex, "", "https://chatgpt.com/backend-api/codex", testBase, "https://chatgpt.com/backend-api/codex/responses"},
 		{"stored compatible base wins", kindOpenAICompatible, "", "https://llm.example.test/v1", testBase, "https://llm.example.test/v1/chat/completions"},
 	} {
@@ -207,6 +220,8 @@ func TestUnroutableRequestsSendNothing(t *testing.T) {
 	for _, tc := range []struct{ name, kind, wire string }{
 		{"opencode_go without a wire API", kindOpenCodeGo, ""},
 		{"opencode_go with an unknown wire API", kindOpenCodeGo, "websocket"},
+		{"github_copilot without a wire API", kindGitHubCopilot, ""},
+		{"github_copilot with an unknown wire API", kindGitHubCopilot, "websocket"},
 		{"unknown kind", "gemini", ""},
 		{"codex without an account id", kindChatGPTCodex, ""},
 	} {
