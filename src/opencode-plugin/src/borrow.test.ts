@@ -549,6 +549,88 @@ describe('/borrow', () => {
     ])
   })
 
+  test('Ask on a paused share starts from its models, period and USD limit', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'Claude Haiku 4.5',
+      '7 days',
+      '$10.00',
+      undefined,
+    ])
+    const terms = {
+      ...share().terms,
+      ends_at: new Date(Date.now() + 6.6 * 86_400_000).toISOString(),
+      models: ['claude-haiku-4-5'],
+    }
+    const { fetchImpl } = server([
+      item({ share: share({ status: 'paused', terms }) }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(
+      shown
+        .slice(1, 4)
+        .map(({ kind, current, value }) => ({ kind, current, value }))
+    ).toEqual([
+      { kind: 'select', current: ['claude-haiku-4-5'], value: undefined },
+      { kind: 'select', current: 7, value: undefined },
+      { kind: 'prompt', current: undefined, value: '$10.00' },
+    ])
+  })
+
+  test('Ask on an expired share starts from its whole original period', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'Claude Haiku 4.5',
+      '30 days',
+      undefined,
+    ])
+    const terms = {
+      ...share().terms,
+      starts_at: new Date(Date.now() - 37 * 86_400_000).toISOString(),
+      ends_at: new Date(Date.now() - 7 * 86_400_000).toISOString(),
+      models: ['claude-haiku-4-5'],
+    }
+    const { fetchImpl } = server([
+      item({ share: share({ status: 'expired', terms }) }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(
+      shown
+        .slice(1, 4)
+        .map(({ kind, current, value }) => ({ kind, current, value }))
+    ).toEqual([
+      { kind: 'select', current: ['claude-haiku-4-5'], value: undefined },
+      { kind: 'select', current: 30, value: undefined },
+      { kind: 'prompt', current: undefined, value: '$10.00' },
+    ])
+  })
+
+  test('Ask on a revoked share starts from no preselected terms', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      undefined,
+    ])
+    const { fetchImpl } = server([
+      item({ share: share({ status: 'revoked' }) }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(
+      shown.slice(1, 4).map(({ current, value }) => ({ current, value }))
+    ).toEqual([
+      { current: undefined, value: undefined },
+      { current: undefined, value: undefined },
+      { current: undefined, value: undefined },
+    ])
+  })
+
   test('lists a model by its id once when it has no display name', async () => {
     const { ctx, shown } = fakeContext(['Bob Anthropic', undefined])
     const { fetchImpl } = server([
