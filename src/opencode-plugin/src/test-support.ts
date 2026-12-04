@@ -102,6 +102,7 @@ export function fakeContext(
   const ctx: TuiContext = {
     options: {},
     ui,
+    themeMode: 'dark',
     keymap: { layer: () => {} },
     storage: {
       store: <Value extends object>(

@@ -359,6 +359,7 @@ function fakeServer() {
         { headers: { 'Content-Type': 'text/event-stream' } }
       )
     if (path === '/v1/models') return Response.json({}, { status: 401 })
+    if (path === '/api/me/preferences') return Response.json({})
     throw new Error(`unexpected request ${path}`)
   })
   const streams = () =>
@@ -524,6 +525,34 @@ describe('startBackground', () => {
       'https://a.test/v1/models',
     ])
     expect(models[0]?.headers.get('Authorization')).toBe(`Bearer ${KEY}`)
+  })
+
+  test('reports the theme with the session token, and only with one', async () => {
+    const { ctx } = fakeContext()
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://a.test' })
+    const server = fakeServer()
+    const preferences = () =>
+      server.requests.filter((request) =>
+        request.url.endsWith('/api/me/preferences')
+      )
+
+    const background = startBackground(ctx, env, server.fetchImpl)
+    await Bun.sleep(10)
+    expect(preferences()).toEqual([])
+    updateSettings(env, { sessionToken: SESSION })
+    await background.restart()
+    await waitFor(() => preferences().length === 1)
+    await background.stop()
+
+    expect(preferences()[0]?.method).toBe('PUT')
+    expect(preferences()[0]?.headers.get('Authorization')).toBe(
+      `Bearer ${SESSION}`
+    )
+    expect(await preferences()[0]?.json()).toEqual({
+      theme: 'opencode',
+      mode: 'dark',
+    })
   })
 
   // Bun's test runner fails the test on an unhandled rejection.

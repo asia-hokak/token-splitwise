@@ -17,6 +17,7 @@ import { PROVIDER_ID, type ReloadResult, SETTINGS_RPC } from './server'
 import { type Apply, SETTINGS, SETTINGS_OPTION, openSettings } from './settings'
 import { readSettings } from './settings-file'
 import { splitwise } from './splitwise'
+import { startThemeSync } from './theme-sync'
 
 // Hand-typed slice of @opencode/plugin/tui 2.4.1 (Context.ui, keymap, storage, client, data),
 // for the same reason as the slice in server.ts.
@@ -103,6 +104,7 @@ export interface SlashCommand {
 export interface TuiContext {
   readonly options: Readonly<Record<string, unknown>>
   readonly ui: Ui
+  readonly themeMode: 'dark' | 'light'
   readonly keymap: {
     layer(
       factory: () => {
@@ -170,7 +172,7 @@ export default {
   },
 }
 
-/** The notifier and the model-fallback warning, restartable after the settings change. */
+/** The notifier, the model-fallback warning and the theme sync, restartable after the settings change. */
 export function startBackground(
   ctx: TuiContext,
   env: Env,
@@ -197,12 +199,15 @@ export function startBackground(
         delete draft.seenIds
       })
     started = config
-    const stopWarning = warnOnModelFallback(
-      ctx,
+    const client =
       config.sessionToken === undefined
         ? undefined
         : createApiClient(config, serverFetch(config.apiBaseUrl, fetchImpl))
-    )
+    const stopWarning = warnOnModelFallback(ctx, client)
+    const stopThemeSync =
+      client === undefined
+        ? () => {}
+        : startThemeSync({ client, env, mode: () => ctx.themeMode })
     const controller = new AbortController()
     const stopped = startNotifier({
       config,
@@ -218,6 +223,7 @@ export function startBackground(
     })
     stopRunning = async () => {
       stopWarning()
+      stopThemeSync()
       controller.abort()
       await stopped
     }
