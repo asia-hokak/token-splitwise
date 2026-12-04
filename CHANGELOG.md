@@ -103,11 +103,19 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `share_changed` "Removed from group" notice for each of the group's shares they could
   use. The dashboard refreshes its group lists on any `share_changed`, and Borrow's group
   filter falls back to all friends and groups when its group is gone.
-- **Deploy:** `deploy/README.md` has upgrade notes from v0.1.3, and `docs/install.md` lists
-  what changed for local development.
+- **Deploy:** `deploy/README.md` has the steps to upgrade from v0.1.3 and links here for
+  what changed.
 
 ### Changed
 
+- **Deploy:** `deploy/release-check.sh`'s `pinned-images` gate also fails on an unpinned
+  gitleaks image, and unless the Dockerfile's Bun tag, CI's `bun-version` and
+  `package.json`'s `packageManager` name the same version. The `dashboard` gate no longer
+  re-checks the API 404 body, which the black-box suite covers.
+- **Docs:** `docs/releasing.md` tags a release only after CI passes, on the exact commit CI
+  checked, and holds the one list of release-check gates and prerequisites. There is one
+  environment table, in `docs/install.md`, and the README says `.env` is read only by
+  Docker Compose.
 - **Contract:** `contracts/openapi.yaml` states more of what the server already does, and
   black-box tests pin each: `/v1/models` lists a share only while it is active and needs no
   approval; `visible_group_ids` naming a group you are not in is 400 `validation_failed`;
