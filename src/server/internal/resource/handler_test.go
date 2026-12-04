@@ -311,8 +311,8 @@ func TestBorrowRoute(t *testing.T) {
 			t.Fatalf("borrowable = %v", b)
 		}
 	}
-	if got := itemsOf(f.want(http.StatusOK, bob, "GET", "/borrow?group_id="+theirs, "")); len(got) != 0 {
-		t.Fatalf("group filter on a group bob is not in = %v", got)
+	if e, _ := f.want(http.StatusNotFound, bob, "GET", "/borrow?group_id="+theirs, "")["error"].(obj); e["code"] != "not_found" {
+		t.Fatalf("group filter on a group bob is not in = %v", e)
 	}
 	if got := ids(itemsOf(f.want(http.StatusOK, alice, "GET", "/borrow?group_id="+theirs, "")), borrowedID); !slices.Contains(got, groupOnly.ID) {
 		t.Fatalf("member alice borrows %v", got)

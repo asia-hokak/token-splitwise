@@ -55,7 +55,7 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 		err := s.pool.QueryRow(ctx, `SELECT g.name FROM groups g JOIN group_members gm ON gm.group_id = g.id
 			WHERE g.id = $1 AND gm.user_id = $2`, groupID, userID).Scan(&groupVia.DisplayName)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, ErrNotFound
 		}
 		if err != nil {
 			return nil, fmt.Errorf("resource: borrow group: %w", err)

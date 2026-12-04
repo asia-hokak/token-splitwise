@@ -91,13 +91,11 @@ func TestBorrowVisibilityAndUsability(t *testing.T) {
 	if b := f.borrow(carol, g)[groupOnly.ID]; !b.Usable {
 		t.Fatalf("group share in period = %+v", b)
 	}
-	if got := f.borrow(dave, g); len(got) != 0 {
-		t.Fatalf("filter by a group dave is not in = %v", got)
-	}
-	if got := f.borrow(carol, "0190f1c2-0000-7000-8000-000000000009"); len(got) != 0 {
-		t.Fatalf("filter by a group carol is not in = %v", got)
-	}
-	_, err := f.s.borrow(f.ctx, carol, "nope", 10, "")
+	_, err := f.s.borrow(f.ctx, dave, g, 10, "")
+	wantErr(t, err, ErrNotFound)
+	_, err = f.s.borrow(f.ctx, carol, "0190f1c2-0000-7000-8000-000000000009", 10, "")
+	wantErr(t, err, ErrNotFound)
+	_, err = f.s.borrow(f.ctx, carol, "nope", 10, "")
 	wantFields(t, err, "group_id")
 
 	req, err := f.s.createShareRequest(f.ctx, bob, shareRequestCreate{ProviderID: friendsOnly.ID, Terms: f.terms()})
