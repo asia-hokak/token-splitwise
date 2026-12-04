@@ -509,13 +509,15 @@ const LOWER_ONLY_CASES: Case[] = [
   { key: "proxyChatCompletions body:model minLength", make: text, ok: 404, send: (v) => chatWith({ model: v }) },
 ];
 
-const BLANK_NAMES: [string, (v: string) => Promise<HttpResult>][] = [
+const BLANK_FIELDS: [string, (v: string) => Promise<HttpResult>][] = [
   ["register body:display_name", (v) => register({ display_name: v })],
   ["createApiKey body:name", (v) => post("/me/api-keys", { name: v })],
   ["createGroup body:name", (v) => post("/groups", { name: v })],
   ["updateGroup body:name", async (v) => patch(`/groups/${await sharedGroup()}`, { name: v })],
   ["createProvider body:display_name", async (v) => post("/providers", await providerBody({ display_name: v }), B)],
   ["updateProvider body:display_name", async (v) => patch(`/providers/${await patchedProvider()}`, { display_name: v })],
+  ["createProvider body:models[]", async (v) => post("/providers", await providerBody({ models: [v] }), B)],
+  ["updateProvider body:models[]", async (v) => patch(`/providers/${await patchedProvider()}`, { models: [v] })],
 ];
 const BLANKS = ["   ", "\t\n"];
 
@@ -602,7 +604,7 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
     }
   }
 
-  for (const [key, send] of BLANK_NAMES) {
+  for (const [key, send] of BLANK_FIELDS) {
     for (const blank of BLANKS) {
       test(`${key}: ${JSON.stringify(blank)} is 400 validation_failed ("Must not be blank.")`, async () => {
         expectRejected(await send(blank), 400, "validation_failed");
