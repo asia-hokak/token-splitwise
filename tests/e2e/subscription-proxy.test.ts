@@ -151,6 +151,7 @@ describe.skipIf(!BASE || !TEST_BASE)("subscription providers through the proxy",
           "user-agent": "token-splitwise",
         });
         expect(up.headers).not.toHaveProperty("x-api-key");
+        expect(up.headers).not.toHaveProperty("content-encoding");
         if (wire === "anthropic_messages") expect(up.headers["anthropic-version"]).toBe("2023-06-01");
         expect(up.body).not.toHaveProperty("max_completion_tokens");
       }
@@ -160,7 +161,7 @@ describe.skipIf(!BASE || !TEST_BASE)("subscription providers through the proxy",
   );
 
   test(
-    "ChatGPT Codex is called at {base_url}/responses with the account id and no output limit, always streamed",
+    "ChatGPT Codex is called at {base_url}/responses with the account id and no output limit, always streamed and zstd-encoded",
     async () => {
       const { lender } = await ready();
       const p = await codex(lender, [M("codex")]);
@@ -184,13 +185,13 @@ describe.skipIf(!BASE || !TEST_BASE)("subscription providers through the proxy",
       }
       expect(streamed.body).toMatchObject({ stream: true });
       expect(plain.body).toMatchObject({ stream: true });
-      for (const up of [plain, streamed]) expect(up.headers).not.toHaveProperty("content-encoding");
+      for (const up of [plain, streamed]) expect(up.headers["content-encoding"]).toBe("zstd");
     },
     TEST_TIMEOUT_MS,
   );
 
   test(
-    "a Codex request body over 1 MiB is sent zstd-encoded and answered as usual",
+    "a Codex request body over 1 MiB arrives whole through zstd and is answered as usual",
     async () => {
       const { lender } = await ready();
       const p = await codex(lender, [M("codex-large")]);
@@ -291,6 +292,7 @@ describe.skipIf(!BASE || !TEST_BASE)("subscription providers through the proxy",
 
       const up = await lastCall(p.credential);
       expect(up.path).toBe(path);
+      expect(up.headers).not.toHaveProperty("content-encoding");
       expect((up.body as Json)[capField]).toBeGreaterThan(0);
       if (wire === "anthropic_messages") {
         expect(up.headers).toMatchObject({ "x-api-key": p.credential, "anthropic-version": "2023-06-01" });
@@ -321,6 +323,7 @@ describe.skipIf(!BASE || !TEST_BASE)("subscription providers through the proxy",
       for (const up of calls) {
         expect(up.headers).toMatchObject({ "x-api-key": p.credential, "anthropic-version": "2023-06-01" });
         expect(up.headers).not.toHaveProperty("authorization");
+        expect(up.headers).not.toHaveProperty("content-encoding");
       }
     },
     TEST_TIMEOUT_MS,

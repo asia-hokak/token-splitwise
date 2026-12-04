@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 const fakeCredential = "test-credential"
@@ -21,8 +23,8 @@ const fakeCredential = "test-credential"
 type captured struct {
 	path   string
 	header http.Header
-	raw    []byte
-	body   map[string]any
+	raw    []byte         // as sent
+	body   map[string]any // decoded, as the handler reads it
 }
 
 func mockUpstream(t *testing.T, handler http.HandlerFunc) (*httptest.Server, <-chan captured) {
@@ -30,13 +32,19 @@ func mockUpstream(t *testing.T, handler http.HandlerFunc) (*httptest.Server, <-c
 	seen := make(chan captured, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
+		decoded := raw
+		if r.Header.Get("Content-Encoding") == "zstd" {
+			dec, _ := zstd.NewReader(nil)
+			decoded, _ = dec.DecodeAll(raw, nil)
+			dec.Close()
+		}
 		var body map[string]any
-		_ = json.Unmarshal(raw, &body)
+		_ = json.Unmarshal(decoded, &body)
 		select {
 		case seen <- captured{path: r.URL.Path, header: r.Header.Clone(), raw: raw, body: body}:
 		default:
 		}
-		r.Body = io.NopCloser(bytes.NewReader(raw))
+		r.Body = io.NopCloser(bytes.NewReader(decoded))
 		handler(w, r)
 	}))
 	t.Cleanup(srv.Close)

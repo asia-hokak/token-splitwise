@@ -16,11 +16,12 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// OpenCode zstd-encodes Codex requests because the backend rejects uncompressed bodies over
-// about 1 MiB. It skips a custom base, which may not decode zstd; a stored base here is always
-// on chatgpt.com.
-const codexZstdAbove = 1 << 20
-
+// Every Codex body is zstd-encoded, as OpenCode does with no size threshold
+// (packages/ai/src/protocols/shared.ts:516-545, v2.4.1), because the backend rejects
+// uncompressed bodies over about 1 MiB (packages/core/src/plugin/provider/openai.ts:280-281,
+// v2.4.4). OpenCode skips a custom base, which may not decode zstd; a stored base here is
+// always on chatgpt.com.
+//
 // One encoder, so idle encoder state is kept for one body rather than one per CPU; concurrent
 // EncodeAll calls wait their turn.
 var zstdEncoder = func() *zstd.Encoder {
@@ -37,14 +38,13 @@ func (u upstream) doResponses(ctx context.Context, w http.ResponseWriter, req pa
 	if err != nil {
 		return result{}, err
 	}
-	zstdEncoded := codex && len(body) > codexZstdAbove
-	if zstdEncoded {
+	if codex {
 		body = zstdEncoder.EncodeAll(body, nil)
 	}
 	var res result
 	resp, err := u.send(ctx, &res, endpoint, body, func(h http.Header) {
 		h.Set("Authorization", "Bearer "+string(u.Credential))
-		if zstdEncoded {
+		if codex {
 			h.Set("Content-Encoding", "zstd")
 		}
 	})

@@ -358,16 +358,8 @@ func chatWithContent(t *testing.T, n int) parsedRequest {
 	return chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"`+strings.Repeat("a", n)+`"}]}`, "m", 64)
 }
 
-// OpenCode zstd-encodes Codex bodies because the backend rejects uncompressed ones over about 1 MiB.
-func TestCodexZstdEncodesBodiesOverOneMiB(t *testing.T) {
-	const threshold = 1 << 20
-	sized := func(t *testing.T, size int) parsedRequest {
-		base, err := responsesRequestBody(chatWithContent(t, 1), true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return chatWithContent(t, size-len(base)+1)
-	}
+// OpenCode zstd-encodes every Codex request body, whatever its size.
+func TestCodexZstdEncodesEveryBody(t *testing.T) {
 	dec, err := zstd.NewReader(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -375,15 +367,14 @@ func TestCodexZstdEncodesBodiesOverOneMiB(t *testing.T) {
 	defer dec.Close()
 	for _, tc := range []struct {
 		name       string
-		size       int
+		content    int
 		storedBase bool
-		compressed bool
 	}{
-		{"small", 200, false, false},
-		{"at the threshold", threshold, false, false},
-		{"one byte over", threshold + 1, false, true},
-		{"large", 3 * threshold, false, true},
-		{"large to a stored base", 3 * threshold, true, true},
+		{"minimal", 1, false},
+		{"small", 200, false},
+		{"1 MiB", 1 << 20, false},
+		{"large", 3 << 20, false},
+		{"to a stored base", 200, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, seen := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) { streamResponse(t, w, responsesCompleted, false) })
@@ -393,32 +384,22 @@ func TestCodexZstdEncodesBodiesOverOneMiB(t *testing.T) {
 			} else {
 				u.TestBaseURL = srv.URL
 			}
-			req := sized(t, tc.size)
+			req := chatWithContent(t, tc.content)
 			want, err := responsesRequestBody(req, true)
-			if err != nil || len(want) != tc.size {
-				t.Fatalf("built a %d-byte body (%v), want %d", len(want), err, tc.size)
+			if err != nil {
+				t.Fatal(err)
 			}
 			rec := httptest.NewRecorder()
 			if res, err := u.do(context.Background(), rec, req); err != nil || res.Outcome != outcomeCompleted {
 				t.Fatalf("err %v, result %+v", err, res)
 			}
 			up := <-seen
-			got := up.raw
-			if tc.compressed {
-				if enc := up.header.Values("Content-Encoding"); !slices.Equal(enc, []string{"zstd"}) {
-					t.Fatalf("Content-Encoding = %q, want zstd", enc)
-				}
-				if len(got) >= len(want) {
-					t.Errorf("sent %d bytes for a %d-byte body", len(got), len(want))
-				}
-				if got, err = dec.DecodeAll(got, nil); err != nil {
-					t.Fatal(err)
-				}
-			} else if enc := up.header.Values("Content-Encoding"); len(enc) != 0 {
-				t.Fatalf("Content-Encoding = %q, want none", enc)
+			if enc := up.header.Values("Content-Encoding"); !slices.Equal(enc, []string{"zstd"}) {
+				t.Fatalf("Content-Encoding = %q, want zstd", enc)
 			}
-			if !bytes.Equal(got, want) {
-				t.Fatalf("upstream got %d bytes that differ from the %d-byte body", len(got), len(want))
+			got, err := dec.DecodeAll(up.raw, nil)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("decoded %d bytes (%v) that differ from the %d-byte body", len(got), err, len(want))
 			}
 			if decode(t, rec.Body.String())["object"] != "chat.completion" {
 				t.Fatalf("client got %s", rec.Body.String())
