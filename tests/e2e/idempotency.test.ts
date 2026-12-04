@@ -1,5 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, TEST_TIMEOUT_MS, type User, call, createMockProvider, expectRejected, friendsPair, listed, must, randomHex } from "./helpers";
+import {
+  BASE,
+  TEST_TIMEOUT_MS,
+  type User,
+  befriend,
+  call,
+  createMockProvider,
+  expectRejected,
+  friendsPair,
+  listed,
+  must,
+  newUser,
+  randomHex,
+} from "./helpers";
 
 const MODEL = "e2e-idem-model";
 
@@ -41,6 +54,25 @@ describe.skipIf(!BASE)("Idempotency-Key reused with a different body", () => {
 
       expectRejected(await post(borrower, "/share-requests", key, { ...body, message: "changed" }), 409, "idempotency_conflict");
       const requests = (await listed(borrower, "/share-requests?direction=outgoing")).filter((r) => r.provider_id === provider.id);
+      expect(requests.map((r) => r.id)).toEqual([asked.id]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+describe.skipIf(!BASE)("Idempotency-Key reused after an error", () => {
+  test(
+    "a POST /share-requests that was 404 runs again on retry and creates the request once the provider is visible",
+    async () => {
+      const [owner, asker] = [await newUser(), await newUser()];
+      const provider = (await createMockProvider(owner, [MODEL])).provider;
+      const key = `e2e-idem-${randomHex(8)}`;
+      const body = { provider_id: provider.id, terms: { ends_at: new Date(Date.now() + 3_600_000).toISOString(), models: [MODEL] } };
+      expectRejected(await post(asker, "/share-requests", key, body), 404, "not_found");
+
+      await befriend(asker, owner);
+      const asked = must(await post(asker, "/share-requests", key, body), 201, "retry after befriending");
+      const requests = (await listed(asker, "/share-requests?direction=outgoing")).filter((r) => r.provider_id === provider.id);
       expect(requests.map((r) => r.id)).toEqual([asked.id]);
     },
     TEST_TIMEOUT_MS,
