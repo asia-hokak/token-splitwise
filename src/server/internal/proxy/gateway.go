@@ -206,7 +206,6 @@ func writeAdmitError(w http.ResponseWriter, r *http.Request, err error) {
 		{resource.ErrSharePaused, http.StatusForbidden, "share_paused", "This share is paused; ask the lender to resume it."},
 		{resource.ErrShareRevoked, http.StatusForbidden, "share_revoked", "This share was revoked."},
 		{resource.ErrShareExpired, http.StatusForbidden, "share_expired", "This share has expired."},
-		{resource.ErrShareScheduled, http.StatusForbidden, "share_scheduled", "This share has not started yet."},
 		{resource.ErrShareRequiresApproval, http.StatusForbidden, "share_requires_approval",
 			"This share needs the lender's approval; ask for access with /borrow in OpenCode or on the dashboard's Borrow page."},
 		{resource.ErrModelNotAllowed, http.StatusForbidden, "model_not_allowed", "This share does not include that model; pick another from the model list."},

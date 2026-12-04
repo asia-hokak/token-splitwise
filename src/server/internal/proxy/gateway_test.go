@@ -768,7 +768,6 @@ func TestGatewayRejections(t *testing.T) {
 		{resource.ErrSharePaused, 403, "share_paused"},
 		{resource.ErrShareRevoked, 403, "share_revoked"},
 		{resource.ErrShareExpired, 403, "share_expired"},
-		{resource.ErrShareScheduled, 403, "share_scheduled"},
 		{resource.ErrShareRequiresApproval, 403, "share_requires_approval"},
 		{resource.ErrModelNotAllowed, 403, "model_not_allowed"},
 		{resource.ErrLimitExhausted, 402, "limit_exhausted"},
