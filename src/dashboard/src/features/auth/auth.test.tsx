@@ -370,6 +370,34 @@ describe('route guard', () => {
     await screen.findByRole('heading', { level: 1, name: 'Lend' })
   })
 
+  test.each([
+    [
+      'a server failure',
+      () =>
+        Response.json(
+          { error: { code: 'internal', message: 'internal server error' } },
+          { status: 500 }
+        ),
+      'The server hit a problem. Try again in a moment.',
+    ],
+    [
+      'a network failure',
+      () => {
+        throw new TypeError('Failed to fetch')
+      },
+      "Can't reach the server. Check your connection and try again.",
+    ],
+  ])('%s checking the session says why', async (_, me, reason) => {
+    routes({ 'GET /api/me': me })
+    renderApp('/lend')
+
+    const alert = (
+      await screen.findByText('We could not check your session.')
+    ).closest('[role=alert]')
+    expect(alert?.textContent).toContain(reason)
+    screen.getByRole('button', { name: 'Try again' })
+  })
+
   test('an expired session sends the user to sign-in once', async () => {
     routes({ 'GET /api/me': () => Response.json(testUser) })
     const { router, queryClient } = renderApp('/lend')
@@ -554,12 +582,27 @@ describe('sign out', () => {
     }
   )
 
-  test('a network failure keeps the user signed in', async () => {
-    routes({
-      'GET /api/me': () => Response.json(testUser),
-      'POST /api/auth/logout': () => {
+  test.each([
+    [
+      'a network failure',
+      () => {
         throw new TypeError('Failed to fetch')
       },
+      "Can't reach the server. Check your connection and try again.",
+    ],
+    [
+      'a server failure',
+      () =>
+        Response.json(
+          { error: { code: 'internal', message: 'internal server error' } },
+          { status: 500 }
+        ),
+      'The server hit a problem. Try again in a moment.',
+    ],
+  ])('%s keeps the user signed in and says why', async (_, logout, reason) => {
+    routes({
+      'GET /api/me': () => Response.json(testUser),
+      'POST /api/auth/logout': logout,
     })
     const { router, queryClient } = renderApp('/lend')
     await screen.findByRole('heading', { level: 1, name: 'Lend' })
@@ -569,9 +612,8 @@ describe('sign out', () => {
     })
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
 
-    await screen.findByText(
-      'We could not sign you out. Check your connection and try again.'
-    )
+    await screen.findByText('We could not sign you out.')
+    screen.getByText(reason)
     expect(router.state.location.pathname).toBe('/lend')
     expect(queryClient.getQueryData(['me'])).toEqual(testUser)
   })

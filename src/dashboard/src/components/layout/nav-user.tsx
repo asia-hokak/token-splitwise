@@ -20,6 +20,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
+import { errorMessage } from '@/components/paged-section'
 
 export function NavUser() {
   const { data: user } = useMe()
@@ -38,9 +39,9 @@ export function NavUser() {
       // 401: the session is already gone, which is what signing out wants.
       if (!isUnauthorized(error)) {
         setSigningOut(false)
-        toast.error(
-          'We could not sign you out. Check your connection and try again.'
-        )
+        toast.error('We could not sign you out.', {
+          description: errorMessage(error),
+        })
         return
       }
     }

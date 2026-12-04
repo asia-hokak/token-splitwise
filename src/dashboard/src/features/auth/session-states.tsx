@@ -1,5 +1,6 @@
-import { useRouter } from '@tanstack/react-router'
+import { type ErrorComponentProps, useRouter } from '@tanstack/react-router'
 import { AuthLayout } from '@/components/layout/auth-layout'
+import { errorMessage } from '@/components/paged-section'
 import { ErrorState } from '@/components/states/error-state'
 import { LoadingState } from '@/components/states/loading-state'
 
@@ -11,7 +12,7 @@ export function SessionPending() {
   )
 }
 
-export function SessionError() {
+export function SessionError({ error }: ErrorComponentProps) {
   const router = useRouter()
 
   return (
@@ -19,7 +20,7 @@ export function SessionError() {
       <ErrorState
         className='py-4'
         title='We could not check your session.'
-        description='The server did not respond as expected. Check your connection and try again.'
+        description={errorMessage(error)}
         onRetry={() => void router.invalidate()}
       />
     </AuthLayout>
