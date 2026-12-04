@@ -29,6 +29,7 @@ async function addedProvider(apiKey: string) {
   const ctx: PluginContext = {
     options: {},
     provider: { transform: async (edit) => edit({ add: (input) => void added.push(input) }), reload: async () => {} },
+    rpc: { register: async () => {} },
   };
   const stopRefreshing = await setupProvider(ctx, { TOKEN_SPLITWISE_URL: BASE, TOKEN_SPLITWISE_API_KEY: apiKey }, fetch);
   stopRefreshing?.();

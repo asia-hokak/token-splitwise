@@ -63,6 +63,7 @@ export function scriptedTui(answers: Answer[] = [], scripted: Scripted = {}) {
   const ctx: TuiContext = {
     options: {},
     ui,
+    themeMode: "dark",
     keymap: { layer: (factory) => void (commands = factory().commands) },
     storage: {
       store: <Value extends object>(key: string, { initial }: { initial: Value }) => {
@@ -71,7 +72,7 @@ export function scriptedTui(answers: Answer[] = [], scripted: Scripted = {}) {
         return [value, async (mutate: (draft: Value) => void) => mutate(value)] as const;
       },
     },
-    client: { config: { get: async () => scripted.config ?? [] } },
+    client: { config: { get: async () => scripted.config ?? [] }, rpc: () => ({ reload: async () => undefined }) },
     data: {
       on: (type, handler) => {
         const set = handlers.get(type) ?? new Set();

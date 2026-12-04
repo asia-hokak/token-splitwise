@@ -68,7 +68,7 @@ describe.skipIf(!BASE)("the plugin's model-fallback warning against the server",
       step("session-a", listed);
       await Bun.sleep(QUIET_MS);
       expect(warnings()).toHaveLength(1);
-      expect(warnings()[0].message).toContain(`${ASK_MODEL} from ${await displayName(pair.lender)}`);
+      expect(warnings()[0]!.message).toContain(`${ASK_MODEL} from ${await displayName(pair.lender)}`);
 
       step("session-b", listed);
       await poll("a warning for the second session", async () => warnings().length, (n) => n > 1);

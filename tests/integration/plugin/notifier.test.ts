@@ -101,7 +101,7 @@ describe.skipIf(!BASE)("the plugin's notifier against the server", () => {
       expect(since.map((n) => n.kind).sort()).toEqual(["share_created", "share_request_decided"]);
       expect(tui.toasts.slice(1)).toEqual([{ title: "Token Splitwise", message: expect.any(String), variant: "info" }]);
       // /events may deliver either one first: it allows up to 10 s out of id order.
-      expect(tui.toasts[1].message).toBeOneOf(["New share (+1 more)", "Share request accepted (+1 more)"]);
+      expect(tui.toasts[1]!.message).toBeOneOf(["New share (+1 more)", "Share request accepted (+1 more)"]);
       await poll(
         "the accept's ids to be saved",
         async () => savedId(),
