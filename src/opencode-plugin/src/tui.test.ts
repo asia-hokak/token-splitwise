@@ -1,12 +1,16 @@
 import { unwrap } from '@token-splitwise/sdk'
-import { describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { chmodSync } from 'node:fs'
 import type { Config } from './config'
+import { saveSettings } from './settings-file'
 import {
   ENV,
   KEY,
   SESSION,
   fakeContext,
+  removeDataHomes,
   stubFetch,
+  tempDataHome,
   waitFor,
 } from './test-support'
 import plugin, {
@@ -20,6 +24,8 @@ import plugin, {
 const listBorrow: Command = async (_ui, client) => {
   await unwrap(client.GET('/borrow', {}))
 }
+
+afterEach(removeDataHomes)
 
 describe('setupCommands', () => {
   test('registers /borrow, /lend and /splitwise as slash commands', () => {
@@ -94,6 +100,34 @@ describe('runCommand', () => {
     expect(requests[0]?.url).toBe('https://splitwise.test/api/borrow')
     expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
     expect(requests[0]?.redirect).toBe('error')
+  })
+
+  test('uses the saved URL and session token', async () => {
+    const { ctx, toasts } = fakeContext()
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://saved.test', sessionToken: SESSION })
+    const { fetchImpl, requests } = stubFetch(() =>
+      Response.json({ items: [] })
+    )
+
+    await runCommand(ctx, env, fetchImpl, listBorrow)
+
+    expect(toasts).toEqual([])
+    expect(requests[0]?.url).toBe('https://saved.test/api/borrow')
+    expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
+  })
+
+  test('says why the settings file was ignored when that leaves it unconfigured', async () => {
+    const { ctx, toasts } = fakeContext()
+    const { env, path } = tempDataHome()
+    saveSettings(env, { url: 'https://saved.test', sessionToken: SESSION })
+    chmodSync(path, 0o640)
+
+    await runCommand(ctx, env, fetch, listBorrow)
+
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      `Token Splitwise is not configured: TOKEN_SPLITWISE_URL is not set. Ignored the settings file ${path}: other users can read or change it; run "chmod 600 ${path}".`,
+    ])
   })
 
   test('names the server origin when it cannot be reached', async () => {
@@ -262,10 +296,12 @@ describe('setup', () => {
       'TOKEN_SPLITWISE_URL',
       'TOKEN_SPLITWISE_SESSION_TOKEN',
       'TOKEN_SPLITWISE_API_KEY',
+      'XDG_DATA_HOME',
     ]
     const saved = names.map((name) => process.env[name])
     for (const name of names) delete process.env[name]
     process.env.TOKEN_SPLITWISE_API_KEY = KEY
+    process.env.XDG_DATA_HOME = tempDataHome().env.XDG_DATA_HOME
     const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(fetchImpl)
     try {
       const dispose = plugin.setup({

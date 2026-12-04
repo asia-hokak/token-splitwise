@@ -2,6 +2,7 @@ import type { ApiClient } from '@token-splitwise/sdk'
 import { borrow } from './borrow'
 import {
   type Config,
+  type ConfigResult,
   type Env,
   SESSION_TOKEN_SOURCE,
   createApiClient,
@@ -12,6 +13,7 @@ import { lend } from './lend'
 import { warnOnModelFallback } from './model-fallback'
 import { startNotifier } from './notifier'
 import { PROVIDER_ID } from './server'
+import { readSettings } from './settings-file'
 import { splitwise } from './splitwise'
 
 // Hand-typed slice of @opencode/plugin/tui 2.4.1 (Context.ui, keymap, storage, client, data),
@@ -150,7 +152,8 @@ export default {
   id: PROVIDER_ID,
   setup(ctx: TuiContext) {
     setupCommands(ctx, process.env, fetch)
-    const loaded = loadConfig(ctx.options)
+    const { loaded, notes } = loadTuiConfig(ctx, process.env)
+    if (notes.length > 0) showWarning(ctx.ui, notes.join(' '))
     if (loaded.status === 'not_configured') return
     const [saved, save] = ctx.storage.store<Saved>('notifier', { initial: {} })
     const { config } = loaded
@@ -219,14 +222,18 @@ export async function runCommand(
   fetchImpl: typeof fetch,
   command: Command
 ): Promise<void> {
-  const loaded = loadConfig(ctx.options, env)
+  const { loaded, notes } = loadTuiConfig(ctx, env)
+  const explained = (message: string) => [message, ...notes].join(' ')
   if (loaded.status === 'not_configured') {
-    showError(ctx.ui, `Token Splitwise is not configured: ${loaded.reason}.`)
+    showError(
+      ctx.ui,
+      explained(`Token Splitwise is not configured: ${loaded.reason}.`)
+    )
     return
   }
   const { config } = loaded
   if (config.sessionToken === undefined) {
-    showError(ctx.ui, MISSING_SESSION_MESSAGE)
+    showError(ctx.ui, explained(MISSING_SESSION_MESSAGE))
     return
   }
   try {
@@ -236,6 +243,21 @@ export async function runCommand(
     )
   } catch (error) {
     showError(ctx.ui, failureMessage(error))
+  }
+}
+
+function loadTuiConfig(
+  ctx: TuiContext,
+  env: Env
+): { loaded: ConfigResult; notes: string[] } {
+  const { settings, problem } = readSettings(env)
+  const loaded = loadConfig(ctx.options, env, settings)
+  const notice = loaded.status === 'configured' ? loaded.notice : undefined
+  return {
+    loaded,
+    notes: [problem, notice].flatMap((note) =>
+      note === undefined ? [] : [`${note}.`]
+    ),
   }
 }
 
@@ -294,4 +316,8 @@ export async function checkProxyKey(
 
 function showError(ui: Ui, message: string): void {
   ui.toast.show({ title: 'Token Splitwise', message, variant: 'error' })
+}
+
+function showWarning(ui: Ui, message: string): void {
+  ui.toast.show({ title: 'Token Splitwise', message, variant: 'warning' })
 }

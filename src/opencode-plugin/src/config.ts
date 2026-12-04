@@ -1,4 +1,5 @@
 import { type ApiClient, createClient } from '@token-splitwise/sdk'
+import type { SavedSettings } from './settings-file'
 
 export interface Config {
   readonly apiBaseUrl: string
@@ -7,26 +8,59 @@ export interface Config {
   readonly apiKey: string | undefined
 }
 
+export type Source = 'env' | 'saved' | 'option' | 'unset'
+
+export interface Sources {
+  readonly url: Source
+  readonly apiKey: Source
+  readonly sessionToken: Source
+}
+
 export type ConfigResult =
-  | { readonly status: 'configured'; readonly config: Config }
+  | {
+      readonly status: 'configured'
+      readonly config: Config
+      readonly sources: Sources
+      /** Why saved credentials were not used, if any were dropped. */
+      readonly notice?: string
+    }
   | { readonly status: 'not_configured'; readonly reason: string }
 
 export type Env = Readonly<Record<string, string | undefined>>
 
+export interface Labels {
+  readonly url: string
+  readonly apiKey: string
+  readonly sessionToken: string
+}
+
 export const SESSION_TOKEN_SOURCE =
   'Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md)'
+
+const ENV_LABELS: Labels = {
+  url: 'TOKEN_SPLITWISE_URL',
+  apiKey: 'TOKEN_SPLITWISE_API_KEY',
+  sessionToken: 'TOKEN_SPLITWISE_SESSION_TOKEN',
+}
+const SAVED_LABELS: Labels = {
+  url: 'the saved server URL',
+  apiKey: 'the saved API key',
+  sessionToken: 'the saved session token',
+}
 
 const SUPPORTED_OPTIONS = ['serverUrl']
 const VISIBLE_ASCII = /^[\x21-\x7e]+$/
 const MAX_SECRET_LENGTH = 1024
 
 /**
- * `TOKEN_SPLITWISE_URL` wins over option `serverUrl`; secrets come only from the environment.
- * Never throws, and a reason never contains a supplied value.
+ * The URL comes from the environment, then the saved settings, then option `serverUrl`; each
+ * secret from the environment, then the saved settings. Never throws, and a reason never
+ * contains a supplied value.
  */
 export function loadConfig(
   options: Readonly<Record<string, unknown>>,
-  env: Env = process.env
+  env: Env = process.env,
+  saved: SavedSettings = {}
 ): ConfigResult {
   // opencode.json may be committed, so a secret there is refused, not used.
   for (const key of Object.keys(options)) {
@@ -39,49 +73,84 @@ export function loadConfig(
   }
 
   const envUrl = nonEmpty(env.TOKEN_SPLITWISE_URL)
-  const server = envUrl ?? options.serverUrl
+  const savedUrl = nonEmpty(saved.url)
+  const [urlSource, urlLabel]: [Source, string] =
+    envUrl !== undefined
+      ? ['env', ENV_LABELS.url]
+      : savedUrl !== undefined
+        ? ['saved', SAVED_LABELS.url]
+        : ['option', 'option serverUrl']
+  const server = envUrl ?? savedUrl ?? options.serverUrl
   if (server === undefined || server === '') {
     return notConfigured('TOKEN_SPLITWISE_URL is not set')
   }
-  const origin = parseOrigin(
-    server,
-    envUrl === undefined ? 'option serverUrl' : 'TOKEN_SPLITWISE_URL'
-  )
+  const origin = parseOrigin(server, urlLabel)
   if ('error' in origin) return notConfigured(origin.error)
 
-  const sessionToken = nonEmpty(env.TOKEN_SPLITWISE_SESSION_TOKEN)
-  if (sessionToken !== undefined) {
-    if (!isHeaderSafe(sessionToken)) {
-      return notConfigured(
-        'TOKEN_SPLITWISE_SESSION_TOKEN must be a single bearer token of printable characters'
-      )
-    }
-    if (sessionToken.startsWith('tsk_')) {
-      return notConfigured(
-        `TOKEN_SPLITWISE_SESSION_TOKEN holds a proxy API key; put it in TOKEN_SPLITWISE_API_KEY and set a session token from ${SESSION_TOKEN_SOURCE} instead`
-      )
-    }
-  }
+  // A saved secret goes only to the server it was saved for.
+  const savedOrigin =
+    savedUrl === undefined ? undefined : parseOrigin(savedUrl, '')
+  const savedApplies =
+    savedOrigin !== undefined &&
+    'origin' in savedOrigin &&
+    savedOrigin.origin === origin.origin
 
-  const apiKey = nonEmpty(env.TOKEN_SPLITWISE_API_KEY)
-  if (
-    apiKey !== undefined &&
-    !(apiKey.startsWith('tsk_') && isHeaderSafe(apiKey))
-  ) {
-    return notConfigured(
-      'TOKEN_SPLITWISE_API_KEY must be a proxy API key starting with "tsk_"; create one in the dashboard'
-    )
-  }
+  const sessionToken = pick(
+    env.TOKEN_SPLITWISE_SESSION_TOKEN,
+    saved.sessionToken,
+    savedApplies
+  )
+  const apiKey = pick(env.TOKEN_SPLITWISE_API_KEY, saved.apiKey, savedApplies)
+  const problem =
+    (sessionToken.value &&
+      sessionTokenProblem(sessionToken.value, sessionToken.labels)) ||
+    (apiKey.value && apiKeyProblem(apiKey.value, apiKey.labels))
+  if (problem) return notConfigured(problem)
 
+  const dropped = sessionToken.dropped || apiKey.dropped
+  const savedFor =
+    savedOrigin === undefined
+      ? 'no server URL'
+      : 'origin' in savedOrigin
+        ? savedOrigin.origin
+        : 'an invalid server URL'
   return {
     status: 'configured',
     config: {
       apiBaseUrl: `${origin.origin}/api`,
       proxyBaseUrl: `${origin.origin}/v1`,
-      sessionToken,
-      apiKey,
+      sessionToken: sessionToken.value,
+      apiKey: apiKey.value,
     },
+    sources: {
+      url: urlSource,
+      apiKey: apiKey.source,
+      sessionToken: sessionToken.source,
+    },
+    ...(dropped && {
+      notice: `The saved credentials were not used: they were saved for ${savedFor}, and the server in effect is ${origin.origin} (from ${urlLabel})`,
+    }),
   }
+}
+
+export function apiKeyProblem(
+  apiKey: string,
+  labels: Labels
+): string | undefined {
+  return apiKey.startsWith('tsk_') && isHeaderSafe(apiKey)
+    ? undefined
+    : `${labels.apiKey} must be a proxy API key starting with "tsk_"; create one in the dashboard`
+}
+
+export function sessionTokenProblem(
+  sessionToken: string,
+  labels: Labels
+): string | undefined {
+  if (!isHeaderSafe(sessionToken))
+    return `${labels.sessionToken} must be a single bearer token of printable characters`
+  if (sessionToken.startsWith('tsk_'))
+    return `${labels.sessionToken} holds a proxy API key; put it in ${labels.apiKey} and set a session token from ${SESSION_TOKEN_SOURCE} instead`
+  return undefined
 }
 
 export function createApiClient(
@@ -103,6 +172,35 @@ function nonEmpty(value: string | undefined): string | undefined {
   return value === '' ? undefined : value
 }
 
+function pick(
+  envValue: string | undefined,
+  savedValue: string | undefined,
+  savedApplies: boolean
+): {
+  value: string | undefined
+  source: Source
+  labels: Labels
+  dropped: boolean
+} {
+  const fromEnv = nonEmpty(envValue)
+  if (fromEnv !== undefined)
+    return { value: fromEnv, source: 'env', labels: ENV_LABELS, dropped: false }
+  const fromSaved = nonEmpty(savedValue)
+  if (fromSaved !== undefined && savedApplies)
+    return {
+      value: fromSaved,
+      source: 'saved',
+      labels: SAVED_LABELS,
+      dropped: false,
+    }
+  return {
+    value: undefined,
+    source: 'unset',
+    labels: ENV_LABELS,
+    dropped: fromSaved !== undefined,
+  }
+}
+
 function isHeaderSafe(secret: string): boolean {
   return secret.length <= MAX_SECRET_LENGTH && VISIBLE_ASCII.test(secret)
 }
@@ -116,7 +214,7 @@ function isLoopback(hostname: string): boolean {
   )
 }
 
-function parseOrigin(
+export function parseOrigin(
   raw: unknown,
   source: string
 ): { origin: string } | { error: string } {

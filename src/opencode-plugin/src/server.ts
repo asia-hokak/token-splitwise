@@ -1,5 +1,6 @@
 import { type Env, loadConfig } from './config'
 import { plain } from './format'
+import { readSettings } from './settings-file'
 
 export const PROVIDER_ID = 'token-splitwise'
 export const MAX_MODELS = 200
@@ -70,11 +71,14 @@ export async function setupProvider(
   fetchImpl: typeof fetch,
   refreshMs = MODELS_REFRESH_MS
 ): Promise<(() => void) | undefined> {
-  const loaded = loadConfig(ctx.options, env)
+  const { settings, problem } = readSettings(env)
+  if (problem !== undefined) warn(problem)
+  const loaded = loadConfig(ctx.options, env, settings)
   if (loaded.status === 'not_configured') {
     warn(`not configured: ${loaded.reason}`)
     return
   }
+  if (loaded.notice !== undefined) warn(loaded.notice)
   const { proxyBaseUrl, apiKey } = loaded.config
   if (apiKey === undefined) {
     warn(

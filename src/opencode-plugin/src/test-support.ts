@@ -1,4 +1,8 @@
 import { expect } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { settingsPath } from './settings-file'
 import type { SelectOption, TuiContext, Ui } from './tui'
 
 // Synthetic placeholders, not credentials.
@@ -7,6 +11,22 @@ export const KEY = 'tsk_test_0123456789abcdef'
 export const ENV = {
   TOKEN_SPLITWISE_URL: 'https://splitwise.test/',
   TOKEN_SPLITWISE_SESSION_TOKEN: SESSION,
+}
+
+const dataHomes: string[] = []
+
+/** Tests must never read or write the real ~/.local/share. */
+export function tempDataHome() {
+  const home = mkdtempSync(join(tmpdir(), 'ts-plugin-settings-'))
+  dataHomes.push(home)
+  const env = { XDG_DATA_HOME: home }
+  const path = settingsPath(env) ?? ''
+  expect(path.startsWith(`${home}/`)).toBe(true)
+  return { env, path }
+}
+
+export function removeDataHomes() {
+  for (const home of dataHomes.splice(0)) rmSync(home, { recursive: true })
 }
 
 type Toast = Parameters<Ui['toast']['show']>[0]

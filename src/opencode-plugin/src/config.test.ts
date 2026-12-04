@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import {
   type Config,
   type ConfigResult,
+  type Env,
+  type Sources,
   createApiClient,
   loadConfig,
 } from './config'
@@ -188,6 +190,159 @@ describe('loadConfig', () => {
     ).toBe(
       'unknown plugin option "dashboardUrl" (supported: serverUrl; TOKEN_SPLITWISE_SESSION_TOKEN and TOKEN_SPLITWISE_API_KEY are read only from the environment)'
     )
+  })
+})
+
+describe('loadConfig with saved settings', () => {
+  const SAVED = {
+    url: 'https://saved.test',
+    apiKey: `${KEY}-saved`,
+    sessionToken: 'saved-session-placeholder',
+  }
+  const ENV_KEY = `${KEY}-env`
+
+  test.each<
+    [string, Env, Record<string, unknown>, [string, string, string], Sources]
+  >([
+    [
+      'saved only',
+      {},
+      {},
+      ['https://saved.test', SAVED.apiKey, SAVED.sessionToken],
+      { url: 'saved', apiKey: 'saved', sessionToken: 'saved' },
+    ],
+    [
+      'env secrets over saved ones for the same server',
+      {
+        TOKEN_SPLITWISE_API_KEY: ENV_KEY,
+        TOKEN_SPLITWISE_SESSION_TOKEN: SESSION,
+      },
+      {},
+      ['https://saved.test', ENV_KEY, SESSION],
+      { url: 'saved', apiKey: 'env', sessionToken: 'env' },
+    ],
+    [
+      'env URL equal to the saved one keeps the saved secrets',
+      { TOKEN_SPLITWISE_URL: 'https://saved.test/' },
+      { serverUrl: 'https://option.test' },
+      ['https://saved.test', SAVED.apiKey, SAVED.sessionToken],
+      { url: 'env', apiKey: 'saved', sessionToken: 'saved' },
+    ],
+    [
+      'saved URL over the option',
+      {},
+      { serverUrl: 'https://option.test' },
+      ['https://saved.test', SAVED.apiKey, SAVED.sessionToken],
+      { url: 'saved', apiKey: 'saved', sessionToken: 'saved' },
+    ],
+  ])('%s', (_name, env, options, [origin, apiKey, sessionToken], sources) => {
+    const result = loadConfig(options, env, SAVED)
+    expect(configured(result)).toEqual({
+      apiBaseUrl: `${origin}/api`,
+      proxyBaseUrl: `${origin}/v1`,
+      apiKey,
+      sessionToken,
+    })
+    if (result.status !== 'configured') throw new Error('unreachable')
+    expect(result.sources).toEqual(sources)
+    expect(result.notice).toBeUndefined()
+  })
+
+  test('reports env and option sources, and unset secrets, without saved settings', () => {
+    const result = loadConfig({ serverUrl: 'https://option.test' }, {})
+    if (result.status !== 'configured') throw new Error('expected configured')
+    expect(result.sources).toEqual({
+      url: 'option',
+      apiKey: 'unset',
+      sessionToken: 'unset',
+    })
+  })
+
+  test('ignores saved secrets, and says why, when the URL in effect is another server', () => {
+    const result = loadConfig(
+      {},
+      { TOKEN_SPLITWISE_URL: 'https://env.test' },
+      SAVED
+    )
+    const config = configured(result)
+    expect(config.apiBaseUrl).toBe('https://env.test/api')
+    expect(config.apiKey).toBeUndefined()
+    expect(config.sessionToken).toBeUndefined()
+    if (result.status !== 'configured') throw new Error('unreachable')
+    expect(result.sources).toEqual({
+      url: 'env',
+      apiKey: 'unset',
+      sessionToken: 'unset',
+    })
+    expect(result.notice).toBe(
+      'The saved credentials were not used: they were saved for https://saved.test, and the server in effect is https://env.test (from TOKEN_SPLITWISE_URL)'
+    )
+  })
+
+  test('ignores saved secrets saved without a URL', () => {
+    const result = loadConfig(
+      { serverUrl: 'https://option.test' },
+      {},
+      { apiKey: SAVED.apiKey }
+    )
+    expect(configured(result).apiKey).toBeUndefined()
+    if (result.status !== 'configured') throw new Error('unreachable')
+    expect(result.notice).toContain('they were saved for no server URL')
+  })
+
+  test('gives no notice when the environment supplies both secrets anyway', () => {
+    const result = loadConfig(
+      {},
+      {
+        TOKEN_SPLITWISE_URL: 'https://env.test',
+        TOKEN_SPLITWISE_API_KEY: ENV_KEY,
+        TOKEN_SPLITWISE_SESSION_TOKEN: SESSION,
+      },
+      SAVED
+    )
+    if (result.status !== 'configured') throw new Error('expected configured')
+    expect(result.notice).toBeUndefined()
+  })
+
+  test.each([
+    [
+      { url: 'http://saved.example.com' },
+      'the saved server URL must use https',
+    ],
+    [
+      { url: 'https://saved.test/api' },
+      'the saved server URL must be a server origin',
+    ],
+    [
+      { url: 'https://saved.test', apiKey: 'sk-not-a-proxy-key' },
+      'the saved API key must be a proxy API key starting with "tsk_"',
+    ],
+    [
+      { url: 'https://saved.test', apiKey: `${ENV_KEY}\nX-Evil: 1` },
+      'the saved API key must be',
+    ],
+    [
+      { url: 'https://saved.test', sessionToken: 'two words' },
+      'the saved session token must be a single bearer token',
+    ],
+    [
+      { url: 'https://saved.test', sessionToken: ENV_KEY },
+      'the saved session token holds a proxy API key',
+    ],
+  ])('validates saved values like env values: %p', (saved, expected) => {
+    const message = reason(loadConfig({}, {}, saved))
+    expect(message).toStartWith(expected)
+    expect(message).not.toContain(ENV_KEY)
+    expect(message).not.toContain('sk-not-a-proxy-key')
+  })
+
+  test('does not validate saved secrets it does not use', () => {
+    const result = loadConfig(
+      {},
+      { TOKEN_SPLITWISE_URL: 'https://env.test' },
+      { url: 'https://saved.test', apiKey: 'not-a-key' }
+    )
+    expect(configured(result).apiKey).toBeUndefined()
   })
 })
 

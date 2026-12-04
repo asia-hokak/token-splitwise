@@ -7,6 +7,7 @@ import {
   spyOn,
   test,
 } from 'bun:test'
+import { chmodSync } from 'node:fs'
 import plugin, {
   MAX_MODELS,
   type ModelInfo,
@@ -16,11 +17,14 @@ import plugin, {
   parseModelList,
   setupProvider,
 } from './server'
+import { saveSettings } from './settings-file'
 import {
   KEY,
   SESSION,
   ENV as SESSION_ENV,
+  removeDataHomes,
   stubFetch,
+  tempDataHome,
   waitFor,
 } from './test-support'
 
@@ -81,6 +85,7 @@ beforeEach(() => {
 
 afterEach(() => {
   stops.splice(0).forEach((stop) => stop())
+  removeDataHomes()
   const printed = [warnSpy, logSpy, errorSpy]
     .flatMap((spy) => spy.mock.calls.flat())
     .join('\n')
@@ -393,6 +398,54 @@ describe('setupProvider', () => {
 
     expect(requests).toHaveLength(2)
     expect(added).toHaveLength(1)
+  })
+
+  test('adds the provider from the saved URL and key when the environment has neither', async () => {
+    const { ctx, added } = fakeContext()
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://saved.test', apiKey: KEY })
+    const { fetchImpl, requests } = stubFetch(() => modelList(['s1/model-a']))
+
+    await setup(ctx, env, fetchImpl)
+
+    expect(requests[0]?.url).toBe('https://saved.test/v1/models')
+    expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${KEY}`)
+    expect(added[0]?.info.settings.baseURL).toBe('https://saved.test/v1')
+    expect(warnSpy).not.toHaveBeenCalled()
+  })
+
+  test('warns about a refused settings file and still starts from the environment', async () => {
+    const { ctx, added } = fakeContext()
+    const { env, path } = tempDataHome()
+    saveSettings(env, { url: 'https://saved.test', apiKey: KEY })
+    chmodSync(path, 0o644)
+    const { fetchImpl } = stubFetch(() => modelList([]))
+
+    await setup(ctx, { ...ENV, ...env }, fetchImpl)
+
+    expect(added[0]?.info.settings.baseURL).toBe('https://splitwise.test/v1')
+    expect(warnSpy.mock.calls[0]?.[0]).toBe(
+      `[token-splitwise] Ignored the settings file ${path}: other users can read or change it; run "chmod 600 ${path}"`
+    )
+  })
+
+  test('warns when saved credentials belong to another server', async () => {
+    const { ctx, added } = fakeContext()
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://saved.test', apiKey: KEY })
+    const { fetchImpl, requests } = stubFetch(() => modelList([]))
+
+    await setup(
+      ctx,
+      { TOKEN_SPLITWISE_URL: 'https://splitwise.test', ...env },
+      fetchImpl
+    )
+
+    expect(requests).toHaveLength(0)
+    expect(added).toHaveLength(0)
+    expect(warnSpy.mock.calls[0]?.[0]).toBe(
+      '[token-splitwise] The saved credentials were not used: they were saved for https://saved.test, and the server in effect is https://splitwise.test (from TOKEN_SPLITWISE_URL)'
+    )
   })
 
   test('the default export is a plugin with id token-splitwise', () => {
