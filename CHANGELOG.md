@@ -149,12 +149,15 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `x-should-retry: false`, telling the borrower to ask the lender to open OpenCode. After a
   `credential_expired` or `credential_rejected`, on any kind of provider, the owner gets one
   `provider_credential_problem` notification, "Provider needs attention", whose subject is the
-  provider; setting the credential again re-arms it. The SDK accepts the new kind and subject,
+  provider; setting the credential again re-arms it. A failure reported for a credential the
+  owner has since replaced sends nothing and leaves the new one armed. The SDK accepts the new kind and subject,
   the dashboard lists and toasts it, and the OpenCode plugin toasts it.
 - **Server, proxy:** ChatGPT Codex requests are always streamed upstream, as OpenCode does,
-  and collected back into one response for a client that did not ask to stream, capped at
-  10 MiB like any non-stream body. Every Codex request body is sent zstd-compressed, since the
-  backend refuses large uncompressed bodies; other kinds still send plain JSON. The server now
+  and collected back into one response for a client that did not ask to stream. The 10 MiB
+  cap of a non-stream body applies to what the answer keeps, not to the per-token stream
+  events, so a long answer is not refused. Every Codex request body is sent zstd-compressed,
+  up to four at once, since the backend refuses large uncompressed bodies; other kinds still
+  send plain JSON. The server now
   depends on `github.com/klauspost/compress`, for its zstd package only.
 - **Server, sharing:** the Codex backend takes no output limit, so a share of a Codex
   provider cannot promise one: `max_output_tokens` on a share, a share request or a
@@ -671,7 +674,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `secrets/` and `node_modules` at any depth, not only at the repository root. Before, a
   `src/dashboard/.env` or a `src/server/*.key` was copied into a build stage and its cache;
   the final image never held them.
-**Server, notifications:** resuming `/api/events` from another user's notification id, by
+- **Server, notifications:** resuming `/api/events` from another user's notification id, by
   `Last-Event-ID` or `last_event_id`, replays nothing, as for an id never issued. Before, it
   replayed the caller's own notifications from that id's time, and showed whether the id
   existed.
