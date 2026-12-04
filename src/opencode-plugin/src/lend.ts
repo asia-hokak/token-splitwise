@@ -23,7 +23,8 @@ import {
   userName,
   width,
 } from './format'
-import type { SelectOption, Ui } from './tui'
+import { fromOpenCode } from './opencode-providers'
+import type { CommandContext, SelectOption, Ui } from './tui'
 
 type Provider = components['schemas']['Provider']
 type Grantee = components['schemas']['Grantee']
@@ -64,7 +65,11 @@ interface Recipient {
   readonly name: string
 }
 
-export async function lend(ui: Ui, client: ApiClient): Promise<void> {
+export async function lend(
+  ui: Ui,
+  client: ApiClient,
+  context: CommandContext
+): Promise<void> {
   const [providers, shares, requests] = await Promise.all([
     listAll((query) => unwrap(client.GET('/providers', { params: { query } }))),
     listAll((query) => unwrap(client.GET('/shares', { params: { query } }))),
@@ -92,6 +97,11 @@ export async function lend(ui: Ui, client: ApiClient): Promise<void> {
         description: count(providers.items.length, 'provider'),
       },
       {
+        title: 'Share a provider from OpenCode',
+        value: 'opencode' as const,
+        description: 'Register an API key',
+      },
+      {
         title: 'Your shares',
         value: 'shares' as const,
         description: `${live.length} active, paused, scheduled or exhausted`,
@@ -104,6 +114,10 @@ export async function lend(ui: Ui, client: ApiClient): Promise<void> {
     ],
   })
   if (choice === 'share') await shareProvider(ui, client, providers)
+  if (choice === 'opencode') {
+    const provider = await fromOpenCode(ui, client, context, providers.items)
+    if (provider !== undefined) await shareWith(ui, client, provider)
+  }
   if (choice === 'shares')
     await manageShare(ui, client, { ...shares, items: live }, providers.items)
   if (choice === 'requests')
@@ -133,6 +147,14 @@ async function shareProvider(
     })),
   })
   if (provider === undefined) return
+  await shareWith(ui, client, provider)
+}
+
+async function shareWith(
+  ui: Ui,
+  client: ApiClient,
+  provider: Provider
+): Promise<void> {
   const recipient = await pickRecipient(ui, client, providerName(provider))
   if (recipient === undefined) return
   const group = recipient.grantee.type === 'group'

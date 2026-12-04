@@ -41,13 +41,20 @@ interface Shown {
   readonly description?: string
 }
 
+export interface OpenCodeLists {
+  readonly credentials?: unknown[]
+  readonly providers?: unknown[]
+  readonly models?: unknown[]
+}
+
 /**
  * Answers dialogs in order: a select picks the option with that title (undefined cancels),
  * a prompt returns the string, a confirm returns the boolean.
  */
 export function fakeContext(
   answers: (string | boolean | undefined)[] = [],
-  rpcAnswer: () => Promise<unknown> = async () => ({})
+  rpcAnswer: () => Promise<unknown> = async () => ({}),
+  opencode: OpenCodeLists = {}
 ) {
   const shown: Shown[] = []
   const toasts: Toast[] = []
@@ -94,6 +101,8 @@ export function fakeContext(
         if (answer === undefined) return undefined
         const option = options.find((candidate) => candidate.title === answer)
         if (!option) throw new Error(`no option titled ${String(answer)}`)
+        if (option.disabled === true)
+          throw new Error(`option ${String(answer)} is disabled`)
         return option.value
       },
     },
@@ -117,6 +126,13 @@ export function fakeContext(
     },
     client: {
       config: { get: async () => [] },
+      credential: { list: async () => opencode.credentials ?? [] },
+      provider: {
+        list: async () => ({ location: {}, data: opencode.providers ?? [] }),
+      },
+      model: {
+        list: async () => ({ location: {}, data: opencode.models ?? [] }),
+      },
       rpc: () => ({ reload: async () => rpcAnswer() }),
     },
     data: {

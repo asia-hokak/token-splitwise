@@ -426,9 +426,9 @@ describe('lend: your shares', () => {
 
     await runCommand(ctx, ENV, fetchImpl, lend)
 
-    expect(shown[0]?.options?.[1]?.description).toBe(
-      '1 active, paused, scheduled or exhausted'
-    )
+    expect(
+      shown[0]?.options?.find((o) => o.title === 'Your shares')?.description
+    ).toBe('1 active, paused, scheduled or exhausted')
     expect(shown[1]?.title).toBe('Your shares')
     expect(shown[1]?.options?.map((option) => option.title)).toEqual([
       'Work Claude → Bob',
@@ -443,9 +443,9 @@ describe('lend: your shares', () => {
 
     await runCommand(ctx, ENV, fetchImpl, lend)
 
-    expect(shown[0]?.options?.[1]?.description).toBe(
-      '1 active, paused, scheduled or exhausted'
-    )
+    expect(
+      shown[0]?.options?.find((o) => o.title === 'Your shares')?.description
+    ).toBe('1 active, paused, scheduled or exhausted')
   })
 
   test('counts an exhausted share but not a revoked one', async () => {
@@ -459,9 +459,9 @@ describe('lend: your shares', () => {
 
     await runCommand(ctx, ENV, fetchImpl, lend)
 
-    expect(shown[0]?.options?.[1]?.description).toBe(
-      '1 active, paused, scheduled or exhausted'
-    )
+    expect(
+      shown[0]?.options?.find((o) => o.title === 'Your shares')?.description
+    ).toBe('1 active, paused, scheduled or exhausted')
   })
 
   test('offers only the actions the share status allows', async () => {

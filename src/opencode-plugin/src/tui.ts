@@ -22,13 +22,15 @@ import { splitwise } from './splitwise'
 import { startThemeSync } from './theme-sync'
 
 // Hand-typed slice of @opencode/plugin/tui 2.4.1 (Context.ui, keymap, storage, client, data),
-// for the same reason as the slice in server.ts.
+// for the same reason as the slice in server.ts. The credential, provider and model lists are
+// OpenCode 2.4.4's; their answers are parsed as untrusted in opencode-providers.ts.
 export interface SelectOption<Value> {
   readonly title: string
   readonly value: Value
   readonly description?: string
   readonly footer?: string
   readonly category?: string
+  readonly disabled?: boolean
 }
 
 export interface Ui {
@@ -124,6 +126,9 @@ export interface TuiContext {
   }
   readonly client: {
     readonly config: { get(): Promise<readonly ConfigEntry[]> }
+    readonly credential: { list(): Promise<unknown> }
+    readonly provider: { list(): Promise<unknown> }
+    readonly model: { list(): Promise<unknown> }
     rpc(definition: typeof SETTINGS_RPC): {
       reload(input: Record<string, never>): Promise<unknown>
     }
@@ -150,10 +155,17 @@ interface Saved {
   seenIds?: string[]
 }
 
+export interface CommandContext {
+  /** The Token Splitwise server's origin, as the user configured it. */
+  readonly origin: string
+  readonly opencode: TuiContext['client']
+}
+
 /** Resolves to SETTINGS when the user asked for the Settings screen. */
 export type Command = (
   ui: Ui,
-  client: ApiClient
+  client: ApiClient,
+  context: CommandContext
 ) => Promise<typeof SETTINGS | undefined | void>
 
 const MISSING_SESSION_MESSAGE = 'Token Splitwise has no session token yet.'
@@ -344,7 +356,10 @@ export async function runCommand(
         title: 'Open settings',
         value: SETTINGS,
       })
-    return await command(ctx.ui, connected)
+    return await command(ctx.ui, connected.client, {
+      origin: connected.origin,
+      opencode: ctx.client,
+    })
   } catch (error) {
     toast(ctx.ui, failureMessage(error), 'error')
   }
@@ -360,10 +375,10 @@ export async function openSplitwise(
   try {
     if (typeof connected === 'string')
       return await offerSettings(ctx.ui, 'Splitwise · Not set up yet')
-    const problem = await sessionProblem(connected)
+    const problem = await sessionProblem(connected.client)
     if (problem !== undefined)
       return await offerSettings(ctx.ui, `Splitwise · ${problem}`)
-    return await splitwise(ctx.ui, connected)
+    return await splitwise(ctx.ui, connected.client)
   } catch (error) {
     toast(ctx.ui, failureMessage(error), 'error')
     return undefined
@@ -375,14 +390,17 @@ function connect(
   ctx: TuiContext,
   env: Env,
   fetchImpl: typeof fetch
-): ApiClient | string {
+): { readonly client: ApiClient; readonly origin: string } | string {
   const { loaded, notes } = loadTuiConfig(ctx, env)
   if (notes.length > 0) toast(ctx.ui, notes.join(' '), 'warning')
   if (loaded.status === 'not_configured')
     return `Token Splitwise is not set up: ${loaded.reason}.`
   const { config } = loaded
   if (config.sessionToken === undefined) return MISSING_SESSION_MESSAGE
-  return createApiClient(config, serverFetch(config.apiBaseUrl, fetchImpl))
+  return {
+    client: createApiClient(config, serverFetch(config.apiBaseUrl, fetchImpl)),
+    origin: new URL(config.apiBaseUrl).origin,
+  }
 }
 
 async function sessionProblem(client: ApiClient): Promise<string | undefined> {
