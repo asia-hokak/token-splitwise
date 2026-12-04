@@ -909,6 +909,24 @@ describe('Incoming share requests', () => {
     return row as HTMLElement
   }
 
+  test('requests stay answerable when your providers cannot be listed', async () => {
+    serve({
+      providers: () =>
+        Response.json(
+          { error: { code: 'internal', message: 'Server is down.' } },
+          { status: 500 }
+        ),
+      incoming: () => pageResponse([pendingRequest]),
+    })
+    renderPage(<Lend />)
+
+    const requests = await table('Requests for your providers')
+    expect(cell(requests, 'Provider').textContent).toBe('Name unavailable')
+    within(requests).getByRole('button', {
+      name: 'Accept request from Bob for your provider',
+    })
+  })
+
   test('accept shows the requested terms and posts accept', async () => {
     const api = serve({
       incoming: () => pageResponse([pendingRequest]),

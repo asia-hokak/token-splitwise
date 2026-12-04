@@ -14,7 +14,7 @@ import { useLend } from './lend-provider'
 
 type Provider = components['schemas']['Provider']
 type ShareRequest = components['schemas']['ShareRequest']
-type Row = ShareRequest & { providerName: string }
+type Row = ShareRequest & { providerName: string; nameKnown: boolean }
 
 const helper = createColumnHelper<DataTableFeatures, Row>()
 
@@ -76,7 +76,11 @@ const columns = helper.columns([
     header: 'Provider',
     cell: ({ row }) => (
       <span className='block w-max max-w-56 wrap-anywhere whitespace-normal'>
-        {row.original.providerName}
+        {row.original.nameKnown ? (
+          row.original.providerName
+        ) : (
+          <span className='text-muted-foreground'>Name unavailable</span>
+        )}
       </span>
     ),
   }),
@@ -131,12 +135,14 @@ export function IncomingRequestsTable({
 }: IncomingRequestsTableProps) {
   const rows = useMemo(
     () =>
-      data.map((request) => ({
-        ...request,
-        providerName:
-          providers.get(request.provider_id)?.display_name ??
-          'Unknown provider',
-      })),
+      data.map((request) => {
+        const name = providers.get(request.provider_id)?.display_name
+        return {
+          ...request,
+          providerName: name ?? 'your provider',
+          nameKnown: name !== undefined,
+        }
+      }),
     [data, providers]
   )
   const table = useTable({

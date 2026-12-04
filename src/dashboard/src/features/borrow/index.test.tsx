@@ -441,6 +441,30 @@ describe('Borrow page', () => {
     expect(api.calls.some((call) => call.method === 'POST')).toBe(false)
   })
 
+  test('requests still say whose provider it is when the shared list fails', async () => {
+    serve({
+      borrow: () =>
+        Response.json(
+          { error: { code: 'internal', message: 'Server is down.' } },
+          { status: 500 }
+        ),
+      outgoing: () => pageResponse([countered]),
+    })
+    renderPage(<Borrow />)
+
+    const requests = await screen.findByRole('table', {
+      name: 'Your access requests',
+    })
+    expect(cell(requests, 'Provider').textContent).toBe('Name unavailable')
+    fireEvent.click(
+      within(requests).getByRole('button', {
+        name: "Review counter-offer for Ana's provider",
+      })
+    )
+    const dialog = await screen.findByRole('alertdialog')
+    within(dialog).getByText("Accept Ana's counter-offer for Ana's provider?")
+  })
+
   test('accepting a counter-offer shows its terms and posts accept', async () => {
     const posted: string[] = []
     const api = serve({

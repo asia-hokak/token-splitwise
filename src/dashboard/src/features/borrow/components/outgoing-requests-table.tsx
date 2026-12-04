@@ -13,7 +13,7 @@ import { ShareLimits, formatPeriod } from '@/components/share-terms'
 import { useBorrow } from './borrow-provider'
 
 type ShareRequest = components['schemas']['ShareRequest']
-type Row = ShareRequest & { providerName: string }
+type Row = ShareRequest & { providerName: string; nameKnown: boolean }
 
 const helper = createColumnHelper<DataTableFeatures, Row>()
 
@@ -49,7 +49,11 @@ const columns = helper.columns([
     header: 'Provider',
     cell: ({ row }) => (
       <div className='flex w-max max-w-56 flex-col wrap-anywhere whitespace-normal'>
-        <span className='font-medium'>{row.original.providerName}</span>
+        {row.original.nameKnown ? (
+          <span className='font-medium'>{row.original.providerName}</span>
+        ) : (
+          <span className='text-muted-foreground'>Name unavailable</span>
+        )}
         {row.original.group && (
           <span className='text-xs text-muted-foreground'>
             for group {row.original.group.name}
@@ -107,11 +111,14 @@ export function OutgoingRequestsTable({
 }: OutgoingRequestsTableProps) {
   const rows = useMemo(
     () =>
-      data.map((request) => ({
-        ...request,
-        providerName:
-          providerNames.get(request.provider_id) ?? 'Unknown provider',
-      })),
+      data.map((request) => {
+        const name = providerNames.get(request.provider_id)
+        return {
+          ...request,
+          providerName: name ?? `${request.owner.display_name}'s provider`,
+          nameKnown: name !== undefined,
+        }
+      }),
     [data, providerNames]
   )
   const table = useTable({
