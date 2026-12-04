@@ -88,6 +88,8 @@ dashboard() {
   local base index asset type n=0
   base=http://$(compose port server 8080) || return
   index=$(fetch "$base/" 200 text/html) && grep -q '<div id="root">' <<<"$index" || return
+  [ "$(fetch "$base/borrow" 200 text/html)" = "$index" ] ||
+    { echo "/borrow is not index.html" >&2; return 1; }
   while read -r asset; do
     case $asset in
       *.js) type='(application|text)/javascript' ;;
