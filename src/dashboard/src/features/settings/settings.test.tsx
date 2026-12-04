@@ -167,7 +167,9 @@ describe('API keys', () => {
     renderPage(<ApiKeysSection />)
 
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('Server unavailable.')
+    expect(alert.textContent).toContain(
+      'The server hit a problem. Try again in a moment.'
+    )
     fail = false
     await click(within(alert).getByRole('button', { name: 'Try again' }))
 

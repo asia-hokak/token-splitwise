@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { ApiError } from '@token-splitwise/sdk'
 import { describe, expect, mock, test } from 'bun:test'
 import { ConfirmDialog } from './confirm-dialog'
 
@@ -101,6 +102,20 @@ describe('ConfirmDialog', () => {
     expect(
       screen.getByRole('button', { name: 'Revoke' }).hasAttribute('disabled')
     ).toBe(false)
+  })
+
+  test('words an API failure for people, not with the raw server text', async () => {
+    const pending = deferred()
+    render(<Harness onConfirm={() => pending.promise} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+    await act(async () =>
+      pending.reject(new ApiError(500, 'internal', 'internal server error'))
+    )
+
+    expect(screen.getByRole('alert').textContent).toBe(
+      'The server hit a problem. Try again in a moment.'
+    )
   })
 })
 

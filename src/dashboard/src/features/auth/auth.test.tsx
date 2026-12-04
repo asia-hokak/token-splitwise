@@ -5,7 +5,9 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { ApiError } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { toast } from 'sonner'
+import { NetworkError } from '@/lib/api'
 import { safeRedirect } from '@/lib/session'
+import { authErrorMessage } from './auth-form'
 
 type Route = (request: Request) => Response | Promise<Response>
 
@@ -342,6 +344,67 @@ describe('route guard', () => {
     await screen.findByText('Your session has expired. Sign in again.')
     await waitFor(() =>
       expect(queryClient.getQueryCache().getAll().length).toBe(0)
+    )
+  })
+
+  test('a session that expires during an action toasts once', async () => {
+    let expired = false
+    routes({
+      'GET /api/me': () => (expired ? unauthorized() : Response.json(testUser)),
+      'GET /api/notifications': () =>
+        Response.json({
+          items: [
+            {
+              id: 'n_1',
+              kind: 'share_created',
+              title: 'Bob shared Claude with you',
+              created_at: '2026-11-29T10:00:00Z',
+            },
+          ],
+          next_cursor: null,
+        }),
+      'POST /api/notifications/read': () => {
+        expired = true
+        return Response.json(
+          {
+            error: {
+              code: 'unauthenticated',
+              message: 'missing or invalid credentials',
+            },
+          },
+          { status: 401 }
+        )
+      },
+    })
+    renderApp('/notifications')
+    const toastError = spyOn(toast, 'error')
+
+    const markAll = await screen.findByRole('button', {
+      name: 'Mark all as read',
+    })
+    await act(async () => {
+      fireEvent.click(markAll)
+    })
+
+    await screen.findByRole('heading', { level: 1, name: 'Sign in' })
+    expect(toastError.mock.calls).toEqual([
+      ['Your session has expired. Sign in again.'],
+    ])
+  })
+})
+
+describe('authErrorMessage', () => {
+  test('a network failure says the server could not be reached', () => {
+    expect(
+      authErrorMessage(new NetworkError(new TypeError('Failed to fetch')))
+    ).toBe(
+      'We could not reach the server. Check your connection and try again.'
+    )
+  })
+
+  test("a code bug's TypeError is not called a network failure", () => {
+    expect(authErrorMessage(new TypeError('x is not a function'))).toBe(
+      'Something went wrong. Try again.'
     )
   })
 })

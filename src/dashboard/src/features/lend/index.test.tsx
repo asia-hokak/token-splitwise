@@ -202,7 +202,9 @@ describe('Lend lists', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain("Couldn't load your providers.")
-    expect(alert.textContent).toContain('Server is down.')
+    expect(alert.textContent).toContain(
+      'The server hit a problem. Try again in a moment.'
+    )
 
     fail = false
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
@@ -705,7 +707,7 @@ describe('Shares', () => {
     const submit = within(dialog).getByRole('button', { name: 'Share' })
     fireEvent.click(submit)
     expect((await within(dialog).findByRole('alert')).textContent).toBe(
-      'Try later.'
+      'The server hit a problem. Try again in a moment.'
     )
     fireEvent.click(submit)
 

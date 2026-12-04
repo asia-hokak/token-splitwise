@@ -1,11 +1,14 @@
 import { useId } from 'react'
 import { BellOff, Check, CheckCheck } from 'lucide-react'
-import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DateTime } from '@/components/date-time'
-import { PagedSection, errorMessage } from '@/components/paged-section'
+import {
+  PagedSection,
+  errorMessage,
+  toastError,
+} from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { type Notification, useMarkRead, useNotifications } from '../queries'
 
@@ -78,7 +81,7 @@ export function NotificationList({
   const mark = (ids: string[]) =>
     markRead.mutate(ids, {
       onError: (error) =>
-        toast.error("Couldn't mark notifications as read.", {
+        toastError(error, "Couldn't mark notifications as read.", {
           description: errorMessage(error),
         }),
     })

@@ -13,6 +13,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { buttonVariants } from '@/components/ui/button'
+import { errorMessage } from '@/components/paged-section'
 
 type ConfirmDialogProps = {
   open: boolean
@@ -56,11 +57,7 @@ export function ConfirmDialog({
       await onConfirm()
       onOpenChange(false)
     } catch (err) {
-      setError(
-        err instanceof Error && err.message
-          ? err.message
-          : 'The action failed. Try again.'
-      )
+      setError(errorMessage(err))
     } finally {
       setPending(false)
     }

@@ -14,6 +14,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { toastError } from '@/components/paged-section'
 import { useSendFriendRequest } from '../queries'
 import { describeError } from '../utils'
 
@@ -50,7 +51,7 @@ export function SendFriendRequestForm() {
           message: `You're already friends with @${handle} or a request is pending.`,
         })
       } else {
-        toast.error(describeError(error))
+        toastError(error, describeError(error))
       }
     }
   }

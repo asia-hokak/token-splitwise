@@ -13,14 +13,37 @@ export const apiBaseUrl = resolveApiBaseUrl(
   window.location.origin
 )
 
+// fetch rejects with a TypeError only when no response arrived; any other
+// TypeError is a bug and keeps its own message.
+export class NetworkError extends Error {
+  override readonly name = 'NetworkError'
+  constructor(cause: TypeError) {
+    super(cause.message, { cause })
+  }
+}
+
+export async function fetchOrNetworkError(
+  ...args: Parameters<typeof fetch>
+): Promise<Response> {
+  try {
+    return await fetch(...args)
+  } catch (error) {
+    throw error instanceof TypeError ? new NetworkError(error) : error
+  }
+}
+
 export const api = createClient({
   baseUrl: apiBaseUrl,
+  // Bun's fetch type adds preconnect, which openapi-fetch never calls.
+  fetch: fetchOrNetworkError as typeof fetch,
   auth: { type: 'cookie' },
 })
 
 export function isStatus(error: unknown, status: number): error is ApiError {
   return error instanceof ApiError && error.status === status
 }
+
+export const sessionExpiredMessage = 'Your session has expired. Sign in again.'
 
 export function isUnauthorized(error: unknown): boolean {
   return isStatus(error, 401)

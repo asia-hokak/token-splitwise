@@ -1,5 +1,6 @@
 import { ApiError } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
+import { NetworkError } from '@/lib/api'
 import { errorMessage } from './paged-section'
 
 describe('errorMessage', () => {
@@ -64,6 +65,49 @@ describe('errorMessage', () => {
         new ApiError(429, 'rate_limited', 'too many requests; retry later')
       )
     ).toBe('Too many requests. Wait a moment and try again.')
+  })
+
+  test("a code bug's TypeError keeps its own message", () => {
+    expect(errorMessage(new TypeError('x is not a function'))).toBe(
+      'x is not a function'
+    )
+  })
+
+  test.each([
+    ['Failed to fetch'],
+    ['NetworkError when attempting to fetch resource.'],
+  ])('a network failure (%p) says the server is unreachable', (message) => {
+    expect(errorMessage(new NetworkError(new TypeError(message)))).toBe(
+      "Can't reach the server. Check your connection and try again."
+    )
+  })
+
+  test.each([
+    [new ApiError(500, 'internal', 'internal server error')],
+    [new ApiError(502, 'http_502', 'Request failed with status 502')],
+  ])('a server failure hides the raw text', (error) => {
+    expect(errorMessage(error)).toBe(
+      'The server hit a problem. Try again in a moment.'
+    )
+  })
+
+  test('a 401 says the session expired', () => {
+    expect(
+      errorMessage(
+        new ApiError(401, 'unauthenticated', 'missing or invalid credentials')
+      )
+    ).toBe('Your session has expired. Sign in again.')
+  })
+
+  test('a bare 404 says what to do', () => {
+    expect(errorMessage(new ApiError(404, 'not_found', 'not found'))).toBe(
+      'This no longer exists or you no longer have access. Close this and refresh.'
+    )
+  })
+
+  test('a conflict passes its message through', () => {
+    const message = 'a request with this Idempotency-Key is still in progress'
+    expect(errorMessage(new ApiError(409, 'conflict', message))).toBe(message)
   })
 
   test('anything else falls back to a generic message', () => {

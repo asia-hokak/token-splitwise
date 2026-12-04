@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DateOnly } from '@/components/date-time'
-import { PagedSection } from '@/components/paged-section'
+import { PagedSection, toastError } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { ErrorState } from '@/components/states/error-state'
 import { LoadingState } from '@/components/states/loading-state'
@@ -241,7 +241,7 @@ export function GroupDetail({
                 toast.success('Group saved.')
                 setDialog(null)
               } catch (error) {
-                toast.error(describeError(error))
+                toastError(error, describeError(error))
               }
             }}
           />

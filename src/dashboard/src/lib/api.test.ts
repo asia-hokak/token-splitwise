@@ -1,6 +1,13 @@
+import { mockFetch } from '@/test/fetch-mock'
 import { ApiError, type components, unwrap } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
-import { api, apiBaseUrl, isUnauthorized, resolveApiBaseUrl } from './api'
+import {
+  NetworkError,
+  api,
+  apiBaseUrl,
+  isUnauthorized,
+  resolveApiBaseUrl,
+} from './api'
 
 const user: components['schemas']['User'] = {
   id: 'u_1',
@@ -55,5 +62,30 @@ describe('isUnauthorized', () => {
     expect(isUnauthorized(new ApiError(401, 'unauthenticated', 'x'))).toBe(true)
     expect(isUnauthorized(new ApiError(403, 'forbidden', 'x'))).toBe(false)
     expect(isUnauthorized(new TypeError('Failed to fetch'))).toBe(false)
+  })
+})
+
+describe('network failures', () => {
+  const failure = () => unwrap(api.GET('/me')).catch((error: unknown) => error)
+
+  test('a fetch that got no response rejects with a NetworkError', async () => {
+    const cause = new TypeError('Failed to fetch')
+    mockFetch(() => {
+      throw cause
+    })
+
+    const error = await failure()
+
+    expect(error instanceof NetworkError).toBe(true)
+    expect(error instanceof NetworkError && error.cause === cause).toBe(true)
+  })
+
+  test('an abort passes through unchanged', async () => {
+    const abort = new DOMException('The operation was aborted.', 'AbortError')
+    mockFetch(() => {
+      throw abort
+    })
+
+    expect((await failure()) === abort).toBe(true)
   })
 })

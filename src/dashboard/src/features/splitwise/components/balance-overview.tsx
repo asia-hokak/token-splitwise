@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Money, signOf } from '@/components/money'
+import { errorMessage } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { ErrorState } from '@/components/states/error-state'
 import { type BalanceEntry, useBalances } from '../queries'
@@ -161,7 +162,7 @@ export function BalanceOverview() {
       <Card>
         <ErrorState
           title="Couldn't load your balances."
-          description={balances.error.message}
+          description={errorMessage(balances.error)}
           onRetry={() => void balances.refetch()}
         />
       </Card>

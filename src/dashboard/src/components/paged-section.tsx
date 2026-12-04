@@ -4,7 +4,13 @@ import type {
 } from '@tanstack/react-query'
 import { ApiError } from '@token-splitwise/sdk'
 import { LoaderCircle } from 'lucide-react'
-import { isStatus } from '@/lib/api'
+import { type ExternalToast, toast } from 'sonner'
+import {
+  NetworkError,
+  isStatus,
+  isUnauthorized,
+  sessionExpiredMessage,
+} from '@/lib/api'
 import { formatWait } from '@/lib/format-wait'
 import { Button } from '@/components/ui/button'
 import { ErrorState } from '@/components/states/error-state'
@@ -32,9 +38,13 @@ function fieldErrors(fields: Readonly<Record<string, string>>) {
 }
 
 export function errorMessage(error: unknown) {
+  if (error instanceof NetworkError) {
+    return "Can't reach the server. Check your connection and try again."
+  }
   if (error instanceof ApiError && error.code === 'idempotency_conflict') {
     return 'This request was already sent with different data. Close the dialog and try again.'
   }
+  if (isUnauthorized(error)) return sessionExpiredMessage
   if (isStatus(error, 429)) {
     return error.retryAfterSeconds
       ? `Too many requests. Try again in ${formatWait(error.retryAfterSeconds)}.`
@@ -43,9 +53,24 @@ export function errorMessage(error: unknown) {
   if (error instanceof ApiError && Object.keys(error.fields).length > 0) {
     return fieldErrors(error.fields)
   }
+  if (isStatus(error, 404)) {
+    return 'This no longer exists or you no longer have access. Close this and refresh.'
+  }
+  if (error instanceof ApiError && error.status >= 500) {
+    return 'The server hit a problem. Try again in a moment.'
+  }
   return error instanceof Error && error.message
     ? error.message
     : 'Something went wrong. Try again.'
+}
+
+// The session-expiry hook already toasts a 401 and sends the user to sign in.
+export function toastError(
+  error: unknown,
+  message: string,
+  options?: ExternalToast
+) {
+  if (!isUnauthorized(error)) toast.error(message, options)
 }
 
 export function PagedSection<T>({

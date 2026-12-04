@@ -238,7 +238,9 @@ describe('Splitwise balances', () => {
     const alert = (
       await screen.findByText("Couldn't load your balances.")
     ).closest('[role=alert]') as HTMLElement
-    expect(alert.textContent).toContain('Server unavailable.')
+    expect(alert.textContent).toContain(
+      'The server hit a problem. Try again in a moment.'
+    )
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
     await screen.findByText('Total balance')
   })
@@ -590,7 +592,9 @@ describe('Settle up', () => {
       target: { value: '  dinner  ' },
     })
     submit(dialog, '12.50')
-    await within(dialog).findByText('Server unavailable.')
+    await within(dialog).findByText(
+      'The server hit a problem. Try again in a moment.'
+    )
 
     fireEvent.click(
       within(dialog).getByRole('button', { name: 'Record payment' })

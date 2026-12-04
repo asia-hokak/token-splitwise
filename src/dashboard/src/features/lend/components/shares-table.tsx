@@ -17,7 +17,7 @@ import {
   dataTableFeatures,
 } from '@/components/data-table/features'
 import { Money } from '@/components/money'
-import { errorMessage } from '@/components/paged-section'
+import { errorMessage, toastError } from '@/components/paged-section'
 import { StatusBadge, shareStatuses } from '@/components/share-status'
 import { formatPeriod } from '@/components/share-terms'
 import { useChangeShareState } from '../api'
@@ -52,7 +52,7 @@ function PauseResumeButton({
       await changeState.mutateAsync({ shareId: share.id, action })
       toast.success(action === 'pause' ? `Paused ${name}.` : `Resumed ${name}.`)
     } catch (error) {
-      toast.error(errorMessage(error))
+      toastError(error, errorMessage(error))
     }
   }
 

@@ -2,13 +2,15 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { ApiError, type components } from '@token-splitwise/sdk'
 import type { FieldValues, Path, UseFormReturn } from 'react-hook-form'
+import { NetworkError } from '@/lib/api'
 import { formatWait } from '@/lib/format-wait'
 import { meQueryOptions, safeRedirect } from '@/lib/session'
 
 export function authErrorMessage(error: unknown) {
-  if (!(error instanceof ApiError)) {
+  if (error instanceof NetworkError) {
     return 'We could not reach the server. Check your connection and try again.'
   }
+  if (!(error instanceof ApiError)) return 'Something went wrong. Try again.'
   if (error.status === 429) {
     return error.retryAfterSeconds
       ? `Too many attempts. Try again in ${formatWait(error.retryAfterSeconds)}.`

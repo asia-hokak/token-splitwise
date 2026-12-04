@@ -12,7 +12,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { PagedSection } from '@/components/paged-section'
+import { PagedSection, toastError } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { useCreateGroup, useGroups } from '../queries'
 import { describeError } from '../utils'
@@ -127,7 +127,7 @@ export function GroupsSection() {
                 setCreating(false)
                 setSelectedId(group.id)
               } catch (error) {
-                toast.error(describeError(error))
+                toastError(error, describeError(error))
               }
             }}
           />

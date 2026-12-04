@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { toastError } from '@/components/paged-section'
 import { useCreateApiKey } from '../queries'
 import { describeError } from '../utils'
 
@@ -68,7 +69,8 @@ export function CreateApiKeyDialog({
       await createKey.mutateAsync(name)
       toast.success(`API key "${name}" created.`)
     } catch (error) {
-      toast.error(
+      toastError(
+        error,
         isStatus(error, 409) && error.code === 'conflict'
           ? 'You can have at most 25 API keys. Revoke one to create another.'
           : describeError(error)

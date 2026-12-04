@@ -150,7 +150,9 @@ describe('Notifications list', () => {
     const alert = (
       await screen.findByText("Couldn't load notifications.")
     ).closest('[role=alert]') as HTMLElement
-    expect(alert.textContent).toContain('Server unavailable.')
+    expect(alert.textContent).toContain(
+      'The server hit a problem. Try again in a moment.'
+    )
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
     await screen.findByText(SHARE_REQUEST.title)
   })

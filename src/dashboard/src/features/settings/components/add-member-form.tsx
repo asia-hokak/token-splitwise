@@ -15,6 +15,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { NativeSelect } from '@/components/ui/native-select'
+import { toastError } from '@/components/paged-section'
 import { useAddGroupMember } from '../queries'
 import { describeError } from '../utils'
 
@@ -50,7 +51,7 @@ export function AddMemberForm({
       if (isStatus(error, 409)) {
         form.setError('userId', { message: `${name} is already a member.` })
       } else {
-        toast.error(describeError(error))
+        toastError(error, describeError(error))
       }
     }
   }

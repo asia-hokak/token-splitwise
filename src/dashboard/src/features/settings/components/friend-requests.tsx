@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { DateOnly } from '@/components/date-time'
-import { PagedSection } from '@/components/paged-section'
+import { PagedSection, toastError } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import {
   type FriendRequest,
@@ -33,7 +33,7 @@ function IncomingRequestActions({ request }: { request: FriendRequest }) {
           : `Declined ${name}'s request.`
       )
     } catch (error) {
-      toast.error(describeError(error))
+      toastError(error, describeError(error))
     }
   }
 
