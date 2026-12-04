@@ -5,6 +5,9 @@ import { KEY, SESSION, fakeContext, stubFetch, waitFor } from './test-support'
 
 const ORIGIN = 'https://splitwise.test'
 const OTHER = 'https://other.test'
+// Opaque to keep-fresh: tui.ts passes a hash of the server and the session token.
+const OWNER = 'owner-alice'
+const OTHER_OWNER = 'owner-bob'
 const config = {
   apiBaseUrl: `${ORIGIN}/api`,
   proxyBaseUrl: `${ORIGIN}/v1`,
@@ -33,6 +36,7 @@ const codex = (value: object = {}) => ({
 })
 const login = (extra: Partial<Login> = {}): Login => ({
   origin: ORIGIN,
+  owner: OWNER,
   provider: 'p-codex',
   credential: 'cred_codex',
   expires: EXPIRES - 3_600_000,
@@ -43,7 +47,8 @@ function setup(
   logins: Login[],
   credentials: () => unknown,
   respond: (request: Request) => Response = () =>
-    Response.json({ id: 'p-codex' })
+    Response.json({ id: 'p-codex' }),
+  owner = OWNER
 ) {
   const fake = fakeContext()
   fake.stored.set('keep-fresh', { logins })
@@ -54,6 +59,7 @@ function setup(
   const stopped = startKeepFresh({
     client: createApiClient(config, fetchImpl),
     origin: ORIGIN,
+    owner,
     opencode: {
       credential: {
         list: async () => {
@@ -128,7 +134,7 @@ describe('Codex keep-fresh', () => {
     expect(run.saved()).toHaveLength(3)
   })
 
-  test('a provider the server no longer has drops its login', async () => {
+  test("a provider the server no longer has drops its owner's login", async () => {
     const run = setup(
       [login()],
       () => [codex()],
@@ -138,6 +144,63 @@ describe('Codex keep-fresh', () => {
     await waitFor(() => run.saved().length === 0)
     await run.stop()
   })
+
+  test('another account on the same server never drops a login, and its owner still sends the renewal', async () => {
+    const notFound = () =>
+      Response.json({ error: { code: 'not_found' } }, { status: 404 })
+    const asBob = setup([login()], () => [codex()], notFound, OTHER_OWNER)
+
+    await waitFor(() => asBob.waits.length >= 3)
+    await asBob.stop()
+    expect(asBob.requests.length).toBeLessThanOrEqual(1)
+    expect(asBob.saved()).toEqual([login()])
+
+    const renewed = EXPIRES + 3_600_000
+    const asAlice = setup(asBob.saved(), () => [
+      codex({ access: `${KEY}-renewed`, expires: renewed }),
+    ])
+    await waitFor(() => asAlice.waits.length >= 3)
+    await asAlice.stop()
+
+    expect(asAlice.requests).toHaveLength(1)
+    expect(await asAlice.requests[0]?.json()).toMatchObject({
+      credential: `${KEY}-renewed`,
+    })
+    expect(asAlice.saved()).toEqual([login({ expires: renewed })])
+  })
+
+  // Saved before logins carried an owner, or under a session the account has since replaced.
+  test.each([
+    [
+      'without an owner',
+      {
+        origin: ORIGIN,
+        provider: 'p-codex',
+        credential: 'cred_codex',
+        expires: EXPIRES - 3_600_000,
+      },
+    ],
+    ['of an earlier session', login({ owner: 'owner-old-session' })],
+  ])(
+    'a login %s is kept on a 404 and adopted once the server accepts it',
+    async (_, unconfirmed: Login) => {
+      const notFound = () =>
+        Response.json({ error: { code: 'not_found' } }, { status: 404 })
+      const refused = setup([unconfirmed], () => [codex()], notFound)
+
+      await waitFor(() => refused.waits.length >= 3)
+      await refused.stop()
+      expect(refused.requests).toHaveLength(1)
+      expect(refused.saved()).toEqual([unconfirmed])
+
+      const accepted = setup(refused.saved(), () => [codex()])
+      await waitFor(() => accepted.waits.length >= 3)
+      await accepted.stop()
+
+      expect(accepted.requests).toHaveLength(1)
+      expect(accepted.saved()).toEqual([login({ expires: EXPIRES })])
+    }
+  )
 
   test('backs off while the server or OpenCode fails, and never logs a token', async () => {
     const logged: unknown[] = []

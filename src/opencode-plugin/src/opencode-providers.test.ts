@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
 import { lend } from './lend'
 import {
   ENV,
   KEY,
   type OpenCodeLists,
+  SESSION,
   fakeContext,
   posts,
   stubFetch,
@@ -30,6 +32,10 @@ const CODEX_ACCESS = jwt({
 })
 const COMPATIBLE = '@opencode/ai/providers/openai-compatible'
 const ORIGIN = 'https://splitwise.test'
+// The account keep-fresh remembers a login for: a hash, never the session token itself.
+const OWNER = createHash('sha256')
+  .update(`${ORIGIN}/api\n${SESSION}`)
+  .digest('hex')
 
 // Shapes as OpenCode 2.4.4 answers them (from a sandboxed run with fake keys).
 const credential = (integrationID: string, value: object) => ({
@@ -589,6 +595,7 @@ describe('lend: share a provider from OpenCode', () => {
       logins: [
         {
           origin: ORIGIN,
+          owner: OWNER,
           provider: 'p-new',
           credential: 'cred_openai',
           expires: EXPIRES,
@@ -941,7 +948,12 @@ describe('lend: share a provider from OpenCode', () => {
     expect((await body(share)).provider_id).toBe('p-old')
     expect(result.stored.get('keep-fresh')).toEqual({
       logins: [
-        { origin: ORIGIN, provider: 'p-old', credential: 'cred_openai' },
+        {
+          origin: ORIGIN,
+          owner: OWNER,
+          provider: 'p-old',
+          credential: 'cred_openai',
+        },
       ],
     })
   })
