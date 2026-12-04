@@ -1,3 +1,4 @@
+import { setSecureContext } from '@/test/secure-context'
 import { ApiError } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
 import { NetworkError } from '@/lib/api'
@@ -115,6 +116,17 @@ describe('errorMessage', () => {
         new ApiError(401, 'unauthenticated', 'missing or invalid credentials')
       )
     ).toBe('Your session has expired. Sign in again.')
+  })
+
+  test('a 401 on a plain-http origin says why, not that the session expired', () => {
+    setSecureContext(false)
+    expect(
+      errorMessage(
+        new ApiError(401, 'unauthenticated', 'missing or invalid credentials')
+      )
+    ).toBe(
+      "This address isn't secure (plain http), so your browser can't keep you signed in. Open Token Splitwise over https."
+    )
   })
 
   test('a bare 404 says what to do', () => {

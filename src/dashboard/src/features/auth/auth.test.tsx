@@ -1,6 +1,7 @@
 import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
 import { renderApp, testUser } from '@/test/render-app'
+import { setSecureContext } from '@/test/secure-context'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { ApiError } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test'
@@ -342,6 +343,38 @@ describe('sign up', () => {
   })
 })
 
+// The next mark-all-read gets a 401, as if the session cookie were gone.
+function notificationsThenUnauthorized() {
+  let expired = false
+  routes({
+    'GET /api/me': () => (expired ? unauthorized() : Response.json(testUser)),
+    'GET /api/notifications': () =>
+      Response.json({
+        items: [
+          {
+            id: 'n_1',
+            kind: 'share_created',
+            title: 'Bob shared Claude with you',
+            created_at: '2026-11-29T10:00:00Z',
+          },
+        ],
+        next_cursor: null,
+      }),
+    'POST /api/notifications/read': () => {
+      expired = true
+      return Response.json(
+        {
+          error: {
+            code: 'unauthenticated',
+            message: 'missing or invalid credentials',
+          },
+        },
+        { status: 401 }
+      )
+    },
+  })
+}
+
 describe('route guard', () => {
   test('a missing session redirects to sign-in and keeps the path', async () => {
     routes({ 'GET /api/me': unauthorized })
@@ -426,34 +459,7 @@ describe('route guard', () => {
   })
 
   test('a session that expires during an action toasts once', async () => {
-    let expired = false
-    routes({
-      'GET /api/me': () => (expired ? unauthorized() : Response.json(testUser)),
-      'GET /api/notifications': () =>
-        Response.json({
-          items: [
-            {
-              id: 'n_1',
-              kind: 'share_created',
-              title: 'Bob shared Claude with you',
-              created_at: '2026-11-29T10:00:00Z',
-            },
-          ],
-          next_cursor: null,
-        }),
-      'POST /api/notifications/read': () => {
-        expired = true
-        return Response.json(
-          {
-            error: {
-              code: 'unauthenticated',
-              message: 'missing or invalid credentials',
-            },
-          },
-          { status: 401 }
-        )
-      },
-    })
+    notificationsThenUnauthorized()
     renderApp('/notifications')
     const toastError = spyOn(toast, 'error')
 
@@ -468,6 +474,62 @@ describe('route guard', () => {
     expect(toastError.mock.calls).toEqual([
       ['Your session has expired. Sign in again.'],
     ])
+  })
+})
+
+const insecureOrigin =
+  "This address isn't secure (plain http), so your browser can't keep you signed in. Open Token Splitwise over https."
+
+describe('insecure origin', () => {
+  const authPages = [
+    ['/sign-in', 'Sign in', 'Sign in'],
+    ['/sign-up', 'Create an account', 'Create account'],
+  ]
+
+  test.each(authPages)(
+    '%s says why signing in cannot work',
+    async (path, title, submit) => {
+      setSecureContext(false)
+      routes({ 'GET /api/me': unauthorized })
+      renderApp(path)
+      await screen.findByRole('heading', { level: 1, name: title })
+
+      expect(screen.getByRole('alert').textContent).toBe(insecureOrigin)
+      expect(
+        screen.getByRole('button', { name: submit }).hasAttribute('disabled')
+      ).toBe(false)
+    }
+  )
+
+  test.each(authPages)(
+    '%s shows no notice on a secure origin',
+    async (path, title) => {
+      setSecureContext(true)
+      routes({ 'GET /api/me': unauthorized })
+      renderApp(path)
+      await screen.findByRole('heading', { level: 1, name: title })
+
+      expect(screen.queryByRole('alert') === null).toBe(true)
+    }
+  )
+
+  test('a 401 during an action never says the session expired', async () => {
+    setSecureContext(false)
+    notificationsThenUnauthorized()
+    renderApp('/notifications')
+
+    const markAll = await screen.findByRole('button', {
+      name: 'Mark all as read',
+    })
+    await act(async () => {
+      fireEvent.click(markAll)
+    })
+
+    await screen.findByRole('heading', { level: 1, name: 'Sign in' })
+    expect(screen.getAllByText(insecureOrigin).length).toBe(1)
+    expect(
+      screen.queryByText('Your session has expired. Sign in again.') === null
+    ).toBe(true)
   })
 })
 

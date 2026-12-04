@@ -7,6 +7,8 @@ import { LoaderCircle } from 'lucide-react'
 import { type ExternalToast, toast } from 'sonner'
 import {
   NetworkError,
+  insecureOriginMessage,
+  isInsecureOrigin,
   isStatus,
   isUnauthorized,
   serverBusyMessage,
@@ -58,7 +60,9 @@ export function errorMessage(error: unknown) {
   if (error instanceof ApiError && error.code === 'idempotency_conflict') {
     return 'This request was already sent with different data. Close the dialog and try again.'
   }
-  if (isUnauthorized(error)) return sessionExpiredMessage
+  if (isUnauthorized(error)) {
+    return isInsecureOrigin() ? insecureOriginMessage : sessionExpiredMessage
+  }
   if (isStatus(error, 429)) {
     return error.retryAfterSeconds
       ? `Too many requests. Try again in ${formatWait(error.retryAfterSeconds)}.`

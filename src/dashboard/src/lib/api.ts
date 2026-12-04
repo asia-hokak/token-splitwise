@@ -46,6 +46,14 @@ export function isStatus(error: unknown, status: number): error is ApiError {
 export const sessionExpiredMessage = 'Your session has expired. Sign in again.'
 export const serverBusyMessage =
   'The server is busy. Try again in a few seconds.'
+export const insecureOriginMessage =
+  "This address isn't secure (plain http), so your browser can't keep you signed in. Open Token Splitwise over https."
+
+// Browsers drop the Secure session cookie outside a secure context (https or
+// localhost), so every request after signing in gets a 401.
+export function isInsecureOrigin() {
+  return !window.isSecureContext
+}
 
 export function isUnauthorized(error: unknown): boolean {
   return isStatus(error, 401)

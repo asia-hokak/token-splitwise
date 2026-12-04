@@ -25,6 +25,7 @@ import {
   setServerFieldErrors,
   useFinishSignIn,
 } from './auth-form'
+import { InsecureOriginNotice } from './insecure-origin-notice'
 
 const route = getRouteApi('/sign-up')
 
@@ -103,6 +104,7 @@ export function SignUp() {
             Pick a handle your friends can find you by.
           </p>
         </div>
+        <InsecureOriginNotice />
         <Form {...form}>
           <form
             noValidate
