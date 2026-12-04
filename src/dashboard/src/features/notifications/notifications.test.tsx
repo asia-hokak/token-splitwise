@@ -186,6 +186,104 @@ describe('Notifications list', () => {
     expect(bodies).toEqual([{ ids: ['n_1'] }])
   })
 
+  describe('focus after marking one read by keyboard', () => {
+    function serveMarking(items: Notification[]) {
+      const read = new Set<string>()
+      serveRoutes({
+        'GET /api/notifications': (request) =>
+          Response.json(
+            page(
+              items
+                .map((item) =>
+                  read.has(item.id)
+                    ? { ...item, read_at: '2026-11-30T13:00:00Z' }
+                    : item
+                )
+                .filter(
+                  (item) =>
+                    !item.read_at ||
+                    !new URL(request.url).search.includes('unread')
+                )
+            )
+          ),
+        'POST /api/notifications/read': async (request) => {
+          const { ids } = (await request.json()) as { ids: string[] }
+          for (const id of ids) read.add(id)
+          return new Response(null, { status: 204 })
+        },
+      })
+    }
+    async function markByKeyboard(title: string) {
+      const button = await screen.findByRole('button', {
+        name: `Mark “${title}” as read`,
+      })
+      button.focus()
+      fireEvent.click(button)
+      await waitFor(() => expect(button.isConnected).toBe(false))
+    }
+    const focused = () =>
+      document.activeElement?.getAttribute('aria-label') ??
+      document.activeElement?.textContent
+
+    test('moves to the next row', async () => {
+      serveMarking([SHARE_REQUEST, READ, SETTLED])
+      renderNotifications()
+
+      await markByKeyboard(SHARE_REQUEST.title)
+
+      await waitFor(() =>
+        expect(focused()).toBe(`Mark “${SETTLED.title}” as read`)
+      )
+    })
+
+    test('moves to the previous row when it was the last', async () => {
+      serveMarking([SETTLED, READ, SHARE_REQUEST])
+      renderNotifications()
+
+      await markByKeyboard(SHARE_REQUEST.title)
+
+      await waitFor(() =>
+        expect(focused()).toBe(`Mark “${SETTLED.title}” as read`)
+      )
+    })
+
+    test('moves to the list when nothing is left to mark', async () => {
+      serveMarking([SHARE_REQUEST, READ])
+      renderNotifications()
+
+      await markByKeyboard(SHARE_REQUEST.title)
+
+      await waitFor(() => expect(focused()).toBe('Notifications'))
+      expect(document.activeElement?.tagName).toBe('UL')
+    })
+
+    test('Mark all as read moves to the list', async () => {
+      serveMarking([SHARE_REQUEST, READ, SETTLED])
+      renderNotifications()
+      const markAll = await screen.findByRole('button', {
+        name: 'Mark all as read',
+      })
+      await screen.findByText(SHARE_REQUEST_BODY)
+
+      markAll.focus()
+      fireEvent.click(markAll)
+
+      await waitFor(() => expect(focused()).toBe('Notifications'))
+    })
+
+    test('moves to Show all once the Unread tab is empty', async () => {
+      serveMarking([SHARE_REQUEST, READ])
+      renderNotifications()
+      fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Unread' }), {
+        button: 0,
+      })
+
+      await markByKeyboard(SHARE_REQUEST.title)
+
+      await waitFor(() => expect(focused()).toBe('Show all notifications'))
+    })
+  })
+
   test('Mark all as read sends only the unread ids', async () => {
     const bodies: unknown[] = []
     serveRoutes({

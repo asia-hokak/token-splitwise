@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { BellOff, Check, CheckCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DateTime } from '@/components/date-time'
@@ -15,12 +15,14 @@ type NotificationItemProps = {
   notification: Notification
   marking: boolean
   onMarkRead: () => void
+  markButtonRef: React.Ref<HTMLButtonElement>
 }
 
 function NotificationItem({
   notification,
   marking,
   onMarkRead,
+  markButtonRef,
 }: NotificationItemProps) {
   const unread = !notification.read_at
   const { title, body } = notification
@@ -49,6 +51,7 @@ function NotificationItem({
       action={
         unread && (
           <Button
+            ref={markButtonRef}
             variant='ghost'
             size='icon-sm'
             aria-label={`Mark “${title}” as read`}
@@ -75,14 +78,36 @@ export function NotificationList({
 }: NotificationListProps) {
   const notifications = useNotifications(unreadOnly)
   const markRead = useMarkRead()
+  const markButtons = useRef(new Map<string, HTMLButtonElement>())
+  const list = useRef<HTMLUListElement>(null)
+  const showAll = useRef<HTMLButtonElement>(null)
+  const refocus = useRef<string[] | null>(null)
 
-  const mark = (ids: string[]) =>
+  const mark = (ids: string[], onSuccess?: () => void) =>
     markRead.mutate(ids, {
+      onSuccess,
       onError: (error) =>
         toastError(error, "Couldn't mark notifications as read.", {
           description: errorMessage(error),
         }),
     })
+
+  // Marking removes the focused button (or disables Mark all), dropping focus
+  // to the page. onSuccess runs after the refresh but before the settling
+  // render, which may skip the pending state; hence submittedAt.
+  useEffect(() => {
+    const candidates = refocus.current
+    if (markRead.isPending || !candidates) return
+    refocus.current = null
+    const active = document.activeElement
+    if (active && active !== document.body && !active.matches(':disabled')) {
+      return
+    }
+    const nearest = candidates
+      .map((id) => markButtons.current.get(id))
+      .find(Boolean)
+    ;(nearest ?? list.current ?? showAll.current)?.focus()
+  }, [markRead.isPending, markRead.submittedAt])
 
   return (
     <PagedSection
@@ -97,7 +122,7 @@ export function NotificationList({
             description='No unread notifications.'
             action={
               onShowAll && (
-                <Button variant='outline' onClick={onShowAll}>
+                <Button ref={showAll} variant='outline' onClick={onShowAll}>
                   Show all notifications
                 </Button>
               )
@@ -124,19 +149,38 @@ export function NotificationList({
               className='self-start'
               disabled={unreadIds.length === 0 || markRead.isPending}
               aria-busy={markRead.isPending}
-              onClick={() => mark(unreadIds)}
+              onClick={() =>
+                mark(unreadIds, () => {
+                  refocus.current = []
+                })
+              }
             >
               <CheckCheck aria-hidden />
               Mark all as read
             </Button>
-            <div className='rounded-md border px-3'>
-              <RowList label='Notifications'>
+            <div className='rounded-md border px-3 has-[>ul:focus-visible]:border-ring has-[>ul:focus-visible]:ring-[3px] has-[>ul:focus-visible]:ring-ring/50 [&>ul]:outline-none'>
+              <RowList ref={list} tabIndex={-1} label='Notifications'>
                 {items.map((notification) => (
                   <NotificationItem
                     key={notification.id}
                     notification={notification}
                     marking={markRead.isPending}
-                    onMarkRead={() => mark([notification.id])}
+                    onMarkRead={() => {
+                      const at = unreadIds.indexOf(notification.id)
+                      mark([notification.id], () => {
+                        refocus.current = [
+                          ...unreadIds.slice(at + 1),
+                          ...unreadIds.slice(0, at).reverse(),
+                        ]
+                      })
+                    }}
+                    markButtonRef={(button) => {
+                      if (!button) return
+                      markButtons.current.set(notification.id, button)
+                      return () => {
+                        markButtons.current.delete(notification.id)
+                      }
+                    }}
                   />
                 ))}
               </RowList>
