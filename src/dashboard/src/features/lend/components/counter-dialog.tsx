@@ -67,7 +67,7 @@ export function CounterDialog({
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent {...returnFocus} className='sm:max-w-2xl'>
+      <DialogContent {...returnFocus} size='lg'>
         <DialogHeader className='text-start'>
           <DialogTitle>
             Counter {requester}&apos;s request for {providerName}

@@ -141,7 +141,7 @@ export function ShareDialog({ share, onOpenChange }: ShareDialogProps) {
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent {...returnFocus} className='sm:max-w-2xl'>
+      <DialogContent {...returnFocus} size='lg'>
         <DialogHeader className='text-start'>
           <DialogTitle>
             {share

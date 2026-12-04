@@ -94,7 +94,7 @@ export function AskDialog({ borrowable, open, onOpenChange }: AskDialogProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent {...returnFocus} className='sm:max-w-2xl'>
+      <DialogContent {...returnFocus} size='lg'>
         <DialogHeader className='text-start'>
           <DialogTitle>
             Ask {owner.display_name} for {provider.display_name}

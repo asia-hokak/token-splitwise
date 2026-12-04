@@ -217,7 +217,8 @@ export function CommandPalette() {
         <DialogContent
           {...returnFocus}
           aria-describedby={undefined}
-          className='mt-16 gap-0 rounded-xl p-0 sm:mt-24 sm:max-w-120'
+          className='mt-16 sm:mt-24'
+          bodyClassName='gap-0 p-0'
         >
           <DialogTitle className='sr-only'>Command palette</DialogTitle>
           <PaletteList onDone={() => setOpen(false)} />
