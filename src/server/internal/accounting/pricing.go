@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"math/big"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -80,6 +82,52 @@ type RateCard struct {
 
 	// Excludes an explicit reasoning rate and requires an output rate.
 	ReasoningAtOutputRate bool
+
+	// A tiered card leaves the three rate fields above empty and values each request
+	// entirely at the one tier its prompt falls in, counted as PromptCounting says.
+	PromptCounting PromptCounting
+	Tiers          []PromptTier
+}
+
+// PromptTier rates mean what the RateCard fields of the same names mean.
+type PromptTier struct {
+	MaxPromptTokens       int64 // inclusive; 0 on the last tier, which has no bound
+	RatesPerMillion       map[Category]int64
+	OtherRatesPerMillion  map[string]int64
+	ReasoningAtOutputRate bool
+}
+
+// PromptCounting names the vendor rule for which tokens make up a request's prompt.
+type PromptCounting string
+
+// Anthropic: "A request’s prompt length counts all of its input tokens, including cache
+// reads and cache writes." Cache writes of either duration count.
+const PromptInputAndCache PromptCounting = "input_and_cache"
+
+// PromptTokens is false for an unknown rule or a count beyond int64.
+func PromptTokens(u *TokenUsage, rule PromptCounting) (int64, bool) {
+	if rule != PromptInputAndCache {
+		return 0, false
+	}
+	var n int64
+	for _, c := range []int64{u.Input, u.CacheRead, u.CacheWrite, u.Other[OtherCacheWrite1h]} {
+		if c > math.MaxInt64-n {
+			return 0, false
+		}
+		n += c
+	}
+	return n, true
+}
+
+// tier picks the first tier whose bound admits the prompt, and labels it for the ledger.
+func (c *RateCard) tier(prompt int64) (*PromptTier, string) {
+	last := len(c.Tiers) - 1
+	for i := range last {
+		if t := &c.Tiers[i]; prompt <= t.MaxPromptTokens {
+			return t, "≤" + strconv.FormatInt(t.MaxPromptTokens, 10)
+		}
+	}
+	return &c.Tiers[last], ">" + strconv.FormatInt(c.Tiers[last-1].MaxPromptTokens, 10)
 }
 
 // Price treats an invalid card as unresolved_pricing; loaders call Validate to reject bad data.
@@ -96,31 +144,88 @@ func (c *RateCard) Validate() error {
 	case c.EffectiveFrom.IsZero():
 		return errors.New("rate card: zero effective-from time")
 	}
-	for cat, rate := range c.RatesPerMillion {
-		if !slices.Contains(categories, cat) {
-			return fmt.Errorf("rate card: unknown category %q", cat)
+	if len(c.Tiers) == 0 {
+		if c.PromptCounting != "" {
+			return errors.New("rate card: prompt counting rule without tiers")
 		}
-		if rate < 0 {
-			return fmt.Errorf("rate card: negative %s rate", cat)
+		if err := validateRates(c.RatesPerMillion, c.OtherRatesPerMillion, c.ReasoningAtOutputRate); err != nil {
+			return fmt.Errorf("rate card: %w", err)
 		}
+		return nil
 	}
-	for unit, rate := range c.OtherRatesPerMillion {
-		if unit == "" {
-			return errors.New("rate card: other unit with empty name")
-		}
-		if rate < 0 {
-			return fmt.Errorf("rate card: negative %q rate", unit)
-		}
+	switch {
+	case len(c.RatesPerMillion) > 0 || len(c.OtherRatesPerMillion) > 0 || c.ReasoningAtOutputRate:
+		return errors.New("rate card: flat rates set together with tiers")
+	case c.PromptCounting != PromptInputAndCache:
+		return fmt.Errorf("rate card: unknown prompt counting rule %q", c.PromptCounting)
+	case len(c.Tiers) < 2:
+		return errors.New("rate card: a tiered card needs at least two tiers")
 	}
-	if c.ReasoningAtOutputRate {
-		if _, ok := c.RatesPerMillion[CategoryReasoning]; ok {
-			return errors.New("rate card: reasoning rate set together with ReasoningAtOutputRate")
+	first := &c.Tiers[0]
+	for i := range c.Tiers {
+		t := &c.Tiers[i]
+		last := i == len(c.Tiers)-1
+		switch {
+		case last && t.MaxPromptTokens != 0:
+			return errors.New("rate card: the last tier must have no prompt bound")
+		case !last && (t.MaxPromptTokens <= 0 || i > 0 && t.MaxPromptTokens <= c.Tiers[i-1].MaxPromptTokens):
+			return errors.New("rate card: tier prompt bounds must be positive and strictly increasing")
 		}
-		if _, ok := c.RatesPerMillion[CategoryOutput]; !ok {
-			return errors.New("rate card: ReasoningAtOutputRate without an output rate")
+		if err := validateRates(t.RatesPerMillion, t.OtherRatesPerMillion, t.ReasoningAtOutputRate); err != nil {
+			return fmt.Errorf("rate card: tier %d: %w", i+1, err)
+		}
+		if _, ok := t.RatesPerMillion[CategoryInput]; !ok {
+			return fmt.Errorf("rate card: tier %d has no input rate", i+1)
+		}
+		if _, ok := t.RatesPerMillion[CategoryOutput]; !ok {
+			return fmt.Errorf("rate card: tier %d has no output rate", i+1)
+		}
+		if !sameKeys(t.RatesPerMillion, first.RatesPerMillion) || !sameKeys(t.OtherRatesPerMillion, first.OtherRatesPerMillion) ||
+			t.ReasoningAtOutputRate != first.ReasoningAtOutputRate {
+			return fmt.Errorf("rate card: tier %d does not price the same categories as tier 1", i+1)
 		}
 	}
 	return nil
+}
+
+func validateRates(rates map[Category]int64, other map[string]int64, reasoningAtOutputRate bool) error {
+	for cat, rate := range rates {
+		if !slices.Contains(categories, cat) {
+			return fmt.Errorf("unknown category %q", cat)
+		}
+		if rate < 0 {
+			return fmt.Errorf("negative %s rate", cat)
+		}
+	}
+	for unit, rate := range other {
+		if unit == "" {
+			return errors.New("other unit with empty name")
+		}
+		if rate < 0 {
+			return fmt.Errorf("negative %q rate", unit)
+		}
+	}
+	if reasoningAtOutputRate {
+		if _, ok := rates[CategoryReasoning]; ok {
+			return errors.New("reasoning rate set together with ReasoningAtOutputRate")
+		}
+		if _, ok := rates[CategoryOutput]; !ok {
+			return errors.New("ReasoningAtOutputRate without an output rate")
+		}
+	}
+	return nil
+}
+
+func sameKeys[K comparable, V any](a, b map[K]V) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *RateCard) rate(cat Category) (int64, bool) {
@@ -145,6 +250,7 @@ type Valuation struct {
 	Cost       *Money // non-nil exactly when Resolution is Resolved; never negative
 	Source     string // empty if no valid card was given
 	Version    string // empty if no valid card was given
+	Tier       string // the prompt tier priced at, e.g. "≤100000" or ">100000"; empty for a flat card
 	Reason     string
 }
 
@@ -173,6 +279,17 @@ func Price(usage *TokenUsage, card *RateCard) Valuation {
 	}
 
 	v := Valuation{Source: card.Source, Version: card.Version}
+	rates := card
+	if len(card.Tiers) > 0 {
+		prompt, ok := PromptTokens(usage, card.PromptCounting)
+		if !ok {
+			return Valuation{Resolution: UnresolvedUsage, Reason: "prompt token count exceeds int64"}
+		}
+		var t *PromptTier
+		t, v.Tier = card.tier(prompt)
+		rates = &RateCard{RatesPerMillion: t.RatesPerMillion, OtherRatesPerMillion: t.OtherRatesPerMillion,
+			ReasoningAtOutputRate: t.ReasoningAtOutputRate}
+	}
 	unpriced := func(what string) Valuation {
 		v.Resolution = UnresolvedPricing
 		v.Reason = "rate card has no " + what + " rate"
@@ -190,7 +307,7 @@ func Price(usage *TokenUsage, card *RateCard) Valuation {
 		if n == 0 {
 			continue
 		}
-		rate, ok := card.rate(cat)
+		rate, ok := rates.rate(cat)
 		if !ok {
 			return unpriced(string(cat))
 		}
@@ -201,7 +318,7 @@ func Price(usage *TokenUsage, card *RateCard) Valuation {
 		if n == 0 {
 			continue
 		}
-		rate, ok := card.OtherRatesPerMillion[unit]
+		rate, ok := rates.OtherRatesPerMillion[unit]
 		if !ok {
 			return unpriced(fmt.Sprintf("%q", unit))
 		}
