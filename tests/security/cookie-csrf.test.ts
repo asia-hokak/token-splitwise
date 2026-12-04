@@ -1,5 +1,16 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { ALLOWED_ORIGIN, BASE, call, expectStatus, rand, type Res, SESSION_COOKIE } from "./helpers";
+import { ALLOWED_ORIGIN, BASE, call, errorOf, expectStatus, rand, registerUser, type Res, SESSION_COOKIE } from "./helpers";
+
+const DISALLOWED_ORIGINS: [string, string][] = [
+  ["a foreign Origin", "http://evil.example"],
+  ["Origin null", "null"],
+  ["an allowed Origin used as a prefix", `${ALLOWED_ORIGIN}.evil.example`],
+];
+
+function expectForbidden(res: Res): void {
+  expectStatus(res, 403);
+  expect(errorOf(res).code).toBe("forbidden");
+}
 
 function sessionCookie(res: Res): string | undefined {
   return res.headers.getSetCookie().find((c) => c.trim().toLowerCase().startsWith(`${SESSION_COOKIE.toLowerCase()}=`));
@@ -93,37 +104,63 @@ describe.skipIf(!BASE)("cookie sessions require an allow-listed Origin on state 
     expectStatus(res, 201);
   });
 
-  test.each([
-    ["no Origin", undefined],
-    ["a foreign Origin", "http://evil.example"],
-    ["Origin null", "null"],
-    ["an allowed Origin used as a prefix", `${ALLOWED_ORIGIN}.evil.example`],
-  ])("POST /me/api-keys with %s is 403 and creates no key", async (_label, origin) => {
+  test.each<[string, string | undefined]>([["no Origin", undefined], ...DISALLOWED_ORIGINS])("POST /me/api-keys with %s is 403 forbidden and creates no key", async (_label, origin) => {
     const name = `sec csrf ${rand()}`;
-    expectStatus(await call("POST", "/me/api-keys", { headers: withCookie(origin), body: { name } }), 403);
+    expectForbidden(await call("POST", "/me/api-keys", { headers: withCookie(origin), body: { name } }));
     const keys = await call("GET", "/me/api-keys?limit=100", { headers: withCookie() });
     expectStatus(keys, 200);
     expect(keys.body.items.map((k: { name: string }) => k.name)).not.toContain(name);
   });
 
-  test("POST /groups without Origin is 403 and creates no group", async () => {
+  test("POST /groups without Origin is 403 forbidden and creates no group", async () => {
     const name = `sec csrf ${rand()}`;
-    expectStatus(await call("POST", "/groups", { headers: withCookie(), body: { name } }), 403);
+    expectForbidden(await call("POST", "/groups", { headers: withCookie(), body: { name } }));
     const groups = await call("GET", "/groups?limit=100", { headers: withCookie() });
     expectStatus(groups, 200);
     expect(groups.body.items.map((g: { name: string }) => g.name)).not.toContain(name);
   });
 
-  test("DELETE /me/api-keys/{id} with a foreign Origin is 403 and the key survives", async () => {
+  test("DELETE /me/api-keys/{id} with a foreign Origin is 403 forbidden and the key survives", async () => {
     const created = await call("POST", "/me/api-keys", { headers: withCookie(ALLOWED_ORIGIN), body: { name: `sec ${rand()}` } });
     expectStatus(created, 201);
     const del = await call("DELETE", `/me/api-keys/${created.body.id}`, { headers: withCookie("http://evil.example") });
-    expectStatus(del, 403);
+    expectForbidden(del);
     const keys = await call("GET", "/me/api-keys?limit=100", { headers: withCookie() });
     expect(keys.body.items.map((k: { id: string }) => k.id)).toContain(created.body.id);
   });
 
   test("the session cookie is 401 on GET /v1/models", async () => {
     expectStatus(await call("GET", "/v1/models", { headers: withCookie(ALLOWED_ORIGIN) }), 401);
+  });
+});
+
+describe.skipIf(!BASE)("public endpoints refuse a disallowed Origin; bearer requests are not checked", () => {
+  const newAccount = () => {
+    const handle = `sec_${rand()}`;
+    return { handle, display_name: handle, password: `pw-${crypto.randomUUID()}`, session_mode: "bearer" };
+  };
+
+  test.each(DISALLOWED_ORIGINS)("POST /auth/register with %s is 403 forbidden and creates nothing; without Origin the handle then registers", async (_label, origin) => {
+    const account = newAccount();
+    expectForbidden(await call("POST", "/auth/register", { headers: { origin }, body: account }));
+    expectStatus(await call("POST", "/auth/register", { body: account }), 201);
+  });
+
+  test.each(DISALLOWED_ORIGINS)("POST /auth/login with %s is 403 forbidden and opens no session; without Origin it logs in", async (_label, origin) => {
+    const account = newAccount();
+    expectStatus(await call("POST", "/auth/register", { body: account }), 201);
+    const login = { handle: account.handle, password: account.password, session_mode: "bearer" };
+    const refused = await call("POST", "/auth/login", { headers: { origin }, body: login });
+    expectForbidden(refused);
+    expect(refused.body?.token).toBeUndefined();
+    expectStatus(await call("POST", "/auth/login", { body: login }), 200);
+  });
+
+  test("a bearer POST /me/api-keys with a foreign Origin is 201 and the key exists", async () => {
+    const user = await registerUser();
+    const name = `sec bearer ${rand()}`;
+    expectStatus(await call("POST", "/me/api-keys", { token: user.token, headers: { origin: "http://evil.example" }, body: { name } }), 201);
+    const keys = await call("GET", "/me/api-keys?limit=100", { token: user.token });
+    expect(keys.body.items.map((k: { name: string }) => k.name)).toContain(name);
   });
 });
