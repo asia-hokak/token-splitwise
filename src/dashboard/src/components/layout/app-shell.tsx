@@ -17,7 +17,7 @@ export function AppShell() {
     <SidebarProvider>
       <SkipToMain />
       <AppSidebar />
-      <SidebarInset className='@container/content'>
+      <SidebarInset>
         <Outlet />
       </SidebarInset>
     </SidebarProvider>

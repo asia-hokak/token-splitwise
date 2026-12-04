@@ -23,7 +23,7 @@ export function Settings({ tab = 'profile' }: { tab?: SettingsTab }) {
     <>
       <Header title='Settings' />
 
-      <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
+      <Main className='flex max-w-180 flex-1 flex-col gap-4 sm:gap-6'>
         <Tabs key={tab} defaultValue={tab} className='gap-4'>
           <TabsList>
             {settingsTabs.map(({ tab: value, label }) => (
