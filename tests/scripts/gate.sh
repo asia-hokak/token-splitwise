@@ -9,6 +9,7 @@ readonly LIVE_PATTERN='TS_E2E_BASE_URL|from "[^"]*/helpers"'
 readonly RUN_TIMEOUT=${GATE_RUN_TIMEOUT:-900}
 readonly TRUSTED_PROXIES=127.0.0.1/32
 readonly MAX_DURATION_ENV=(TS_UPSTREAM_MAX_DURATION=4s TS_UPSTREAM_HEADER_TIMEOUT=30s TS_UPSTREAM_IDLE_TIMEOUT=30s)
+readonly IDLE_TIMEOUT_ENV=(TS_UPSTREAM_IDLE_TIMEOUT=10s)
 
 usage() {
   cat <<EOF
@@ -29,6 +30,9 @@ Release gate: runs every tests/**/*.test.ts, one run per file and mode, from $RO
   tls           tests/security/tls.test.ts only this way: e2e-env.sh --tls
   max-duration  tests/e2e/max-duration.test.ts only this way, with these in the environment:
                 ${MAX_DURATION_ENV[*]}
+  idle-timeout  tests/e2e/upstream-errors.test.ts only this way, with ${IDLE_TIMEOUT_ENV[*]} in the
+                environment: its stall test waits out the idle timeout, which stays above the
+                header timeout
   trusted-proxies
                 tests/security/trusted-proxies.test.ts again after its live run, with
                 e2e-env.sh --trusted-proxies $TRUSTED_PROXIES
@@ -174,6 +178,9 @@ for file in "${files[@]}"; do
       ;;
     tests/e2e/max-duration.test.ts)
       run "$file" max-duration env "${MAX_DURATION_ENV[@]}" "$E2E" "$worktree" -- bun test "./$file"
+      ;;
+    tests/e2e/upstream-errors.test.ts)
+      run "$file" idle-timeout env "${IDLE_TIMEOUT_ENV[@]}" "$E2E" "$worktree" -- bun test "./$file"
       ;;
     tests/e2e/credential-key.test.ts)
       run "$file" new-key "$E2E" --restart-with-new-key "$worktree" -- bun test "./$file"
