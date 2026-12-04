@@ -97,7 +97,7 @@ function ConfirmDialog(
           />
         </DialogHeader>
         <Show when={hasBody() || error()}>
-          <DialogBody class='flex flex-col gap-3'>
+          <DialogBody class='flex flex-col gap-3 px-4'>
             {body()}
             <Show when={error()}>
               <p role='alert' class='text-[13px] text-v2-state-fg-danger'>
