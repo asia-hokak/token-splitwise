@@ -40,9 +40,15 @@ async function createProvider(owner: User, models: string[], fields: Json): Prom
   return { id: created.id, name, credential };
 }
 
-async function copilot(owner: User, models: string[]): Promise<Provider> {
+async function copilot(owner: User, model: string, wire = "chat_completions"): Promise<Provider> {
   const mock = await mockUpstream();
-  return createProvider(owner, models, { kind: "github_copilot", credential_type: "oauth", subscription: true, base_url: mock.url });
+  return createProvider(owner, [model], {
+    kind: "github_copilot",
+    credential_type: "oauth",
+    subscription: true,
+    base_url: mock.url,
+    wire_apis: { [model]: wire },
+  });
 }
 
 async function codex(owner: User, models: string[], expiresAt = FUTURE, accountId = `e2e-account-${randomHex()}`) {
@@ -119,25 +125,36 @@ describe.skipIf(!BASE || !TEST_BASE)("subscription providers through the proxy",
     return friendsPair();
   });
 
-  test(
-    "GitHub Copilot is called at {base_url}/chat/completions with OpenCode's headers and max_tokens",
-    async () => {
+  test.each([
+    ["chat_completions", "/chat/completions", "max_tokens"],
+    ["responses", "/responses", "max_output_tokens"],
+    ["anthropic_messages", "/v1/messages", "max_tokens"],
+  ])(
+    "GitHub Copilot model on %s is called at {base_url}%s with a bearer token and OpenCode's headers",
+    async (wire, path, capField) => {
       const { lender } = await ready();
-      const p = await copilot(lender, [M("copilot")]);
+      const model = M(`copilot-${wire}`);
+      const p = await copilot(lender, model, wire);
 
-      expectCompletion(await proxy(lender.key, `${p.id}/${M("copilot")}`, { max_completion_tokens: 50 }));
+      expectCompletion(await proxy(lender.key, `${p.id}/${model}`, { max_completion_tokens: 50 }));
+      const plain = await lastCall(p.credential);
+      expect(await proxyStream(lender.key, `${p.id}/${model}`)).toBe(DEFAULT_CONTENT);
+      const streamed = await lastCall(p.credential);
 
-      const up = await lastCall(p.credential);
-      expect(up.path).toBe("/chat/completions");
-      expect(up.headers).toMatchObject({
-        authorization: `Bearer ${p.credential}`,
-        "openai-intent": "conversation-edits",
-        "x-github-api-version": "2026-08-01",
-        "x-initiator": "user",
-        "user-agent": "token-splitwise",
-      });
-      expect(up.body).toMatchObject({ model: M("copilot"), max_tokens: 50 });
-      expect(up.body).not.toHaveProperty("max_completion_tokens");
+      for (const up of [plain, streamed]) {
+        expect(up.path).toBe(path);
+        expect(up.headers).toMatchObject({
+          authorization: `Bearer ${p.credential}`,
+          "openai-intent": "conversation-edits",
+          "x-github-api-version": "2026-08-01",
+          "x-initiator": "user",
+          "user-agent": "token-splitwise",
+        });
+        expect(up.headers).not.toHaveProperty("x-api-key");
+        if (wire === "anthropic_messages") expect(up.headers["anthropic-version"]).toBe("2023-06-01");
+        expect(up.body).not.toHaveProperty("max_completion_tokens");
+      }
+      expect((plain.body as Json)[capField]).toBe(50);
     },
     TEST_TIMEOUT_MS,
   );
@@ -199,7 +216,7 @@ describe.skipIf(!BASE || !TEST_BASE)("subscription providers through the proxy",
     async () => {
       const { lender, borrower } = await ready();
       const mock = await mockUpstream();
-      const p = await copilot(lender, [M("rejected")]);
+      const p = await copilot(lender, M("rejected"));
       const share = await createShare(lender, p.id, borrower, { models: [M("rejected")], request_limit: 10 });
       mock.setScenario(M("rejected"), { status: 401 });
       const rejected = async () => {
