@@ -10,6 +10,7 @@ import {
 } from './config'
 import { failureMessage } from './errors'
 import { isRecord } from './format'
+import { friends } from './friends'
 import { lend } from './lend'
 import { warnOnModelFallback } from './model-fallback'
 import { startNotifier } from './notifier'
@@ -305,6 +306,12 @@ export function setupCommands(
       title: 'Splitwise: balances, expenses and settle up',
       slash: { name: 'splitwise' },
       run: settingsAfter(() => openSplitwise(ctx, env, fetchImpl)),
+    },
+    {
+      id: 'token-splitwise.friends',
+      title: 'Friends: requests, friends and groups',
+      slash: { name: 'friends' },
+      run: run(friends),
     },
   ]
   // "base" mode is inactive while the prompt has focus, so slash completion would miss the commands.

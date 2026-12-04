@@ -32,7 +32,7 @@ const listBorrow: Command = async (_ui, client) => {
 afterEach(removeDataHomes)
 
 describe('setupCommands', () => {
-  test('registers /borrow, /lend and /splitwise as slash commands', () => {
+  test('registers /borrow, /lend, /splitwise and /friends as slash commands', () => {
     const { ctx } = fakeContext()
     let commands: readonly SlashCommand[] = []
     setupCommands(
@@ -49,6 +49,7 @@ describe('setupCommands', () => {
       'borrow',
       'lend',
       'splitwise',
+      'friends',
     ])
     expect(plugin.id).toBe('token-splitwise')
   })
@@ -733,6 +734,7 @@ describe('commands open the Settings screen', () => {
     ['splitwise', 'Settings'],
     ['borrow', 'Open settings'],
     ['lend', 'Open settings'],
+    ['friends', 'Open settings'],
   ])('/%s without a session', async (name, option) => {
     const { shown, run } = registered([option, undefined])
 
