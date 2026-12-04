@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { createApiClient } from "../../../src/opencode-plugin/src/config";
 import { startKeepFresh } from "../../../src/opencode-plugin/src/keep-fresh";
 import { BASE, type User, befriend, call, expectStatus, listItems, rand } from "../../security/helpers";
@@ -52,6 +53,10 @@ const firstParty = (id: string, name: string, baseURL: string, extra: object = {
   settings: { baseURL },
   ...extra,
 });
+// What the plugin keys a remembered login by: a hash of the server and the session, never the token.
+const ownerOf = (user: Lender) => createHash("sha256").update(`${BASE}/api\n${user.session.bearer}`).digest("hex");
+const configOf = (user: Lender) => ({ apiBaseUrl: `${BASE}/api`, proxyBaseUrl: `${BASE}/v1`, sessionToken: user.session.bearer, apiKey: undefined });
+
 const chatModel = (providerID: string, id: string, pkg = COMPATIBLE) => ({ id, modelID: id, providerID, type: "chat", name: id, enabled: true, package: pkg });
 
 describe.skipIf(!BASE)("/lend of a subscription sign-in against the server", () => {
@@ -112,15 +117,34 @@ describe.skipIf(!BASE)("/lend of a subscription sign-in against the server", () 
       expect(shows(JSON.stringify(provider))).toEqual([]);
       expect((await shares()).filter((s) => s.provider.id === provider.id).map((s) => s.grantee.id)).toEqual([pair.borrower.id]);
       expect(run.stored.get("keep-fresh")).toEqual({
-        logins: [{ origin: new URL(BASE!).origin, provider: provider.id, credential: "cred_codex", expires }],
+        logins: [{ origin: new URL(BASE!).origin, owner: ownerOf(pair.lender), provider: provider.id, credential: "cred_codex", expires }],
       });
+      expect(JSON.stringify(run.stored.get("keep-fresh"))).not.toContain(pair.lender.session.bearer);
 
       const renewed = expires + 3_600_000;
+      const renewedList = { credential: { list: async () => [credential({ access: `${access}-renewed`, expires: renewed })] } };
+      // The session switched to another account on the same server: the server answers its PATCH
+      // 404, which must not drop the lender's login.
+      const other = new AbortController();
+      const otherRun = startKeepFresh({
+        client: createApiClient(configOf(pair.borrower)),
+        origin: new URL(BASE!).origin,
+        owner: ownerOf(pair.borrower),
+        opencode: renewedList,
+        storage: run.ctx.storage,
+        signal: other.signal,
+        sleep: async () => other.abort(),
+      });
+      await otherRun;
+      expect(run.stored.get("keep-fresh")).toMatchObject({ logins: [{ provider: provider.id, expires }] });
+      expect(Date.parse((await listed(pair.lender, "/providers")).find((p) => p.id === provider.id)?.credential_expires_at)).toBe(expires);
+
       const controller = new AbortController();
       const keeping = startKeepFresh({
-        client: createApiClient({ apiBaseUrl: `${BASE}/api`, proxyBaseUrl: `${BASE}/v1`, sessionToken: pair.lender.session.bearer, apiKey: undefined }),
+        client: createApiClient(configOf(pair.lender)),
         origin: new URL(BASE!).origin,
-        opencode: { credential: { list: async () => [credential({ access: `${access}-renewed`, expires: renewed })] } },
+        owner: ownerOf(pair.lender),
+        opencode: renewedList,
         storage: run.ctx.storage,
         signal: controller.signal,
       });
