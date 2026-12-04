@@ -31,6 +31,7 @@ const SHARE_MODEL = "plugin-lend-share";
 const ASK_MODEL = "plugin-lend-ask";
 const COUNTER_MODEL = "plugin-lend-counter";
 const PAGED_MODEL = "plugin-lend-paged";
+const OPENCODE_MODEL = "plugin-lend-opencode";
 const DAY_MS = 86_400_000;
 
 describe.skipIf(!BASE)("/lend against the server", () => {
@@ -233,6 +234,60 @@ describe.skipIf(!BASE)("/lend against the server", () => {
 
       const mine = (await shares()).filter((s) => s.provider.id === provider.id);
       expect(mine.map((s) => s.grantee)).toEqual([expect.objectContaining({ type: "group", id: target.id })]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "registers an OpenCode API key on the server and shares it; a second run reuses it without sending the key",
+    async () => {
+      const mock = await mockUpstream();
+      // The server exempts the mock's host:port from its https rule; the plugin wants https.
+      const baseURL = `${mock.url.replace(/^http:/, "https:")}/v1`;
+      const key = `mock-cred-${crypto.randomUUID()}`;
+      const name = `OpenCode GLM ${crypto.randomUUID().slice(0, 6)}`;
+      const opencode = {
+        credentials: [],
+        providers: [
+          {
+            id: "team-glm",
+            name,
+            activation: "enabled",
+            package: "@opencode/ai/providers/openai-compatible",
+            settings: { baseURL, apiKey: key, provider: "team-glm" },
+          },
+        ],
+        models: [{ id: OPENCODE_MODEL, modelID: OPENCODE_MODEL, providerID: "team-glm", type: "chat", name: "GLM", enabled: true }],
+      };
+      const visible = (run: { shown: unknown; toasts: unknown }) => JSON.stringify({ shown: run.shown, toasts: run.toasts });
+      const registered = async () => (await listed(pair.lender, "/providers")).filter((p) => p.display_name === name);
+
+      const first = await slash(
+        pair.lender,
+        "lend",
+        ["Share a provider from OpenCode", name, "Continue", true, borrowerName, "All models", "7 days", "", "Right away", true],
+        { opencode },
+      );
+      expect(first.toasts.map((t) => t.title)).toEqual(["Provider registered", "Shared"]);
+      expect(visible(first)).not.toContain(key);
+      const [provider, ...extra] = await registered();
+      expect(extra).toEqual([]);
+      expect(provider).toMatchObject({
+        kind: "openai_compatible",
+        base_url: baseURL,
+        visibility: "private",
+        subscription: false,
+        credential_set: true,
+        models: [{ id: OPENCODE_MODEL }],
+      });
+      const shared = (await shares()).filter((s) => s.provider.id === provider.id);
+      expect(shared.map((s) => s.grantee.id)).toEqual([pair.borrower.id]);
+
+      const again = await slash(pair.lender, "lend", ["Share a provider from OpenCode", name, true, undefined], { opencode });
+      expect(again.shown.find((s) => s.title === "Already registered")?.message).toContain(name);
+      expect(again.shown.at(-1)?.title).toBe(`Share ${name} with`);
+      expect(visible(again)).not.toContain(key);
+      expect((await registered()).map((p) => p.id)).toEqual([provider.id]);
     },
     TEST_TIMEOUT_MS,
   );

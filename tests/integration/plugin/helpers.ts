@@ -15,7 +15,13 @@ import { BASE, type User, within } from "../../e2e/helpers";
 export type Answer = string | boolean | undefined;
 export type Toast = Parameters<Ui["toast"]["show"]>[0];
 export type Shown = { kind: "alert" | "confirm" | "prompt" | "select"; title: string; message?: string; options?: SelectOption<unknown>[] };
-export type Scripted = { config?: ConfigEntry[]; models?: CatalogModel[]; agents?: { id: string; model?: ModelRef }[] };
+export type OpenCodeLists = { credentials?: unknown[]; providers?: unknown[]; models?: unknown[] };
+export type Scripted = {
+  config?: ConfigEntry[];
+  models?: CatalogModel[];
+  agents?: { id: string; model?: ModelRef }[];
+  opencode?: OpenCodeLists;
+};
 
 const COMMAND_TIMEOUT_MS = 30_000;
 
@@ -55,6 +61,7 @@ export function scriptedTui(answers: Answer[] = [], scripted: Scripted = {}) {
         const option = options.find((o) => o.title === answer);
         if (!option)
           throw (scriptError = new Error(`"${title}" has no option "${answer}"; options: ${options.map((o) => o.title).join(" | ")}`));
+        if (option.disabled) throw (scriptError = new Error(`"${title}": option "${answer}" is disabled`));
         return option.value;
       },
     },
@@ -72,7 +79,13 @@ export function scriptedTui(answers: Answer[] = [], scripted: Scripted = {}) {
         return [value, async (mutate: (draft: Value) => void) => mutate(value)] as const;
       },
     },
-    client: { config: { get: async () => scripted.config ?? [] }, rpc: () => ({ reload: async () => undefined }) },
+    client: {
+      config: { get: async () => scripted.config ?? [] },
+      credential: { list: async () => scripted.opencode?.credentials ?? [] },
+      provider: { list: async () => ({ location: {}, data: scripted.opencode?.providers ?? [] }) },
+      model: { list: async () => ({ location: {}, data: scripted.opencode?.models ?? [] }) },
+      rpc: () => ({ reload: async () => undefined }),
+    },
     data: {
       on: (type, handler) => {
         const set = handlers.get(type) ?? new Set();
@@ -104,8 +117,8 @@ export function selectOptions(shown: Shown[], title: string): SelectOption<unkno
 }
 
 // Runs a slash command the way OpenCode does, and fails on any error toast or unused answer.
-export async function slash(user: User, name: string, answers: Answer[]) {
-  const tui = scriptedTui(answers);
+export async function slash(user: User, name: string, answers: Answer[], scripted: Scripted = {}) {
+  const tui = scriptedTui(answers, scripted);
   setupCommands(tui.ctx, envFor(user), fetch, async () => undefined);
   const command = tui.commands().find((c) => c.slash.name === name);
   if (!command) throw new Error(`no /${name} command registered`);
