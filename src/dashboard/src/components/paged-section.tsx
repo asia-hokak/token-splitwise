@@ -24,6 +24,7 @@ type Page<T> = { items: T[]; next_cursor?: string | null }
 type PagedSectionProps<T> = {
   query: UseInfiniteQueryResult<InfiniteData<Page<T>>>
   loadingLabel: string
+  loadingLayout?: 'list' | 'table'
   errorTitle: string
   empty: React.ReactNode
   children: (items: T[]) => React.ReactNode
@@ -95,17 +96,25 @@ export function toastError(
 export function PagedSection<T>({
   query,
   loadingLabel,
+  loadingLayout,
   errorTitle,
   empty,
   children,
 }: PagedSectionProps<T>) {
-  if (query.isPending) return <LoadingState label={loadingLabel} rows={3} />
+  if (query.isPending) {
+    return <LoadingState label={loadingLabel} layout={loadingLayout} />
+  }
   if (!query.data) {
+    const retryCanWork =
+      !isUnauthorized(query.error) &&
+      !isStatus(query.error, 403) &&
+      !isStatus(query.error, 404)
     return (
       <ErrorState
         title={errorTitle}
         description={errorMessage(query.error)}
-        onRetry={() => void query.refetch()}
+        onRetry={retryCanWork ? () => void query.refetch() : undefined}
+        retrying={query.isFetching}
       />
     )
   }
@@ -114,19 +123,21 @@ export function PagedSection<T>({
   if (items.length === 0) return empty
 
   return (
-    <div className='flex flex-col gap-3'>
+    <div className='flex flex-col gap-2'>
       {children(items)}
       {query.isFetchNextPageError && (
-        <p role='alert' className='text-sm text-destructive'>
+        <p role='alert' className='text-destructive'>
           {errorMessage(query.error)}
         </p>
       )}
       {query.hasNextPage && (
         <Button
           variant='outline'
-          className='self-center'
-          disabled={query.isFetchingNextPage}
-          onClick={() => void query.fetchNextPage()}
+          className='self-start'
+          aria-disabled={query.isFetchingNextPage}
+          onClick={() => {
+            if (!query.isFetchingNextPage) void query.fetchNextPage()
+          }}
         >
           {query.isFetchingNextPage && (
             <LoaderCircle aria-hidden className='animate-spin' />

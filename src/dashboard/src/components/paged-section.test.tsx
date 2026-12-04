@@ -1,8 +1,14 @@
 import { setSecureContext } from '@/test/secure-context'
+import {
+  QueryClient,
+  QueryClientProvider,
+  useInfiniteQuery,
+} from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ApiError } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
 import { NetworkError } from '@/lib/api'
-import { errorMessage } from './paged-section'
+import { PagedSection, errorMessage } from './paged-section'
 
 describe('errorMessage', () => {
   test('a validation failure names each rejected field and why', () => {
@@ -142,5 +148,86 @@ describe('errorMessage', () => {
 
   test('anything else falls back to a generic message', () => {
     expect(errorMessage('boom')).toBe('Something went wrong. Try again.')
+  })
+})
+
+type Page = { items: string[]; next_cursor?: string | null }
+
+function renderSection(fetchPage: (cursor: string | null) => Promise<Page>) {
+  function Section() {
+    const query = useInfiniteQuery({
+      queryKey: ['items'],
+      queryFn: ({ pageParam }) => fetchPage(pageParam),
+      initialPageParam: null as string | null,
+      getNextPageParam: (last) => last.next_cursor ?? undefined,
+    })
+    return (
+      <PagedSection
+        query={query}
+        loadingLabel='Loading items…'
+        errorTitle="Couldn't load items."
+        empty={<p>No items</p>}
+      >
+        {(items) => (
+          <ul aria-label='Items'>
+            {items.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        )}
+      </PagedSection>
+    )
+  }
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <Section />
+    </QueryClientProvider>
+  )
+}
+
+describe('PagedSection', () => {
+  test('a list that is gone offers no Retry', async () => {
+    renderSection(() =>
+      Promise.reject(new ApiError(404, 'not_found', 'not found'))
+    )
+    const gone = await screen.findByRole('alert')
+    expect(gone.textContent).toContain("Couldn't load items.")
+    expect(screen.queryByRole('button') === null).toBe(true)
+  })
+
+  test('a server failure offers Retry', async () => {
+    renderSection(() =>
+      Promise.reject(new ApiError(500, 'internal', 'internal server error'))
+    )
+    await screen.findByRole('alert')
+    screen.getByRole('button', { name: 'Try again' })
+  })
+
+  test('Load more sits under the list and keeps focus while it loads', async () => {
+    let release: (page: Page) => void = () => {}
+    renderSection((cursor) =>
+      cursor === null
+        ? Promise.resolve({ items: ['a'], next_cursor: 'c2' })
+        : new Promise<Page>((resolve) => (release = resolve))
+    )
+    const more = await screen.findByRole('button', { name: 'Load more' })
+    const list = screen.getByRole('list', { name: 'Items' })
+    expect(
+      list.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+
+    more.focus()
+    fireEvent.click(more)
+    await waitFor(() => expect(more.getAttribute('aria-disabled')).toBe('true'))
+    expect(document.activeElement === more).toBe(true)
+
+    release({ items: ['b'] })
+    await screen.findByText('b')
+    expect(screen.queryByRole('button', { name: 'Load more' }) === null).toBe(
+      true
+    )
   })
 })
