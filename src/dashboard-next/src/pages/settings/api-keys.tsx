@@ -2,6 +2,7 @@ import { For, Show, createSignal } from 'solid-js'
 import { unwrap } from '@token-splitwise/sdk'
 import { confirm } from '@/components/confirm'
 import { DateOnly, DateTime } from '@/components/date-time'
+import { showDialog } from '@/components/focus'
 import { ListRow, RowList } from '@/components/list-row'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states'
@@ -34,7 +35,9 @@ export function ConnectOpenCodeCard() {
         <Button
           variant='contrast'
           icon='link'
-          onClick={() => void dialog.show(() => <ConnectOpenCodeDialog />)}
+          onClick={() =>
+            void showDialog(dialog, () => <ConnectOpenCodeDialog />)
+          }
         >
           Connect OpenCode
         </Button>
@@ -201,7 +204,7 @@ export function ApiKeysSection() {
         <Button
           variant='contrast'
           icon='plus'
-          onClick={() => void dialog.show(() => <CreateApiKeyDialog />)}
+          onClick={() => void showDialog(dialog, () => <CreateApiKeyDialog />)}
         >
           Create key
         </Button>

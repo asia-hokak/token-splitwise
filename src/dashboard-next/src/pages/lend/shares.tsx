@@ -2,6 +2,7 @@ import { For, Show, createSignal } from 'solid-js'
 import type { components } from '@token-splitwise/sdk'
 import { confirm } from '@/components/confirm'
 import { dotted } from '@/components/dotted'
+import { showDialog } from '@/components/focus'
 import { ListRow, RowList, type RowMenuItem } from '@/components/list-row'
 import { Money } from '@/components/money'
 import { PagedSection } from '@/components/paged-section'
@@ -120,7 +121,8 @@ function ShareRow(props: { share: Share }) {
       ? [
           {
             label: 'Edit',
-            onSelect: () => dialog.show(() => <ShareDialog share={share()} />),
+            onSelect: () =>
+              showDialog(dialog, () => <ShareDialog share={share()} />),
           },
         ]
       : []),
@@ -206,7 +208,9 @@ export function SharesSection() {
             variant='contrast'
             icon='share'
             disabled={providers().size === 0}
-            onClick={() => dialog.show(() => <ShareDialog share={null} />)}
+            onClick={() =>
+              showDialog(dialog, () => <ShareDialog share={null} />)
+            }
           >
             Share a provider
           </Button>

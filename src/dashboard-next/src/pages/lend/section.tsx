@@ -18,16 +18,3 @@ export function Section(
     </section>
   )
 }
-
-// A removed row takes its menu button, where the closing dialog would return
-// focus, with it; keep focus in the page.
-export function keepFocusInPage() {
-  const active = document.activeElement
-  const kept =
-    active &&
-    active !== document.body &&
-    active.isConnected &&
-    !active.closest('[data-component="dialog-v2"]')
-  if (kept) return
-  document.getElementById('content')?.focus({ preventScroll: true })
-}

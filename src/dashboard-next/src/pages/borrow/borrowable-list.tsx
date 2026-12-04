@@ -1,5 +1,6 @@
 import { For } from 'solid-js'
 import { dotted } from '@/components/dotted'
+import { showDialog } from '@/components/focus'
 import { ListRow, RowList } from '@/components/list-row'
 import { Money } from '@/components/money'
 import { StatusBadge } from '@/components/share-status'
@@ -28,7 +29,9 @@ function PrimaryAction(props: { borrowable: Borrowable }) {
         variant='outline'
         aria-label={`Ask ${owner.display_name} for ${provider.display_name}`}
         onClick={() =>
-          void dialog.show(() => <AskDialog borrowable={props.borrowable} />)
+          void showDialog(dialog, () => (
+            <AskDialog borrowable={props.borrowable} />
+          ))
         }
       >
         Ask
@@ -41,7 +44,7 @@ function PrimaryAction(props: { borrowable: Borrowable }) {
         variant='outline'
         aria-label={`Use ${provider.display_name}`}
         onClick={() =>
-          void dialog.show(() => (
+          void showDialog(dialog, () => (
             <UseDialog provider={provider} share={share} />
           ))
         }

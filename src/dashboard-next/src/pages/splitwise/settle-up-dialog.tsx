@@ -8,6 +8,7 @@ import {
   on,
 } from 'solid-js'
 import { ApiError, parsePositiveAmount } from '@token-splitwise/sdk'
+import { showDialog } from '@/components/focus'
 import { TextField } from '@/components/text-field'
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key'
 import { useMe } from '@/hooks/use-me'
@@ -46,7 +47,7 @@ export type SettleUpDefaults = {
 export function useSettleUp() {
   const dialog = useDialog()
   return (defaults: SettleUpDefaults) =>
-    void dialog.show(() => <SettleUpDialog defaults={defaults} />)
+    void showDialog(dialog, () => <SettleUpDialog defaults={defaults} />)
 }
 
 function isRequestAmount(text: string) {

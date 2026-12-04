@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitleGroup,
 } from '@/vendor/opencode-ui/src/overlays/dialog/dialog'
+import { showDialog } from './focus'
 
 export type ConfirmOptions = {
   title: string
@@ -33,7 +34,8 @@ export function confirm(
   const id = `confirm-${++next}`
   let confirmed = false
   return new Promise((resolve) => {
-    void dialog.show(
+    void showDialog(
+      dialog,
       () => (
         <ConfirmDialog
           {...options}

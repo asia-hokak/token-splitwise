@@ -2,6 +2,7 @@ import { For, Match, Show, Switch, createSignal } from 'solid-js'
 import type { components } from '@token-splitwise/sdk'
 import { confirm } from '@/components/confirm'
 import { DateOnly } from '@/components/date-time'
+import { showDialog } from '@/components/focus'
 import { ListRow, RowList } from '@/components/list-row'
 import { Money } from '@/components/money'
 import { PagedSection } from '@/components/paged-section'
@@ -315,7 +316,7 @@ export function GroupDetail(props: { groupId: string; onBack: () => void }) {
   const removeMember = useRemoveGroupMember(() => props.groupId)
 
   function edit(current: Group) {
-    void dialog.show(() => (
+    void showDialog(dialog, () => (
       <GroupFormDialog
         group={current}
         onSubmit={async (values) => {

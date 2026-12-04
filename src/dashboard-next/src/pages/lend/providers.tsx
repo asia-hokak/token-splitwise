@@ -4,6 +4,7 @@ import type { components } from '@token-splitwise/sdk'
 import { confirm } from '@/components/confirm'
 import { DateOnly } from '@/components/date-time'
 import { dotted } from '@/components/dotted'
+import { showDialog } from '@/components/focus'
 import { ListRow, RowList } from '@/components/list-row'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states'
@@ -15,7 +16,7 @@ import { Badge } from '@/vendor/opencode-ui/src/data-display/badge/badge'
 import { isPayPerUse, visibilityLabels } from './data'
 import { ProviderDialog } from './provider-dialog'
 import { useDeleteProvider, useProviders } from './queries'
-import { Section, keepFocusInPage } from './section'
+import { Section } from './section'
 
 type Provider = components['schemas']['Provider']
 
@@ -25,7 +26,7 @@ function ProviderRow(props: { provider: Provider }) {
   const provider = () => props.provider
   const subscription = () => !isPayPerUse(provider().kind)
   const edit = (focusCredential = false) =>
-    dialog.show(() => (
+    showDialog(dialog, () => (
       <ProviderDialog provider={provider()} focusCredential={focusCredential} />
     ))
 
@@ -48,7 +49,6 @@ function ProviderRow(props: { provider: Provider }) {
       title:
         result === 'gone' ? `${name} was already removed.` : `${name} deleted.`,
     })
-    keepFocusInPage()
   }
 
   return (
@@ -117,7 +117,9 @@ export function ProvidersSection() {
         <Button
           icon='plus'
           variant='contrast'
-          onClick={() => dialog.show(() => <ProviderDialog provider={null} />)}
+          onClick={() =>
+            showDialog(dialog, () => <ProviderDialog provider={null} />)
+          }
         >
           Add provider
         </Button>

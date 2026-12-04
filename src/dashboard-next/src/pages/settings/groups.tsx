@@ -1,4 +1,5 @@
 import { For, Show, createSignal } from 'solid-js'
+import { showDialog } from '@/components/focus'
 import { ListRow, RowList } from '@/components/list-row'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states'
@@ -22,7 +23,7 @@ export function GroupsSection() {
   const [selectedId, setSelectedId] = createSignal<string>()
 
   function openCreate() {
-    void dialog.show(() => (
+    void showDialog(dialog, () => (
       <GroupFormDialog
         onSubmit={async ({ name, description }) => {
           try {

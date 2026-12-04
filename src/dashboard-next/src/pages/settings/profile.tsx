@@ -1,6 +1,7 @@
 import { For, type JSX, Match, Show, Switch } from 'solid-js'
 import { confirm } from '@/components/confirm'
 import { DateOnly } from '@/components/date-time'
+import { showDialog } from '@/components/focus'
 import { ErrorState, LoadingState } from '@/components/states'
 import { TextField } from '@/components/text-field'
 import { createAuthForm } from '@/features/auth/auth-form'
@@ -108,7 +109,9 @@ export function SecurityCard() {
       >
         <Button
           variant='outline'
-          onClick={() => void dialog.show(() => <ChangePasswordDialog />)}
+          onClick={() =>
+            void showDialog(dialog, () => <ChangePasswordDialog />)
+          }
         >
           Change password
         </Button>

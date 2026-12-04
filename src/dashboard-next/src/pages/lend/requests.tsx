@@ -3,6 +3,7 @@ import type { components } from '@token-splitwise/sdk'
 import { confirm } from '@/components/confirm'
 import { DateOnly } from '@/components/date-time'
 import { dotted } from '@/components/dotted'
+import { showDialog } from '@/components/focus'
 import { ListRow, RowList } from '@/components/list-row'
 import { PagedSection } from '@/components/paged-section'
 import { ShareRequestStatus } from '@/components/share-status'
@@ -110,7 +111,7 @@ function RequestRow(props: {
               {
                 label: 'Counter',
                 onSelect: () =>
-                  dialog.show(() => (
+                  showDialog(dialog, () => (
                     <CounterDialog
                       request={request()}
                       provider={props.provider}
