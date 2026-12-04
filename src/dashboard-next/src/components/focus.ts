@@ -4,7 +4,7 @@ import type { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
 // Where focus goes when the element holding it is removed: its nearest
 // focusable container (a tab panel, or <main id="content">), as React's
 // useReturnFocus did.
-function containerOf(element: Element | null | undefined) {
+export function containerOf(element: Element | null | undefined) {
   return element?.parentElement?.closest<HTMLElement>('[tabindex]') ?? null
 }
 
@@ -13,6 +13,13 @@ function focusContainer(container: HTMLElement | null) {
     ? container
     : document.getElementById('content')
   target?.focus({ preventScroll: true })
+}
+
+// For a control that unmounts once its fetch succeeds.
+export function refocusIfLost(container: HTMLElement | null) {
+  const active = document.activeElement
+  if (active && active !== document.body) return
+  focusContainer(container)
 }
 
 // The vendored dialog returns focus to its opener only while that is still in

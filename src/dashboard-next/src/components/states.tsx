@@ -1,7 +1,8 @@
-import { type JSX, Show } from 'solid-js'
+import { type JSX, Show, onCleanup } from 'solid-js'
 import { Icon } from '@opencode/ui/icon'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { Loader } from '@/vendor/opencode-ui/src/feedback/loader/loader'
+import { containerOf, refocusIfLost } from './focus'
 
 export function LoadingState(props: { label?: string }) {
   return (
@@ -26,8 +27,16 @@ export function ErrorState(props: {
   onRetry?: () => void
   retrying?: boolean
 }) {
+  let root: HTMLDivElement | undefined
+  // Set by Try again, which unmounts once its retry succeeds and so drops
+  // focus to <body>.
+  let retryContainer: HTMLElement | null | undefined
+  onCleanup(() => {
+    const container = retryContainer
+    if (container !== undefined) queueMicrotask(() => refocusIfLost(container))
+  })
   return (
-    <div role='alert' class={centred}>
+    <div ref={(element) => (root = element)} role='alert' class={centred}>
       <Icon name='circle-exclamation' class='text-v2-state-fg-danger' />
       <p class='font-medium text-v2-text-text-base'>{props.title}</p>
       <Show when={props.description}>
@@ -41,7 +50,9 @@ export function ErrorState(props: {
             variant={props.retrying ? 'loading' : 'neutral'}
             aria-disabled={props.retrying}
             onClick={() => {
-              if (!props.retrying) retry()()
+              if (props.retrying) return
+              retryContainer = containerOf(root)
+              retry()()
             }}
           >
             Try again

@@ -7,6 +7,7 @@ import {
   retryCanWork,
 } from '@/lib/paging'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
+import { containerOf, refocusIfLost } from './focus'
 import { ErrorState, LoadingState } from './states'
 
 // One cursor-paged list from usePagedQuery: loading, error with retry, empty,
@@ -23,26 +24,14 @@ export function PagedSection<T>(props: {
 }) {
   const items = () => pagedItems(props.query)
   let region: HTMLDivElement | undefined
-  let refocus = false
-  // Try again and Load more unmount once their fetch succeeds, which drops
-  // keyboard focus to <body>: move it to the nearest focusable container (a
-  // tab panel, or <main id="content">).
+  let loadingMore = false
+  // Load more unmounts once the last page arrives, which drops focus to
+  // <body>.
   createEffect(() => {
-    if (props.query.isFetching || !refocus) return
-    refocus = false
-    if (document.activeElement && document.activeElement !== document.body)
-      return
-    const target =
-      region?.closest<HTMLElement>('[tabindex]') ??
-      document.getElementById('content')
-    target?.focus({ preventScroll: true })
+    if (props.query.isFetching || !loadingMore) return
+    loadingMore = false
+    refocusIfLost(containerOf(region))
   })
-  const keepingFocus = (fetch: () => Promise<unknown>) => () => {
-    refocus = true
-    void fetch()
-  }
-  const retry = (fetch: () => Promise<unknown>) =>
-    retryCanWork(props.query.error) ? keepingFocus(fetch) : undefined
 
   return (
     <div ref={(element) => (region = element)} class='flex flex-col'>
@@ -55,7 +44,11 @@ export function PagedSection<T>(props: {
             title={props.errorTitle}
             description={errorMessage(props.query.error)}
             retrying={props.query.isFetching}
-            onRetry={retry(() => props.query.refetch())}
+            onRetry={
+              retryCanWork(props.query.error)
+                ? () => void props.query.refetch()
+                : undefined
+            }
           />
         </Match>
         <Match when={pagedStatus(props.query) === 'empty'}>{props.empty}</Match>
@@ -72,8 +65,9 @@ export function PagedSection<T>(props: {
               variant={props.query.isFetchingNextPage ? 'loading' : 'neutral'}
               aria-disabled={props.query.isFetchingNextPage}
               onClick={() => {
-                if (!props.query.isFetchingNextPage)
-                  keepingFocus(() => props.query.fetchNextPage())()
+                if (props.query.isFetchingNextPage) return
+                loadingMore = true
+                void props.query.fetchNextPage()
               }}
             >
               Load more
