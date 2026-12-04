@@ -1,11 +1,13 @@
 import { unwrap } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
-import { ENV, SESSION, fakeContext, stubFetch } from './test-support'
+import type { Config } from './config'
+import { ENV, KEY, SESSION, fakeContext, stubFetch } from './test-support'
 import plugin, {
   type Command,
   type SlashCommand,
   runCommand,
   setupCommands,
+  warnIfProxyKeyRefused,
 } from './tui'
 
 const listBorrow: Command = async (_ui, client) => {
@@ -138,5 +140,86 @@ describe('runCommand', () => {
     expect(toasts.map((toast) => toast.message)).toEqual([
       'Something unexpected went wrong. Try again, or use the dashboard.',
     ])
+  })
+})
+
+describe('warnIfProxyKeyRefused', () => {
+  const CONFIG: Config = {
+    apiBaseUrl: 'https://splitwise.test/api',
+    proxyBaseUrl: 'https://splitwise.test/v1',
+    sessionToken: SESSION,
+    apiKey: KEY,
+  }
+
+  test('shows one warning toast without the key when the server refuses it', async () => {
+    const { ctx, toasts } = fakeContext()
+    const { fetchImpl, requests } = stubFetch(() =>
+      Response.json(
+        { error: { code: 'unauthorized', message: `bad key ${KEY}` } },
+        { status: 401 }
+      )
+    )
+
+    await warnIfProxyKeyRefused(ctx.ui, CONFIG, fetchImpl)
+
+    expect(requests[0]?.url).toBe('https://splitwise.test/v1/models')
+    expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${KEY}`)
+    expect(requests[0]?.redirect).toBe('error')
+    expect(toasts).toEqual([
+      {
+        title: 'Token Splitwise',
+        message:
+          "The server refused TOKEN_SPLITWISE_API_KEY (HTTP 401). Create a key in the dashboard's Settings → API keys, set it, then restart OpenCode.",
+        variant: 'warning',
+      },
+    ])
+    expect(JSON.stringify(toasts)).not.toContain(KEY)
+  })
+
+  test('names the server origin when it cannot be reached', async () => {
+    const { ctx, toasts } = fakeContext()
+    const { fetchImpl } = stubFetch(() => {
+      throw new TypeError(`ECONNREFUSED; Authorization: Bearer ${KEY}`)
+    })
+
+    await warnIfProxyKeyRefused(ctx.ui, CONFIG, fetchImpl)
+
+    expect(toasts).toEqual([
+      {
+        title: 'Token Splitwise',
+        message:
+          "Token Splitwise couldn't reach https://splitwise.test to load its models. Check TOKEN_SPLITWISE_URL and that the server is running, then restart OpenCode.",
+        variant: 'warning',
+      },
+    ])
+    expect(JSON.stringify(toasts)).not.toContain(KEY)
+  })
+
+  test('stays quiet when the server lists the models', async () => {
+    const { ctx, toasts } = fakeContext()
+    const { fetchImpl, requests } = stubFetch(() =>
+      Response.json({ object: 'list', data: [] })
+    )
+
+    await warnIfProxyKeyRefused(ctx.ui, CONFIG, fetchImpl)
+
+    expect(requests).toHaveLength(1)
+    expect(toasts).toEqual([])
+  })
+
+  test('makes no request when no key is configured', async () => {
+    const { ctx, toasts } = fakeContext()
+    const { fetchImpl, requests } = stubFetch(() =>
+      Response.json({}, { status: 401 })
+    )
+
+    await warnIfProxyKeyRefused(
+      ctx.ui,
+      { ...CONFIG, apiKey: undefined },
+      fetchImpl
+    )
+
+    expect(requests).toHaveLength(0)
+    expect(toasts).toEqual([])
   })
 })
