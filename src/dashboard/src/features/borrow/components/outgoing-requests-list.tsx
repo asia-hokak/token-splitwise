@@ -1,12 +1,12 @@
 import type { components } from '@token-splitwise/sdk'
 import { Button } from '@/components/ui/button'
 import { DateOnly } from '@/components/date-time'
+import { dotted } from '@/components/dotted'
 import { ListRow, RowList } from '@/components/list-row'
 import { Money } from '@/components/money'
 import { StatusBadge, shareRequestStatuses } from '@/components/share-status'
 import { formatPeriod } from '@/components/share-terms'
 import { useBorrow } from './borrow-provider'
-import { dotted } from './dotted'
 
 type ShareRequest = components['schemas']['ShareRequest']
 type ShareTerms = components['schemas']['ShareTerms']

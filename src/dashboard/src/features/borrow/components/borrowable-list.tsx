@@ -1,5 +1,6 @@
 import type { components } from '@token-splitwise/sdk'
 import { Button } from '@/components/ui/button'
+import { dotted } from '@/components/dotted'
 import { ListRow, RowList } from '@/components/list-row'
 import { Money } from '@/components/money'
 import { providerKindLabels } from '@/components/provider-kind'
@@ -7,7 +8,6 @@ import { StatusBadge } from '@/components/share-status'
 import { formatPeriod } from '@/components/share-terms'
 import { accessStatus, canAsk } from '../data/data'
 import { useBorrow } from './borrow-provider'
-import { dotted } from './dotted'
 import { GroupMembers } from './group-members'
 
 type Borrowable = components['schemas']['Borrowable']
