@@ -98,8 +98,8 @@ describe.skipIf(!BASE)("group isolation", () => {
     expect((await listItems(B, "/borrow")).map((b) => b.provider.id)).not.toContain(g2OnlyProviderId);
   });
 
-  test("B does not see the G2-only provider in /borrow?group_id=G2", async () => {
-    expect((await listItems(B, `/borrow?group_id=${g2}`)).map((b) => b.provider.id)).not.toContain(g2OnlyProviderId);
+  test('B, not in G2, gets 404 not_found for /borrow?group_id=G2 ("404 if you are not a member")', async () => {
+    expectNotFound(await call("GET", `/borrow?group_id=${g2}`, { token: B.token }));
   });
 
   test("B cannot ask for access to the G2-only provider (404)", async () => {
