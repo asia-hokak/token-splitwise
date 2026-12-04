@@ -20,6 +20,7 @@ import {
 import { runCommand } from './tui'
 
 type BalanceSummary = components['schemas']['BalanceSummary']
+type Group = components['schemas']['Group']
 type Settlement = components['schemas']['Settlement']
 type UsageEvent = components['schemas']['UsageEvent']
 
@@ -90,10 +91,19 @@ function settlement(overrides: Partial<Settlement> = {}): Settlement {
   }
 }
 
+const alpha: Group = {
+  id: 'g_1',
+  name: 'Alpha team',
+  member_count: 2,
+  my_role: 'member',
+  created_at: '2026-01-01T00:00:00Z',
+}
+
 interface Fixture {
   balances?: BalanceSummary
   usage?: UsageEvent[]
   settlements?: Settlement[]
+  members?: (typeof me)[]
   nextCursor?: string | null
   onPost?: (request: Request) => Response
 }
@@ -102,6 +112,7 @@ function server({
   balances = summary,
   usage: events = [],
   settlements = [],
+  members = [me, bob],
   nextCursor = null,
   onPost = (request) =>
     Response.json(settlement({ status: 'confirmed' }), {
@@ -117,6 +128,17 @@ function server({
       return Response.json({ items: events, next_cursor: nextCursor })
     if (route === 'GET /api/settlements')
       return Response.json({ items: settlements, next_cursor: nextCursor })
+    if (route === 'GET /api/groups')
+      return Response.json({ items: [alpha], next_cursor: null })
+    if (route === `GET /api/groups/${alpha.id}/members`)
+      return Response.json({
+        items: members.map((user) => ({
+          user,
+          role: 'member',
+          joined_at: '2026-01-01T00:00:00Z',
+        })),
+        next_cursor: null,
+      })
     if (request.method === 'POST') return onPost(request)
     return Response.json(
       { error: { code: 'not_found', message: 'not found' } },
@@ -141,7 +163,6 @@ describe('balanceMessage', () => {
         'Groups',
         '  Alpha team: you owe $2.245875001',
         '  g_2: settled up',
-        'Settle group balances on the dashboard.',
       ].join('\n')
     )
   })
@@ -317,7 +338,11 @@ describe('settlementChoices', () => {
       status: 'confirmed',
       resolved_at: '2026-12-03T12:00:00Z',
     })
-    const choices = settlementChoices([outgoing, done, settlement()], ME)
+    const choices = settlementChoices(
+      [outgoing, done, settlement()],
+      ME,
+      new Map()
+    )
 
     expect(
       choices.map(({ title, description, footer, category }) => ({
@@ -348,6 +373,22 @@ describe('settlementChoices', () => {
     ])
   })
 
+  test('names the group a payment was made in, as the dashboard does', () => {
+    const choices = settlementChoices(
+      [
+        settlement({ group_id: alpha.id, note: 'pizza' }),
+        settlement({ id: 'st_gone', group_id: 'g_gone', status: 'confirmed' }),
+      ],
+      ME,
+      new Map([[alpha.id, alpha.name]])
+    )
+
+    expect(choices.map((choice) => choice.description)).toEqual([
+      'confirm or reject · Group: Alpha team · pizza',
+      "confirmed · A group you're not in",
+    ])
+  })
+
   test('keeps the amount in view when the other person has the longest name', () => {
     const long = { ...bob, display_name: LONGEST_NAME }
     const amount = usd('123456.123456789')
@@ -356,7 +397,8 @@ describe('settlementChoices', () => {
         settlement({ from: long, amount }),
         settlement({ id: 'st_out', from: me, to: long, amount }),
       ],
-      ME
+      ME,
+      new Map()
     ).map((choice) => choice.title)
 
     expect(titles).toEqual([
@@ -451,12 +493,6 @@ describe('/splitwise', () => {
 
     await runCommand(ctx, ENV, fetchImpl, splitwise)
 
-    expect(
-      shown[1]?.options?.map(({ title, description }) => ({
-        title,
-        description,
-      }))
-    ).toEqual([{ title: 'Carol', description: 'you owe $0.004125' }])
     expect(shown.find((dialog) => dialog.kind === 'confirm')?.message).toBe(
       'Record that you paid Carol $0.004125? Balances change only after Carol confirms.'
     )
@@ -539,22 +575,124 @@ describe('/splitwise', () => {
     ])
   })
 
-  test('Settle up with no friend owed points group balances to the dashboard', async () => {
+  test('Settle up lists the friends and groups you owe', async () => {
+    const { ctx, shown } = fakeContext(['Settle up', undefined])
+    const { fetchImpl } = server()
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expect(
+      shown[1]?.options?.map(({ title, description }) => ({
+        title,
+        description,
+      }))
+    ).toEqual([
+      { title: 'Carol', description: 'you owe $0.004125' },
+      { title: 'Alpha team', description: 'group · you owe $2.245875001' },
+    ])
+  })
+
+  test('Settle up in a group pays the chosen member with the group_id', async () => {
+    const { ctx, shown, toasts } = fakeContext([
+      'Settle up',
+      'Alpha team',
+      'Bob',
+      '2',
+      true,
+    ])
+    const { fetchImpl, requests } = server({
+      onPost: () =>
+        Response.json(
+          settlement({
+            from: me,
+            to: bob,
+            group_id: alpha.id,
+            amount: usd('2'),
+          }),
+          { status: 201 }
+        ),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expect(shown[2]?.title).toBe('Pay whom in Alpha team?')
+    expect(shown[2]?.options?.map((option) => option.title)).toEqual(['Bob'])
+    expect(shown[3]).toEqual({
+      kind: 'prompt',
+      title: 'Pay Bob in Alpha team',
+      description:
+        'You owe $2.245875001 in Alpha team. Enter the amount you paid Bob.',
+    })
+    expect(shown[4]?.message).toBe(
+      'Record that you paid Bob $2.00 in Alpha team? Balances change only after Bob confirms.'
+    )
+    const [post] = posts(requests)
+    expect(new URL(post!.url).pathname).toBe('/api/settlements')
+    expect(post!.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/)
+    expect(await post!.json()).toEqual({
+      to_user_id: bob.id,
+      group_id: alpha.id,
+      amount: usd('2'),
+    })
+    expect(toasts).toEqual([
+      {
+        title: 'Payment recorded',
+        message:
+          'Recorded $2.00 paid to Bob in Alpha team. Balances change once Bob confirms.',
+        variant: 'success',
+      },
+    ])
+  })
+
+  test('a group with no one else to pay says so and sends nothing', async () => {
+    const { ctx, toasts } = fakeContext(['Settle up', 'Alpha team'])
+    const { fetchImpl, requests } = server({ members: [me] })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expect(posts(requests)).toEqual([])
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'No one else is in this group.',
+    ])
+  })
+
+  test('a group payment refused as out of scope says so', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Settle up',
+      'Alpha team',
+      'Bob',
+      '1',
+      true,
+    ])
+    const { fetchImpl } = server({
+      onPost: () =>
+        Response.json(
+          { error: { code: 'not_found', message: 'not found' } },
+          { status: 404 }
+        ),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      "You can't pay Bob in Alpha team anymore: they're not in it and your balance with them there is settled.",
+    ])
+  })
+
+  test('Settle up with nothing owed says so', async () => {
     const { ctx, shown, toasts } = fakeContext(['Settle up'])
-    const groupOnly = {
+    const owed = {
       ...summary,
       entries: summary.entries.filter(
-        (entry) => entry.counterparty.type === 'group'
+        (entry) => !entry.net.amount.startsWith('-')
       ),
     }
-    const { fetchImpl } = server({ balances: groupOnly })
+    const { fetchImpl } = server({ balances: owed })
 
     await runCommand(ctx, ENV, fetchImpl, splitwise)
 
     expect(shown).toHaveLength(1)
-    expect(toasts[0]?.message).toBe(
-      'You do not owe any friend. Settle group balances on the dashboard.'
-    )
+    expect(toasts[0]?.message).toBe('You do not owe any friend or group.')
   })
 
   test.each([
@@ -578,6 +716,32 @@ describe('/splitwise', () => {
       expect(toasts).toEqual([
         { title: 'Settlements', message, variant: 'success' },
       ])
+    }
+  )
+
+  test.each([
+    ['Confirm', 'confirm'],
+    ['Reject', 'reject'],
+  ])(
+    'Settlements: %s a group payment addressed to me',
+    async (answer, decision) => {
+      const { ctx, shown } = fakeContext([
+        'Settlements',
+        '$1.25 from Bob',
+        answer,
+      ])
+      const { fetchImpl, requests } = server({
+        settlements: [settlement({ id: 'st_g', group_id: alpha.id })],
+      })
+
+      await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+      expect(shown[1]?.options?.[0]?.description).toBe(
+        'confirm or reject · Group: Alpha team'
+      )
+      expect(
+        posts(requests).map((request) => new URL(request.url).pathname)
+      ).toEqual([`/api/settlements/st_g/${decision}`])
     }
   )
 

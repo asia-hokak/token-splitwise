@@ -31,12 +31,15 @@ type UserRef = components['schemas']['UserRef']
 type View = (ui: Ui, client: ApiClient) => Promise<void>
 
 interface Debt {
-  readonly userId: string
+  readonly id: string
   readonly name: string
   readonly owed: bigint
+  readonly group: boolean
 }
 
 export const LIST_LIMIT = 50
+// The contract's largest page: a settlement's group missing from it is named as one you left.
+const GROUPS_LIMIT = 100
 export const AWAITING_YOU = 'Waiting for your confirmation'
 const TITLE = 'Splitwise'
 
@@ -60,7 +63,7 @@ export async function splitwise(
       {
         title: 'Settle up',
         value: settleUp,
-        description: 'Record a payment to a friend',
+        description: 'Record a payment to a friend or group member',
       },
       {
         title: 'Settlements',
@@ -106,11 +109,7 @@ async function showExpenses(ui: Ui, client: ApiClient): Promise<void> {
 async function settleUp(ui: Ui, client: ApiClient): Promise<void> {
   const owing = debts(await unwrap(client.GET('/balances')))
   if (owing.length === 0) {
-    info(
-      ui,
-      'Settle up',
-      'You do not owe any friend. Settle group balances on the dashboard.'
-    )
+    info(ui, 'Settle up', 'You do not owe any friend or group.')
     return
   }
   const debt = await ui.dialog.select({
@@ -118,14 +117,20 @@ async function settleUp(ui: Ui, client: ApiClient): Promise<void> {
     options: owing.map((item) => ({
       title: item.name,
       value: item,
-      description: `you owe ${usd(item.owed)}`,
+      description: `${item.group ? 'group · ' : ''}you owe ${usd(item.owed)}`,
     })),
   })
   if (debt === undefined) return
+  const payee = debt.group
+    ? await groupMember(ui, client, debt)
+    : { id: debt.id, name: debt.name }
+  if (payee === undefined) return
+  const where = debt.group ? ` in ${debt.name}` : ''
   const typed = await ui.dialog.prompt({
-    title: `Pay ${debt.name}`,
-    description: `You owe ${usd(debt.owed)}. Enter the amount you paid.`,
-    placeholder: formatAmount(debt.owed),
+    title: `Pay ${payee.name}${where}`,
+    description: `You owe ${usd(debt.owed)}${where}. Enter the amount you paid ${payee.name}.`,
+    // A group's net is not owed to any one member, so it is no amount to suggest.
+    ...(!debt.group && { placeholder: formatAmount(debt.owed) }),
   })
   if (typed === undefined) return
   const amount = parseUsd(typed)
@@ -136,34 +141,71 @@ async function settleUp(ui: Ui, client: ApiClient): Promise<void> {
   }
   const confirmed = await ui.dialog.confirm({
     title: 'Settle up',
-    message: `Record that you paid ${debt.name} ${usd(amount)}? Balances change only after ${debt.name} confirms.`,
+    message: `Record that you paid ${payee.name} ${usd(amount)}${where}? Balances change only after ${payee.name} confirms.`,
     label: { confirm: 'Record payment' },
   })
   if (confirmed !== true) return
   const settlement = await unwrap(
     client.POST('/settlements', {
       params: { header: { 'Idempotency-Key': crypto.randomUUID() } },
-      body: { to_user_id: debt.userId, amount },
+      body: {
+        to_user_id: payee.id,
+        ...(debt.group && { group_id: debt.id }),
+        amount,
+      },
     })
   ).catch((error: unknown) => {
     if (error instanceof ApiError && error.status === 404)
       throw new CommandError(
-        `You can't pay ${debt.name} anymore: you're not friends and your balance with them is settled.`
+        debt.group
+          ? `You can't pay ${payee.name}${where} anymore: they're not in it and your balance with them there is settled.`
+          : `You can't pay ${payee.name} anymore: you're not friends and your balance with them is settled.`
       )
     throw error
   })
   success(
     ui,
     'Payment recorded',
-    `Recorded ${usd(settlement.amount)} paid to ${debt.name}. Balances change once ${debt.name} confirms.`
+    `Recorded ${usd(settlement.amount)} paid to ${payee.name}${where}. Balances change once ${payee.name} confirms.`
   )
 }
 
-async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
+async function groupMember(
+  ui: Ui,
+  client: ApiClient,
+  group: Debt
+): Promise<{ id: string; name: string } | undefined> {
   const [me, page] = await Promise.all([
     unwrap(client.GET('/me')),
     unwrap(
+      client.GET('/groups/{groupId}/members', {
+        params: { path: { groupId: group.id }, query: { limit: LIST_LIMIT } },
+      })
+    ),
+  ])
+  const others = page.items.filter(({ user }) => user.id !== me.id)
+  if (others.length === 0) {
+    info(ui, 'Settle up', 'No one else is in this group.')
+    return undefined
+  }
+  return ui.dialog.select({
+    title: listTitle(`Pay whom in ${group.name}?`, page.next_cursor),
+    options: others.map(({ user }) => ({
+      title: person(user),
+      value: { id: user.id, name: person(user) },
+      description: `@${plain(user.handle)}`,
+    })),
+  })
+}
+
+async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
+  const [me, page, groups] = await Promise.all([
+    unwrap(client.GET('/me')),
+    unwrap(
       client.GET('/settlements', { params: { query: { limit: LIST_LIMIT } } })
+    ),
+    unwrap(
+      client.GET('/groups', { params: { query: { limit: GROUPS_LIMIT } } })
     ),
   ])
   if (page.items.length === 0) {
@@ -174,7 +216,11 @@ async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
     ui,
     {
       title: listTitle('Settlements', page.next_cursor),
-      options: settlementChoices(page.items, me.id),
+      options: settlementChoices(
+        page.items,
+        me.id,
+        new Map(groups.items.map((group) => [group.id, group.name]))
+      ),
     },
     'xlarge'
   )
@@ -259,7 +305,6 @@ export function balanceMessage(summary: BalanceSummary): string {
       const name = label(counterparty.display_name, counterparty.id)
       lines.push(`  ${name}: ${net(balance)}`)
     }
-    if (type === 'group') lines.push('Settle group balances on the dashboard.')
   }
   if (summary.entries.length === 0) {
     lines.push(
@@ -275,11 +320,10 @@ export function balanceMessage(summary: BalanceSummary): string {
 function debts(summary: BalanceSummary): Debt[] {
   return summary.entries.flatMap(({ counterparty, net: balance }) => {
     const nano = nanoOf(balance)
-    if (counterparty.type !== 'user' || nano === undefined || nano >= 0n) {
-      return []
-    }
+    if (nano === undefined || nano >= 0n) return []
     const name = label(counterparty.display_name, counterparty.id)
-    return [{ userId: counterparty.id, name, owed: -nano }]
+    const group = counterparty.type === 'group'
+    return [{ id: counterparty.id, name, owed: -nano, group }]
   })
 }
 
@@ -349,16 +393,20 @@ function awaitsMe(settlement: Settlement, myId: string): boolean {
 
 export function settlementChoices(
   settlements: readonly Settlement[],
-  myId: string
+  myId: string,
+  groupNames: ReadonlyMap<string, string>
 ): SelectOption<Settlement>[] {
   const waiting = settlements.filter((item) => awaitsMe(item, myId))
   const rest = settlements.filter((item) => !awaitsMe(item, myId))
-  return [...waiting, ...rest].map((item) => settlementChoice(item, myId))
+  return [...waiting, ...rest].map((item) =>
+    settlementChoice(item, myId, groupNames)
+  )
 }
 
 function settlementChoice(
   settlement: Settlement,
-  myId: string
+  myId: string,
+  groupNames: ReadonlyMap<string, string>
 ): SelectOption<Settlement> {
   const amount = usd(settlement.amount)
   const incoming = settlement.to.id === myId
@@ -368,13 +416,22 @@ function settlementChoice(
       : incoming
         ? 'confirm or reject'
         : 'awaiting confirmation'
-  const note = plain(settlement.note)
+  const groupName = groupNames.get(settlement.group_id ?? '')
+  const details = [
+    status,
+    settlement.group_id === undefined
+      ? ''
+      : groupName === undefined
+        ? "A group you're not in"
+        : `Group: ${label(groupName, settlement.group_id)}`,
+    plain(settlement.note),
+  ]
   return {
     title: incoming
       ? `${amount} from ${person(settlement.from)}`
       : `${amount} to ${person(settlement.to)}`,
     value: settlement,
-    description: note === '' ? status : `${status} · ${note}`,
+    description: details.filter(Boolean).join(' · '),
     footer: day(settlement.resolved_at ?? settlement.created_at),
     category: awaitsMe(settlement, myId) ? AWAITING_YOU : 'History',
   }
