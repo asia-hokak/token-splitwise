@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { describedText } from '@/test/aria'
 import { type Handler, serveRoutes } from '@/test/fetch-mock'
 import { page } from '@/test/page'
@@ -109,6 +110,25 @@ describe('Settings page', () => {
       button: 0,
     })
     await screen.findByText('Laptop')
+  })
+
+  test('follows the tab search param when it changes on the same page', async () => {
+    serve({
+      'GET /api/me': () => Response.json(ME),
+      'GET /api/me/api-keys': () => Response.json(page([KEY])),
+    })
+    let navigate = (_tab: 'api-keys') => {}
+    function Route() {
+      const [tab, setTab] = useState<'profile' | 'api-keys'>('profile')
+      navigate = setTab
+      return <Settings tab={tab} />
+    }
+    renderPage(<Route />)
+    await screen.findByText('@me')
+    act(() => navigate('api-keys'))
+    await screen.findByText('Laptop')
+    const selected = screen.getByRole('tab', { selected: true })
+    expect(selected.textContent).toBe('API keys')
   })
 
   test('the tab search param picks a known tab and ignores anything else', () => {

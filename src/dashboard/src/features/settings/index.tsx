@@ -32,7 +32,7 @@ export function Settings({ tab = 'profile' }: { tab?: SettingsTab }) {
             Your profile, security, API keys, friends and groups.
           </p>
         </div>
-        <Tabs defaultValue={tab} className='gap-4'>
+        <Tabs key={tab} defaultValue={tab} className='gap-4'>
           <TabsList>
             <TabsTrigger value='profile'>Profile</TabsTrigger>
             <TabsTrigger value='api-keys'>API keys</TabsTrigger>

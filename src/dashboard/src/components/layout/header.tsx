@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { Separator } from '@/components/ui/separator'
 import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
+import { CommandPalette } from '@/components/command-palette'
 
 export function Header({ children }: { children: React.ReactNode }) {
   const [offset, setOffset] = useState(0)
@@ -45,6 +46,7 @@ export function Header({ children }: { children: React.ReactNode }) {
         />
         <Separator orientation='vertical' className='h-6' />
         {children}
+        <CommandPalette />
       </div>
     </header>
   )
