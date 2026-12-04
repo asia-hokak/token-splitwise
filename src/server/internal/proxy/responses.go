@@ -13,12 +13,8 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
 
-func (u upstream) doResponses(ctx context.Context, w http.ResponseWriter, req parsedRequest) (result, error) {
-	body, err := responsesRequestBody(req)
-	if err != nil {
-		return result{}, err
-	}
-	endpoint, err := u.endpoint("responses")
+func (u upstream) doResponses(ctx context.Context, w http.ResponseWriter, req parsedRequest, endpoint string) (result, error) {
+	body, err := responsesRequestBody(req, u.Kind != kindChatGPTCodex)
 	if err != nil {
 		return result{}, err
 	}
@@ -285,13 +281,14 @@ var responsesFields = []string{
 
 const responsesMinOutputTokens = 16
 
-func responsesRequestBody(req parsedRequest) ([]byte, error) {
+// The ChatGPT Codex backend rejects any output limit, so it gets none (outputLimit false).
+func responsesRequestBody(req parsedRequest, outputLimit bool) ([]byte, error) {
 	for _, name := range slices.Sorted(maps.Keys(req.Fields)) {
 		if present(req.Fields, name) && !slices.Contains(responsesFields, name) {
 			return nil, invalid(name, "not supported for Responses API providers")
 		}
 	}
-	if req.MaxOutputTokens < responsesMinOutputTokens {
+	if outputLimit && req.MaxOutputTokens < responsesMinOutputTokens {
 		return nil, invalid("max_tokens", "must be at least 16 for Responses API providers")
 	}
 	var messages []openAIMessage
@@ -334,10 +331,12 @@ func responsesRequestBody(req parsedRequest) ([]byte, error) {
 	}
 
 	body := map[string]any{
-		"model":             req.UpstreamModel,
-		"input":             input,
-		"max_output_tokens": req.MaxOutputTokens,
-		"store":             false,
+		"model": req.UpstreamModel,
+		"input": input,
+		"store": false,
+	}
+	if outputLimit {
+		body["max_output_tokens"] = req.MaxOutputTokens
 	}
 	if req.Stream {
 		body["stream"] = true

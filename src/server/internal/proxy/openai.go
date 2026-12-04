@@ -10,12 +10,8 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
 
-func (u upstream) doOpenAI(ctx context.Context, w http.ResponseWriter, req parsedRequest) (result, error) {
+func (u upstream) doOpenAI(ctx context.Context, w http.ResponseWriter, req parsedRequest, endpoint string) (result, error) {
 	body, err := openAIRequestBody(u.Kind, req)
-	if err != nil {
-		return result{}, err
-	}
-	endpoint, err := u.endpoint("chat/completions")
 	if err != nil {
 		return result{}, err
 	}

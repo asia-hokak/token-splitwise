@@ -185,11 +185,12 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancelCause(r.Context())
 	defer cancel(nil)
 	unregister := h.registry.register(adm.ShareID, userID, cancel)
-	up := upstream{Kind: adm.ProviderKind, BaseURL: adm.BaseURL, Credential: adm.Credential, Client: h.client,
-		IdleTimeout: h.d.IdleTimeout, MaxDuration: h.d.MaxDuration}
+	up := upstream{Kind: adm.ProviderKind, BaseURL: adm.BaseURL, Credential: adm.Credential, AccountID: adm.AccountID,
+		WireAPI: adm.WireAPI, Client: h.client, IdleTimeout: h.d.IdleTimeout, MaxDuration: h.d.MaxDuration}
 	res, err := up.do(ctx, w, req)
 	unregister()
 	clear(adm.Credential)
+	clear(adm.AccountID)
 
 	if res.Contacted {
 		h.record(r.Context(), userID, model, start, adm, res)

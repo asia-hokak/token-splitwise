@@ -13,12 +13,8 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 )
 
-func (u upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req parsedRequest) (result, error) {
+func (u upstream) doAnthropic(ctx context.Context, w http.ResponseWriter, req parsedRequest, endpoint string) (result, error) {
 	body, err := anthropicRequestBody(req)
-	if err != nil {
-		return result{}, err
-	}
-	endpoint, err := u.endpoint("messages")
 	if err != nil {
 		return result{}, err
 	}

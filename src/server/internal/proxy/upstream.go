@@ -27,6 +27,15 @@ const (
 	kindOpenAI           = "openai"
 	kindOpenAICompatible = "openai_compatible"
 	kindAnthropic        = "anthropic"
+	kindGitHubCopilot    = "github_copilot"
+	kindChatGPTCodex     = "chatgpt_codex"
+	kindOpenCodeGo       = "opencode_go"
+)
+
+const (
+	wireChatCompletions   = "chat_completions"
+	wireResponses         = "responses"
+	wireAnthropicMessages = "anthropic_messages"
 )
 
 const (
@@ -36,9 +45,8 @@ const (
 )
 
 const (
-	defaultOpenAIBaseURL    = "https://api.openai.com/v1"
-	defaultAnthropicBaseURL = "https://api.anthropic.com/v1"
-	anthropicVersion        = "2023-06-01"
+	anthropicVersion  = "2023-06-01"
+	copilotAPIVersion = "2026-08-01"
 
 	maxModelChars   = 64 + 1 + 128 // an id, a slash and a model name
 	maxOutputTokens = 1_000_000
@@ -49,6 +57,16 @@ const (
 	maxResponseBytes = 10 << 20
 	maxEventBytes    = 1 << 20
 )
+
+// The base for a kind whose provider stores none: fixed for anthropic, openai and opencode_go, a
+// default that a stored base_url overrides for github_copilot and chatgpt_codex.
+var defaultBaseURLs = map[string]string{
+	kindOpenAI:        "https://api.openai.com/v1",
+	kindAnthropic:     "https://api.anthropic.com/v1",
+	kindGitHubCopilot: "https://api.githubcopilot.com",
+	kindChatGPTCodex:  "https://chatgpt.com/backend-api/codex",
+	kindOpenCodeGo:    "https://opencode.ai/inference/go",
+}
 
 var (
 	// errUpstream maps to 502 upstream_error; its message never carries the upstream body.
@@ -71,9 +89,11 @@ func invalid(field, msg string) error { return &validationError{Field: field, Me
 
 type upstream struct {
 	Kind string
-	// Required for openai_compatible; empty means the public API for first-party kinds.
+	// Required for openai_compatible; empty means the kind's base in defaultBaseURLs.
 	BaseURL    string
 	Credential []byte
+	AccountID  []byte // chatgpt_codex only
+	WireAPI    string // opencode_go only: the model's wire API
 	// From newClient; never http.DefaultClient, which follows redirects.
 	Client *http.Client
 	// The longest silence allowed while reading a response body; 0 means none.
@@ -275,17 +295,25 @@ func (u upstream) do(ctx context.Context, w http.ResponseWriter, req parsedReque
 	if req.UpstreamModel == "" || req.MaxOutputTokens < 1 {
 		return result{}, errors.New("proxy: upstream model and max output tokens must be set")
 	}
+	if u.Kind == kindChatGPTCodex && len(u.AccountID) == 0 {
+		return result{}, errors.New("proxy: chatgpt_codex provider has no account id")
+	}
+	wire, path, err := u.route()
+	if err != nil {
+		return result{}, err
+	}
+	endpoint, err := u.endpoint(path)
+	if err != nil {
+		return result{}, err
+	}
 	var res result
-	var err error
-	switch {
-	case u.ResponsesAPI:
-		res, err = u.doResponses(ctx, w, req)
-	case u.Kind == kindOpenAI, u.Kind == kindOpenAICompatible:
-		res, err = u.doOpenAI(ctx, w, req)
-	case u.Kind == kindAnthropic:
-		res, err = u.doAnthropic(ctx, w, req)
-	default:
-		return result{}, fmt.Errorf("proxy: unknown provider kind %q", u.Kind)
+	switch wire {
+	case wireResponses:
+		res, err = u.doResponses(ctx, w, req, endpoint)
+	case wireChatCompletions:
+		res, err = u.doOpenAI(ctx, w, req, endpoint)
+	case wireAnthropicMessages:
+		res, err = u.doAnthropic(ctx, w, req, endpoint)
 	}
 	if res.Outcome != outcomeCompleted {
 		// Counts seen before an interruption are partial (Anthropic's message_start, or a
@@ -295,15 +323,38 @@ func (u upstream) do(ctx context.Context, w http.ResponseWriter, req parsedReque
 	return res, err
 }
 
+// route picks the wire API and its path below the base. An opencode_go model without a known
+// wire API is an error, never a guess.
+func (u upstream) route() (wire, path string, err error) {
+	if u.ResponsesAPI {
+		return wireResponses, "responses", nil
+	}
+	switch u.Kind {
+	case kindOpenAI, kindOpenAICompatible, kindGitHubCopilot:
+		return wireChatCompletions, "chat/completions", nil
+	case kindAnthropic:
+		return wireAnthropicMessages, "messages", nil
+	case kindChatGPTCodex:
+		return wireResponses, "responses", nil
+	case kindOpenCodeGo:
+		switch u.WireAPI {
+		case wireChatCompletions:
+			return u.WireAPI, "openai/v1/chat/completions", nil
+		case wireResponses:
+			return u.WireAPI, "openai/v1/responses", nil
+		case wireAnthropicMessages:
+			return u.WireAPI, "anthropic/v1/messages", nil
+		}
+		return "", "", fmt.Errorf("proxy: opencode_go model has unknown wire API %q", u.WireAPI)
+	}
+	return "", "", fmt.Errorf("proxy: unknown provider kind %q", u.Kind)
+}
+
 func (u upstream) endpoint(path string) (string, error) {
 	base := u.BaseURL
 	if base == "" {
-		switch u.Kind {
-		case kindOpenAI:
-			base = defaultOpenAIBaseURL
-		case kindAnthropic:
-			base = defaultAnthropicBaseURL
-		default:
+		base = defaultBaseURLs[u.Kind]
+		if base == "" {
 			return "", errors.New("proxy: provider has no base URL")
 		}
 	}
@@ -337,6 +388,7 @@ func (u upstream) send(ctx context.Context, res *result, endpoint string, body [
 	}
 	hr.Header.Set("Content-Type", "application/json")
 	setAuth(hr.Header)
+	u.setKindHeaders(hr.Header)
 	resp, err := u.Client.Do(hr)
 	// WroteRequest(nil) runs before the transport reports the write done, and the header
 	// timer starts only after that, so a header timeout always counts as contacted. A dial,
@@ -367,6 +419,21 @@ func (u upstream) send(ctx context.Context, res *result, endpoint string, body [
 		return nil, fmt.Errorf("%w: status %d", errUpstream, resp.StatusCode)
 	}
 	return resp, nil
+}
+
+// The values OpenCode sends for these subscriptions, except a User-Agent of our own.
+func (u upstream) setKindHeaders(h http.Header) {
+	switch u.Kind {
+	case kindGitHubCopilot:
+		h.Set("Openai-Intent", "conversation-edits")
+		h.Set("X-GitHub-Api-Version", copilotAPIVersion)
+		h.Set("x-initiator", "user")
+		h.Set("User-Agent", "token-splitwise")
+	case kindChatGPTCodex:
+		h.Set("chatgpt-account-id", string(u.AccountID))
+		h.Set("originator", "opencode")
+		h.Set("x-codex-beta-features", "remote_compaction_v2")
+	}
 }
 
 // Cancellation wins over the error it caused.
