@@ -43,20 +43,21 @@ GATE_SHARD=i/N runs only the i-th of every N files of the sorted list, with all 
 file's modes, so every run is in exactly one shard (integers, 1 <= i <= N; a shard with no
 files is an error). --list prints the files the gate (or the shard) would run, and exits.
 
-Runs are sequential: at most one harness server and its containers exist at a time, and the
-gate stops if a finished run left a container behind. Each run is limited to
-GATE_RUN_TIMEOUT seconds (default 900), then sent SIGTERM so e2e-env.sh cleans up; exit 124.
+GATE_JOBS=n (default 2) runs up to n runs at once, each with its own server and containers;
+GATE_JOBS=1 runs them one at a time. The gate stops if a finished run left a container
+behind. Each run is limited to GATE_RUN_TIMEOUT seconds (default 900), then sent SIGTERM so
+e2e-env.sh cleans up; exit 124.
 
-Prints one line per run (verdict, file, mode, counts, exit code, server log or run log) and a
-total. A run fails if it exits non-zero, times out, reports a failure, or neither passes nor
-fails a test.
+Prints one line per run, in run order (verdict, file, mode, counts, exit code, server log or
+run log), and a total. A run fails if it exits non-zero, times out, reports a failure, or
+neither passes nor fails a test.
 
 The server is built once into \$ROOT/tmp/runtime/gate-<id>/server, removed at exit, and
 passed to every run but dns-stub as TS_E2E_SERVER_BIN.
 
 Files: each run's output is kept at \$ROOT/tmp/logs/gate-<id>/<n>.log.
 Exit status: 0 if every run passed; 1 otherwise; 2 on a usage error; 130/143 on INT/TERM, which
-are passed on to the run in flight and waited for, so e2e-env.sh cleans up first.
+are passed on to the runs in flight and waited for, so e2e-env.sh cleans up first.
 EOF
 }
 
@@ -91,6 +92,8 @@ if [[ -v GATE_SHARD ]]; then
   ((${#selected[@]})) || usage_error "GATE_SHARD=$GATE_SHARD selects none of the ${#files[@]} test files"
   files=("${selected[@]}")
 fi
+max_jobs=${GATE_JOBS:-2}
+[[ $max_jobs =~ ^[1-9][0-9]{0,2}$ ]] || usage_error "GATE_JOBS must be a positive integer, got '$max_jobs'"
 if ((list)); then
   printf '%s\n' "${files[@]}"
   exit 0
@@ -108,19 +111,21 @@ BIN_DIR=$ROOT/tmp/runtime/gate-$gate_id
 mkdir -p -- "$LOG_DIR" "$BIN_DIR"
 trap 'rm -rf -- "$BIN_DIR"' EXIT
 
-runs=0 failed=0 total_pass=0 total_skip=0 total_fail=0 child=
+failed=0 total_pass=0 total_skip=0 total_fail=0
+declare -A run_of=()
 
-stop() { # <signal> <status>
+halt() { # <signal> <status>: passes the signal on to every run in flight, waits for them, exits
   trap '' INT TERM
-  if [[ -n $child ]]; then
-    kill -s "$1" "$child" 2>/dev/null || true
+  local pid
+  for pid in "${!run_of[@]}"; do kill -s "$1" "$pid" 2>/dev/null || true; done
+  for pid in "${!run_of[@]}"; do
     # A second signal pending from before the trap '' ends wait early; the run must be gone.
-    while kill -0 "$child" 2>/dev/null; do wait "$child" || true; done
-  fi
+    while kill -0 "$pid" 2>/dev/null; do wait "$pid" || true; done
+  done
   exit "$2"
 }
-trap 'stop INT 130' INT
-trap 'stop TERM 143' TERM
+trap 'halt INT 130' INT
+trap 'halt TERM 143' TERM
 
 if ! (
   cd -- "$worktree/src/server" &&
@@ -136,21 +141,61 @@ count() { # <pass|skip|fail> <log>: the sum of bun's summary lines of that kind
   sed -nE "s/^ *([0-9]+) $1\$/\\1/p" "$2" | awk '{ n += $1 } END { print n + 0 }'
 }
 
-run() { # <file> <mode> <command...>
-  local file=$1 mode=$2 rc=0 pass skip fail where id verdict=ok
-  shift 2
-  runs=$((runs + 1))
-  local log=$LOG_DIR/$runs.log
-  # Backgrounded: bash defers traps while a foreground child runs, so stop() could not forward.
-  timeout --foreground -k 60 "$RUN_TIMEOUT" "$@" >"$log" 2>&1 &
-  child=$!
-  wait "$child" || rc=$?
-  child=
-  ((rc != 130 && rc != 143)) || exit "$rc"
+modes() { # <file>: the modes the gate runs it in, one per line, in order
+  case $1 in
+    tests/security/rate-limit.test.ts) echo rate-limit ;;
+    tests/security/rebinding.test.ts) echo dns-stub ;;
+    tests/security/tls.test.ts) echo tls ;;
+    tests/e2e/max-duration.test.ts) echo max-duration ;;
+    tests/e2e/upstream-errors.test.ts) echo idle-timeout ;;
+    tests/e2e/credential-key.test.ts) echo new-key ;;
+    *)
+      if ! grep -qE "$LIVE_PATTERN" "$1"; then
+        echo offline
+        return
+      fi
+      echo live
+      case $1 in
+        tests/security/routing.test.ts) echo no-dashboard ;;
+        tests/security/hsts.test.ts) echo https-public-url ;;
+        tests/security/trusted-proxies.test.ts) echo trusted-proxies ;;
+      esac
+      ;;
+  esac
+}
+
+command_of() { # <file> <mode>: sets cmd to the run's command
+  local bun_test=(bun test "./$1")
+  case $2 in
+    offline) cmd=("${bun_test[@]}") ;;
+    live) cmd=("$E2E" "$worktree" -- "${bun_test[@]}") ;;
+    rate-limit) cmd=("$E2E" "$worktree" -- env TS_E2E_RATE_LIMIT=1 "${bun_test[@]}") ;;
+    dns-stub) cmd=(env -u TS_E2E_SERVER_BIN "$E2E" --dns-stub "$worktree" -- "${bun_test[@]}") ;;
+    tls) cmd=("$E2E" --tls "$worktree" -- "${bun_test[@]}") ;;
+    max-duration) cmd=(env "${MAX_DURATION_ENV[@]}" "$E2E" "$worktree" -- "${bun_test[@]}") ;;
+    idle-timeout) cmd=(env "${IDLE_TIMEOUT_ENV[@]}" "$E2E" "$worktree" -- "${bun_test[@]}") ;;
+    new-key) cmd=("$E2E" --restart-with-new-key "$worktree" -- "${bun_test[@]}") ;;
+    no-dashboard) cmd=("$E2E" --no-dashboard "$worktree" -- "${bun_test[@]}") ;;
+    https-public-url) cmd=("$E2E" --https-public-url "$worktree" -- "${bun_test[@]}") ;;
+    trusted-proxies) cmd=("$E2E" --trusted-proxies "$TRUSTED_PROXIES" "$worktree" -- "${bun_test[@]}") ;;
+  esac
+}
+
+start() { # <n>: starts run n (from 0) in the background
+  local cmd
+  command_of "${run_file[$1]}" "${run_mode[$1]}"
+  # Backgrounded: bash defers traps while a foreground child runs, so halt() could not forward.
+  timeout --foreground -k 60 "$RUN_TIMEOUT" "${cmd[@]}" >"$LOG_DIR/$(($1 + 1)).log" 2>&1 &
+  run_of[$!]=$1
+}
+
+finish() { # <n> <exit code>: checks the finished run n and records its line
+  local n=$1 rc=$2 file=${run_file[$1]} log=$LOG_DIR/$(($1 + 1)).log pass skip fail where id verdict=ok
+  ((rc != 130 && rc != 143)) || halt TERM "$rc"
   id=$(sed -nE 's/^e2e-env: starting .* as ts-test-e2e-([0-9a-f]+)$/\1/p' "$log")
   if [[ -n $id && -n $(docker ps -aq --filter "name=$id") ]]; then
-    printf 'gate: error: run %d (%s) left containers named *%s*; stopping\n' "$runs" "$file" "$id" >&2
-    exit 1
+    printf 'gate: error: run %d (%s) left containers named *%s*; stopping\n' $((n + 1)) "$file" "$id" >&2
+    halt TERM 1
   fi
   pass=$(count pass "$log") skip=$(count skip "$log") fail=$(count fail "$log")
   where=$(sed -n 's/^e2e-env: server log: //p' "$log" | tail -n 1)
@@ -161,47 +206,31 @@ run() { # <file> <mode> <command...>
     failed=$((failed + 1))
   fi
   total_pass=$((total_pass + pass)) total_skip=$((total_skip + skip)) total_fail=$((total_fail + fail))
-  printf '%-4s %-48s %-12s pass=%-3d skip=%-3d fail=%-3d exit=%-3d %s\n' \
-    "$verdict" "$file" "$mode" "$pass" "$skip" "$fail" "$rc" "$where"
+  line[n]=$(printf '%-4s %-48s %-12s pass=%-3d skip=%-3d fail=%-3d exit=%-3d %s' \
+    "$verdict" "$file" "${run_mode[n]}" "$pass" "$skip" "$fail" "$rc" "$where")
 }
 
+run_file=() run_mode=() line=()
 for file in "${files[@]}"; do
-  case $file in
-    tests/security/rate-limit.test.ts)
-      run "$file" rate-limit "$E2E" "$worktree" -- env TS_E2E_RATE_LIMIT=1 bun test "./$file"
-      ;;
-    tests/security/rebinding.test.ts)
-      run "$file" dns-stub env -u TS_E2E_SERVER_BIN "$E2E" --dns-stub "$worktree" -- bun test "./$file"
-      ;;
-    tests/security/tls.test.ts)
-      run "$file" tls "$E2E" --tls "$worktree" -- bun test "./$file"
-      ;;
-    tests/e2e/max-duration.test.ts)
-      run "$file" max-duration env "${MAX_DURATION_ENV[@]}" "$E2E" "$worktree" -- bun test "./$file"
-      ;;
-    tests/e2e/upstream-errors.test.ts)
-      run "$file" idle-timeout env "${IDLE_TIMEOUT_ENV[@]}" "$E2E" "$worktree" -- bun test "./$file"
-      ;;
-    tests/e2e/credential-key.test.ts)
-      run "$file" new-key "$E2E" --restart-with-new-key "$worktree" -- bun test "./$file"
-      ;;
-    *)
-      if ! grep -qE "$LIVE_PATTERN" "$file"; then
-        run "$file" offline bun test "./$file"
-        continue
-      fi
-      run "$file" live "$E2E" "$worktree" -- bun test "./$file"
-      if [[ $file == tests/security/routing.test.ts ]]; then
-        run "$file" no-dashboard "$E2E" --no-dashboard "$worktree" -- bun test "./$file"
-      fi
-      if [[ $file == tests/security/hsts.test.ts ]]; then
-        run "$file" https-public-url "$E2E" --https-public-url "$worktree" -- bun test "./$file"
-      fi
-      if [[ $file == tests/security/trusted-proxies.test.ts ]]; then
-        run "$file" trusted-proxies "$E2E" --trusted-proxies "$TRUSTED_PROXIES" "$worktree" -- bun test "./$file"
-      fi
-      ;;
-  esac
+  while IFS= read -r mode; do run_file+=("$file") run_mode+=("$mode"); done < <(modes "$file")
+done
+runs=${#run_file[@]}
+
+next=0 printed=0
+while ((printed < runs)); do
+  while ((next < runs && ${#run_of[@]} < max_jobs)); do
+    start "$next"
+    next=$((next + 1))
+  done
+  rc=0
+  wait -n -p pid || rc=$?
+  n=${run_of[$pid]}
+  unset "run_of[$pid]"
+  finish "$n" "$rc"
+  while [[ -n ${line[printed]:-} ]]; do
+    printf '%s\n' "${line[printed]}"
+    printed=$((printed + 1))
+  done
 done
 
 ((runs)) || failed=1
