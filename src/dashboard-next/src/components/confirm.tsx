@@ -1,4 +1,4 @@
-import { type JSX, Show, createSignal } from 'solid-js'
+import { type JSX, Show, children, createSignal } from 'solid-js'
 import { errorMessage } from '@/lib/errors'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import type { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -56,6 +56,10 @@ function ConfirmDialog(
   const [pending, setPending] = createSignal(false)
   const [error, setError] = createSignal<string>()
   let confirmButton: HTMLButtonElement | undefined
+  // Resolved once: reading a JSX prop twice would render it twice.
+  const body = children(() => props.body)
+  const hasBody = () =>
+    body.toArray().some((part) => part != null && part !== false && part !== '')
 
   const run = async () => {
     if (pending()) return
@@ -92,9 +96,9 @@ function ConfirmDialog(
             description={props.description}
           />
         </DialogHeader>
-        <Show when={props.body || error()}>
+        <Show when={hasBody() || error()}>
           <DialogBody class='flex flex-col gap-3'>
-            {props.body}
+            {body()}
             <Show when={error()}>
               <p role='alert' class='text-[13px] text-v2-state-fg-danger'>
                 {error()}
