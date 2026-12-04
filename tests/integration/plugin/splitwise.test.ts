@@ -20,6 +20,7 @@ import {
   netWith,
   randomHex,
 } from "../../e2e/helpers";
+import { LIST_LIMIT } from "../../../src/opencode-plugin/src/splitwise";
 import { selectOptions, slash } from "./helpers";
 
 // tests/fixtures/rate-card.sql: 120 input tokens at 1000 + 30 output at 2000 nano-USD.
@@ -173,6 +174,37 @@ describe.skipIf(!BASE)("/splitwise group settle and Activity against the server"
 
       const lender = await slash(pair.lender, "splitwise", ["Activity", undefined]);
       expect(selectOptions(lender.shown, "Activity").map((o) => o.title)).toContain("Payment to confirm");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "Settlements offers a payment awaiting you from behind a full page of newer ones, and confirms it",
+    async () => {
+      const { lender: payee, borrower: payer } = await friendsPair();
+      const pay = async (from: Pair["lender"], to: Pair["lender"], amount: string) =>
+        must(
+          await call("POST", "/settlements", {
+            session: from.session,
+            headers: { "idempotency-key": crypto.randomUUID() },
+            body: { to_user_id: to.id, amount: { amount, currency: "USD" } },
+          }),
+          201,
+          "record a payment",
+        );
+      const oldest = await pay(payer, payee, "1.25");
+      for (let i = 0; i < LIST_LIMIT; i++) await pay(payee, payer, "0.01");
+      const firstPage = must(await call("GET", `/settlements?limit=${LIST_LIMIT}`, { session: payee.session }), 200, "list settlements");
+      expect(firstPage.items.map((s: Json) => s.id)).not.toContain(oldest.id);
+
+      const payerName = `E2E ${payer.handle}`;
+      const tui = await slash(payee, "splitwise", ["Settlements", `$1.25 from ${payerName}`, "Confirm"]);
+      const rows = selectOptions(tui.shown, "Settlements");
+      expect(rows).toHaveLength(LIST_LIMIT + 1);
+      expect(rows[0]?.title).toBe(`$1.25 from ${payerName}`);
+      expect(tui.toasts.map((t) => t.message)).toEqual([`Confirmed: ${payerName} paid you $1.25.`]);
+      const all = must(await call("GET", "/settlements?limit=100", { session: payee.session }), 200, "list settlements").items;
+      expect(all.find((s: Json) => s.id === oldest.id)?.status).toBe("confirmed");
     },
     TEST_TIMEOUT_MS,
   );
