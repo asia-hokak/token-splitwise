@@ -10,8 +10,10 @@ export function openCodeTheme({
   mode,
 }: Pick<Preferences, 'theme' | 'mode'>): OpenCodeTheme {
   const id = theme === 'opencode' ? 'oc-2' : theme
+  const palette = palettes.find((p) => p.value === id)?.value ?? null
   return {
-    palette: palettes.find((p) => p.value === id)?.value ?? null,
+    palette,
     mode: mode === 'light' || mode === 'dark' ? mode : null,
+    themeAvailable: theme === null || palette !== null,
   }
 }

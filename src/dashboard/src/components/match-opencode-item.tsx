@@ -1,12 +1,12 @@
 import { useId } from 'react'
 import { DropdownMenuCheckboxItem } from '@/components/ui/dropdown-menu'
 import {
-  type FollowedOpenCode,
+  type OpenCodeTheme,
   palettes,
   useTheme,
 } from '@/components/theme-provider'
 
-function following({ palette, mode, themeAvailable }: FollowedOpenCode) {
+function following({ palette, mode, themeAvailable }: OpenCodeTheme) {
   if (palette === null && mode === null)
     return 'Waiting for OpenCode to report a theme'
   if (!themeAvailable)

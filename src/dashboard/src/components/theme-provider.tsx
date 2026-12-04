@@ -56,13 +56,13 @@ export const palettes = [
   { value: 'zenburn', label: 'Zenburn' },
 ] as const
 export type Palette = (typeof palettes)[number]['value']
+// themeAvailable is false for an id we have no palette for, which keeps the
+// palette followed so far; a null theme clears it.
 export type OpenCodeTheme = {
   palette: Palette | null
   mode: ResolvedTheme | null
+  themeAvailable: boolean
 }
-// palette is the last one OpenCode reported that we have, kept while it
-// reports an id we have no palette for; themeAvailable says which is the case.
-export type FollowedOpenCode = OpenCodeTheme & { themeAvailable: boolean }
 
 export const THEME_STORAGE_KEY = 'token-splitwise-theme'
 export const PALETTE_STORAGE_KEY = 'token-splitwise-palette'
@@ -79,7 +79,7 @@ type ThemeContextValue = {
   setPalette: (palette: Palette) => void
   matchOpenCode: boolean
   setMatchOpenCode: (on: boolean) => void
-  openCode: FollowedOpenCode
+  openCode: OpenCodeTheme
   setOpenCode: (reported: OpenCodeTheme) => void
 }
 
@@ -111,7 +111,7 @@ function readStoredPalette(): Palette {
 
 // The theme last followed from OpenCode, kept so theme-init.js can apply it
 // before the server answers. Read with the same checks as the user's choice.
-function readCachedOpenCode(): FollowedOpenCode {
+function readCachedOpenCode(): OpenCodeTheme {
   const stored = storage()?.getItem(OPENCODE_PALETTE_STORAGE_KEY)
   const mode = storage()?.getItem(OPENCODE_MODE_STORAGE_KEY)
   const palette = palettes.find((p) => p.value === stored)?.value ?? null
@@ -195,15 +195,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }
 
   const setOpenCode = useCallback((reported: OpenCodeTheme) => {
-    if (reported.palette !== null)
-      storage()?.setItem(OPENCODE_PALETTE_STORAGE_KEY, reported.palette)
+    if (reported.themeAvailable)
+      storeOrRemove(OPENCODE_PALETTE_STORAGE_KEY, reported.palette)
     storeOrRemove(OPENCODE_MODE_STORAGE_KEY, reported.mode)
     setOpenCodeState((current) => {
-      const next = {
-        palette: reported.palette ?? current.palette,
-        mode: reported.mode,
-        themeAvailable: reported.palette !== null,
-      }
+      const next = reported.themeAvailable
+        ? reported
+        : { ...reported, palette: current.palette }
       return next.palette === current.palette &&
         next.mode === current.mode &&
         next.themeAvailable === current.themeAvailable

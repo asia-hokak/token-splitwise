@@ -8,6 +8,7 @@ describe('openCodeTheme', () => {
       expect(openCodeTheme({ theme: value, mode: 'dark' })).toEqual({
         palette: value,
         mode: 'dark',
+        themeAvailable: true,
       })
   })
 
@@ -23,18 +24,20 @@ describe('openCodeTheme', () => {
     )
   })
 
-  for (const theme of ['opencode-classic', 'system', 'no-such-theme', null])
+  for (const theme of ['opencode-classic', 'system', 'no-such-theme'])
     test(`${theme} gives the mode only`, () => {
       expect(openCodeTheme({ theme, mode: 'light' })).toEqual({
         palette: null,
         mode: 'light',
+        themeAvailable: false,
       })
     })
 
-  test('a null mode keeps the current mode', () => {
+  test('nothing reported is not an unavailable theme', () => {
     expect(openCodeTheme({ theme: null, mode: null })).toEqual({
       palette: null,
       mode: null,
+      themeAvailable: true,
     })
   })
 

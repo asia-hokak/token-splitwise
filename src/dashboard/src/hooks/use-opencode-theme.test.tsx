@@ -339,7 +339,7 @@ describe('the Match OpenCode setting', () => {
 })
 
 describe('a theme OpenCode reports that we have no palette for', () => {
-  for (const theme of ['opencode-classic', 'system', 'no-such-theme', null])
+  for (const theme of ['opencode-classic', 'system', 'no-such-theme'])
     test(`${theme} keeps the palette followed so far and applies the mode`, async () => {
       preferences = reported('opencode', 'dark')
       servePreferences()
@@ -365,6 +365,82 @@ describe('a theme OpenCode reports that we have no palette for', () => {
       new Function(initScript)()
       expect(html()).toEqual({ dataTheme: 'oc-2', dark: false })
     })
+})
+
+describe('when OpenCode has reported nothing', () => {
+  test("another account's followed theme gives way to Mono", async () => {
+    localStorage.setItem(OPENCODE_PALETTE_STORAGE_KEY, 'dracula')
+    localStorage.setItem(OPENCODE_MODE_STORAGE_KEY, 'dark')
+    preferences = reported(null, null)
+    servePreferences()
+    const queryClient = renderFollowing()
+    await settled(queryClient)
+
+    await waitFor(() =>
+      expect(html()).toEqual({ dataTheme: null, dark: false })
+    )
+    expect(localStorage.getItem(OPENCODE_PALETTE_STORAGE_KEY)).toBe(null)
+    expect(localStorage.getItem(OPENCODE_MODE_STORAGE_KEY)).toBe(null)
+    await openMenu()
+    expect(matchItem().getAttribute('aria-checked')).toBe('false')
+
+    document.documentElement.className = 'dark'
+    new Function(initScript)()
+    expect(html()).toEqual({ dataTheme: null, dark: false })
+  })
+
+  test('cleared preferences fall back to the local choice', async () => {
+    localStorage.setItem(PALETTE_STORAGE_KEY, 'nord')
+    preferences = reported('dracula', 'dark')
+    servePreferences()
+    renderFollowing()
+    await waitFor(() =>
+      expect(html()).toEqual({ dataTheme: 'dracula', dark: true })
+    )
+
+    preferences = reported(null, null)
+    await refocusWindow()
+    await waitFor(() =>
+      expect(html()).toEqual({ dataTheme: 'nord', dark: false })
+    )
+    expect(localStorage.getItem(OPENCODE_PALETTE_STORAGE_KEY)).toBe(null)
+    await openMenu()
+    expect(matchItem().getAttribute('aria-checked')).toBe('false')
+  })
+
+  test('with Match stored as on, it waits and shows the local choice', async () => {
+    localStorage.setItem(MATCH_OPENCODE_STORAGE_KEY, 'on')
+    localStorage.setItem(OPENCODE_PALETTE_STORAGE_KEY, 'dracula')
+    localStorage.setItem(OPENCODE_MODE_STORAGE_KEY, 'dark')
+    preferences = reported(null, null)
+    servePreferences()
+    renderFollowing()
+
+    await waitFor(() =>
+      expect(html()).toEqual({ dataTheme: null, dark: false })
+    )
+    await openMenu()
+    expect(matchItem().getAttribute('aria-checked')).toBe('true')
+    expect(matchStatus()).toBe('Waiting for OpenCode to report a theme')
+  })
+
+  test('a mode alone clears the followed palette and applies the mode', async () => {
+    localStorage.setItem(PALETTE_STORAGE_KEY, 'nord')
+    preferences = reported('dracula', 'dark')
+    servePreferences()
+    renderFollowing()
+    await waitFor(() =>
+      expect(html()).toEqual({ dataTheme: 'dracula', dark: true })
+    )
+
+    preferences = reported(null, 'light')
+    await refocusWindow()
+    await waitFor(() =>
+      expect(html()).toEqual({ dataTheme: 'nord', dark: false })
+    )
+    await openMenu()
+    expect(matchStatus()).toBe('Following OpenCode: light')
+  })
 })
 
 describe('refetching when the window gets focus', () => {
