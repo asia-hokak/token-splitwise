@@ -153,7 +153,9 @@ function UsageResults({ role }: { role: UsageRole }) {
                     <p className='w-max max-w-56 text-xs wrap-anywhere whitespace-normal text-muted-foreground'>
                       {event.own_resource
                         ? 'Your own provider · no debt'
-                        : `${nameFor(event.borrower, me?.id)} used ${nameFor(event.lender, me?.id)}’s provider`}
+                        : event.lender.id === me?.id
+                          ? `${event.borrower.display_name} used your provider`
+                          : `${nameFor(event.borrower, me?.id)} used ${event.lender.display_name}’s provider`}
                     </p>
                     <GroupLabel groupId={event.group_id} />
                     {event.outcome && event.outcome !== 'completed' && (

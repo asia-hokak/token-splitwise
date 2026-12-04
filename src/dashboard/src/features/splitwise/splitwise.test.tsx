@@ -362,6 +362,25 @@ describe('Splitwise activity', () => {
     expect(table.textContent).not.toContain('$0')
   })
 
+  test('says "your provider" when you are the lender', async () => {
+    serve({
+      'GET /api/usage': () =>
+        Response.json(
+          page([
+            unresolved,
+            { ...unresolved, id: 'ue_2', borrower: ANA, lender: ME },
+          ])
+        ),
+    })
+    renderSplitwise()
+    openTab('Activity')
+
+    const table = await screen.findByRole('table', { name: 'Usage activity' })
+    within(table).getByText('You used Ana’s provider')
+    within(table).getByText('Ana used your provider')
+    expect(table.textContent).not.toContain('You’s')
+  })
+
   test('asks the server for one role at a time', async () => {
     const searches: string[] = []
     serve({
