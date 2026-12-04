@@ -1,4 +1,4 @@
-import { nano, randomHex, url } from "../e2e/helpers";
+import { nano, poll as pollFor, randomHex, url } from "../e2e/helpers";
 import { DEFAULT_USAGE, type MockUpstream, sharedMockUpstream } from "../mocks/upstream";
 
 export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "") || undefined;
@@ -66,17 +66,8 @@ export function must(res: Result, status: number, what: string): Json {
   return res.body;
 }
 
-export async function poll<T>(what: string, read: () => Promise<T>, done: (v: T) => boolean): Promise<T> {
-  const deadline = Date.now() + POLL_TIMEOUT_MS;
-  for (;;) {
-    const value = await read();
-    if (done(value)) return value;
-    if (Date.now() > deadline) {
-      const last = JSON.stringify(value, (_, v) => (typeof v === "bigint" ? v.toString() : v));
-      throw new Error(`timed out after ${POLL_TIMEOUT_MS} ms waiting for ${what}; last: ${last.slice(0, 1500)}`);
-    }
-    await Bun.sleep(200);
-  }
+export function poll<T>(what: string, read: () => Promise<T>, done: (v: T) => boolean): Promise<T> {
+  return pollFor(what, read, done, POLL_TIMEOUT_MS);
 }
 
 async function newUser(): Promise<User> {

@@ -98,13 +98,14 @@ export function timeoutSetting(name: string, contractDefaultS: number): number {
   return Number(raw) * 1000;
 }
 
-export async function poll<T>(what: string, read: () => Promise<T>, done: (v: T) => boolean, timeoutMs = POLL_TIMEOUT_MS): Promise<T> {
+export async function poll<T>(what: string, read: () => T | Promise<T>, done: (v: T) => boolean, timeoutMs = POLL_TIMEOUT_MS): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await read();
     if (done(value)) return value;
     if (Date.now() > deadline) {
-      throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}; last: ${JSON.stringify(value).slice(0, 1500)}`);
+      const last = String(JSON.stringify(value, (_, v) => (typeof v === "bigint" ? `${v}n` : v))).slice(0, 1500);
+      throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}; last: ${last}`);
     }
     await Bun.sleep(200);
   }

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { poll } from "../../e2e/helpers";
 import { sharedMockUpstream } from "../../mocks/upstream";
 import { CONTRACT_PATH, type Json, deref, operations, validate } from "./schema";
 
@@ -9,7 +10,6 @@ if (!BASE) {
 
 const TEST_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
-const POLL_TIMEOUT_MS = 10_000;
 // On tests/fixtures/rate-card.sql, so usage, expense and balance bodies carry cost fields.
 const MODEL = "ts-mock-priced";
 
@@ -133,16 +133,6 @@ async function firstEventData(res: Response): Promise<string> {
       buffer = buffer.slice(end + 2);
       if (data.length) return data.join("\n");
     }
-  }
-}
-
-async function poll(what: string, read: () => Promise<Json>, ready: (value: Json) => boolean): Promise<Json> {
-  const deadline = Date.now() + POLL_TIMEOUT_MS;
-  for (;;) {
-    const value = await read();
-    if (ready(value)) return value;
-    if (Date.now() > deadline) throw new Error(`timed out after ${POLL_TIMEOUT_MS} ms waiting for ${what}`);
-    await Bun.sleep(200);
   }
 }
 

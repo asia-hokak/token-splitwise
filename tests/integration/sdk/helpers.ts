@@ -1,5 +1,5 @@
 import { ApiError, createClient, streamEvents, unwrap, type ApiClient, type StreamedEvent } from "@token-splitwise/sdk";
-import { SESSION_COOKIE, randomHex, within } from "../../e2e/helpers";
+import { SESSION_COOKIE, poll, randomHex, within } from "../../e2e/helpers";
 
 export * from "@token-splitwise/sdk";
 
@@ -8,7 +8,6 @@ export const API = `${BASE}/api`;
 export const ORIGIN = process.env.TS_E2E_ALLOWED_ORIGIN || "http://localhost:5173";
 export const TEST_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
-const WAIT_MS = 10_000;
 
 if (!BASE) {
   console.warn("tests/integration/sdk skipped: TS_E2E_BASE_URL is unset; run tests/scripts/e2e-env.sh");
@@ -125,22 +124,6 @@ export async function befriend(from: Member, to: Member): Promise<void> {
     "accept friend request",
     to.client.POST("/friend-requests/{requestId}/{decision}", { params: { path: { requestId: request.id, decision: "accept" } } }),
   );
-}
-
-export async function poll<T>(what: string, read: () => T | Promise<T>, done: (value: T) => boolean): Promise<T> {
-  const deadline = Date.now() + WAIT_MS;
-  for (;;) {
-    const value = await read();
-    if (done(value)) return value;
-    if (Date.now() > deadline) {
-      throw new Error(`timed out after ${WAIT_MS} ms waiting for ${what}; last: ${String(JSON.stringify(value, bigints)).slice(0, 1500)}`);
-    }
-    await Bun.sleep(200);
-  }
-}
-
-function bigints(_key: string, value: unknown): unknown {
-  return typeof value === "bigint" ? `${value}n` : value;
 }
 
 export type Listener = {

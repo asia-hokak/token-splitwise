@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { randomHex } from "../../e2e/helpers";
+import { poll, randomHex } from "../../e2e/helpers";
 import { DEFAULT_USAGE, sharedMockUpstream } from "../../mocks/upstream";
 import {
   BASE,
@@ -7,7 +7,6 @@ import {
   befriend,
   fromNano,
   parseAmount,
-  poll,
   register,
   step,
   toNano,

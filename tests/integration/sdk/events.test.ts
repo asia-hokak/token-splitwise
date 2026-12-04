@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, TEST_TIMEOUT_MS, listen, poll, register, step, wire, type Listener, type Member } from "./helpers";
+import { poll } from "../../e2e/helpers";
+import { BASE, TEST_TIMEOUT_MS, listen, register, step, wire, type Listener, type Member } from "./helpers";
 
 // A friend request is the cheapest way to make the server notify `to`.
 async function notify(from: Member, to: Member): Promise<void> {
