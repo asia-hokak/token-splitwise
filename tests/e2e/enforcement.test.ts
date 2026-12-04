@@ -69,6 +69,11 @@ async function updateShare(p: Pair, shareId: string, body: Json): Promise<Json> 
   return must(await patchShare(p, shareId, body), 200, "update share");
 }
 
+async function sharedModelIds(p: Pair, shareId: string): Promise<string[]> {
+  const models = must(await call("GET", "/v1/models", { key: p.borrower.key }), 200, "list models").data;
+  return models.map((m: Json) => m.id).filter((id: string) => id.startsWith(`${shareId}/`));
+}
+
 async function pricedChat(p: Pair, shareId: string): Promise<Json> {
   const mock = await mockUpstream();
   mock.setScenario(PRICED_MODEL, { usage: { prompt_tokens: PRICED_INPUT_TOKENS, completion_tokens: 0 } });
@@ -444,6 +449,49 @@ describe.skipIf(!BASE)("share enforcement", () => {
         const models = must(await call("GET", "/v1/models", { key: p.borrower.key }), 200, "list models").data;
         expect(models.filter((m: Json) => m.id.startsWith(`${share.id}/`))).toEqual([]);
       }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  const leavesModels: [string, string, () => Partial<ShareTerms>, (p: Pair, shareId: string) => Promise<unknown>][] = [
+    ["paused", "paused", () => ({}), (p, id) => changeState(p, id, "pause")],
+    ["revoked", "revoked", () => ({}), (p, id) => changeState(p, id, "revoke")],
+    ["expired", "expired", () => ({ ends_at: new Date(Date.now() + 3_000).toISOString() }), async () => undefined],
+    ["exhausted by request_limit", "exhausted", () => ({ request_limit: 1 }), (p, id) => pricedChat(p, id)],
+    [
+      "exhausted by usd_limit",
+      "exhausted",
+      () => ({ usd_limit: usd(1_000_000_000n) }),
+      async (p, id) => {
+        await pricedChat(p, id);
+        await updateShare(p, id, { usd_limit: usd(PRICED_COST) });
+      },
+    ],
+  ];
+
+  test.each(leavesModels)(
+    "a share %s is no longer in the grantee's /v1/models, which listed it while active",
+    async (_, status, terms, enter) => {
+      const p = await pair();
+      const lent = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL], ...terms() });
+      expect(await sharedModelIds(p, lent.share.id)).toEqual([`${lent.share.id}/${PRICED_MODEL}`]);
+      await enter(p, lent.share.id);
+      await poll(`share status ${status}`, () => shareStatus(p, lent.share.id), (s) => s === status);
+      expect(await sharedModelIds(p, lent.share.id)).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a scheduled share is not in the grantee's /v1/models before starts_at, and is once it turns active",
+    async () => {
+      const p = await pair();
+      const startsAt = Date.now() + 3_000;
+      const lent = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL], starts_at: new Date(startsAt).toISOString() });
+      expect(lent.share.status).toBe("scheduled");
+      expect(await sharedModelIds(p, lent.share.id)).toEqual([]);
+      await poll("share status active", () => shareStatus(p, lent.share.id), (s) => s === "active", startsAt + STARTS_WITHIN_MS - Date.now());
+      expect(await sharedModelIds(p, lent.share.id)).toEqual([`${lent.share.id}/${PRICED_MODEL}`]);
     },
     TEST_TIMEOUT_MS,
   );
