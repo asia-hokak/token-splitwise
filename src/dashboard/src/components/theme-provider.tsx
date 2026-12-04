@@ -74,6 +74,8 @@ type ThemeContextValue = {
   setTheme: (theme: Theme) => void
   palette: Palette
   setPalette: (palette: Palette) => void
+  matchOpenCode: boolean
+  setMatchOpenCode: (on: boolean) => void
   openCode: OpenCodeTheme
   setOpenCode: (reported: OpenCodeTheme) => void
 }
@@ -133,7 +135,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [storedTheme, setThemeState] = useState<Theme>(readStoredTheme)
   const [storedPalette, setPaletteState] = useState<Palette>(readStoredPalette)
   const [system, setSystem] = useState<ResolvedTheme>(systemTheme)
-  const [storedMatch] = useState(readStoredMatch)
+  const [storedMatch, setStoredMatch] = useState(readStoredMatch)
   const [openCode, setOpenCodeState] = useState(readCachedOpenCode)
   const matchOpenCode =
     storedMatch ?? (openCode.palette !== null || openCode.mode !== null)
@@ -156,17 +158,35 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     else root.setAttribute('data-theme', palette)
   }, [resolvedTheme, palette])
 
-  const setTheme = (next: Theme) => {
+  const storeTheme = (next: Theme) => {
     storage()?.setItem(THEME_STORAGE_KEY, next)
     setThemeState(next)
   }
 
-  // A later "Match OpenCode" choice can be one more stored value beside these
-  // ids: while it is set the server-reported id wins, and a manual pick here
-  // replaces it.
-  const setPalette = (next: Palette) => {
+  const storePalette = (next: Palette) => {
     storage()?.setItem(PALETTE_STORAGE_KEY, next)
     setPaletteState(next)
+  }
+
+  const setMatchOpenCode = (on: boolean) => {
+    // Turning it off keeps what is on screen rather than jumping back to an
+    // older choice.
+    if (!on) {
+      storeTheme(theme)
+      storePalette(palette)
+    }
+    storage()?.setItem(MATCH_OPENCODE_STORAGE_KEY, on ? 'on' : 'off')
+    setStoredMatch(on)
+  }
+
+  const setTheme = (next: Theme) => {
+    if (matchOpenCode) setMatchOpenCode(false)
+    storeTheme(next)
+  }
+
+  const setPalette = (next: Palette) => {
+    if (matchOpenCode) setMatchOpenCode(false)
+    storePalette(next)
   }
 
   const setOpenCode = useCallback((reported: OpenCodeTheme) => {
@@ -187,6 +207,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         setTheme,
         palette,
         setPalette,
+        matchOpenCode,
+        setMatchOpenCode,
         openCode,
         setOpenCode,
       }}

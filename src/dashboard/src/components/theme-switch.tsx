@@ -9,6 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { MatchOpenCodeItem } from '@/components/match-opencode-item'
 import { type Theme, palettes, useTheme } from '@/components/theme-provider'
 
 const modes: { value: Theme; label: string }[] = [
@@ -37,6 +38,8 @@ export function ThemeSwitch({ className }: { className?: string }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align='end'>
+        <MatchOpenCodeItem />
+        <DropdownMenuSeparator />
         <div role='group' aria-labelledby={modeId}>
           <DropdownMenuLabel id={modeId}>Mode</DropdownMenuLabel>
           {modes.map((mode) => (
