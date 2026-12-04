@@ -3,6 +3,7 @@ import { useSearchParams } from '@solidjs/router'
 import { Page } from '@/components/page'
 import { Tabs } from '@/vendor/opencode-ui/src/navigation/tabs/tabs'
 import { Appearance } from './appearance'
+import { ProfileCard, SecurityCard } from './profile'
 
 export const settingsTabs = [
   { tab: 'profile', label: 'Profile' },
@@ -23,6 +24,7 @@ export default function SettingsPage() {
   return (
     <Page title='Settings'>
       <Tabs
+        class='max-w-[720px]'
         variant='line'
         value={tab()}
         onChange={(value) => setSearch({ tab: value })}
@@ -34,7 +36,10 @@ export default function SettingsPage() {
             )}
           </For>
         </Tabs.List>
-        <Tabs.Content value='profile' class='pt-4' />
+        <Tabs.Content value='profile' class='flex flex-col gap-4 pt-4'>
+          <ProfileCard />
+          <SecurityCard />
+        </Tabs.Content>
         <Tabs.Content value='api-keys' class='pt-4' />
         <Tabs.Content value='friends' class='pt-4' />
         <Tabs.Content value='groups' class='pt-4' />
