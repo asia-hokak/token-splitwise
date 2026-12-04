@@ -53,6 +53,8 @@ func (s *Service) CreateSettlement(ctx context.Context, fromID, toID, groupID st
 	}
 	if !utf8.ValidString(note) || utf8.RuneCountInString(note) > MaxNoteLength {
 		fields["note"] = "must be at most 200 characters"
+	} else if api.HasBidiControl(note) {
+		fields["note"] = api.BidiControlMessage
 	}
 	if len(fields) > 0 {
 		return Settlement{}, &api.ValidationError{Fields: fields}

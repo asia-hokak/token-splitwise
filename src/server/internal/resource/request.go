@@ -134,6 +134,8 @@ func (s *Service) createShareRequest(ctx context.Context, requesterID string, in
 	}
 	if utf8.RuneCountInString(in.Message) > 500 || !utf8.ValidString(in.Message) {
 		f.add("message", "must be at most 500 characters")
+	} else if api.HasBidiControl(in.Message) {
+		f.add("message", api.BidiControlMessage)
 	}
 	checkTerms(f, in.Terms, s.clock())
 	if err := f.err(); err != nil {

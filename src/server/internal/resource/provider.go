@@ -110,8 +110,13 @@ func (s *Service) scanProvider(row pgx.Row) (provider, error) {
 	return p, err
 }
 
-func validDisplayName(s string) bool {
-	return utf8.ValidString(s) && strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= maxDisplayName
+func checkDisplayName(f fieldErrors, s string) {
+	switch {
+	case !utf8.ValidString(s) || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > maxDisplayName:
+		f.add("display_name", "must not be blank and at most 64 characters")
+	case api.HasBidiControl(s):
+		f.add("display_name", api.BidiControlMessage)
+	}
 }
 
 func validCredential(s string) bool {
@@ -320,9 +325,7 @@ func (s *Service) createProvider(ctx context.Context, ownerID string, in provide
 	default:
 		f.add("kind", "must be anthropic, openai, openai_compatible, github_copilot, chatgpt_codex or opencode_go")
 	}
-	if !validDisplayName(in.DisplayName) {
-		f.add("display_name", "must not be blank and at most 64 characters")
-	}
+	checkDisplayName(f, in.DisplayName)
 	if !validCredential(in.Credential) {
 		f.add("credential", "must be 1 to 4096 characters")
 	}
@@ -441,8 +444,8 @@ func (s *Service) updateProvider(ctx context.Context, ownerID, id string, in pro
 		return provider{}, ErrNotFound
 	}
 	f := fieldErrors{}
-	if in.DisplayName != nil && !validDisplayName(*in.DisplayName) {
-		f.add("display_name", "must not be blank and at most 64 characters")
+	if in.DisplayName != nil {
+		checkDisplayName(f, *in.DisplayName)
 	}
 	if in.Credential != nil && !validCredential(*in.Credential) {
 		f.add("credential", "must be 1 to 4096 characters")

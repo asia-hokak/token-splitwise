@@ -99,6 +99,18 @@ func ValidID(s string) bool {
 	return true
 }
 
+// BidiControlMessage is the field message when HasBidiControl refuses free text.
+const BidiControlMessage = "must not contain bidirectional control characters"
+
+// HasBidiControl reports whether s holds an embedding, override or isolate control
+// (U+202A-U+202E, U+2066-U+2069): in text shown to other users, one can make it display
+// in an order other than the one it was written in.
+func HasBidiControl(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool {
+		return '\u202a' <= r && r <= '\u202e' || '\u2066' <= r && r <= '\u2069'
+	}) >= 0
+}
+
 // ParseID accepts only the hyphenated UUID form and returns it lowercased, so a malformed
 // id never reaches SQL.
 func ParseID(s string) (string, bool) {

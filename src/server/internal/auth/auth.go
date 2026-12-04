@@ -111,5 +111,8 @@ func checkText(field, s string, max int) error {
 	if utf8.RuneCountInString(s) > max {
 		return invalid(field, fmt.Sprintf("must be at most %d characters", max))
 	}
+	if api.HasBidiControl(s) {
+		return invalid(field, api.BidiControlMessage)
+	}
 	return nil
 }
