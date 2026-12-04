@@ -3,7 +3,6 @@ import { type ApiClient, createClient } from '@token-splitwise/sdk'
 export interface Config {
   readonly apiBaseUrl: string
   readonly proxyBaseUrl: string
-  readonly dashboardUrl: string
   readonly sessionToken: string | undefined
   readonly apiKey: string | undefined
 }
@@ -17,7 +16,7 @@ export type Env = Readonly<Record<string, string | undefined>>
 export const SESSION_TOKEN_SOURCE =
   'Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md)'
 
-const SUPPORTED_OPTIONS = ['serverUrl', 'dashboardUrl']
+const SUPPORTED_OPTIONS = ['serverUrl']
 const VISIBLE_ASCII = /^[\x21-\x7e]+$/
 const MAX_SECRET_LENGTH = 1024
 
@@ -50,13 +49,6 @@ export function loadConfig(
   )
   if ('error' in origin) return notConfigured(origin.error)
 
-  let dashboardUrl = origin.origin
-  if (options.dashboardUrl !== undefined) {
-    const dashboard = parseOrigin(options.dashboardUrl, 'option dashboardUrl')
-    if ('error' in dashboard) return notConfigured(dashboard.error)
-    dashboardUrl = dashboard.origin
-  }
-
   const sessionToken = nonEmpty(env.TOKEN_SPLITWISE_SESSION_TOKEN)
   if (sessionToken !== undefined) {
     if (!isHeaderSafe(sessionToken)) {
@@ -86,7 +78,6 @@ export function loadConfig(
     config: {
       apiBaseUrl: `${origin.origin}/api`,
       proxyBaseUrl: `${origin.origin}/v1`,
-      dashboardUrl,
       sessionToken,
       apiKey,
     },

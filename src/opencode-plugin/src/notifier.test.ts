@@ -12,7 +12,6 @@ import { SESSION, stubFetch, waitFor } from './test-support'
 const CONFIG: Config = {
   apiBaseUrl: 'http://api.test/api',
   proxyBaseUrl: 'http://api.test/v1',
-  dashboardUrl: 'http://api.test',
   sessionToken: SESSION,
   apiKey: undefined,
 }

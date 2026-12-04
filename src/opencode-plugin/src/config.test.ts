@@ -20,7 +20,7 @@ function reason(result: ConfigResult): string {
 }
 
 describe('loadConfig', () => {
-  test('derives /api, /v1 and the dashboard from the server origin', () => {
+  test('derives /api and /v1 from the server origin', () => {
     const config = configured(
       loadConfig(
         {},
@@ -34,7 +34,6 @@ describe('loadConfig', () => {
     expect(config).toEqual({
       apiBaseUrl: 'https://splitwise.example.com/api',
       proxyBaseUrl: 'https://splitwise.example.com/v1',
-      dashboardUrl: 'https://splitwise.example.com',
       sessionToken: SESSION,
       apiKey: KEY,
     })
@@ -75,24 +74,6 @@ describe('loadConfig', () => {
       { TOKEN_SPLITWISE_URL: 'https://env.test' }
     )
     expect(configured(both).apiBaseUrl).toBe('https://env.test/api')
-  })
-
-  test('accepts a dashboardUrl override with the same rules', () => {
-    const env = { TOKEN_SPLITWISE_URL: 'https://api.test' }
-    expect(
-      configured(loadConfig({ dashboardUrl: 'https://dash.test/' }, env))
-        .dashboardUrl
-    ).toBe('https://dash.test')
-    expect(
-      reason(loadConfig({ dashboardUrl: 'https://dash.test/app' }, env))
-    ).toContain('option dashboardUrl')
-    expect(
-      configured(loadConfig({ dashboardUrl: 'http://localhost:5173' }, env))
-        .dashboardUrl
-    ).toBe('http://localhost:5173')
-    expect(reason(loadConfig({ dashboardUrl: 'http://dash.test' }, env))).toBe(
-      'option dashboardUrl must use https (http is allowed only for localhost)'
-    )
   })
 
   test('is not configured without a URL, including an empty one', () => {
@@ -195,6 +176,19 @@ describe('loadConfig', () => {
       expect(message).not.toContain(KEY)
     }
   )
+
+  test('refuses the retired dashboardUrl option', () => {
+    expect(
+      reason(
+        loadConfig(
+          { dashboardUrl: 'https://dash.test' },
+          { TOKEN_SPLITWISE_URL: 'https://api.test' }
+        )
+      )
+    ).toBe(
+      'unknown plugin option "dashboardUrl" (supported: serverUrl; TOKEN_SPLITWISE_SESSION_TOKEN and TOKEN_SPLITWISE_API_KEY are read only from the environment)'
+    )
+  })
 })
 
 describe('createApiClient', () => {
