@@ -1,5 +1,7 @@
 import { type ApiClient, ApiError, unwrap } from '@token-splitwise/sdk'
+import { hostname } from 'node:os'
 import {
+  type Config,
   type Env,
   type Labels,
   SESSION_TOKEN_SOURCE,
@@ -51,6 +53,7 @@ interface Screen {
 
 interface State {
   readonly saved: SavedSettings
+  readonly config: Config | undefined
   readonly url: Field | undefined
   readonly apiKey: Field | undefined
   readonly sessionToken: Field | undefined
@@ -74,9 +77,14 @@ const ENV_NAMES = {
   sessionToken: 'TOKEN_SPLITWISE_SESSION_TOKEN',
 } as const
 const FORGET_MESSAGE =
-  "Forget the saved server, API key and session token? A pasted API key is not revoked; revoke it in the dashboard's Settings → API keys if this computer should lose access."
+  "Forget the saved server, API key and session token? The API key this computer created is revoked; a pasted one is not, so revoke it in the dashboard's Settings → API keys if this computer should lose access."
 const CHANGE_SERVER_MESSAGE =
-  'Changing the server removes the saved API key and session token from this computer and signs that session out. Continue?'
+  'Changing the server removes the saved API key and session token from this computer, revokes the API key it created, if any, and signs that session out. Continue?'
+const NOT_REVOKED =
+  " Couldn't revoke the key this computer created earlier (it may belong to another account). Revoke it in the dashboard: Settings → API keys."
+const KEY_LIMIT_MESSAGE =
+  "You already have 25 active API keys. Revoke one in the dashboard's Settings → API keys."
+const MAX_KEY_NAME = 64
 
 /** Loops until Esc, re-reading the settings each time. */
 export async function openSettings(
@@ -95,14 +103,15 @@ export async function openSettings(
   let opening = true
   for (;;) {
     const { settings: saved, problem } = readSettings(env)
+    const loaded = loadConfig(ctx.options, env, saved)
     const state: State = {
       saved,
+      config: loaded.status === 'configured' ? loaded.config : undefined,
       url: field('url', env, saved, ctx.options),
       apiKey: field('apiKey', env, saved, ctx.options),
       sessionToken: field('sessionToken', env, saved, ctx.options),
     }
     if (opening) {
-      const loaded = loadConfig(ctx.options, env, saved)
       const notes = [
         problem,
         loaded.status === 'configured'
@@ -134,6 +143,8 @@ function rows(s: Screen, state: State): SelectOption<Action>[] {
       : `${shown(current.value)} · ${sourceText(name, current.source, s.path)}`
   }
   const session = state.saved.session
+  const keyless = state.config?.apiKey === undefined ? state.config : undefined
+  const sessionToken = keyless?.sessionToken
   return [
     {
       title: 'Server',
@@ -153,6 +164,16 @@ function rows(s: Screen, state: State): SelectOption<Action>[] {
           ? sessionText(session, token)
           : maskToken(token)),
     },
+    ...(keyless !== undefined && sessionToken !== undefined
+      ? [
+          {
+            title: 'Create an API key for this computer',
+            value: () =>
+              createKey(s, state.saved, keyless.apiBaseUrl, sessionToken),
+            description: 'The key is saved here and never shown',
+          },
+        ]
+      : []),
     ...(Object.keys(state.saved).length === 0
       ? []
       : [
@@ -190,16 +211,18 @@ async function editServer(s: Screen, state: State): Promise<void> {
     if ('error' in parsed) return toast(s.ui, `${parsed.error}.`, 'error')
     url = parsed.origin
   }
+  let note = ''
   if (hasSecrets(state.saved) && url !== savedOrigin) {
     const confirmed = await s.ui.dialog.confirm({
       title: 'Change the server',
       message: CHANGE_SERVER_MESSAGE,
     })
     if (confirmed !== true) return
-    await signOut(s, state.saved)
+    note = await forgetSecrets(s, state.saved)
     save(s, { url })
   } else save(s, { ...state.saved, url })
-  await applied(s, url === undefined ? 'Removed the saved server.' : 'Saved.')
+  const done = url === undefined ? 'Removed the saved server.' : 'Saved.'
+  await applied(s, `${done}${note}`)
 }
 
 async function editApiKey(s: Screen, state: State): Promise<void> {
@@ -278,13 +301,76 @@ async function forget(s: Screen, state: State): Promise<void> {
     message: FORGET_MESSAGE,
   })
   if (confirmed !== true) return
-  await signOut(s, state.saved)
+  const note = await forgetSecrets(s, state.saved)
   try {
     deleteSettings(s.env)
   } catch {
     throw new CommandError(`Couldn't delete ${s.path}.`)
   }
-  await applied(s, 'Forgot the saved settings.')
+  await applied(s, `Forgot the saved settings.${note}`)
+}
+
+// The secret is returned only once, so it is saved before anything else can fail.
+async function createKey(
+  s: Screen,
+  saved: SavedSettings,
+  apiBaseUrl: string,
+  sessionToken: string
+): Promise<void> {
+  const origin = new URL(apiBaseUrl).origin
+  const suggested = `OpenCode (${plain(hostname(), 'this computer')})`
+  const typed = await s.ui.dialog.prompt({
+    title: 'Name the API key',
+    description:
+      "It is listed under this name in the dashboard's Settings → API keys.",
+    value: Array.from(suggested).slice(0, MAX_KEY_NAME).join(''),
+  })
+  if (typed === undefined) return
+  const name = typed.trim()
+  const length = Array.from(name).length
+  if (length === 0 || length > MAX_KEY_NAME)
+    return toast(s.ui, 'The name must be 1 to 64 characters.', 'error')
+  const client = sessionClient(s, origin, sessionToken)
+  let created: { id: unknown; secret: unknown }
+  try {
+    created = await unwrap(client.POST('/me/api-keys', { body: { name } }))
+  } catch (error) {
+    throw new CommandError(createFailure(error))
+  }
+  const { id, secret } = created
+  if (typeof id !== 'string' || id === '') {
+    throw new CommandError(
+      `The server did not say which API key it created; revoke "${plain(name)}" in the dashboard's Settings → API keys.`
+    )
+  }
+  if (typeof secret !== 'string' || apiKeyProblem(secret, LABELS)) {
+    await revoke(client, id)
+    throw new CommandError('The server answered with an unusable API key.')
+  }
+  try {
+    saveFor(s, saved, origin, { apiKey: secret, createdKeyId: id })
+  } catch {
+    throw new CommandError(
+      (await revoke(client, id))
+        ? `Couldn't save the new API key to ${s.path}, so it was revoked.`
+        : `Couldn't save the new API key to ${s.path}, and revoking it failed; revoke "${plain(name)}" in the dashboard's Settings → API keys.`
+    )
+  }
+  const note =
+    saved.createdKeyId !== undefined &&
+    originOf(saved.url) === origin &&
+    !(await revoke(client, saved.createdKeyId))
+      ? NOT_REVOKED
+      : ''
+  await applied(s, `Created and saved the API key "${plain(name)}".${note}`)
+}
+
+function createFailure(error: unknown): string {
+  if (error instanceof ApiError && error.status === 409)
+    return KEY_LIMIT_MESSAGE
+  if (error instanceof ApiError && error.status === 401)
+    return 'Your session expired or was revoked. Paste a new session token under Session.'
+  return failureMessage(error)
 }
 
 async function checkKey(
@@ -349,6 +435,33 @@ async function accepted(ui: Ui, check: Check, what: string): Promise<boolean> {
     message: `${check.reason} Save anyway?`,
   })
   return confirmed === true
+}
+
+/** Best effort; returns the sentence to add when the created key could not be revoked. */
+async function forgetSecrets(s: Screen, saved: SavedSettings): Promise<string> {
+  const origin = originOf(saved.url)
+  const revoked =
+    saved.createdKeyId === undefined ||
+    (origin !== undefined &&
+      saved.sessionToken !== undefined &&
+      (await revoke(
+        sessionClient(s, origin, saved.sessionToken),
+        saved.createdKeyId
+      )))
+  await signOut(s, saved)
+  return revoked ? '' : NOT_REVOKED
+}
+
+async function revoke(client: ApiClient, keyId: string): Promise<boolean> {
+  try {
+    const { response } = await client.DELETE('/me/api-keys/{keyId}', {
+      params: { path: { keyId } },
+    })
+    // A 404 can mean the saved session now belongs to another account, leaving the key live.
+    return response.ok
+  } catch {
+    return false
+  }
 }
 
 // Best effort: the token is removed from this computer either way.

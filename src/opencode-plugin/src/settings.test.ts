@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
 import type { ReloadResult } from './server'
 import { openSettings } from './settings'
 import { readSettings, saveSettings } from './settings-file'
@@ -15,12 +16,32 @@ import {
 const ORIGIN = 'https://splitwise.test'
 const NEW_KEY = `${KEY}-new`
 const NEW_SESSION = `tss_${SESSION}`
-const SECRETS = [KEY, SESSION, NEW_KEY, NEW_SESSION]
+const CREATED = `${KEY}-created`
+const SECRETS = [KEY, SESSION, NEW_KEY, NEW_SESSION, CREATED]
 const VISIBLE = 'Visible while you type.'
+const RLO = String.fromCodePoint(0x202e)
 
 afterEach(removeDataHomes)
 
-function fakeServer(down = false) {
+function fakeServer({
+  down = false,
+  create = () =>
+    Response.json(
+      {
+        id: 'key_2',
+        name: 'x',
+        prefix: CREATED.slice(0, 12),
+        created_at: '2026-12-04T00:00:00Z',
+        secret: CREATED,
+      },
+      { status: 201 }
+    ),
+  revoke = () => new Response(null, { status: 204 }),
+}: {
+  down?: boolean
+  create?: () => Response
+  revoke?: () => Response
+} = {}) {
   return stubFetch((request) => {
     if (down) throw new TypeError('ECONNREFUSED')
     const path = new URL(request.url).pathname
@@ -29,7 +50,7 @@ function fakeServer(down = false) {
       return bearer === SESSION || bearer === NEW_SESSION
         ? Response.json({
             id: 'u_1',
-            handle: 'alice‮',
+            handle: `alice${RLO}`,
             display_name: 'Alice',
             created_at: '2026-01-01T00:00:00Z',
           })
@@ -39,6 +60,10 @@ function fakeServer(down = false) {
         ? Response.json({ object: 'list', data: [] })
         : Response.json({}, { status: 401 })
     if (path === '/api/auth/logout') return new Response(null, { status: 204 })
+    if (path === '/api/me/api-keys' && request.method === 'POST')
+      return create()
+    if (path.startsWith('/api/me/api-keys/') && request.method === 'DELETE')
+      return revoke()
     throw new Error(`unexpected request ${path}`)
   })
 }
@@ -83,7 +108,7 @@ describe('the Settings screen', () => {
       url: ORIGIN,
       apiKey: KEY,
       sessionToken: SESSION,
-      session: { handle: 'alice‮' },
+      session: { handle: `alice${RLO}` },
     })
 
     const { shown } = await settings([], { env })
@@ -220,7 +245,7 @@ describe('Server', () => {
       kind: 'confirm',
       title: 'Change the server',
       message:
-        'Changing the server removes the saved API key and session token from this computer and signs that session out. Continue?',
+        'Changing the server removes the saved API key and session token from this computer, revokes the API key it created, if any, and signs that session out. Continue?',
     })
     expect(requests.map((request) => [request.method, request.url])).toEqual([
       ['POST', `${ORIGIN}/api/auth/logout`],
@@ -294,7 +319,7 @@ describe('API key', () => {
   test('asks before saving a key it could not check', async () => {
     const { env } = tempDataHome()
     saveSettings(env, { url: ORIGIN })
-    const down = fakeServer(true).fetchImpl
+    const down = fakeServer({ down: true }).fetchImpl
 
     const { shown } = await settings(['API key', NEW_KEY, false], {
       env,
@@ -440,7 +465,7 @@ describe('Forget saved settings', () => {
       kind: 'confirm',
       title: 'Forget saved settings',
       message:
-        "Forget the saved server, API key and session token? A pasted API key is not revoked; revoke it in the dashboard's Settings → API keys if this computer should lose access.",
+        "Forget the saved server, API key and session token? The API key this computer created is revoked; a pasted one is not, so revoke it in the dashboard's Settings → API keys if this computer should lose access.",
     })
     expect(requests.map((request) => [request.method, request.url])).toEqual([
       ['POST', `${ORIGIN}/api/auth/logout`],
@@ -458,7 +483,7 @@ describe('Forget saved settings', () => {
 
     await settings(['Forget saved settings', true], {
       env,
-      fetchImpl: fakeServer(true).fetchImpl,
+      fetchImpl: fakeServer({ down: true }).fetchImpl,
     })
 
     expect(existsSync(path)).toBe(false)
@@ -520,6 +545,228 @@ describe('after a change', () => {
         'warning',
         `Ignored the settings file ${path}: other users can read or change it; run "chmod 600 ${path}".`,
       ],
+    ])
+  })
+})
+
+describe('Create an API key for this computer', () => {
+  const CREATE = 'Create an API key for this computer'
+  const SESSION_ONLY = { url: ORIGIN, sessionToken: SESSION }
+  const NOT_REVOKED =
+    "Couldn't revoke the key this computer created earlier (it may belong to another account). Revoke it in the dashboard: Settings → API keys."
+
+  test('is offered only with a session and no API key in effect', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, SESSION_ONLY)
+    expect(rows((await settings([], { env })).shown)[CREATE]).toBe(
+      'The key is saved here and never shown'
+    )
+
+    saveSettings(env, { ...SESSION_ONLY, apiKey: KEY })
+    expect(rows((await settings([], { env })).shown)).not.toHaveProperty(CREATE)
+
+    saveSettings(env, { url: ORIGIN })
+    expect(rows((await settings([], { env })).shown)).not.toHaveProperty(CREATE)
+  })
+
+  test('creates a key with the session, saves its secret and id, and never shows it', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, SESSION_ONLY)
+    const { fetchImpl, requests } = fakeServer()
+    const name = `OpenCode (${hostname()})`.slice(0, 64)
+
+    const { shown, toasts } = await settings([CREATE, ` ${name} `], {
+      env,
+      fetchImpl,
+      result: { status: 'ready', models: 1 },
+    })
+
+    expect(shown[1]).toEqual({
+      kind: 'prompt',
+      title: 'Name the API key',
+      description:
+        "It is listed under this name in the dashboard's Settings → API keys.",
+      value: name,
+    })
+    const [post] = requests
+    expect([post?.method, post?.url]).toEqual([
+      'POST',
+      `${ORIGIN}/api/me/api-keys`,
+    ])
+    expect(post?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
+    expect(post?.redirect).toBe('error')
+    expect(await post?.json()).toEqual({ name })
+    expect(readSettings(env).settings).toEqual({
+      ...SESSION_ONLY,
+      apiKey: CREATED,
+      createdKeyId: 'key_2',
+    })
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      `Created and saved the API key "${name}". Provider updated: 1 model.`,
+    ])
+  })
+
+  test('revokes the key it created earlier when it creates another', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, { ...SESSION_ONLY, createdKeyId: 'key_1' })
+    const { fetchImpl, requests } = fakeServer()
+
+    await settings([CREATE, 'laptop'], { env, fetchImpl })
+
+    expect(requests.map((request) => [request.method, request.url])).toEqual([
+      ['POST', `${ORIGIN}/api/me/api-keys`],
+      ['DELETE', `${ORIGIN}/api/me/api-keys/key_1`],
+    ])
+    expect(readSettings(env).settings.createdKeyId).toBe('key_2')
+  })
+
+  test.each([503, 404])(
+    'says when revoking the key it created earlier gets HTTP %i',
+    async (status) => {
+      const { env } = tempDataHome()
+      saveSettings(env, { ...SESSION_ONLY, createdKeyId: 'key_1' })
+      const revoke = () => new Response(null, { status })
+
+      const { toasts } = await settings([CREATE, 'laptop'], {
+        env,
+        fetchImpl: fakeServer({ revoke }).fetchImpl,
+        result: { status: 'ready', models: 1 },
+      })
+
+      expect(readSettings(env).settings.createdKeyId).toBe('key_2')
+      expect(toasts.map((toast) => toast.message)).toEqual([
+        `Created and saved the API key "laptop". ${NOT_REVOKED} Provider updated: 1 model.`,
+      ])
+    }
+  )
+
+  test.each([
+    [
+      409,
+      "You already have 25 active API keys. Revoke one in the dashboard's Settings → API keys.",
+    ],
+    [
+      401,
+      'Your session expired or was revoked. Paste a new session token under Session.',
+    ],
+    [400, 'The server rejected the request: name must not be blank'],
+  ])('explains HTTP %p and saves nothing', async (status, message) => {
+    const { env } = tempDataHome()
+    saveSettings(env, SESSION_ONLY)
+    const create = () =>
+      Response.json(
+        {
+          error: {
+            code: status === 400 ? 'validation_failed' : 'conflict',
+            message: 'refused',
+            fields: { name: 'must not be blank' },
+          },
+        },
+        { status }
+      )
+
+    const { toasts } = await settings([CREATE, 'laptop'], {
+      env,
+      fetchImpl: fakeServer({ create }).fetchImpl,
+    })
+
+    expect(toasts.map((toast) => toast.message)).toEqual([message])
+    expect(readSettings(env).settings).toEqual(SESSION_ONLY)
+  })
+
+  test.each([['   '], ['x'.repeat(65)]])(
+    'refuses the name %p without a request',
+    async (name) => {
+      const { env } = tempDataHome()
+      saveSettings(env, SESSION_ONLY)
+      const { fetchImpl, requests } = fakeServer()
+
+      const { toasts } = await settings([CREATE, name], { env, fetchImpl })
+
+      expect(requests).toEqual([])
+      expect(toasts.map((toast) => toast.message)).toEqual([
+        'The name must be 1 to 64 characters.',
+      ])
+    }
+  )
+
+  test('revokes the new key when it cannot be saved', async () => {
+    const { env, path } = tempDataHome()
+    mkdirSync(path, { recursive: true })
+    writeFileSync(`${path}/keep`, '')
+    const { fetchImpl, requests } = fakeServer()
+
+    const { toasts } = await settings([CREATE, 'laptop'], {
+      env: {
+        ...env,
+        TOKEN_SPLITWISE_URL: ORIGIN,
+        TOKEN_SPLITWISE_SESSION_TOKEN: SESSION,
+      },
+      fetchImpl,
+    })
+
+    expect(requests.map((request) => [request.method, request.url])).toEqual([
+      ['POST', `${ORIGIN}/api/me/api-keys`],
+      ['DELETE', `${ORIGIN}/api/me/api-keys/key_2`],
+    ])
+    expect(toasts.at(-1)?.message).toBe(
+      `Couldn't save the new API key to ${path}, so it was revoked.`
+    )
+  })
+
+  test('Forget revokes the key it created before signing out', async () => {
+    const { env, path } = tempDataHome()
+    saveSettings(env, {
+      ...SESSION_ONLY,
+      apiKey: CREATED,
+      createdKeyId: 'key_2',
+    })
+    const { fetchImpl, requests } = fakeServer()
+
+    const { toasts } = await settings(['Forget saved settings', true], {
+      env,
+      fetchImpl,
+    })
+
+    expect(requests.map((request) => [request.method, request.url])).toEqual([
+      ['DELETE', `${ORIGIN}/api/me/api-keys/key_2`],
+      ['POST', `${ORIGIN}/api/auth/logout`],
+    ])
+    expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
+    expect(existsSync(path)).toBe(false)
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'Forgot the saved settings. No API key; models from Token Splitwise are off.',
+    ])
+  })
+
+  test('Forget says when the key it created could not be revoked', async () => {
+    const { env, path } = tempDataHome()
+    saveSettings(env, { url: ORIGIN, apiKey: CREATED, createdKeyId: 'key_2' })
+
+    const { toasts } = await settings(['Forget saved settings', true], { env })
+
+    expect(existsSync(path)).toBe(false)
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      `Forgot the saved settings. ${NOT_REVOKED} No API key; models from Token Splitwise are off.`,
+    ])
+  })
+
+  test('Forget counts HTTP 404 on the revoke as not revoked', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, {
+      ...SESSION_ONLY,
+      apiKey: CREATED,
+      createdKeyId: 'key_2',
+    })
+    const revoke = () => new Response(null, { status: 404 })
+
+    const { toasts } = await settings(['Forget saved settings', true], {
+      env,
+      fetchImpl: fakeServer({ revoke }).fetchImpl,
+    })
+
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      `Forgot the saved settings. ${NOT_REVOKED} No API key; models from Token Splitwise are off.`,
     ])
   })
 })
