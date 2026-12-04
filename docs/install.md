@@ -164,6 +164,9 @@ the TUI, or with the environment variables or the settings file. The provider re
 settings every 30 seconds, so a saved change reaches the GUI within about 30 s without a
 restart.
 
+With a session token set, the dashboard follows the desktop app's saved theme and light or dark
+mode; it does not follow the web UI's.
+
 To give the OpenCode service the environment variables, run
 `opencode service set env <name> <value>` for each, or set them in the environment the service
 starts with, then run `opencode service restart`. `XDG_DATA_HOME` must be the same for the TUI
