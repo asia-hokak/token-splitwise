@@ -8,6 +8,7 @@ import {
   validateShareTerms,
 } from '@/components/share-terms-form'
 import { errorMessage } from '@/lib/errors'
+import { blocksOutputCap } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -17,7 +18,6 @@ import {
   DialogHeader,
   DialogTitleGroup,
 } from '@/vendor/opencode-ui/src/overlays/dialog/dialog'
-import { blocksOutputCap } from './data'
 import { RootError, ScrollBody, focusFirstInvalid } from './fields'
 import { useCounterRequest } from './queries'
 
@@ -96,7 +96,7 @@ export function CounterDialog(props: {
             setValues={setTerms}
             errors={errors()}
             models={models}
-            noOutputCap={blocksOutputCap(props.provider?.kind ?? '')}
+            noOutputCap={blocksOutputCap(props.provider?.kind)}
           />
           <RootError message={rootError()} />
         </ScrollBody>

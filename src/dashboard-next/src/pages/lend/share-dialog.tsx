@@ -13,6 +13,7 @@ import {
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key'
 import { useFriendOptions, useGroupOptions } from '@/hooks/use-options'
 import { errorMessage } from '@/lib/errors'
+import { blocksOutputCap } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -22,7 +23,7 @@ import {
   DialogHeader,
   DialogTitleGroup,
 } from '@/vendor/opencode-ui/src/overlays/dialog/dialog'
-import { approvalModeLabels, blocksOutputCap } from './data'
+import { approvalModeLabels } from './data'
 import { RootError, ScrollBody, SelectField, focusFirstInvalid } from './fields'
 import { useCreateShare, useProviderIndex, useUpdateShare } from './queries'
 
@@ -89,7 +90,7 @@ export function ShareDialog(props: { share: Share | null }) {
     share?.terms.models.map((id) => ({ id })) ??
     []
   const providerKind = () =>
-    share?.provider.kind ?? providers().get(choices.providerId)?.kind ?? ''
+    share?.provider.kind ?? providers().get(choices.providerId)?.kind
   const providerOptions = (): Option[] =>
     [...providers().values()].map((provider) => ({
       id: provider.id,

@@ -10,6 +10,7 @@ import { TextField } from '@/components/text-field'
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key'
 import { isStatus } from '@/lib/api'
 import { errorMessage } from '@/lib/errors'
+import { blocksOutputCap } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -34,8 +35,7 @@ export function AskDialog(props: { borrowable: Borrowable }) {
     via.type === 'group'
       ? { id: via.id, name: via.display_name ?? 'you asked through' }
       : null
-  // The server refuses an output cap on a ChatGPT (Codex) share.
-  const noOutputCap = (provider.kind as string) === 'chatgpt_codex'
+  const noOutputCap = blocksOutputCap(provider.kind)
 
   const [values, setValues] = createSignal(
     defaultShareTermsValues(provider.models.map((model) => model.id))

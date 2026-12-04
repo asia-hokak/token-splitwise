@@ -110,3 +110,10 @@ export const providerKindLabels: Record<
   chatgpt_codex: 'ChatGPT (Codex)',
   opencode_go: 'OpenCode Go',
 }
+
+// The server answers 400 to an output cap on this kind.
+export function blocksOutputCap(
+  kind: components['schemas']['ProviderKind'] | undefined
+) {
+  return kind === 'chatgpt_codex'
+}

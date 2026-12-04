@@ -4,6 +4,7 @@ import { ApiError, type components } from '@token-splitwise/sdk'
 import { TextField } from '@/components/text-field'
 import { useGroupOptions } from '@/hooks/use-options'
 import { errorMessage } from '@/lib/errors'
+import { providerKindLabels } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -15,8 +16,8 @@ import {
   DialogTitleGroup,
 } from '@/vendor/opencode-ui/src/overlays/dialog/dialog'
 import {
-  isSubscriptionKind,
-  kindLabel,
+  type PayPerUseKind,
+  isPayPerUse,
   payPerUseKinds,
   visibilityLabels,
 } from './data'
@@ -31,7 +32,6 @@ import { useSaveProvider } from './queries'
 
 type Provider = components['schemas']['Provider']
 type ProviderVisibility = components['schemas']['ProviderVisibility']
-type PayPerUseKind = (typeof payPerUseKinds)[number]
 
 const MAX_MODELS = 100
 const MAX_MODEL_ID = 128
@@ -134,12 +134,9 @@ export function ProviderDialog(props: {
   const provider = props.provider
   const isEdit = provider !== null
   // OpenCode owns a subscription provider's sign-in, models and plan flag.
-  const nameAndVisibilityOnly = isEdit && isSubscriptionKind(provider.kind)
+  const nameAndVisibilityOnly = isEdit && !isPayPerUse(provider.kind)
   const [values, setValues] = createStore<Values>({
-    kind:
-      provider && !isSubscriptionKind(provider.kind)
-        ? (provider.kind as PayPerUseKind)
-        : 'anthropic',
+    kind: provider && isPayPerUse(provider.kind) ? provider.kind : 'anthropic',
     displayName: provider?.display_name ?? '',
     baseUrl: provider?.base_url ?? '',
     credential: '',
@@ -243,7 +240,7 @@ export function ProviderDialog(props: {
               options={[...payPerUseKinds]}
               current={values.kind}
               value={(kind) => kind}
-              optionLabel={kindLabel}
+              optionLabel={(kind) => providerKindLabels[kind]}
               onSelect={(kind) => setValues('kind', kind)}
               error={errors().kind}
             />

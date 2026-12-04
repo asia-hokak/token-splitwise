@@ -7,11 +7,12 @@ import { dotted } from '@/components/dotted'
 import { ListRow, RowList } from '@/components/list-row'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states'
+import { providerKindLabels } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
 import { Badge } from '@/vendor/opencode-ui/src/data-display/badge/badge'
-import { isSubscriptionKind, kindLabel, visibilityLabels } from './data'
+import { isPayPerUse, visibilityLabels } from './data'
 import { ProviderDialog } from './provider-dialog'
 import { useDeleteProvider, useProviders } from './queries'
 import { Section, keepFocusInPage } from './section'
@@ -22,7 +23,7 @@ function ProviderRow(props: { provider: Provider }) {
   const dialog = useDialog()
   const remove = useDeleteProvider()
   const provider = () => props.provider
-  const subscription = () => isSubscriptionKind(provider().kind)
+  const subscription = () => !isPayPerUse(provider().kind)
   const edit = (focusCredential = false) =>
     dialog.show(() => (
       <ProviderDialog provider={provider()} focusCredential={focusCredential} />
@@ -54,7 +55,7 @@ function ProviderRow(props: { provider: Provider }) {
     <ListRow
       title={provider().display_name}
       meta={dotted([
-        kindLabel(provider().kind),
+        providerKindLabels[provider().kind],
         provider()
           .models.map((model) => model.display_name ?? model.id)
           .join(', '),

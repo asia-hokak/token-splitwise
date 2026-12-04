@@ -1,5 +1,4 @@
 import type { components } from '@token-splitwise/sdk'
-import { providerKindLabels } from '@/lib/format'
 
 type ProviderKind = components['schemas']['ProviderKind']
 type ProviderVisibility = components['schemas']['ProviderVisibility']
@@ -34,19 +33,10 @@ export const payPerUseKinds = [
   'openai_compatible',
 ] as const satisfies readonly ProviderKind[]
 
-// contract 8ee04cae: switch to the real ProviderKind union once it lands.
-export function isSubscriptionKind(kind: string) {
-  return !(payPerUseKinds as readonly string[]).includes(kind)
-}
+export type PayPerUseKind = (typeof payPerUseKinds)[number]
 
-// contract 8ee04cae: the server answers 400 to an output cap on this kind.
-export function blocksOutputCap(kind: string) {
-  return kind === 'chatgpt_codex'
-}
-
-// contract 8ee04cae: lib/format.ts gains the subscription labels.
-export function kindLabel(kind: string) {
-  return providerKindLabels[kind as ProviderKind] ?? kind
+export function isPayPerUse(kind: ProviderKind): kind is PayPerUseKind {
+  return (payPerUseKinds as readonly ProviderKind[]).includes(kind)
 }
 
 export function stateActions(status: ShareStatus): ShareAction[] {
