@@ -707,6 +707,43 @@ describe('Settle up scope', () => {
     })
   })
 
+  test.each([
+    ['a group with only me', 'g_1', 'No one else is in this group.'],
+    ['no friends', '', 'Add a friend before recording a payment.'],
+  ])(
+    'with %s, Paid to stays reachable and takes the error',
+    async (_, groupId, emptyText) => {
+      const { posts, handler } = recordPosts()
+      serveScope({
+        'GET /api/friends': () => Response.json(page([])),
+        'GET /api/groups/g_1/members': () =>
+          Response.json(page([member(ME, 'owner')])),
+        'POST /api/settlements': handler,
+      })
+      renderSplitwise()
+      fireEvent.click(await screen.findByRole('button', { name: 'Settle up' }))
+      const dialog = await screen.findByRole('dialog')
+      await within(dialog).findByRole('option', { name: 'Lab' })
+      fireEvent.change(field(dialog, 'Group (optional)'), {
+        target: { value: groupId },
+      })
+
+      await within(dialog).findByText(emptyText)
+      const paidTo = field(dialog, 'Paid to')
+      expect(paidTo.disabled).toBe(false)
+      expect(describedText(paidTo)).toContain(emptyText)
+
+      pay(dialog, '4')
+      await waitFor(() =>
+        expect(paidTo.getAttribute('aria-invalid')).toBe('true')
+      )
+      expect(document.activeElement === paidTo).toBe(true)
+      expect(describedText(paidTo)).toContain('Choose who you paid.')
+      expect(describedText(paidTo)).toContain(emptyText)
+      expect(posts).toHaveLength(0)
+    }
+  )
+
   test('changing the group clears a payee who is not a member', async () => {
     serveScope()
     renderSplitwise()

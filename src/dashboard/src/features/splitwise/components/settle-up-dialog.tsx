@@ -225,13 +225,10 @@ export function SettleUpDialog({ defaults, onClose }: SettleUpDialogProps) {
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Paid to</FormLabel>
+                  {/* Even with no one to pay it stays enabled, so its
+                      description is read and a submit error can focus it. */}
                   <FormControl>
-                    <NativeSelect
-                      {...field}
-                      disabled={
-                        scope.isPending || (people?.length === 0 && !preset)
-                      }
-                    >
+                    <NativeSelect {...field} disabled={scope.isPending}>
                       <option value=''>
                         {scope.isPending
                           ? groupId
