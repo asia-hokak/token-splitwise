@@ -20,6 +20,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { Keybind } from '@/components/keybind'
 
 const SIDEBAR_WIDTH = '16rem'
 const SIDEBAR_WIDTH_MOBILE = '18rem'
@@ -227,9 +228,9 @@ function SidebarTrigger({
   onClick,
   ...props
 }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar()
+  const { isMobile, toggleSidebar } = useSidebar()
 
-  return (
+  const button = (
     <Button
       data-sidebar='trigger'
       data-slot='sidebar-trigger'
@@ -245,6 +246,20 @@ function SidebarTrigger({
       <PanelLeftIcon className='rtl:-scale-x-100' />
       <span className='sr-only'>Toggle Sidebar</span>
     </Button>
+  )
+
+  // Focus returns here when the mobile sheet closes; a hint would then pop up
+  // on a touch screen.
+  if (isMobile) return button
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent side='bottom' className='flex items-center gap-2'>
+        Toggle sidebar
+        <Keybind shortcut='sidebar' />
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
