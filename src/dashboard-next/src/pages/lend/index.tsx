@@ -1,6 +1,10 @@
 import { Page } from '@/components/page'
+import { ProvidersSection } from './providers'
 
-// Owned by the Lend page work; see CONVENTIONS in the dashboard notes.
 export default function LendPage() {
-  return <Page title='Lend' />
+  return (
+    <Page title='Lend'>
+      <ProvidersSection />
+    </Page>
+  )
 }
