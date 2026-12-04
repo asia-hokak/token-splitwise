@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { type Json, type Schema, deref, operations, validate } from "../integration/contract/schema";
-import { BASE, type HttpResult, TEST_TIMEOUT_MS, type User, befriend, call, expectFinal, lend, mockUpstream, must, newUser, once, randomHex, url } from "./helpers";
+import { BASE, type HttpResult, TEST_TIMEOUT_MS, type User, befriend, call, expectFinal, expectRejected, lend, mockUpstream, must, newUser, once, randomHex, url } from "./helpers";
 
 type Values = { at: Json[]; beyond?: Json };
 type Case = {
@@ -509,6 +509,16 @@ const LOWER_ONLY_CASES: Case[] = [
   { key: "proxyChatCompletions body:model minLength", make: text, ok: 404, send: (v) => chatWith({ model: v }) },
 ];
 
+const BLANK_NAMES: [string, (v: string) => Promise<HttpResult>][] = [
+  ["register body:display_name", (v) => register({ display_name: v })],
+  ["createApiKey body:name", (v) => post("/me/api-keys", { name: v })],
+  ["createGroup body:name", (v) => post("/groups", { name: v })],
+  ["updateGroup body:name", async (v) => patch(`/groups/${await sharedGroup()}`, { name: v })],
+  ["createProvider body:display_name", async (v) => post("/providers", await providerBody({ display_name: v }), B)],
+  ["updateProvider body:display_name", async (v) => patch(`/providers/${await patchedProvider()}`, { display_name: v })],
+];
+const BLANKS = ["   ", "\t\n"];
+
 const CASES = [
   ...UPPER_CASES,
   ...UPPER_CASES.filter((c) => c.make && lowerOf(c.key) !== c.key && BOUNDS.has(lowerOf(c.key))).map((c) => ({ ...c, key: lowerOf(c.key) })),
@@ -588,6 +598,14 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
         if (c.ok === 404) expect(control.error?.code).toBe("not_found");
         const rejected = must(await c.send(await prepare(c.values.beyond)), 400, c.key);
         if (c.field) expect(rejected.error).toMatchObject({ code: "validation_failed", fields: { [c.field]: expect.any(String) } });
+      }, TEST_TIMEOUT_MS);
+    }
+  }
+
+  for (const [key, send] of BLANK_NAMES) {
+    for (const blank of BLANKS) {
+      test(`${key}: ${JSON.stringify(blank)} is 400 validation_failed ("Must not be blank.")`, async () => {
+        expectRejected(await send(blank), 400, "validation_failed");
       }, TEST_TIMEOUT_MS);
     }
   }
