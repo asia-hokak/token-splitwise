@@ -135,21 +135,25 @@ func modelsOf(models []string) []modelJSON {
 }
 
 type providerJSON struct {
-	ID              string      `json:"id"`
-	Kind            string      `json:"kind"`
-	DisplayName     string      `json:"display_name"`
-	BaseURL         string      `json:"base_url,omitempty"`
-	Models          []modelJSON `json:"models"`
-	Visibility      string      `json:"visibility"`
-	VisibleGroupIDs []string    `json:"visible_group_ids,omitempty"`
-	Subscription    bool        `json:"subscription"`
-	CredentialSet   bool        `json:"credential_set"`
-	CreatedAt       time.Time   `json:"created_at"`
+	ID                  string            `json:"id"`
+	Kind                string            `json:"kind"`
+	DisplayName         string            `json:"display_name"`
+	BaseURL             string            `json:"base_url,omitempty"`
+	Models              []modelJSON       `json:"models"`
+	Visibility          string            `json:"visibility"`
+	VisibleGroupIDs     []string          `json:"visible_group_ids,omitempty"`
+	Subscription        bool              `json:"subscription"`
+	CredentialSet       bool              `json:"credential_set"`
+	CredentialType      string            `json:"credential_type"`
+	CredentialExpiresAt *time.Time        `json:"credential_expires_at,omitempty"`
+	WireAPIs            map[string]string `json:"wire_apis,omitempty"`
+	CreatedAt           time.Time         `json:"created_at"`
 }
 
 func providerOf(p provider) providerJSON {
 	return providerJSON{p.ID, p.Kind, p.DisplayName, p.BaseURL, modelsOf(p.Models), p.Visibility,
-		p.VisibleGroupIDs, p.Subscription, p.CredentialSet, p.CreatedAt.UTC()}
+		p.VisibleGroupIDs, p.Subscription, p.CredentialSet, p.CredentialType, microseconds(p.CredentialExpiresAt),
+		p.WireAPIs, p.CreatedAt.UTC()}
 }
 
 type providerRefJSON struct {
@@ -286,20 +290,26 @@ func (h *handler) listProviders(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) createProvider(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Kind            string   `json:"kind"`
-		DisplayName     string   `json:"display_name"`
-		BaseURL         string   `json:"base_url"`
-		Credential      string   `json:"credential"`
-		Models          []string `json:"models"`
-		Visibility      string   `json:"visibility"`
-		VisibleGroupIDs []string `json:"visible_group_ids"`
-		Subscription    bool     `json:"subscription"`
+		Kind                string            `json:"kind"`
+		DisplayName         string            `json:"display_name"`
+		BaseURL             string            `json:"base_url"`
+		Credential          string            `json:"credential"`
+		CredentialType      string            `json:"credential_type"`
+		CredentialExpiresAt *time.Time        `json:"credential_expires_at"`
+		CredentialAccountID *string           `json:"credential_account_id"`
+		WireAPIs            map[string]string `json:"wire_apis"`
+		Models              []string          `json:"models"`
+		Visibility          string            `json:"visibility"`
+		VisibleGroupIDs     []string          `json:"visible_group_ids"`
+		Subscription        bool              `json:"subscription"`
 	}
 	if !api.Decode(w, r, &b) {
 		return
 	}
 	pr, err := h.svc.createProvider(r.Context(), api.UserID(r.Context()), providerCreate{
 		Kind: b.Kind, DisplayName: b.DisplayName, BaseURL: b.BaseURL, Credential: b.Credential,
+		CredentialType: b.CredentialType, CredentialExpiresAt: b.CredentialExpiresAt,
+		CredentialAccountID: b.CredentialAccountID, WireAPIs: b.WireAPIs,
 		Models: b.Models, Visibility: b.Visibility, VisibleGroupIDs: normIDs(b.VisibleGroupIDs),
 		Subscription: b.Subscription,
 	})
@@ -329,18 +339,22 @@ func (h *handler) updateProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b struct {
-		DisplayName     *string  `json:"display_name"`
-		Credential      *string  `json:"credential"`
-		Models          []string `json:"models"`
-		Visibility      *string  `json:"visibility"`
-		VisibleGroupIDs []string `json:"visible_group_ids"`
-		Subscription    *bool    `json:"subscription"`
+		DisplayName         *string           `json:"display_name"`
+		Credential          *string           `json:"credential"`
+		CredentialExpiresAt *time.Time        `json:"credential_expires_at"`
+		CredentialAccountID *string           `json:"credential_account_id"`
+		WireAPIs            map[string]string `json:"wire_apis"`
+		Models              []string          `json:"models"`
+		Visibility          *string           `json:"visibility"`
+		VisibleGroupIDs     []string          `json:"visible_group_ids"`
+		Subscription        *bool             `json:"subscription"`
 	}
 	if !api.Decode(w, r, &b) {
 		return
 	}
 	pr, err := h.svc.updateProvider(r.Context(), api.UserID(r.Context()), id, providerUpdate{
-		DisplayName: b.DisplayName, Credential: b.Credential, Models: b.Models,
+		DisplayName: b.DisplayName, Credential: b.Credential, CredentialExpiresAt: b.CredentialExpiresAt,
+		CredentialAccountID: b.CredentialAccountID, WireAPIs: b.WireAPIs, Models: b.Models,
 		Visibility: b.Visibility, VisibleGroupIDs: normIDs(b.VisibleGroupIDs), Subscription: b.Subscription,
 	})
 	if err != nil {

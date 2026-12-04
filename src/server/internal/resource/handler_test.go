@@ -119,7 +119,7 @@ func TestProviderRoutes(t *testing.T) {
 
 	created := f.want(http.StatusCreated, alice, "POST", "/providers", providerBody(credential, ""))
 	onlyKeys(t, created, "id", "kind", "display_name", "base_url", "models", "visibility", "visible_group_ids",
-		"credential_set", "subscription", "created_at")
+		"credential_set", "credential_type", "subscription", "created_at")
 	if created["credential_set"] != true || fmt.Sprint(created["models"]) != "[map[id:model-a] map[id:model-b]]" {
 		t.Fatalf("created = %v", created)
 	}

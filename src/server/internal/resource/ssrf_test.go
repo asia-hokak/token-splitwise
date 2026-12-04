@@ -111,7 +111,7 @@ func TestValidateBaseURLRejectsBlockedIPLiterals(t *testing.T) {
 	r := &fakeResolver{}
 	for _, a := range blockedAddrs {
 		raw := "https://" + literalHost(a) + "/v1"
-		if got, err := testGuard(r).validateBaseURL(t.Context(), raw); !errors.Is(err, errInvalidBaseURL) {
+		if got, err := testGuard(r).validateBaseURL(t.Context(), raw, nil); !errors.Is(err, errInvalidBaseURL) {
 			t.Errorf("%s: got %q, %v; want ErrInvalidBaseURL", raw, got, err)
 		}
 	}
@@ -123,7 +123,7 @@ func TestValidateBaseURLRejectsBlockedIPLiterals(t *testing.T) {
 func TestValidateBaseURLRejectsHostsResolvingToBlockedAddrs(t *testing.T) {
 	for _, a := range blockedAddrs {
 		r := &fakeResolver{records: map[string][]string{"evil.example.com": {a}}}
-		if _, err := testGuard(r).validateBaseURL(t.Context(), "https://evil.example.com/v1"); !errors.Is(err, errInvalidBaseURL) {
+		if _, err := testGuard(r).validateBaseURL(t.Context(), "https://evil.example.com/v1", nil); !errors.Is(err, errInvalidBaseURL) {
 			t.Errorf("resolves to %s: err = %v, want ErrInvalidBaseURL", a, err)
 		}
 	}
@@ -183,7 +183,7 @@ func TestValidateBaseURLRejects(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := testGuard(r).validateBaseURL(t.Context(), tt.raw)
+			got, err := testGuard(r).validateBaseURL(t.Context(), tt.raw, nil)
 			if !errors.Is(err, errInvalidBaseURL) {
 				t.Fatalf("got %q, %v; want ErrInvalidBaseURL", got, err)
 			}
@@ -211,7 +211,7 @@ func TestValidateBaseURLFieldMessages(t *testing.T) {
 		"https://nothing.corp.example/v1": notPublic,
 		"https://api.example.com/v1\n":    "is not a valid URL",
 	} {
-		_, err := testGuard(r).validateBaseURL(t.Context(), raw)
+		_, err := testGuard(r).validateBaseURL(t.Context(), raw, nil)
 		if !errors.Is(err, errInvalidBaseURL) || err.Error() != want {
 			t.Errorf("%q: err = %v, want %q", raw, err, want)
 		}
@@ -219,7 +219,7 @@ func TestValidateBaseURLFieldMessages(t *testing.T) {
 }
 
 func TestValidateBaseURLErrorDoesNotEchoUserinfo(t *testing.T) {
-	_, err := testGuard(&fakeResolver{}).validateBaseURL(t.Context(), "https://user:s3cr3t-synthetic@api.example.com")
+	_, err := testGuard(&fakeResolver{}).validateBaseURL(t.Context(), "https://user:s3cr3t-synthetic@api.example.com", nil)
 	if err == nil || strings.Contains(err.Error(), "s3cr3t-synthetic") {
 		t.Fatalf("err = %v", err)
 	}
@@ -251,7 +251,7 @@ func TestValidateBaseURLAcceptsAndNormalises(t *testing.T) {
 		{"https://api.example.com/a%2Fb/", "https://api.example.com/a%2Fb"},
 	}
 	for _, tt := range tests {
-		got, err := testGuard(r).validateBaseURL(t.Context(), tt.raw)
+		got, err := testGuard(r).validateBaseURL(t.Context(), tt.raw, nil)
 		if err != nil || got != tt.want {
 			t.Errorf("ValidateBaseURL(%q) = %q, %v; want %q", tt.raw, got, err, tt.want)
 		}
@@ -348,7 +348,7 @@ func TestGuardAllowListIsExactHostPort(t *testing.T) {
 		"http://[0:0:0:0:0:0:0:1]:9000/v1": "http://[0:0:0:0:0:0:0:1]:9000/v1",
 	}
 	for raw, want := range accept {
-		if got, err := g.validateBaseURL(t.Context(), raw); err != nil || got != want {
+		if got, err := g.validateBaseURL(t.Context(), raw, nil); err != nil || got != want {
 			t.Errorf("ValidateBaseURL(%q) = %q, %v; want %q", raw, got, err, want)
 		}
 	}
@@ -370,7 +370,7 @@ func TestGuardAllowListIsExactHostPort(t *testing.T) {
 		"https://anything.example.com:443", // nor does a wildcard
 	}
 	for _, raw := range reject {
-		if got, err := g.validateBaseURL(t.Context(), raw); !errors.Is(err, errInvalidBaseURL) {
+		if got, err := g.validateBaseURL(t.Context(), raw, nil); !errors.Is(err, errInvalidBaseURL) {
 			t.Errorf("ValidateBaseURL(%q) = %q, %v; want ErrInvalidBaseURL", raw, got, err)
 		}
 	}
@@ -407,7 +407,7 @@ func TestGuardAllowListThroughHTTPClient(t *testing.T) {
 	}))
 	defer upstream.Close()
 	g := NewGuard([]string{upstream.Listener.Addr().String()})
-	base, err := g.validateBaseURL(t.Context(), upstream.URL+"/v1/")
+	base, err := g.validateBaseURL(t.Context(), upstream.URL+"/v1/", nil)
 	if err != nil {
 		t.Fatalf("ValidateBaseURL: %v", err)
 	}
@@ -430,8 +430,8 @@ func TestGuardAllowListThroughHTTPClient(t *testing.T) {
 
 func TestValidateBaseURLDoesNotRevealInternalDNS(t *testing.T) {
 	g := testGuard(&fakeResolver{records: map[string][]string{"db.corp.example": {"10.0.0.5"}}})
-	_, internal := g.validateBaseURL(t.Context(), "https://db.corp.example/v1")
-	_, missing := g.validateBaseURL(t.Context(), "https://nothing.corp.example/v1")
+	_, internal := g.validateBaseURL(t.Context(), "https://db.corp.example/v1", nil)
+	_, missing := g.validateBaseURL(t.Context(), "https://nothing.corp.example/v1", nil)
 	if internal == nil || missing == nil || internal.Error() != missing.Error() {
 		t.Fatalf("internal name: %v; unresolvable name: %v; want the same error", internal, missing)
 	}

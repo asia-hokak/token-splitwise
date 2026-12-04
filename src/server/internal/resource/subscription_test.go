@@ -2,22 +2,46 @@ package resource
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
 
-// codexProvider turns a fresh provider into a chatgpt_codex one whose token expires at expiresAt.
-func (f *fixture) codexProvider(owner string, expiresAt time.Time) provider {
-	f.t.Helper()
-	p := f.provider(owner, visibilityFriends)
-	ct, nonce, _, err := f.s.sealer.seal(accountIDAAD(p.ID), []byte("synthetic-account"))
-	if err != nil {
-		f.t.Fatal(err)
+func strp(s string) *string { return &s }
+
+func (f *fixture) subscriptionInput(kind string) providerCreate {
+	in := providerCreate{Kind: kind, DisplayName: "Plan", Credential: "synthetic-credential",
+		Models: []string{"model-a", "model-b"}, Visibility: visibilityFriends, Subscription: true}
+	switch kind {
+	case kindGitHubCopilot:
+		in.CredentialType = credentialOAuth
+	case kindChatGPTCodex:
+		expires := f.now.Add(time.Hour)
+		in.CredentialType, in.CredentialExpiresAt, in.CredentialAccountID = credentialOAuth, &expires, strp("synthetic-account")
+	case kindOpenCodeGo:
+		in.WireAPIs = map[string]string{"model-a": "anthropic_messages", "model-b": "responses"}
 	}
-	f.exec(`UPDATE providers SET kind = 'chatgpt_codex', subscription = true, credential_type = 'oauth',
-		credential_expires_at = $2, credential_account_id_ciphertext = $3, credential_account_id_nonce = $4
-		WHERE id = $1`, p.ID, expiresAt, ct, nonce)
+	return in
+}
+
+func (f *fixture) subscriptionProvider(owner, kind string, mutate func(*providerCreate)) provider {
+	f.t.Helper()
+	in := f.subscriptionInput(kind)
+	if mutate != nil {
+		mutate(&in)
+	}
+	p, err := f.s.createProvider(f.ctx, owner, in)
+	if err != nil {
+		f.t.Fatalf("createProvider(%s): %v", kind, err)
+	}
 	return p
+}
+
+func (f *fixture) codexProvider(owner string, expiresAt time.Time) provider {
+	return f.subscriptionProvider(owner, kindChatGPTCodex, func(in *providerCreate) { in.CredentialExpiresAt = &expiresAt })
 }
 
 func TestAdmitRefusesAnExpiredCredential(t *testing.T) {
@@ -58,9 +82,7 @@ func TestAdmitRefusesAnExpiredCredential(t *testing.T) {
 func TestAdmitResolvesTheModelsWireAPI(t *testing.T) {
 	f := newFixture(t)
 	alice := f.user("alice")
-	p := f.provider(alice, visibilityPrivate)
-	f.exec(`UPDATE providers SET kind = 'opencode_go', subscription = true,
-		wire_apis = '{"model-a": "anthropic_messages", "model-b": "responses"}' WHERE id = $1`, p.ID)
+	p := f.subscriptionProvider(alice, kindOpenCodeGo, nil)
 
 	a, err := f.s.Admit(f.ctx, alice, p.ID, "model-b", AdmitRequest{})
 	if err != nil {
@@ -68,6 +90,252 @@ func TestAdmitResolvesTheModelsWireAPI(t *testing.T) {
 	}
 	if a.WireAPI != "responses" || a.CredentialType != "api_key" || a.AccountID != nil {
 		t.Fatalf("admission = %q, %q, %q", a.WireAPI, a.CredentialType, a.AccountID)
+	}
+}
+
+func TestCreateSubscriptionProviderValidation(t *testing.T) {
+	f := newFixture(t)
+	f.s.guard.resolver = &fakeResolver{records: map[string][]string{
+		"api.githubcopilot.com": {"8.8.8.8"}, "api.business.githubcopilot.com": {"8.8.8.8"},
+		"githubcopilot.com": {"8.8.8.8"}, "chatgpt.com": {"8.8.8.8"}, "api.chatgpt.com": {"8.8.8.8"},
+		"example.com": {"8.8.8.8"},
+	}}
+	alice := f.user("alice")
+	atLength := func(n int) *string { return strp(strings.Repeat("a", n)) }
+	expires := f.now.Add(time.Hour)
+
+	tests := []struct {
+		name, kind, field string
+		mutate            func(*providerCreate)
+	}{
+		{"copilot with an api key", kindGitHubCopilot, "credential_type", func(in *providerCreate) { in.CredentialType = "" }},
+		{"codex with an api key", kindChatGPTCodex, "credential_type", func(in *providerCreate) { in.CredentialType = credentialAPIKey }},
+		{"go with oauth", kindOpenCodeGo, "credential_type", func(in *providerCreate) { in.CredentialType = credentialOAuth }},
+		{"anthropic with oauth", kindAnthropic, "credential_type", func(in *providerCreate) { in.CredentialType = credentialOAuth }},
+		{"unknown credential type", kindOpenAI, "credential_type", func(in *providerCreate) { in.CredentialType = "bearer" }},
+		{"copilot not a subscription", kindGitHubCopilot, "subscription", func(in *providerCreate) { in.Subscription = false }},
+		{"codex not a subscription", kindChatGPTCodex, "subscription", func(in *providerCreate) { in.Subscription = false }},
+		{"go not a subscription", kindOpenCodeGo, "subscription", func(in *providerCreate) { in.Subscription = false }},
+		{"codex without an expiry", kindChatGPTCodex, "credential_expires_at", func(in *providerCreate) { in.CredentialExpiresAt = nil }},
+		{"copilot with an expiry", kindGitHubCopilot, "credential_expires_at", func(in *providerCreate) { in.CredentialExpiresAt = &expires }},
+		{"openai with an expiry", kindOpenAI, "credential_expires_at", func(in *providerCreate) { in.CredentialExpiresAt = &expires }},
+		{"codex without an account id", kindChatGPTCodex, "credential_account_id", func(in *providerCreate) { in.CredentialAccountID = nil }},
+		{"codex with an empty account id", kindChatGPTCodex, "credential_account_id", func(in *providerCreate) { in.CredentialAccountID = atLength(0) }},
+		{"codex with a 257-character account id", kindChatGPTCodex, "credential_account_id", func(in *providerCreate) { in.CredentialAccountID = atLength(257) }},
+		{"go with an account id", kindOpenCodeGo, "credential_account_id", func(in *providerCreate) { in.CredentialAccountID = atLength(1) }},
+		{"go without wire apis", kindOpenCodeGo, "wire_apis", func(in *providerCreate) { in.WireAPIs = nil }},
+		{"go with a model missing", kindOpenCodeGo, "wire_apis", func(in *providerCreate) { delete(in.WireAPIs, "model-b") }},
+		{"go with an extra model", kindOpenCodeGo, "wire_apis", func(in *providerCreate) { in.WireAPIs["model-c"] = "responses" }},
+		{"go with an unknown wire api", kindOpenCodeGo, "wire_apis", func(in *providerCreate) { in.WireAPIs["model-a"] = "completions" }},
+		{"copilot with wire apis", kindGitHubCopilot, "wire_apis", func(in *providerCreate) { in.WireAPIs = map[string]string{} }},
+		{"go with a base url", kindOpenCodeGo, "base_url", func(in *providerCreate) { in.BaseURL = "https://opencode.ai/inference/go" }},
+		{"copilot on another host", kindGitHubCopilot, "base_url", func(in *providerCreate) { in.BaseURL = "https://example.com" }},
+		{"copilot on the bare domain", kindGitHubCopilot, "base_url", func(in *providerCreate) { in.BaseURL = "https://githubcopilot.com" }},
+		{"copilot over http", kindGitHubCopilot, "base_url", func(in *providerCreate) { in.BaseURL = "http://api.githubcopilot.com" }},
+		{"copilot on another port", kindGitHubCopilot, "base_url", func(in *providerCreate) { in.BaseURL = "https://api.githubcopilot.com:8443" }},
+		{"copilot on a lookalike host", kindGitHubCopilot, "base_url", func(in *providerCreate) { in.BaseURL = "https://api.githubcopilot.com.example.com" }},
+		{"codex on a subdomain", kindChatGPTCodex, "base_url", func(in *providerCreate) { in.BaseURL = "https://api.chatgpt.com" }},
+		{"codex with a trailing dot", kindChatGPTCodex, "base_url", func(in *providerCreate) { in.BaseURL = "https://chatgpt.com./backend-api/codex" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := f.subscriptionInput(tt.kind)
+			tt.mutate(&in)
+			_, err := f.s.createProvider(f.ctx, alice, in)
+			wantFields(t, err, tt.field)
+		})
+	}
+
+	for _, tc := range []struct {
+		name, kind string
+		mutate     func(*providerCreate)
+		baseURL    string
+	}{
+		{"copilot default", kindGitHubCopilot, func(*providerCreate) {}, ""},
+		{"copilot api host", kindGitHubCopilot, func(in *providerCreate) { in.BaseURL = "https://api.githubcopilot.com/" }, "https://api.githubcopilot.com"},
+		{"copilot subdomain", kindGitHubCopilot, func(in *providerCreate) { in.BaseURL = "https://api.business.githubcopilot.com" }, "https://api.business.githubcopilot.com"},
+		{"copilot test-only host", kindGitHubCopilot, func(in *providerCreate) { in.BaseURL = "http://127.0.0.1:8443/v1" }, "http://127.0.0.1:8443/v1"},
+		{"codex path", kindChatGPTCodex, func(in *providerCreate) { in.BaseURL = "https://chatgpt.com:443/backend-api/codex" }, "https://chatgpt.com:443/backend-api/codex"},
+		{"codex test-only host", kindChatGPTCodex, func(in *providerCreate) { in.BaseURL = "http://127.0.0.1:8443" }, "http://127.0.0.1:8443"},
+		{"codex 1-character account id", kindChatGPTCodex, func(in *providerCreate) { in.CredentialAccountID = atLength(1) }, ""},
+		{"codex 256-character account id", kindChatGPTCodex, func(in *providerCreate) { in.CredentialAccountID = atLength(256) }, ""},
+		{"go explicit api key", kindOpenCodeGo, func(in *providerCreate) { in.CredentialType = credentialAPIKey }, ""},
+		{"anthropic base url ignored", kindAnthropic, func(in *providerCreate) { in.BaseURL = "https://example.com" }, ""},
+	} {
+		t.Run("accepts "+tc.name, func(t *testing.T) {
+			p := f.subscriptionProvider(alice, tc.kind, tc.mutate)
+			if p.BaseURL != tc.baseURL {
+				t.Fatalf("base_url = %q, want %q", p.BaseURL, tc.baseURL)
+			}
+		})
+	}
+}
+
+func TestSubscriptionProviderShape(t *testing.T) {
+	f := newFixture(t)
+	alice := f.user("alice")
+	codex := f.subscriptionProvider(alice, kindChatGPTCodex, nil)
+	goProvider := f.subscriptionProvider(alice, kindOpenCodeGo, nil)
+	copilot := f.subscriptionProvider(alice, kindGitHubCopilot, nil)
+	claude := f.provider(alice, visibilityPrivate)
+
+	base := []string{"id", "kind", "display_name", "models", "visibility", "subscription", "credential_set",
+		"credential_type", "created_at"}
+	for _, tc := range []struct {
+		id, credentialType string
+		extra              []string
+	}{
+		{codex.ID, "oauth", []string{"credential_expires_at"}},
+		{goProvider.ID, "api_key", []string{"wire_apis"}},
+		{copilot.ID, "oauth", nil},
+		{claude.ID, "api_key", nil},
+	} {
+		out := f.want(http.StatusOK, alice, "GET", "/providers/"+tc.id, "")
+		onlyKeys(t, out, append(base, tc.extra...)...)
+		for _, k := range append(base, tc.extra...) {
+			if _, ok := out[k]; !ok {
+				t.Fatalf("%s: missing %q in %v", tc.id, k, out)
+			}
+		}
+		if out["credential_type"] != tc.credentialType {
+			t.Fatalf("%s: credential_type = %v", tc.id, out["credential_type"])
+		}
+	}
+	out := f.want(http.StatusOK, alice, "GET", "/providers/"+codex.ID, "")
+	if out["credential_expires_at"] != f.now.Add(time.Hour).Format(time.RFC3339Nano) {
+		t.Fatalf("credential_expires_at = %v", out["credential_expires_at"])
+	}
+	out = f.want(http.StatusOK, alice, "GET", "/providers/"+goProvider.ID, "")
+	if w, _ := out["wire_apis"].(obj); w["model-a"] != "anthropic_messages" || w["model-b"] != "responses" || len(w) != 2 {
+		t.Fatalf("wire_apis = %v", out["wire_apis"])
+	}
+
+	created := f.want(http.StatusCreated, alice, "POST", "/providers", fmt.Sprintf(`{"kind": "chatgpt_codex",
+		"display_name": "Codex", "credential": "synthetic-credential", "models": ["m"], "visibility": "private",
+		"subscription": true, "credential_type": "oauth", "credential_expires_at": %q,
+		"credential_account_id": "synthetic-account"}`, f.now.Add(time.Hour).Format(time.RFC3339)))
+	if _, ok := created["credential_account_id"]; ok || created["credential_type"] != "oauth" {
+		t.Fatalf("created = %v", created)
+	}
+}
+
+func TestUpdateSubscriptionProviderValidation(t *testing.T) {
+	f := newFixture(t)
+	alice := f.user("alice")
+	codex := f.subscriptionProvider(alice, kindChatGPTCodex, nil)
+	goProvider := f.subscriptionProvider(alice, kindOpenCodeGo, nil)
+	copilot := f.subscriptionProvider(alice, kindGitHubCopilot, nil)
+	claude := f.provider(alice, visibilityPrivate)
+	later := f.now.Add(2 * time.Hour)
+	no := false
+
+	tests := []struct {
+		name, id, field string
+		in              providerUpdate
+	}{
+		{"codex credential without an expiry", codex.ID, "credential_expires_at", providerUpdate{Credential: strp("synthetic-2")}},
+		{"codex expiry without a credential", codex.ID, "credential_expires_at", providerUpdate{CredentialExpiresAt: &later}},
+		{"codex account id without a credential", codex.ID, "credential_account_id", providerUpdate{CredentialAccountID: strp("synthetic-2")}},
+		{"codex 257-character account id", codex.ID, "credential_account_id", providerUpdate{Credential: strp("synthetic-2"),
+			CredentialExpiresAt: &later, CredentialAccountID: strp(strings.Repeat("a", 257))}},
+		{"codex empty account id", codex.ID, "credential_account_id", providerUpdate{Credential: strp("synthetic-2"),
+			CredentialExpiresAt: &later, CredentialAccountID: strp("")}},
+		{"copilot expiry", copilot.ID, "credential_expires_at", providerUpdate{Credential: strp("synthetic-2"), CredentialExpiresAt: &later}},
+		{"copilot account id", copilot.ID, "credential_account_id", providerUpdate{Credential: strp("synthetic-2"), CredentialAccountID: strp("a")}},
+		{"copilot no longer a subscription", copilot.ID, "subscription", providerUpdate{Subscription: &no}},
+		{"go models without wire apis", goProvider.ID, "wire_apis", providerUpdate{Models: []string{"model-a"}}},
+		{"go wire apis without models", goProvider.ID, "wire_apis", providerUpdate{WireAPIs: map[string]string{"model-a": "responses"}}},
+		{"go wire apis for other models", goProvider.ID, "wire_apis", providerUpdate{Models: []string{"model-a"},
+			WireAPIs: map[string]string{"model-b": "responses"}}},
+		{"anthropic wire apis", claude.ID, "wire_apis", providerUpdate{Models: []string{"model-a"},
+			WireAPIs: map[string]string{"model-a": "responses"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := f.s.updateProvider(f.ctx, alice, tt.id, tt.in)
+			wantFields(t, err, tt.field)
+		})
+	}
+
+	p, err := f.s.updateProvider(f.ctx, alice, codex.ID, providerUpdate{Credential: strp("synthetic-2"), CredentialExpiresAt: &later})
+	if err != nil || !p.CredentialExpiresAt.Equal(later) {
+		t.Fatalf("codex renewal = %v, %v", p.CredentialExpiresAt, err)
+	}
+	a, err := f.s.Admit(f.ctx, alice, codex.ID, "model-a", AdmitRequest{})
+	if err != nil || string(a.Credential) != "synthetic-2" || string(a.AccountID) != "synthetic-account" {
+		t.Fatalf("after a renewal that kept the account id: %q, %q, %v", a.Credential, a.AccountID, err)
+	}
+	if _, err := f.s.updateProvider(f.ctx, alice, codex.ID, providerUpdate{Credential: strp("synthetic-3"),
+		CredentialExpiresAt: &later, CredentialAccountID: strp("synthetic-account-2")}); err != nil {
+		t.Fatal(err)
+	}
+	if a, err = f.s.Admit(f.ctx, alice, codex.ID, "model-a", AdmitRequest{}); err != nil || string(a.AccountID) != "synthetic-account-2" {
+		t.Fatalf("after a new account id: %q, %v", a.AccountID, err)
+	}
+
+	p, err = f.s.updateProvider(f.ctx, alice, goProvider.ID, providerUpdate{Models: []string{"model-a", "model-c"},
+		WireAPIs: map[string]string{"model-a": "chat_completions", "model-c": "responses"}})
+	if err != nil || len(p.WireAPIs) != 2 || p.WireAPIs["model-a"] != "chat_completions" || p.WireAPIs["model-c"] != "responses" {
+		t.Fatalf("go models update = %v, %v", p.WireAPIs, err)
+	}
+	if _, err := f.s.updateProvider(f.ctx, alice, copilot.ID, providerUpdate{Credential: strp("synthetic-2")}); err != nil {
+		t.Fatalf("copilot new token: %v", err)
+	}
+}
+
+func TestAccountIDCannotBeSwappedWithTheCredential(t *testing.T) {
+	s := newTestSealer(t)
+	credCT, credNonce, version, err := s.seal(testProviderID, testCredential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acctCT, acctNonce, _, err := s.seal(accountIDAAD(testProviderID), []byte("synthetic-account"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.openSealed(testProviderID, credentialRow{ciphertext: credCT, nonce: credNonce,
+		accountCiphertext: acctCT, accountNonce: acctNonce, version: version}); err != nil {
+		t.Fatalf("in place: %v", err)
+	}
+	if _, _, err := s.openSealed(testProviderID, credentialRow{ciphertext: acctCT, nonce: acctNonce,
+		accountCiphertext: credCT, accountNonce: credNonce, version: version}); !errors.Is(err, errCredentialSeal) {
+		t.Fatalf("swapped: err = %v, want errCredentialSeal", err)
+	}
+}
+
+func TestCheckCredentialsCoversTheAccountID(t *testing.T) {
+	f := newFixture(t)
+	alice := f.user("alice")
+	good, bad := f.codexProvider(alice, f.now.Add(time.Hour)), f.codexProvider(alice, f.now.Add(time.Hour))
+	f.exec(`UPDATE providers SET credential_account_id_ciphertext = (SELECT credential_account_id_ciphertext
+		FROM providers WHERE id = $2) WHERE id = $1`, bad.ID, good.ID)
+	captureLogs(t)
+	if err := f.s.CheckCredentials(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{good.ID: true, bad.ID: false} {
+		if p, err := f.s.getProvider(f.ctx, alice, id); err != nil || p.CredentialSet != want {
+			t.Fatalf("credential_set = %v, %v; want %v", p.CredentialSet, err, want)
+		}
+	}
+	_, err := f.s.Admit(f.ctx, alice, bad.ID, "model-a", AdmitRequest{})
+	wantErr(t, err, ErrCredentialUnavailable)
+}
+
+func TestDeletingACodexProviderWipesItsAccountID(t *testing.T) {
+	f := newFixture(t)
+	alice := f.user("alice")
+	p := f.codexProvider(alice, f.now.Add(time.Hour))
+	if err := f.s.deleteProvider(f.ctx, alice, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	var ct, nonce []byte
+	if err := f.pool.QueryRow(f.ctx, `SELECT credential_account_id_ciphertext, credential_account_id_nonce
+		FROM providers WHERE id = $1`, p.ID).Scan(&ct, &nonce); err != nil {
+		t.Fatal(err)
+	}
+	if string(ct) != "\x00" && !bytes.Equal(ct, []byte{0}) || !bytes.Equal(nonce, []byte{0}) {
+		t.Fatalf("account id after delete = %x, %x", ct, nonce)
 	}
 }
 

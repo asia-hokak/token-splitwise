@@ -40,7 +40,7 @@ type resolver interface {
 	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
 }
 
-// Guard is the SSRF policy for openai_compatible upstreams: https and public addresses only,
+// Guard is the SSRF policy for stored upstream base URLs: https and public addresses only,
 // checked at registration and again at dial time. Only TS_UPSTREAM_ALLOW_INSECURE_HOSTS pairs
 // (test-only) are exempt. Safe for concurrent use.
 type Guard struct {
@@ -94,8 +94,10 @@ func (g *Guard) exempt(host, port string) bool {
 }
 
 // validateBaseURL normalises a base URL at registration. DNS can change later, so the client
-// must also dial through DialContext.
-func (g *Guard) validateBaseURL(ctx context.Context, raw string) (string, error) {
+// must also dial through DialContext. A non-nil allowHost also limits the URL to port 443 on a
+// host it accepts; an allow-listed host:port is exempt from that too, so tests can stand a mock
+// upstream in for a subscription provider's host.
+func (g *Guard) validateBaseURL(ctx context.Context, raw string, allowHost func(host string) bool) (string, error) {
 	invalid := func(reason string) (string, error) {
 		return "", baseURLError(reason)
 	}
@@ -135,6 +137,9 @@ func (g *Guard) validateBaseURL(ctx context.Context, raw string) (string, error)
 	if !g.exempt(u.Hostname(), port) {
 		if u.Scheme != "https" {
 			return invalid("must use https")
+		}
+		if allowHost != nil && (port != "443" || !allowHost(strings.ToLower(u.Hostname()))) {
+			return invalid("must be on a host this provider kind allows")
 		}
 		if !g.publicHost(ctx, strings.ToLower(u.Hostname())) {
 			return invalid("Use a public https:// address; local or private network addresses can't be used.")

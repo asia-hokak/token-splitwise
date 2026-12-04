@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,6 +20,12 @@ const (
 	kindAnthropic        = "anthropic"
 	kindOpenAI           = "openai"
 	kindOpenAICompatible = "openai_compatible"
+	kindGitHubCopilot    = "github_copilot"
+	kindChatGPTCodex     = "chatgpt_codex"
+	kindOpenCodeGo       = "opencode_go"
+
+	credentialAPIKey = "api_key"
+	credentialOAuth  = "oauth"
 
 	visibilityPrivate = "private"
 	visibilityFriends = "friends"
@@ -31,7 +38,16 @@ const (
 	maxVisibleGroups  = 100
 	maxCredentialSize = 4096
 	maxDisplayName    = 64
+	maxAccountID      = 256
 )
+
+var wireAPIs = []string{"chat_completions", "responses", "anthropic_messages"}
+
+// Subscription kinds may override their default base only on these hosts, port 443.
+var subscriptionHosts = map[string]func(host string) bool{
+	kindGitHubCopilot: func(h string) bool { return strings.HasSuffix(h, ".githubcopilot.com") },
+	kindChatGPTCodex:  func(h string) bool { return h == "chatgpt.com" },
+}
 
 // provider never carries the credential.
 type provider struct {
@@ -39,44 +55,57 @@ type provider struct {
 	OwnerID         string
 	Kind            string
 	DisplayName     string
-	BaseURL         string // "" unless Kind is openai_compatible
+	BaseURL         string
 	Models          []string
 	Visibility      string
 	VisibleGroupIDs []string
 	Subscription    bool
 	CredentialSet   bool
-	CreatedAt       time.Time
+	CredentialType  string
+	// CredentialExpiresAt is set only for chatgpt_codex, WireAPIs only for opencode_go.
+	CredentialExpiresAt *time.Time
+	WireAPIs            map[string]string
+	CreatedAt           time.Time
 }
 
 type providerCreate struct {
-	Kind            string
-	DisplayName     string
-	BaseURL         string // required for openai_compatible, ignored otherwise
-	Credential      string
-	Models          []string
-	Visibility      string
-	VisibleGroupIDs []string
-	Subscription    bool
+	Kind                string
+	DisplayName         string
+	BaseURL             string
+	Credential          string
+	CredentialType      string // "" = api_key
+	CredentialExpiresAt *time.Time
+	CredentialAccountID *string
+	WireAPIs            map[string]string
+	Models              []string
+	Visibility          string
+	VisibleGroupIDs     []string
+	Subscription        bool
 }
 
 type providerUpdate struct {
-	DisplayName     *string
-	Credential      *string
-	Models          []string // nil = unchanged
-	Visibility      *string
-	VisibleGroupIDs []string // nil = unchanged
-	Subscription    *bool
+	DisplayName         *string
+	Credential          *string
+	CredentialExpiresAt *time.Time
+	CredentialAccountID *string // nil keeps the stored one
+	WireAPIs            map[string]string
+	Models              []string // nil = unchanged
+	Visibility          *string
+	VisibleGroupIDs     []string // nil = unchanged
+	Subscription        *bool
 }
 
 const providerColumns = `p.id, p.owner_id, p.kind, p.display_name, COALESCE(p.base_url, ''), p.visibility,
-	p.subscription, octet_length(p.credential_ciphertext) > 0, p.created_at,
+	p.subscription, octet_length(p.credential_ciphertext) > 0, p.credential_type, p.credential_expires_at,
+	p.wire_apis, p.created_at,
 	ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id ORDER BY m.model),
 	ARRAY(SELECT v.group_id::text FROM provider_visible_groups v WHERE v.provider_id = p.id ORDER BY v.group_id)`
 
 func (s *Service) scanProvider(row pgx.Row) (provider, error) {
 	var p provider
 	err := row.Scan(&p.ID, &p.OwnerID, &p.Kind, &p.DisplayName, &p.BaseURL, &p.Visibility,
-		&p.Subscription, &p.CredentialSet, &p.CreatedAt, &p.Models, &p.VisibleGroupIDs)
+		&p.Subscription, &p.CredentialSet, &p.CredentialType, &p.CredentialExpiresAt, &p.WireAPIs,
+		&p.CreatedAt, &p.Models, &p.VisibleGroupIDs)
 	p.CredentialSet = p.CredentialSet && !s.isUnreadable(p.ID)
 	return p, err
 }
@@ -87,6 +116,107 @@ func validDisplayName(s string) bool {
 
 func validCredential(s string) bool {
 	return s != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= maxCredentialSize
+}
+
+func validAccountID(s string) bool {
+	return s != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= maxAccountID
+}
+
+func isSubscriptionKind(kind string) bool {
+	return kind == kindGitHubCopilot || kind == kindChatGPTCodex || kind == kindOpenCodeGo
+}
+
+func credentialTypeOf(kind string) string {
+	if kind == kindGitHubCopilot || kind == kindChatGPTCodex {
+		return credentialOAuth
+	}
+	return credentialAPIKey
+}
+
+func checkWireAPIs(f fieldErrors, wire map[string]string, models []string) {
+	if len(wire) != len(models) {
+		f.add("wire_apis", "must list exactly the ids in models")
+		return
+	}
+	for _, m := range models {
+		api, ok := wire[m]
+		if !ok {
+			f.add("wire_apis", "must list exactly the ids in models")
+			return
+		}
+		if !slices.Contains(wireAPIs, api) {
+			f.add("wire_apis", "each must be chat_completions, responses or anthropic_messages")
+			return
+		}
+	}
+}
+
+// checkKindFields checks the create fields whose rules depend on the kind.
+func checkKindFields(f fieldErrors, in providerCreate) {
+	switch {
+	case in.CredentialType != "" && in.CredentialType != credentialAPIKey && in.CredentialType != credentialOAuth:
+		f.add("credential_type", "must be api_key or oauth")
+	case cmp.Or(in.CredentialType, credentialAPIKey) != credentialTypeOf(in.Kind):
+		f.add("credential_type", "must be "+credentialTypeOf(in.Kind)+" for "+in.Kind)
+	}
+	if isSubscriptionKind(in.Kind) && !in.Subscription {
+		f.add("subscription", "must be true for "+in.Kind)
+	}
+	if in.Kind == kindChatGPTCodex {
+		if in.CredentialExpiresAt == nil {
+			f.add("credential_expires_at", "required for chatgpt_codex")
+		}
+		if in.CredentialAccountID == nil || !validAccountID(*in.CredentialAccountID) {
+			f.add("credential_account_id", fmt.Sprintf("required for chatgpt_codex: 1 to %d characters", maxAccountID))
+		}
+	} else {
+		if in.CredentialExpiresAt != nil {
+			f.add("credential_expires_at", "allowed only for chatgpt_codex")
+		}
+		if in.CredentialAccountID != nil {
+			f.add("credential_account_id", "allowed only for chatgpt_codex")
+		}
+	}
+	switch {
+	case in.Kind == kindOpenCodeGo && in.WireAPIs == nil:
+		f.add("wire_apis", "required for opencode_go")
+	case in.Kind == kindOpenCodeGo:
+		checkWireAPIs(f, in.WireAPIs, in.Models)
+	case in.WireAPIs != nil:
+		f.add("wire_apis", "allowed only for opencode_go")
+	}
+}
+
+// checkKindUpdate is checkKindFields for a PATCH of a provider of the given kind.
+func checkKindUpdate(f fieldErrors, kind string, in providerUpdate) {
+	if in.Subscription != nil && !*in.Subscription && isSubscriptionKind(kind) {
+		f.add("subscription", "must be true for "+kind)
+	}
+	if kind == kindChatGPTCodex {
+		if (in.Credential == nil) != (in.CredentialExpiresAt == nil) {
+			f.add("credential_expires_at", "required with credential, and allowed only with it")
+		}
+		if in.CredentialAccountID != nil && in.Credential == nil {
+			f.add("credential_account_id", "allowed only with credential")
+		} else if in.CredentialAccountID != nil && !validAccountID(*in.CredentialAccountID) {
+			f.add("credential_account_id", fmt.Sprintf("must be 1 to %d characters", maxAccountID))
+		}
+	} else {
+		if in.CredentialExpiresAt != nil {
+			f.add("credential_expires_at", "allowed only for chatgpt_codex")
+		}
+		if in.CredentialAccountID != nil {
+			f.add("credential_account_id", "allowed only for chatgpt_codex")
+		}
+	}
+	switch {
+	case kind != kindOpenCodeGo && in.WireAPIs != nil:
+		f.add("wire_apis", "allowed only for opencode_go")
+	case kind == kindOpenCodeGo && (in.Models == nil) != (in.WireAPIs == nil):
+		f.add("wire_apis", "required with models, and allowed only with them")
+	case kind == kindOpenCodeGo && in.Models != nil:
+		checkWireAPIs(f, in.WireAPIs, in.Models)
+	}
 }
 
 func checkModels(f fieldErrors, models []string) {
@@ -161,14 +291,17 @@ func (s *Service) checkBaseURL(ctx context.Context, f fieldErrors, kind, raw str
 		f.add("base_url", fmt.Sprintf("must be at most %d characters", maxBaseURLLength))
 		return ""
 	}
-	if kind != kindOpenAICompatible {
-		return ""
-	}
-	if raw == "" {
+	switch {
+	case kind == kindOpenAICompatible && raw == "":
 		f.add("base_url", "required for openai_compatible")
 		return ""
+	case kind == kindOpenCodeGo && raw != "":
+		f.add("base_url", "not allowed for opencode_go")
+		return ""
+	case kind != kindOpenAICompatible && subscriptionHosts[kind] == nil || raw == "":
+		return ""
 	}
-	u, err := s.guard.validateBaseURL(ctx, raw)
+	u, err := s.guard.validateBaseURL(ctx, raw, subscriptionHosts[kind])
 	if err != nil {
 		f.add("base_url", err.Error()) // never echoes the input
 		return ""
@@ -180,9 +313,10 @@ func (s *Service) checkBaseURL(ctx context.Context, f fieldErrors, kind, raw str
 func (s *Service) createProvider(ctx context.Context, ownerID string, in providerCreate) (provider, error) {
 	f := fieldErrors{}
 	switch in.Kind {
-	case kindAnthropic, kindOpenAI, kindOpenAICompatible:
+	case kindAnthropic, kindOpenAI, kindOpenAICompatible, kindGitHubCopilot, kindChatGPTCodex, kindOpenCodeGo:
+		checkKindFields(f, in)
 	default:
-		f.add("kind", "must be anthropic, openai or openai_compatible")
+		f.add("kind", "must be anthropic, openai, openai_compatible, github_copilot, chatgpt_codex or opencode_go")
 	}
 	if !validDisplayName(in.DisplayName) {
 		f.add("display_name", "must not be blank and at most 64 characters")
@@ -209,11 +343,19 @@ func (s *Service) createProvider(ctx context.Context, ownerID string, in provide
 		if err != nil {
 			return err
 		}
+		accountCT, accountNonce, err := s.sealAccountID(id, in.CredentialAccountID)
+		if err != nil {
+			return err
+		}
 		now := s.clock()
 		if _, err := tx.Exec(ctx, `INSERT INTO providers (id, owner_id, kind, display_name, base_url,
-				credential_ciphertext, credential_nonce, credential_key_version, visibility, subscription, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $11, $11)`,
-			id, ownerID, in.Kind, in.DisplayName, baseURL, ct, nonce, version, in.Visibility, in.Subscription, now); err != nil {
+				credential_ciphertext, credential_nonce, credential_key_version, visibility, subscription,
+				credential_type, credential_expires_at, credential_account_id_ciphertext, credential_account_id_nonce,
+				wire_apis, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16)`,
+			id, ownerID, in.Kind, in.DisplayName, baseURL, ct, nonce, version, in.Visibility, in.Subscription,
+			credentialTypeOf(in.Kind), microseconds(in.CredentialExpiresAt), accountCT, accountNonce,
+			jsonOrNull(in.WireAPIs), now); err != nil {
 			return fmt.Errorf("resource: insert provider: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO provider_models (provider_id, model) SELECT $1, unnest($2::text[])`,
@@ -226,6 +368,22 @@ func (s *Service) createProvider(ctx context.Context, ownerID string, in provide
 		return provider{}, err
 	}
 	return s.getProvider(ctx, ownerID, id)
+}
+
+func microseconds(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC().Truncate(time.Microsecond)
+	return &u
+}
+
+// jsonOrNull keeps a nil map NULL rather than the JSON null value.
+func jsonOrNull(m map[string]string) any {
+	if m == nil {
+		return nil
+	}
+	return m
 }
 
 func setVisibleGroups(ctx context.Context, tx pgx.Tx, providerID string, groupIDs []string) error {
@@ -312,6 +470,7 @@ func (s *Service) updateProvider(ctx context.Context, ownerID, id string, in pro
 			groupIDs = cur.VisibleGroupIDs
 		}
 		groups := checkVisibility(f, visibility, groupIDs)
+		checkKindUpdate(f, cur.Kind, in)
 		if err := f.err(); err != nil {
 			return err
 		}
@@ -329,8 +488,15 @@ func (s *Service) updateProvider(ctx context.Context, ownerID, id string, in pro
 			if err != nil {
 				return err
 			}
+			accountCT, accountNonce, err := s.sealAccountID(id, in.CredentialAccountID)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `UPDATE providers SET credential_ciphertext = $2, credential_nonce = $3,
-				credential_key_version = $4, credential_problem_notified = false WHERE id = $1`, id, ct, nonce, version); err != nil {
+					credential_key_version = $4, credential_problem_notified = false, credential_expires_at = $5,
+					credential_account_id_ciphertext = COALESCE($6, credential_account_id_ciphertext),
+					credential_account_id_nonce = COALESCE($7, credential_account_id_nonce)
+				WHERE id = $1`, id, ct, nonce, version, microseconds(in.CredentialExpiresAt), accountCT, accountNonce); err != nil {
 				return fmt.Errorf("resource: update credential: %w", err)
 			}
 		}
@@ -341,8 +507,9 @@ func (s *Service) updateProvider(ctx context.Context, ownerID, id string, in pro
 		if in.Subscription != nil {
 			subscription = *in.Subscription
 		}
-		if _, err := tx.Exec(ctx, `UPDATE providers SET display_name = $2, visibility = $3, subscription = $4, updated_at = $5
-			WHERE id = $1`, id, displayName, visibility, subscription, s.clock()); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE providers SET display_name = $2, visibility = $3, subscription = $4, updated_at = $5,
+			wire_apis = COALESCE($6, wire_apis) WHERE id = $1`,
+			id, displayName, visibility, subscription, s.clock(), jsonOrNull(in.WireAPIs)); err != nil {
 			return fmt.Errorf("resource: update provider: %w", err)
 		}
 		return setVisibleGroups(ctx, tx, id, groups)
@@ -394,7 +561,9 @@ func (s *Service) deleteProvider(ctx context.Context, ownerID, id string) error 
 		now := s.clock()
 		// One zero byte satisfies the non-empty checks and can never be opened.
 		tag, err := tx.Exec(ctx, `UPDATE providers SET deleted_at = $3, updated_at = $3,
-				credential_ciphertext = '\x00', credential_nonce = '\x00'
+				credential_ciphertext = '\x00', credential_nonce = '\x00',
+				credential_account_id_ciphertext = CASE WHEN credential_account_id_ciphertext IS NOT NULL THEN '\x00'::bytea END,
+				credential_account_id_nonce = CASE WHEN credential_account_id_nonce IS NOT NULL THEN '\x00'::bytea END
 			WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL`, id, ownerID, now)
 		if err != nil {
 			return fmt.Errorf("resource: delete provider: %w", err)

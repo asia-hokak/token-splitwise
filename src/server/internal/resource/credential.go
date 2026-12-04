@@ -78,6 +78,15 @@ func accountIDAAD(providerID string) string {
 	return providerID + "/account_id"
 }
 
+// sealAccountID returns nil, nil for no account id.
+func (s *Service) sealAccountID(providerID string, accountID *string) (ciphertext, nonce []byte, err error) {
+	if accountID == nil {
+		return nil, nil, nil
+	}
+	ciphertext, nonce, _, err = s.sealer.seal(accountIDAAD(providerID), []byte(*accountID))
+	return ciphertext, nonce, err
+}
+
 // openSealed opens the credential and, when stored, the account id. Both results are secrets.
 func (s *Sealer) openSealed(providerID string, c credentialRow) (credential, accountID []byte, err error) {
 	credential, err = s.open(providerID, c.ciphertext, c.nonce, c.version)
