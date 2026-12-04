@@ -1,4 +1,5 @@
 import { type ApiClient, ApiError, unwrap } from '@token-splitwise/sdk'
+import { createHash } from 'node:crypto'
 import { borrow } from './borrow'
 import {
   type Config,
@@ -143,6 +144,7 @@ export interface TuiContext {
 }
 
 interface Saved {
+  owner?: string
   lastEventId?: string
   seenIds?: string[]
 }
@@ -181,7 +183,6 @@ export function startBackground(
 ): Background {
   const [saved, save] = ctx.storage.store<Saved>('notifier', { initial: {} })
   let stopRunning = async () => {}
-  let started: Config | undefined
 
   const start = async () => {
     const { loaded, notes } = loadTuiConfig(ctx, env)
@@ -189,17 +190,14 @@ export function startBackground(
     if (loaded.status === 'not_configured') return
     const { config } = loaded
     checkProxyKey(ctx.ui, config, fetchImpl).catch(() => {})
-    // A stream position belongs to one account on one server.
-    if (
-      started !== undefined &&
-      (started.sessionToken !== config.sessionToken ||
-        started.apiBaseUrl !== config.apiBaseUrl)
-    )
+    // A stream position belongs to one account on one server, across OpenCode restarts too.
+    const owner = positionOwner(config)
+    if (saved.owner !== owner)
       await save((draft) => {
+        draft.owner = owner
         delete draft.lastEventId
         delete draft.seenIds
       })
-    started = config
     const client =
       config.sessionToken === undefined
         ? undefined
@@ -242,6 +240,14 @@ export function startBackground(
     restart: () => (turn = turn.then(stop, stop).then(start)),
     stop: () => (turn = turn.then(stop, stop)),
   }
+}
+
+// A hash: OpenCode's storage gets no owner-only check like the settings file. The server is hashed
+// in too, so the value never equals the server's own hash of the token.
+function positionOwner({ apiBaseUrl, sessionToken }: Config): string {
+  return createHash('sha256')
+    .update(`${apiBaseUrl}\n${sessionToken ?? ''}`)
+    .digest('hex')
 }
 
 /** For a command that changed the settings; undefined when the server half did not answer. */

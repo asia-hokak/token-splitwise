@@ -415,13 +415,16 @@ describe('startBackground', () => {
 
   test('clears the saved stream position only when the session token changes', async () => {
     const { ctx, stored } = fakeContext()
-    stored.set('notifier', { lastEventId: 'n5', seenIds: ['n4', 'n5'] })
     const { env } = tempDataHome()
     saveSettings(env, { url: 'https://a.test', sessionToken: SESSION })
     const server = fakeServer()
 
     const background = startBackground(ctx, env, server.fetchImpl)
     await waitFor(() => server.streams().length === 1)
+    Object.assign(stored.get('notifier') ?? {}, {
+      lastEventId: 'n5',
+      seenIds: ['n4', 'n5'],
+    })
     await background.restart()
     await waitFor(() => server.streams().length === 2)
     saveSettings(env, { url: 'https://a.test', sessionToken: OTHER_SESSION })
@@ -431,18 +434,47 @@ describe('startBackground', () => {
 
     expect(
       server.streams().map((request) => request.headers.get('Last-Event-ID'))
-    ).toEqual(['n5', 'n5', null])
-    expect(stored.get('notifier')).toEqual({})
-    expect(
-      server.requests.filter((request) =>
-        request.url.includes('/api/notifications')
-      )
-    ).toHaveLength(1)
+    ).toEqual([null, 'n5', null])
+    expect(stored.get('notifier')).not.toHaveProperty('lastEventId')
+    expect(stored.get('notifier')).not.toHaveProperty('seenIds')
   })
+
+  test.each([
+    ['the same account on the same server', {}, 'n5'],
+    ['another account', { sessionToken: OTHER_SESSION }, null],
+    ['another server', { url: 'https://b.test' }, null],
+  ])(
+    'an OpenCode start with %s resumes from the saved stream position only if it is theirs',
+    async (_name, change, expected) => {
+      const saved = {}
+      const { env } = tempDataHome()
+      const firstStream = async () => {
+        const { ctx, stored } = fakeContext()
+        stored.set('notifier', saved)
+        const server = fakeServer()
+        const background = startBackground(ctx, env, server.fetchImpl)
+        await waitFor(() => server.streams().length === 1)
+        await background.stop()
+        return server.streams()[0]?.headers.get('Last-Event-ID')
+      }
+      saveSettings(env, { url: 'https://a.test', sessionToken: SESSION })
+      await firstStream()
+      Object.assign(saved, { lastEventId: 'n5', seenIds: ['n5'] })
+
+      saveSettings(env, {
+        url: 'https://a.test',
+        sessionToken: SESSION,
+        ...change,
+      })
+      expect(await firstStream()).toBe(expected)
+      expect(JSON.stringify(saved)).not.toContain(OTHER_SESSION)
+      expect(JSON.stringify(saved)).not.toContain(SESSION)
+    }
+  )
 
   test('a failed restart does not block the next one', async () => {
     const { ctx } = fakeContext()
-    let failSave = true
+    let failSave = false
     const failing = {
       ...ctx,
       storage: {
@@ -468,6 +500,7 @@ describe('startBackground', () => {
     const background = startBackground(failing, env, server.fetchImpl)
     await waitFor(() => server.streams().length === 1)
     saveSettings(env, { url: 'https://a.test', sessionToken: OTHER_SESSION })
+    failSave = true
     await expect(background.restart()).rejects.toThrow('disk full')
     failSave = false
     await background.restart()

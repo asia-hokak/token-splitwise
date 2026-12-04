@@ -169,6 +169,33 @@ describe.skipIf(!BASE)("the plugin's notifier against the server", () => {
   );
 
   test(
+    "an OpenCode start with another account summarises that account's unread instead of resuming the other's position",
+    async () => {
+      await halt();
+      const borrowerPosition = savedId();
+      expect(borrowerPosition).toBeDefined();
+      const unread = await listed(pair.lender, "/notifications?unread=true");
+      expect(unread.length).toBeGreaterThan(0);
+      const before = tui.toasts.length;
+
+      stop = launch(pair.lender, tui);
+      await toastCount(before + 1);
+      expect(tui.toasts[before]).toEqual({
+        title: "Token Splitwise",
+        message: `${unread.length} unread notification${unread.length === 1 ? "" : "s"}`,
+        variant: "info",
+      });
+      await poll(
+        "the lender's own summary id to be saved",
+        async () => savedId(),
+        (id) => id === unread[0].id,
+      );
+      await halt();
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "with a session token but no API key it says once how to borrow",
     async () => {
       const keyless = scriptedTui();
