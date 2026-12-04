@@ -14,6 +14,8 @@
   on the same database with a new credential key between a before and an after run.
 - `TS_E2E_SERVER_BIN=<absolute path>` makes `e2e-env.sh` run that server binary instead of
   building one; `gate.sh` builds the server once and sets it for every run but dns-stub.
+- `GATE_SHARD=i/N tests/scripts/gate.sh <server-worktree>` runs only the i-th of every N test
+  files with all their modes; `GATE_SHARD=i/N tests/scripts/gate.sh --list` prints them.
 
 In a git worktree, run `bun install --frozen-lockfile` there first. Without its own
 `node_modules`, Bun resolves `@token-splitwise/sdk` to the main checkout's `src/sdk`, so both

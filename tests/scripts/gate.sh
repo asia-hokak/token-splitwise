@@ -13,6 +13,7 @@ readonly MAX_DURATION_ENV=(TS_UPSTREAM_MAX_DURATION=4s TS_UPSTREAM_HEADER_TIMEOU
 usage() {
   cat <<EOF
 Usage: tests/scripts/gate.sh <server-worktree>
+       tests/scripts/gate.sh --list
 
 Release gate: runs every tests/**/*.test.ts, one run per file and mode, from $ROOT.
   offline       a file that neither mentions TS_E2E_BASE_URL nor imports a */helpers module:
@@ -33,6 +34,10 @@ Release gate: runs every tests/**/*.test.ts, one run per file and mode, from $RO
                 e2e-env.sh --trusted-proxies $TRUSTED_PROXIES
   new-key       tests/e2e/credential-key.test.ts only this way: e2e-env.sh --restart-with-new-key;
                 its counts add up the before and after runs
+
+GATE_SHARD=i/N runs only the i-th of every N files of the sorted list, with all of each
+file's modes, so every run is in exactly one shard (integers, 1 <= i <= N; a shard with no
+files is an error). --list prints the files the gate (or the shard) would run, and exits.
 
 Runs are sequential: at most one harness server and its containers exist at a time, and the
 gate stops if a finished run left a container behind. Each run is limited to
@@ -56,16 +61,37 @@ usage_error() {
   exit 2
 }
 
+list=0
 case ${1:-} in
   -h | --help)
     usage
     exit 0
     ;;
+  --list) list=1 ;;
   -* | "") usage_error "expected <server-worktree>" ;;
 esac
 (($# == 1)) || usage_error "expected exactly one argument"
-[[ -f $1/src/server/go.mod ]] || usage_error "not a server worktree (no src/server/go.mod): $1"
-worktree=$(cd -- "$1" && pwd -P)
+if ((!list)); then
+  [[ -f $1/src/server/go.mod ]] || usage_error "not a server worktree (no src/server/go.mod): $1"
+  worktree=$(cd -- "$1" && pwd -P)
+fi
+
+cd -- "$ROOT"
+shopt -s globstar nullglob
+files=(tests/**/*.test.ts)
+if [[ -v GATE_SHARD ]]; then
+  [[ $GATE_SHARD =~ ^([1-9][0-9]{0,5})/([1-9][0-9]{0,5})$ ]] && ((BASH_REMATCH[1] <= BASH_REMATCH[2])) ||
+    usage_error "GATE_SHARD must be i/N with integers 1 <= i <= N, got '$GATE_SHARD'"
+  shard=${BASH_REMATCH[1]} shards=${BASH_REMATCH[2]} selected=()
+  for ((n = shard - 1; n < ${#files[@]}; n += shards)); do selected+=("${files[n]}"); done
+  ((${#selected[@]})) || usage_error "GATE_SHARD=$GATE_SHARD selects none of the ${#files[@]} test files"
+  files=("${selected[@]}")
+fi
+if ((list)); then
+  printf '%s\n' "${files[@]}"
+  exit 0
+fi
+
 if ! bun "$SCRIPT_DIR/check-local-packages.ts"; then
   printf 'gate: error: refusing to start: the tests would not run against %s/src\n' "$ROOT" >&2
   exit 1
@@ -135,9 +161,7 @@ run() { # <file> <mode> <command...>
     "$verdict" "$file" "$mode" "$pass" "$skip" "$fail" "$rc" "$where"
 }
 
-cd -- "$ROOT"
-shopt -s globstar nullglob
-for file in tests/**/*.test.ts; do
+for file in "${files[@]}"; do
   case $file in
     tests/security/rate-limit.test.ts)
       run "$file" rate-limit "$E2E" "$worktree" -- env TS_E2E_RATE_LIMIT=1 bun test "./$file"
