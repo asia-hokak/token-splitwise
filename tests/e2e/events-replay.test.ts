@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, type Frame, TEST_TIMEOUT_MS, type User, call, must, newUser, poll, pumpFrames, sendFriendRequest, url } from "./helpers";
+import { BASE, type Frame, TEST_TIMEOUT_MS, type User, listed, newUser, poll, pumpFrames, sendFriendRequest, url } from "./helpers";
 
 const SETTLE_MS = 500;
 const HEADERS_TIMEOUT_MS = 10_000;
@@ -81,8 +81,7 @@ function expectWellFormed(frames: Frame[]): void {
 }
 
 async function oldestFirst(user: User): Promise<string[]> {
-  const page = must(await call("GET", "/notifications?limit=100", { session: user.session }), 200, "list notifications");
-  return page.items.map((n: { id: string }) => n.id).reverse();
+  return (await listed(user, "/notifications")).map((n) => n.id).reverse();
 }
 
 function after(all: string[], cursor: string): string[] {

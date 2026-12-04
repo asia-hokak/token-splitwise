@@ -10,6 +10,7 @@ import {
   expectRejected,
   friendsPair,
   getShare,
+  listed,
   mockUpstream,
   must,
   nano,
@@ -26,8 +27,7 @@ describe.skipIf(!BASE)("/lend against the server", () => {
   let pair: Pair;
   let borrowerName: string;
 
-  const shares = async (): Promise<Json[]> =>
-    must(await call("GET", "/shares?limit=100", { session: pair.lender.session }), 200, "list shares").items;
+  const shares = () => listed(pair.lender, "/shares");
   const shareStatus = async (id: string) => (await getShare(pair.lender, id)).status;
 
   const askFor = async (providerId: string, terms: Json): Promise<Json> =>
@@ -40,12 +40,7 @@ describe.skipIf(!BASE)("/lend against the server", () => {
       201,
       "ask for access",
     );
-  const outgoing = async (id: string): Promise<Json> =>
-    must(
-      await call("GET", "/share-requests?direction=outgoing&limit=100", { session: pair.borrower.session }),
-      200,
-      "list requests",
-    ).items.find((r: Json) => r.id === id);
+  const outgoing = async (id: string): Promise<Json> => (await listed(pair.borrower, "/share-requests?direction=outgoing")).find((r) => r.id === id);
   const askedTerms = (models: string[]) => ({
     ends_at: new Date(Date.now() + 2 * DAY_MS).toISOString(),
     models,

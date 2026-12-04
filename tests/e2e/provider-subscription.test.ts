@@ -126,12 +126,7 @@ describe.skipIf(!BASE)("provider subscription", () => {
       expect(netWith(await balances(p.borrower), p.lender.id)).toBe(-2n * COST);
       expect(netWith(await balances(p.lender), p.borrower.id)).toBe(2n * COST);
 
-      const expenses = must(
-        await call("GET", `/expenses?counterparty_id=${p.lender.id}&limit=100`, { session: p.borrower.session }),
-        200,
-        "list expenses",
-      ).items;
-      const rows = expenses.map((e: Json) => [e.kind, e.usage_event_id, e.debtor.id, e.creditor.id, nano(e.amount)]);
+      const rows = (await listed(p.borrower, `/expenses?counterparty_id=${p.lender.id}`)).map((e) => [e.kind, e.usage_event_id, e.debtor.id, e.creditor.id, nano(e.amount)]);
       expect(rows).toHaveLength(2);
       expect(rows).toEqual(
         expect.arrayContaining([

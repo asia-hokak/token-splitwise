@@ -12,6 +12,7 @@ import {
   createMockProvider,
   friendsPair,
   lend,
+  listed,
   must,
   poll,
   within,
@@ -55,8 +56,7 @@ describe.skipIf(!BASE)("the plugin's notifier against the server", () => {
     await within(Promise.resolve(stopping), 5_000, "the notifier to stop");
   };
   const savedId = (on = tui) => (on.stored.get("notifier") as { lastEventId?: string } | undefined)?.lastEventId;
-  const newestFirst = async (user = pair.borrower): Promise<Json[]> =>
-    must(await call("GET", "/notifications?limit=100", { session: user.session }), 200, "list notifications").items;
+  const newestFirst = (user = pair.borrower) => listed(user, "/notifications");
   const newest = async (user = pair.borrower): Promise<Json> => (await newestFirst(user))[0];
   const toastCount = (n: number, on = tui) =>
     poll(

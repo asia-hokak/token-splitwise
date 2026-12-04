@@ -334,7 +334,7 @@ export async function borrowRows(user: User, providerId: string): Promise<{ usab
 }
 
 export async function borrowableRemaining(borrower: User, shareId: string): Promise<Json> {
-  const items = must(await call("GET", "/borrow?limit=100", { session: borrower.session }), 200, "list borrowable").items;
+  const items = await listed(borrower, "/borrow");
   const entry = items.find((b: Json) => b.share?.id === shareId);
   if (!entry?.remaining) throw new Error(`GET /borrow has no remaining for share ${shareId}: ${JSON.stringify(entry)}`);
   return entry.remaining;
@@ -430,7 +430,7 @@ export function streamedText(stream: StreamResult): string {
 }
 
 export async function usageEvents(user: User): Promise<Json[]> {
-  return must(await call("GET", "/usage?role=borrower&limit=100", { session: user.session }), 200, "list usage").items;
+  return listed(user, "/usage?role=borrower");
 }
 
 export async function usageIds(user: User): Promise<Set<string>> {
@@ -472,7 +472,7 @@ export function firstPage(path: string): string {
   return `${path}${path.includes("?") ? "&" : "?"}limit=100`;
 }
 
-export async function listed(user: User, path: string): Promise<Json[]> {
+export async function listed(user: { session: Session }, path: string): Promise<Json[]> {
   return must(await call("GET", firstPage(path), { session: user.session }), 200, `GET ${path}`).items;
 }
 
@@ -498,7 +498,7 @@ export async function expectNotCountedAsZero(user: User, ev: Json, before: Json)
   const after = await poll("unresolved_count to rise", () => balances(user), (b) => b.unresolved_count > before.unresolved_count);
   expect(after.unresolved_count).toBe(before.unresolved_count + 1);
   expect(moneyView(after)).toEqual(moneyView(before));
-  const expenses = must(await call("GET", "/expenses?limit=100", { session: user.session }), 200, "list expenses").items;
+  const expenses = await listed(user, "/expenses");
   expect(expenses.filter((e: Json) => e.usage_event_id === ev.id)).toEqual([]);
 }
 

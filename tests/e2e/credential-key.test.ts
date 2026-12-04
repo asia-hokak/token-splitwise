@@ -8,6 +8,7 @@ import {
   chat,
   friendsPair,
   lend,
+  listed,
   mockUpstream,
   must,
   nano,
@@ -41,8 +42,7 @@ const spent = (s: Pick<State, "pair" | "lent">) => spentOf(s.pair.lender, s.lent
 const remaining = async (s: Pick<State, "pair" | "lent">) => nano(await borrowableRemaining(s.pair.borrower, s.lent.share.id));
 
 async function credentialSet(s: State): Promise<unknown> {
-  const items: Json[] = must(await call("GET", "/providers?limit=100", { session: s.pair.lender.session }), 200, "list providers").items;
-  return items.find((p) => p.id === s.lent.provider.id)?.credential_set;
+  return (await listed(s.pair.lender, "/providers")).find((p) => p.id === s.lent.provider.id)?.credential_set;
 }
 
 const viaShare = (s: State) => chat(s.pair.borrower.key, `${s.lent.share.id}/${PRICED_MODEL}`);

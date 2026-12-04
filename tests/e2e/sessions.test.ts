@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, type HttpResult, SESSION_COOKIE, type Session, TEST_TIMEOUT_MS, call, meStatus, must, poll, randomHex, readSSE, sessionCookie, url, within } from "./helpers";
+import { BASE, listed, type HttpResult, SESSION_COOKIE, type Session, TEST_TIMEOUT_MS, call, meStatus, must, poll, randomHex, readSSE, sessionCookie, url, within } from "./helpers";
 
 const KEY_CAP = 25;
 // The contract says "at once"; 5 s absorbs a loaded machine yet still fails a periodic sweep.
@@ -229,7 +229,7 @@ describe.skipIf(!BASE)("password change", () => {
       expect((await change(account.password)).status).toBe(204);
       const notified = await poll(
         "a notification",
-        async () => must(await call("GET", "/notifications?limit=100", { session: account.session }), 200, "list notifications").items,
+        () => listed(account, "/notifications"),
         (items) => items.length > 0,
       );
       expect(notified.map((n) => [n.kind, n.subject])).toEqual([["password_changed", undefined]]);

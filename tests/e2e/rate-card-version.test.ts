@@ -1,15 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
   BASE,
-  borrowPriced,
   type Json,
   type User,
   TEST_TIMEOUT_MS,
   balances,
-  call,
+  borrowPriced,
   friendsPair,
   lend,
-  must,
+  listed,
   nano,
   netWith,
   randomHex,
@@ -70,8 +69,7 @@ function loadRateCard(card: Card): void {
 }
 
 async function expenseFor(user: User, eventId: string): Promise<Json[]> {
-  const items = must(await call("GET", "/expenses?limit=100", { session: user.session }), 200, "list expenses").items;
-  return items.filter((e: Json) => e.usage_event_id === eventId);
+  return (await listed(user, "/expenses")).filter((e) => e.usage_event_id === eventId);
 }
 
 describe.skipIf(!BASE || !DB_CONTAINER)("a new rate card version", () => {

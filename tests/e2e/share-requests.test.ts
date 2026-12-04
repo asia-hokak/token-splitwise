@@ -91,8 +91,7 @@ function counterNotice(asked: Asked): string {
 }
 
 async function decidedBodies(user: User, requestId: string): Promise<string[]> {
-  const items = must(await call("GET", "/notifications?limit=100", { session: user.session }), 200, "list notifications").items;
-  return items.filter((n: Json) => n.kind === "share_request_decided" && n.subject?.id === requestId).map((n: Json) => n.body);
+  return (await listed(user, "/notifications")).filter((n) => n.kind === "share_request_decided" && n.subject?.id === requestId).map((n) => n.body);
 }
 
 async function expectTold({ p, request }: Asked, owner: string[], requester: string[]): Promise<void> {
@@ -101,13 +100,11 @@ async function expectTold({ p, request }: Asked, owner: string[], requester: str
 }
 
 async function statusOf({ p, request }: Asked): Promise<string> {
-  const res = await call("GET", "/share-requests?direction=outgoing&limit=100", { session: p.borrower.session });
-  return must(res, 200, "list outgoing requests").items.find((r: Json) => r.id === request.id)?.status;
+  return (await listed(p.borrower, "/share-requests?direction=outgoing")).find((r) => r.id === request.id)?.status;
 }
 
 async function sharesOn({ p, lent }: Pick<Asked, "p" | "lent">): Promise<Json[]> {
-  const items = must(await call("GET", "/shares?limit=100", { session: p.lender.session }), 200, "list shares").items;
-  return items.filter((s: Json) => s.provider.id === lent.provider.id);
+  return (await listed(p.lender, "/shares")).filter((s) => s.provider.id === lent.provider.id);
 }
 
 async function modelIds(user: User): Promise<string[]> {

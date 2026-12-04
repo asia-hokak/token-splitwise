@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BASE, type Frame, TEST_TIMEOUT_MS, type User, befriend, call, must, newUser, once, poll, pumpFrames, sendFriendRequest, url } from "./helpers";
+import { BASE, type Frame, TEST_TIMEOUT_MS, type User, befriend, call, listed, must, newUser, once, poll, pumpFrames, sendFriendRequest, url } from "./helpers";
 
 type Cursor = { header?: string; query?: string };
 
@@ -28,10 +28,6 @@ async function connectEvents(user: User, cursor: Cursor = {}) {
   };
 }
 
-async function notifications(user: User) {
-  return must(await call("GET", "/notifications?limit=100", { session: user.session }), 200, "list notifications").items;
-}
-
 const lookBack = once(async () => {
   const target = await newUser();
   const senders = [await newUser(), await newUser(), await newUser()];
@@ -39,7 +35,7 @@ const lookBack = once(async () => {
   await sendFriendRequest(senders[1], target);
   await Bun.sleep(WINDOW_MS + 2 * MARGIN_MS);
   await sendFriendRequest(senders[2], target);
-  const newestFirst = await notifications(target);
+  const newestFirst = await listed(target, "/notifications");
   expect(newestFirst).toHaveLength(3);
   const [newest, middle, oldest] = newestFirst;
   expect(Date.parse(newest.created_at) - Date.parse(middle.created_at)).toBeGreaterThan(WINDOW_MS + MARGIN_MS);
@@ -157,7 +153,7 @@ describe.skipIf(!BASE)("event stream", () => {
     async () => {
       const [target, sender] = [await newUser(), await newUser()];
       await sendFriendRequest(sender, target);
-      expect(await notifications(target)).toHaveLength(1);
+      expect(await listed(target, "/notifications")).toHaveLength(1);
 
       const events = await connectEvents(target);
       try {
@@ -178,7 +174,7 @@ describe.skipIf(!BASE)("event stream", () => {
       try {
         await sendFriendRequest(sender, target);
         await events.waitFor(1);
-        const [created] = await notifications(target);
+        const [created] = await listed(target, "/notifications");
         const event = JSON.parse(events.frames[0].data);
         expect(events.frames[0].id).toBe(created.id);
         expect(event.type).toBe("notification");
@@ -201,10 +197,10 @@ describe.skipIf(!BASE)("friend request notifications", () => {
       must(await call("POST", `/friend-requests/${declined.id}/decline`, { session: decliner.session }), 200, "decline friend request");
       const accepted = await befriend(requester, accepter);
 
-      const received = await poll("a notification for the requester", () => notifications(requester), (items) => items.length > 0);
+      const received = await poll("a notification for the requester", () => listed(requester, "/notifications"), (items) => items.length > 0);
       expect(received.map((n) => [n.kind, n.subject])).toEqual([["friend_request_accepted", { type: "friend_request", id: accepted.id }]]);
       for (const recipient of [decliner, accepter]) {
-        expect((await notifications(recipient)).map((n) => n.kind)).toEqual(["friend_request"]);
+        expect((await listed(recipient, "/notifications")).map((n) => n.kind)).toEqual(["friend_request"]);
       }
     },
     TEST_TIMEOUT_MS,
@@ -215,15 +211,12 @@ describe.skipIf(!BASE)("friend request notifications", () => {
     async () => {
       const target = await newUser();
       for (const sender of [await newUser(), await newUser()]) await sendFriendRequest(sender, target);
-      const [kept, marked] = await poll("two notifications", () => notifications(target), (items) => items.length === 2);
+      const [kept, marked] = await poll("two notifications", () => listed(target, "/notifications"), (items) => items.length === 2);
       const both = [kept.id, marked.id].sort();
-      const listedIds = async (query: string) =>
-        must(await call("GET", `/notifications?${query}limit=100`, { session: target.session }), 200, `list notifications ?${query}`)
-          .items.map((n: { id: string }) => n.id)
-          .sort();
-      expect(await listedIds("unread=true&")).toEqual(both);
+      const listedIds = async (query: string) => (await listed(target, `/notifications${query}`)).map((n) => n.id).sort();
+      expect(await listedIds("?unread=true")).toEqual(both);
       must(await call("POST", "/notifications/read", { session: target.session, body: { ids: [marked.id] } }), 204, "mark one read");
-      expect({ unread: await listedIds("unread=true&"), all: await listedIds("unread=false&"), none: await listedIds("") }).toEqual({
+      expect({ unread: await listedIds("?unread=true"), all: await listedIds("?unread=false"), none: await listedIds("") }).toEqual({
         unread: [kept.id],
         all: both,
         none: both,

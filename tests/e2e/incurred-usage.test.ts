@@ -11,6 +11,7 @@ import {
   friendsPair,
   getShare,
   lend,
+  listed,
   mockUpstream,
   must,
   nano,
@@ -30,8 +31,7 @@ const USAGE = { prompt_tokens: 300, completion_tokens: 40 };
 const COST = 380_000n;
 
 async function usageExpenses(user: User, other: User, eventId: string): Promise<Json[]> {
-  const items = must(await call("GET", `/expenses?counterparty_id=${other.id}&limit=100`, { session: user.session }), 200, "list expenses").items;
-  return items.filter((e: Json) => e.usage_event_id === eventId).map((e: Json) => ({ ...e, amount: nano(e.amount) }));
+  return (await listed(user, `/expenses?counterparty_id=${other.id}`)).filter((e: Json) => e.usage_event_id === eventId).map((e: Json) => ({ ...e, amount: nano(e.amount) }));
 }
 
 async function ledger(p: Pair, eventId: string) {

@@ -97,8 +97,7 @@ describe.skipIf(!BASE)("accounting", () => {
   }
 
   async function confirmedSettlementsNano(from: User, to: User): Promise<bigint> {
-    const items = must(await call("GET", "/settlements?limit=100", { session: from.session }), 200, "list settlements").items;
-    return items
+    return (await listed(from, "/settlements"))
       .filter((s: Json) => s.status === "confirmed" && s.from.id === from.id && s.to.id === to.id)
       .reduce((sum: bigint, s: Json) => sum + nano(s.amount), 0n);
   }
@@ -185,8 +184,7 @@ describe.skipIf(!BASE)("accounting", () => {
       // Contract: a retry "returns the original result".
       const retried = must(await propose(), 201, "retry settlement with the same Idempotency-Key");
       expect(retried.id).toBe(proposed.id);
-      const listed = must(await call("GET", "/settlements?limit=100", { session: borrower.session }), 200, "list settlements").items;
-      expect(listed.filter((s: Json) => s.note === note)).toHaveLength(1);
+      expect((await listed(borrower, "/settlements")).filter((s) => s.note === note)).toHaveLength(1);
 
       const confirmed = must(
         await call("POST", `/settlements/${proposed.id}/confirm`, { session: lender.session }),
@@ -214,8 +212,7 @@ describe.skipIf(!BASE)("accounting", () => {
       expect(moneyView(await balances(a))).toEqual({ total: net, you_owe: 0n, you_are_owed: net, entries: [`user:${b.id}=${net}`] });
       expect(moneyView(await balances(b))).toEqual({ total: -net, you_owe: net, you_are_owed: 0n, entries: [`user:${a.id}=${-net}`] });
 
-      const ledger = must(await call("GET", `/expenses?counterparty_id=${b.id}&limit=100`, { session: a.session }), 200, "list expenses").items;
-      const rows = ledger.map((e: Json) => [e.kind, e.debtor.id, e.creditor.id, nano(e.amount)]);
+      const rows = (await listed(a, `/expenses?counterparty_id=${b.id}`)).map((e) => [e.kind, e.debtor.id, e.creditor.id, nano(e.amount)]);
       expect(rows).toHaveLength(2);
       expect(rows).toEqual(
         expect.arrayContaining([
@@ -260,8 +257,7 @@ describe.skipIf(!BASE)("accounting", () => {
       expect(moneyView(await balances(owner))).toEqual(creditorView(debt, [`user:${member.id}=${directCost}`, `group:${g1}=${groupCost}`]));
 
       const expenses = async (query: string) =>
-        must(await call("GET", `/expenses?${query}&limit=100`, { session: member.session }), 200, "list expenses")
-          .items.map((e: Json) => [e.kind, e.group_id, e.debtor.id, e.creditor.id, nano(e.amount)]);
+        (await listed(member, `/expenses?${query}`)).map((e) => [e.kind, e.group_id, e.debtor.id, e.creditor.id, nano(e.amount)]);
       const groupRow = ["usage", g1, member.id, owner.id, groupCost];
       expect(await expenses(`group_id=${g1}`)).toEqual([groupRow]);
       expect(await expenses(`group_id=${g2}`)).toEqual([]);
@@ -282,8 +278,7 @@ describe.skipIf(!BASE)("accounting", () => {
     async () => {
       const { owner, member, directCost } = await directAndGroupDebt();
       const netWithFriend = async (user: User, friendId: string) => {
-        const friends = must(await call("GET", "/friends?limit=100", { session: user.session }), 200, "list friends").items;
-        return nano(friends.find((f: Json) => f.user.id === friendId).net);
+        return nano((await listed(user, "/friends")).find((f) => f.user.id === friendId).net);
       };
       expect([await netWithFriend(owner, member.id), await netWithFriend(member, owner.id)]).toEqual([directCost, -directCost]);
     },
