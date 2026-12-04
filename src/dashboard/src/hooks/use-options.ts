@@ -34,3 +34,24 @@ export function useGroupOptions() {
       ),
   })
 }
+
+// Its own sub-key: the settings page caches this endpoint as an infinite
+// query under ['groups', 'members', id], a different cache shape.
+export function useGroupMemberOptions(groupId: string) {
+  return useQuery({
+    queryKey: ['groups', 'member-options', groupId],
+    queryFn: ({ signal }) =>
+      fetchAllPages((cursor) =>
+        unwrap(
+          api.GET('/groups/{groupId}/members', {
+            params: {
+              path: { groupId },
+              query: { limit: PAGE_SIZE, cursor },
+            },
+            signal,
+          })
+        )
+      ),
+    enabled: groupId !== '',
+  })
+}

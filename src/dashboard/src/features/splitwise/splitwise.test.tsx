@@ -592,6 +592,180 @@ describe('Settle up', () => {
   })
 })
 
+describe('Settle up scope', () => {
+  const NIA = { id: 'u_nia', handle: 'nia', display_name: 'Nia' }
+  const OLA = { id: 'u_ola', handle: 'ola', display_name: 'Ola' }
+  const LAB = {
+    id: 'g_1',
+    name: 'Lab',
+    member_count: 3,
+    my_role: 'member',
+    created_at: '2026-10-01T00:00:00Z',
+  }
+  const member = (user: typeof ME, role = 'member') => ({
+    user,
+    role,
+    joined_at: '2026-10-01T00:00:00Z',
+  })
+
+  function serveScope(overrides: Record<string, Handler> = {}) {
+    serve({
+      'GET /api/groups': () => Response.json(page([LAB])),
+      'GET /api/groups/g_1/members': () =>
+        Response.json(page([member(OLA, 'owner'), member(ME), member(NIA)])),
+      ...overrides,
+    })
+  }
+
+  const field = (dialog: HTMLElement, label: string) =>
+    within(dialog).getByLabelText(label) as HTMLSelectElement
+  const optionNames = (select: HTMLSelectElement) =>
+    [...select.options].map((option) => option.textContent)
+
+  function pay(dialog: HTMLElement, amount: string) {
+    fireEvent.change(within(dialog).getByLabelText('Amount (USD)'), {
+      target: { value: amount },
+    })
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Record payment' })
+    )
+  }
+
+  function recordPosts() {
+    const posts: unknown[] = []
+    const handler: Handler = async (request) => {
+      posts.push(await request.json())
+      return Response.json({ ...FROM_ME, to: NIA }, { status: 201 })
+    }
+    return { posts, handler }
+  }
+
+  test('a chosen group lists its members, minus me, as payees', async () => {
+    const { posts, handler } = recordPosts()
+    serveScope({ 'POST /api/settlements': handler })
+    renderSplitwise()
+    fireEvent.click(await screen.findByRole('button', { name: 'Settle up' }))
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByRole('option', { name: 'Lab' })
+
+    fireEvent.change(field(dialog, 'Group (optional)'), {
+      target: { value: 'g_1' },
+    })
+    await within(dialog).findByRole('option', { name: 'Nia (@nia)' })
+    expect(optionNames(field(dialog, 'Paid to'))).toEqual([
+      'Choose a member',
+      'Ola (@ola)',
+      'Nia (@nia)',
+    ])
+
+    fireEvent.change(field(dialog, 'Paid to'), { target: { value: 'u_nia' } })
+    pay(dialog, '4')
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]).toEqual({
+      to_user_id: 'u_nia',
+      group_id: 'g_1',
+      amount: { amount: '4', currency: 'USD' },
+    })
+  })
+
+  test('changing the group clears a payee who is not a member', async () => {
+    serveScope()
+    renderSplitwise()
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Settle up with Ana' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByRole('option', { name: 'Ana (@ana)' })
+    await within(dialog).findByRole('option', { name: 'Lab' })
+    expect(field(dialog, 'Paid to').value).toBe(ANA.id)
+
+    fireEvent.change(field(dialog, 'Group (optional)'), {
+      target: { value: 'g_1' },
+    })
+    await within(dialog).findByRole('option', { name: 'Nia (@nia)' })
+    await waitFor(() => expect(field(dialog, 'Paid to').value).toBe(''))
+    expect(optionNames(field(dialog, 'Paid to'))).toEqual([
+      'Choose a member',
+      'Ola (@ola)',
+      'Nia (@nia)',
+    ])
+
+    fireEvent.change(field(dialog, 'Paid to'), { target: { value: 'u_nia' } })
+    fireEvent.change(field(dialog, 'Group (optional)'), {
+      target: { value: '' },
+    })
+    await within(dialog).findByRole('option', { name: 'Ana (@ana)' })
+    await waitFor(() => expect(field(dialog, 'Paid to').value).toBe(''))
+  })
+
+  test('an ex-friend from a balance row shows by name and can be paid', async () => {
+    const { posts, handler } = recordPosts()
+    serveScope({ 'POST /api/settlements': handler })
+    renderSplitwise()
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Settle up with Cy' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByRole('option', { name: 'Ana (@ana)' })
+
+    const paidTo = field(dialog, 'Paid to')
+    expect(paidTo.value).toBe('u_cy')
+    expect(paidTo.selectedOptions[0]?.textContent).toBe('Cy')
+
+    pay(dialog, '5')
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]).toEqual({
+      to_user_id: 'u_cy',
+      amount: { amount: '5', currency: 'USD' },
+    })
+  })
+
+  test('a group you owe has Settle up, opening with that group and no payee', async () => {
+    serveScope({
+      'GET /api/balances': () =>
+        Response.json({
+          ...BALANCES,
+          entries: BALANCES.entries.map((entry) =>
+            entry.counterparty.type === 'group'
+              ? { ...entry, net: usd('-4') }
+              : entry
+          ),
+        }),
+    })
+    renderSplitwise()
+    const groups = await screen.findByRole('region', { name: 'Groups' })
+    fireEvent.click(
+      await within(groups).findByRole('button', { name: 'Settle up with Lab' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByRole('option', { name: 'Nia (@nia)' })
+
+    expect(field(dialog, 'Group (optional)').value).toBe('g_1')
+    expect(field(dialog, 'Paid to').value).toBe('')
+    expect(
+      (within(dialog).getByLabelText('Amount (USD)') as HTMLInputElement).value
+    ).toBe('')
+  })
+
+  test('a payee outside the scope gets a scoped message, not "not found"', async () => {
+    serveScope({
+      'POST /api/settlements': () => apiError(404, 'not found'),
+    })
+    renderSplitwise()
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Settle up with Ana' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByRole('option', { name: 'Ana (@ana)' })
+    pay(dialog, '5')
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toBe(
+      "You can't pay Ana in this scope. Choose another group, or No group."
+    )
+  })
+})
+
 describe('group rows name their group', () => {
   const LAB = {
     id: 'g_1',

@@ -1,11 +1,22 @@
+import { useEffect, useRef } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { ApiError, parsePositiveAmount } from '@token-splitwise/sdk'
+import {
+  ApiError,
+  type components,
+  parsePositiveAmount,
+} from '@token-splitwise/sdk'
 import { LoaderCircle } from 'lucide-react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { toast } from 'sonner'
+import { isStatus } from '@/lib/api'
 import { z } from '@/lib/zod'
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key'
-import { useFriendOptions, useGroupOptions } from '@/hooks/use-options'
+import { useMe } from '@/hooks/use-me'
+import {
+  useFriendOptions,
+  useGroupMemberOptions,
+  useGroupOptions,
+} from '@/hooks/use-options'
 import { useReturnFocus } from '@/hooks/use-return-focus'
 import { Button } from '@/components/ui/button'
 import {
@@ -30,6 +41,8 @@ import { NativeSelect } from '@/components/ui/native-select'
 import { errorMessage } from '@/components/paged-section'
 import { type SettlementCreate, useCreateSettlement } from '../queries'
 import type { SettleUpDefaults } from './splitwise-provider'
+
+type UserRef = components['schemas']['UserRef']
 
 function isRequestAmount(text: string) {
   try {
@@ -75,6 +88,7 @@ type SettleUpDialogProps = {
 
 export function SettleUpDialog({ defaults, onClose }: SettleUpDialogProps) {
   const returnFocus = useReturnFocus()
+  const me = useMe().data
   const friends = useFriendOptions()
   const groups = useGroupOptions()
   const createSettlement = useCreateSettlement()
@@ -83,13 +97,49 @@ export function SettleUpDialog({ defaults, onClose }: SettleUpDialogProps) {
     resolver: zodResolver(formSchema),
     defaultValues: {
       toUserId: defaults.toUserId ?? '',
-      groupId: '',
+      groupId: defaults.groupId ?? '',
       amount: defaults.amount ?? '',
       note: '',
     },
   })
 
-  const friendList = friends.data ?? []
+  // With a group chosen you may pay any other member of it; without one,
+  // a friend.
+  const groupId = useWatch({ control: form.control, name: 'groupId' })
+  const members = useGroupMemberOptions(groupId)
+  const scope = groupId ? members : friends
+  const scopeList: { user: UserRef }[] | undefined = scope.data
+  const people = scopeList
+    ?.map(({ user }) => user)
+    .filter(({ id }) => id !== me?.id)
+  // An ex-friend you still owe is in neither list but may still be paid.
+  const isPreset = ({ user }: { user: UserRef }) =>
+    user.id === defaults.toUserId
+  const preset =
+    defaults.toUserId &&
+    !scopeList?.some(isPreset) &&
+    !friends.data?.some(isPreset)
+      ? { id: defaults.toUserId, name: defaults.toUserName ?? 'this person' }
+      : null
+
+  // Once the new group's members are known, drop a payee outside it. The
+  // preset ex-friend stays payable when no group is chosen.
+  const checkedGroup = useRef(groupId)
+  useEffect(() => {
+    if (!people || checkedGroup.current === groupId) return
+    checkedGroup.current = groupId
+    const payee = form.getValues('toUserId')
+    const stays =
+      payee === '' ||
+      people.some(({ id }) => id === payee) ||
+      (!groupId && payee === defaults.toUserId)
+    if (!stays) form.setValue('toUserId', '')
+  }, [defaults.toUserId, form, groupId, people])
+
+  const payeeName = (id: string) =>
+    people?.find((user) => user.id === id)?.display_name ??
+    (id === preset?.id ? preset.name : 'this person')
+
   const pending = createSettlement.isPending
 
   const onSubmit = async (values: SettleUpForm) => {
@@ -119,7 +169,9 @@ export function SettleUpDialog({ defaults, onClose }: SettleUpDialogProps) {
       }
       if (!placed) {
         form.setError('root', {
-          message: errorMessage(error),
+          message: isStatus(error, 404)
+            ? `You can't pay ${payeeName(values.toUserId)} in this scope. Choose another group, or No group.`
+            : errorMessage(error),
         })
       }
     }
@@ -144,53 +196,6 @@ export function SettleUpDialog({ defaults, onClose }: SettleUpDialogProps) {
           >
             <FormField
               control={form.control}
-              name='toUserId'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Paid to</FormLabel>
-                  <FormControl>
-                    <NativeSelect
-                      {...field}
-                      disabled={friends.isPending || friendList.length === 0}
-                    >
-                      <option value=''>
-                        {friends.isPending
-                          ? 'Loading friends…'
-                          : 'Choose a friend'}
-                      </option>
-                      {friendList.map(({ user }) => (
-                        <option key={user.id} value={user.id}>
-                          {user.display_name} (@{user.handle})
-                        </option>
-                      ))}
-                    </NativeSelect>
-                  </FormControl>
-                  {friends.isError ? (
-                    <FormDescription className='flex flex-wrap items-center gap-2'>
-                      Couldn&apos;t load your friends.
-                      <Button
-                        type='button'
-                        variant='link'
-                        className='h-auto p-0 text-foreground underline'
-                        onClick={() => void friends.refetch()}
-                      >
-                        Try again
-                      </Button>
-                    </FormDescription>
-                  ) : (
-                    friends.isSuccess &&
-                    friendList.length === 0 && (
-                      <FormDescription>
-                        Add a friend before recording a payment.
-                      </FormDescription>
-                    )
-                  )}
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
               name='groupId'
               render={({ field }) => (
                 <FormItem>
@@ -209,6 +214,66 @@ export function SettleUpDialog({ defaults, onClose }: SettleUpDialogProps) {
                     <FormDescription className='text-destructive'>
                       Couldn&apos;t load your groups.
                     </FormDescription>
+                  )}
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='toUserId'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Paid to</FormLabel>
+                  <FormControl>
+                    <NativeSelect
+                      {...field}
+                      disabled={
+                        scope.isPending || (people?.length === 0 && !preset)
+                      }
+                    >
+                      <option value=''>
+                        {scope.isPending
+                          ? groupId
+                            ? 'Loading members…'
+                            : 'Loading friends…'
+                          : groupId
+                            ? 'Choose a member'
+                            : 'Choose a friend'}
+                      </option>
+                      {people?.map((user) => (
+                        <option key={user.id} value={user.id}>
+                          {user.display_name} (@{user.handle})
+                        </option>
+                      ))}
+                      {preset && (
+                        <option value={preset.id}>{preset.name}</option>
+                      )}
+                    </NativeSelect>
+                  </FormControl>
+                  {scope.isError ? (
+                    <FormDescription className='flex flex-wrap items-center gap-2'>
+                      {groupId
+                        ? "Couldn't load the group's members."
+                        : "Couldn't load your friends."}
+                      <Button
+                        type='button'
+                        variant='link'
+                        className='h-auto p-0 text-foreground underline'
+                        onClick={() => void scope.refetch()}
+                      >
+                        Try again
+                      </Button>
+                    </FormDescription>
+                  ) : (
+                    people?.length === 0 &&
+                    !preset && (
+                      <FormDescription>
+                        {groupId
+                          ? 'No one else is in this group.'
+                          : 'Add a friend before recording a payment.'}
+                      </FormDescription>
+                    )
                   )}
                   <FormMessage />
                 </FormItem>

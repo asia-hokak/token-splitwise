@@ -100,17 +100,23 @@ function BalanceRow({ entry }: { entry: BalanceEntry }) {
         </p>
       </div>
       <Money value={net} signed />
-      {sign === -1 && counterparty.type === 'user' && (
+      {sign === -1 && (
         <Button
           variant='outline'
           size='sm'
           onClick={() =>
             setDialog({
               type: 'settle-up',
-              defaults: {
-                toUserId: counterparty.id,
-                amount: negateMoney(net).amount,
-              },
+              // A group's net is not owed to any one member, so the payee and
+              // amount are left to choose.
+              defaults:
+                counterparty.type === 'group'
+                  ? { groupId: counterparty.id }
+                  : {
+                      toUserId: counterparty.id,
+                      toUserName: name,
+                      amount: negateMoney(net).amount,
+                    },
             })
           }
         >
