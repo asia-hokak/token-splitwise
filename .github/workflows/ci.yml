@@ -125,9 +125,15 @@ jobs:
         if: always()
         run: docker compose -f deploy/compose.yaml down --volumes
 
-  black-box:
+  black-box-shard:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      GATE_SHARD: ${{ matrix.shard }}/3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,6 +154,7 @@ jobs:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
           restore-keys: ${{ runner.os }}-bun-
+      - run: tests/scripts/gate.sh --list
       - run: docker pull postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
       - run: bun install --frozen-lockfile
       - name: gate.sh
@@ -161,9 +168,23 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gate-logs
+          name: gate-logs-${{ matrix.shard }}
           path: tmp/logs/
           retention-days: 7
+
+  # One stable check name whatever the shard count; fails unless every shard passed.
+  black-box:
+    needs: black-box-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.black-box-shard.result }}
+        run: |
+          if [ "$RESULT" != success ]; then
+            echo "::error::black-box-shard: $RESULT"; exit 1
+          fi
 
   secret-scan:
     runs-on: ubuntu-24.04
