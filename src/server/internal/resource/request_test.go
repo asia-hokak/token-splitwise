@@ -23,19 +23,21 @@ func TestShareRequestDecidedBodies(t *testing.T) {
 		must(r, err)
 		return r.ID
 	}
-	body := func(user, id, want string) {
+	bodyOf := func(kind, user, id, want string) {
 		t.Helper()
 		var got string
 		if err := f.pool.QueryRow(f.ctx, `SELECT COALESCE(string_agg(body, ' | '), '') FROM notifications
-			WHERE user_id = $1 AND subject_id = $2 AND kind = 'share_request_decided'`, user, id).Scan(&got); err != nil {
+			WHERE user_id = $1 AND subject_id = $2 AND kind = $3`, user, id, kind).Scan(&got); err != nil {
 			t.Fatal(err)
 		}
 		if got != want {
-			t.Fatalf("body = %q, want %q", got, want)
+			t.Fatalf("%s body = %q, want %q", kind, got, want)
 		}
 	}
+	body := func(user, id, want string) { t.Helper(); bodyOf("share_request_decided", user, id, want) }
 
 	id := ask("")
+	bodyOf("share_request", alice, id, "Bob asked to use Mock OpenAI.")
 	must(f.s.acceptShareRequest(f.ctx, alice, id))
 	body(bob, id, "Alice accepted your request for Mock OpenAI.")
 
@@ -55,15 +57,8 @@ func TestShareRequestDecidedBodies(t *testing.T) {
 	body(alice, id, "Bob declined your counter-proposal for Mock OpenAI.")
 
 	id = ask(g)
-	var created string
-	if err := f.pool.QueryRow(f.ctx, `SELECT body FROM notifications
-		WHERE user_id = $1 AND subject_id = $2 AND kind = 'share_request'`, alice, id).Scan(&created); err != nil {
-		t.Fatal(err)
-	}
-	if want := `Someone asked to use one of your providers for the group "Team "A" \ B". ` +
-		"Accepting shares it with every member of that group."; created != want {
-		t.Fatalf("created body = %q, want %q", created, want)
-	}
+	bodyOf("share_request", alice, id, `Bob asked to use Mock OpenAI for the group "Team "A" \ B". `+
+		"Accepting shares it with every member of that group.")
 	must(f.s.acceptShareRequest(f.ctx, alice, id))
 	body(bob, id, `Alice accepted your request for Mock OpenAI. The request is for the group "Team "A" \ B".`)
 }

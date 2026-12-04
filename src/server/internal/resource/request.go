@@ -198,10 +198,10 @@ func (s *Service) createShareRequest(ctx context.Context, requesterID string, in
 		if created, err = getRequest(ctx, tx, requesterID, id, false); err != nil {
 			return err
 		}
-		body := "Someone asked to use one of your providers."
+		body := fmt.Sprintf("%s asked to use %s.", created.Requester.DisplayName, created.ProviderName)
 		if created.GroupID != "" {
-			body = fmt.Sprintf("Someone asked to use one of your providers for the group \"%s\". "+
-				"Accepting shares it with every member of that group.", created.GroupName)
+			body = fmt.Sprintf("%s asked to use %s for the group \"%s\". Accepting shares it with every member of that group.",
+				created.Requester.DisplayName, created.ProviderName, created.GroupName)
 		}
 		return storage.InsertNotification(ctx, tx, storage.Notification{
 			UserID: ownerID, Kind: "share_request", Title: "Share request",
