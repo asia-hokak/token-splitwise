@@ -176,7 +176,11 @@ and the service, or they use different settings files.
 
 The provider `token-splitwise` offers the models `GET /v1/models` returns, a borrowed one as
 `token-splitwise/<share_id>/<model>`. Without the API key or with an invalid setting it is not
-added, and a `[token-splitwise]` warning says why.
+added. In the TUI, `/borrow`, `/lend` and `/friends` then show "Token Splitwise is not set up:"
+and the reason, and with a session token but no API key a toast says "To use models shared with
+you, add an API key in /splitwise → Settings." when the TUI starts and after each change in
+Settings; that check also warns if the server refuses the key or can't be reached. The desktop
+app and web UI show no message: the shared models are just missing.
 
 | Command | Does |
 |---|---|
