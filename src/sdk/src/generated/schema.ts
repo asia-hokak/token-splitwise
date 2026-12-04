@@ -962,8 +962,8 @@ export interface components {
          * @description `anthropic`, `openai` and `openai_compatible` are pay-per-use APIs. The other three are
          *     subscription sign-ins an owner shares from OpenCode; each requires `subscription: true`.
          *     - `github_copilot`: GitHub Copilot. `credential_type` must be `oauth` (a token with no
-         *       expiry, so `credential_expires_at` is omitted). The server calls
-         *       `{base_url}/chat/completions`, default `base_url` `https://api.githubcopilot.com`.
+         *       expiry, so `credential_expires_at` is omitted). Like `opencode_go`, each model has its
+         *       own wire API in `wire_apis`. Default `base_url` `https://api.githubcopilot.com`.
          *     - `chatgpt_codex`: ChatGPT through the Codex backend. `credential_type` must be `oauth`,
          *       with `credential_expires_at` and `credential_account_id`. The server calls the
          *       Responses API at `{base_url}/responses`, default `base_url`
@@ -990,8 +990,10 @@ export interface components {
          */
         CredentialType: "api_key" | "oauth";
         /**
-         * @description How the server calls one `opencode_go` model: `{base_url}/openai/v1/chat/completions`,
-         *     `{base_url}/openai/v1/responses` or `{base_url}/anthropic/v1/messages`.
+         * @description How the server calls one model of a provider with `wire_apis`. For `opencode_go`:
+         *     `{base_url}/openai/v1/chat/completions`, `{base_url}/openai/v1/responses` or
+         *     `{base_url}/anthropic/v1/messages`. For `github_copilot`: `{base_url}/chat/completions`,
+         *     `{base_url}/responses` or `{base_url}/v1/messages`.
          * @enum {string}
          */
         WireApi: "chat_completions" | "responses" | "anthropic_messages";
@@ -1042,8 +1044,8 @@ export interface components {
              */
             credential_account_id?: string;
             /**
-             * @description Required for `opencode_go`, not allowed otherwise: the wire API of each model, keyed
-             *     by model id, with exactly the ids in `models`.
+             * @description Required for `opencode_go` and `github_copilot`, not allowed otherwise: the wire API
+             *     of each model, keyed by model id, with exactly the ids in `models`.
              */
             wire_apis?: {
                 [key: string]: components["schemas"]["WireApi"];
@@ -1066,7 +1068,7 @@ export interface components {
             credential_expires_at?: components["schemas"]["Timestamp"];
             /** @description For `chatgpt_codex` only, 1 to 256 characters; optional with `credential`, keeping the stored one when omitted. */
             credential_account_id?: string;
-            /** @description For `opencode_go` only. Required with `models`, with exactly the same ids. */
+            /** @description For `opencode_go` and `github_copilot` only. Required with `models`, with exactly the same ids. */
             wire_apis?: {
                 [key: string]: components["schemas"]["WireApi"];
             };
@@ -1083,7 +1085,7 @@ export interface components {
             credential_type: components["schemas"]["CredentialType"];
             /** @description Present only for a credential with a lifetime. */
             credential_expires_at?: components["schemas"]["Timestamp"];
-            /** @description Present only for `opencode_go`. */
+            /** @description Present only for `opencode_go` and `github_copilot`. */
             wire_apis?: {
                 [key: string]: components["schemas"]["WireApi"];
             };
