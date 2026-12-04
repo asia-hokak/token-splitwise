@@ -211,17 +211,23 @@ describe.skipIf(!BASE)("friend request notifications", () => {
   );
 
   test(
-    "?unread=true lists only the notifications not yet marked read, and without it both are listed",
+    "?unread=true lists only the notifications not yet marked read, and unread=false or no filter lists both",
     async () => {
       const target = await newUser();
       for (const sender of [await newUser(), await newUser()]) await sendFriendRequest(sender, target);
       const [kept, marked] = await poll("two notifications", () => notifications(target), (items) => items.length === 2);
-      const unreadIds = async () =>
-        must(await call("GET", "/notifications?unread=true&limit=100", { session: target.session }), 200, "list unread notifications").items.map((n: { id: string }) => n.id);
-      expect((await unreadIds()).sort()).toEqual([kept.id, marked.id].sort());
+      const both = [kept.id, marked.id].sort();
+      const listedIds = async (query: string) =>
+        must(await call("GET", `/notifications?${query}limit=100`, { session: target.session }), 200, `list notifications ?${query}`)
+          .items.map((n: { id: string }) => n.id)
+          .sort();
+      expect(await listedIds("unread=true&")).toEqual(both);
       must(await call("POST", "/notifications/read", { session: target.session, body: { ids: [marked.id] } }), 204, "mark one read");
-      expect(await unreadIds()).toEqual([kept.id]);
-      expect((await notifications(target)).map((n) => n.id).sort()).toEqual([kept.id, marked.id].sort());
+      expect({ unread: await listedIds("unread=true&"), all: await listedIds("unread=false&"), none: await listedIds("") }).toEqual({
+        unread: [kept.id],
+        all: both,
+        none: both,
+      });
     },
     TEST_TIMEOUT_MS,
   );
