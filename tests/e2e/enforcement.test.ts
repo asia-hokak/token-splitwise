@@ -592,7 +592,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       if (status === "revoked") must(await changeState(p, lent.share.id, "revoke"), 200, "revoke");
       const before = await poll(`share status ${status}`, () => getShare(p, lent.share.id), (s) => s.status === status);
       for (const body of [{ request_limit: 10 }, { ends_at: new Date(Date.now() + HOUR_MS).toISOString() }]) {
-        expectRejected(await patchShare(p, lent.share.id, body), 409);
+        expectRejected(await patchShare(p, lent.share.id, body), 409, "conflict");
       }
       expect(await getShare(p, lent.share.id)).toEqual(before);
     },
