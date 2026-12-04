@@ -329,6 +329,10 @@ export interface paths {
         delete: operations["deleteProvider"];
         options?: never;
         head?: never;
+        /**
+         * @description Removing a model that a share still grants, unless that share is revoked or expired, is
+         *     409 `conflict`; change or revoke the share first.
+         */
         patch: operations["updateProvider"];
         trace?: never;
     };
@@ -2088,6 +2092,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listShares: {
@@ -2264,6 +2269,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     listShareRequests: {

@@ -23,6 +23,12 @@ info:
     - Every response carries `Permissions-Policy: camera=(), microphone=(), geolocation=(),
       payment=(), usb=()`, and `Strict-Transport-Security` when the server terminates TLS or
       `TS_PUBLIC_URL` is https.
+    - A state-changing request whose `Origin` is not on the server's allow-list is 403
+      `forbidden`: on a public endpoint when it sends an `Origin`, and on a request
+      authenticated by the session cookie always, so a missing `Origin` counts as not allowed.
+      Bearer-authenticated requests are not checked.
+    - Any endpoint may answer 500 with code `internal` and the usual Error body when the server
+      fails; the message carries no detail.
 servers:
   - url: http://localhost:8080/api
 security:
@@ -511,6 +517,9 @@ paths:
     patch:
       tags: [providers]
       operationId: updateProvider
+      description: |
+        Removing a model that a share still grants, unless that share is revoked or expired, is
+        409 `conflict`; change or revoke the share first.
       parameters: [{ $ref: "#/components/parameters/ProviderId" }]
       requestBody:
         required: true
@@ -526,6 +535,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
     delete:
       tags: [providers]
       operationId: deleteProvider
@@ -678,6 +688,7 @@ paths:
                       items: { type: array, items: { $ref: "#/components/schemas/Borrowable" } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   # ---------------------------------------------------------------- share requests (Ask)
   /share-requests:
