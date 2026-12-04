@@ -10,11 +10,12 @@ import { api } from '@/lib/api'
 import { useEventStream } from '@/hooks/use-event-stream'
 import { Notifications } from './index'
 
+const SHARE_REQUEST_BODY = 'Ana asked to use GPT.'
 const SHARE_REQUEST: Notification = {
   id: 'n_1',
   kind: 'share_request',
-  title: 'Ana asked to borrow GPT',
-  body: 'Up to $5.00 this week.',
+  title: 'Share request',
+  body: SHARE_REQUEST_BODY,
   created_at: '2026-11-30T10:00:00Z',
 }
 const READ: Notification = {
@@ -50,9 +51,9 @@ describe('Notifications list', () => {
     screen.getByText('Loading notifications…')
     release()
 
-    const unread = (await screen.findByText(SHARE_REQUEST.title)).closest('li')!
+    const unread = (await screen.findByText(SHARE_REQUEST_BODY)).closest('li')!
     expect(unread.textContent).toContain('Unread')
-    expect(unread.textContent).toContain('Up to $5.00 this week.')
+    expect(unread.textContent).toContain(SHARE_REQUEST.title)
     const read = screen.getByText(READ.title).closest('li')!
     expect(read.textContent).not.toContain('Unread')
     expect(within(read).queryByRole('button') === null).toBe(true)
@@ -154,7 +155,7 @@ describe('Notifications list', () => {
       'The server hit a problem. Try again in a moment.'
     )
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
-    await screen.findByText(SHARE_REQUEST.title)
+    await screen.findByText(SHARE_REQUEST_BODY)
   })
 
   test('marks one notification read and refreshes the list', async () => {
@@ -179,7 +180,7 @@ describe('Notifications list', () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText(SHARE_REQUEST.title).closest('li')!.textContent
+        screen.getByText(SHARE_REQUEST_BODY).closest('li')!.textContent
       ).not.toContain('Unread')
     )
     expect(bodies).toEqual([{ ids: ['n_1'] }])
@@ -328,7 +329,7 @@ describe('useEventStream', () => {
 
   test('opens one same-origin stream on the API base', async () => {
     renderStream()
-    await screen.findByText(SHARE_REQUEST.title)
+    await screen.findByText(SHARE_REQUEST_BODY)
 
     expect(FakeEventSource.instances).toHaveLength(1)
     expect(latestStream().url).toBe('http://dashboard.test/api/events')
@@ -337,7 +338,7 @@ describe('useEventStream', () => {
 
   test('an event refreshes notifications and the queries its kind affects, and toasts', async () => {
     renderStream()
-    await screen.findByText(SHARE_REQUEST.title)
+    await screen.findByText(SHARE_REQUEST_BODY)
     await screen.findByText('Probes loaded')
     latestStream().open()
 
@@ -374,7 +375,7 @@ describe('useEventStream', () => {
 
   test('ignores a message that is not a valid event', async () => {
     renderStream()
-    await screen.findByText(SHARE_REQUEST.title)
+    await screen.findByText(SHARE_REQUEST_BODY)
     latestStream().open()
 
     latestStream().emit('{"type":"notification","notification":{"id":"x"}}')
@@ -387,7 +388,7 @@ describe('useEventStream', () => {
 
   test('closes the stream on unmount', async () => {
     const { unmount } = renderStream()
-    await screen.findByText(SHARE_REQUEST.title)
+    await screen.findByText(SHARE_REQUEST_BODY)
     const stream = latestStream()
 
     unmount()
@@ -397,7 +398,7 @@ describe('useEventStream', () => {
 
   test('leaves reconnecting to the browser while it is retrying', async () => {
     renderStream()
-    await screen.findByText(SHARE_REQUEST.title)
+    await screen.findByText(SHARE_REQUEST_BODY)
 
     latestStream().fail(FakeEventSource.CONNECTING)
 
@@ -413,7 +414,7 @@ describe('useEventStream', () => {
         { status: 401 }
       )
     renderStream()
-    await screen.findByText(SHARE_REQUEST.title)
+    await screen.findByText(SHARE_REQUEST_BODY)
 
     latestStream().fail(FakeEventSource.CLOSED)
 
@@ -424,7 +425,7 @@ describe('useEventStream', () => {
 
   test('reconnects after a delay when the server refused the stream, then catches up', async () => {
     renderStream()
-    await screen.findByText(SHARE_REQUEST.title)
+    await screen.findByText(SHARE_REQUEST_BODY)
     latestStream().fail(FakeEventSource.CLOSED)
 
     await new Promise((resolve) => setTimeout(resolve, 200))

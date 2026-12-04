@@ -1,9 +1,8 @@
 import { useId } from 'react'
 import { BellOff, Check, CheckCheck } from 'lucide-react'
-import { cn } from '@/lib/utils'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DateTime } from '@/components/date-time'
+import { ListRow, RowList } from '@/components/list-row'
 import {
   PagedSection,
   errorMessage,
@@ -24,45 +23,44 @@ function NotificationItem({
   onMarkRead,
 }: NotificationItemProps) {
   const unread = !notification.read_at
-  // Titles repeat ("Share revoked"); the body says which one this is.
+  const { title, body } = notification
+  // Titles repeat ("Share revoked"), so the body is the message and the title
+  // names its kind.
   const bodyId = useId()
   return (
-    <li className='flex items-start gap-3 py-3'>
-      <div className='flex min-w-0 flex-1 flex-col gap-1'>
-        <div className='flex flex-wrap items-center gap-2'>
-          <p
-            className={cn(
-              'font-medium break-words',
-              !unread && 'text-muted-foreground'
-            )}
+    <ListRow
+      title={body || title}
+      titleId={body ? bodyId : undefined}
+      titleClassName={unread ? 'font-semibold' : 'font-normal'}
+      meta={
+        <>
+          {body && <>{title} · </>}
+          <DateTime value={notification.created_at} />
+        </>
+      }
+      status={
+        unread && (
+          <span className='flex items-center'>
+            <span aria-hidden className='size-2 rounded-full bg-foreground' />
+            <span className='sr-only'>Unread</span>
+          </span>
+        )
+      }
+      action={
+        unread && (
+          <Button
+            variant='ghost'
+            size='icon-sm'
+            aria-label={`Mark “${title}” as read`}
+            aria-describedby={body ? bodyId : undefined}
+            disabled={marking}
+            onClick={onMarkRead}
           >
-            {notification.title}
-          </p>
-          {unread && <Badge variant='secondary'>Unread</Badge>}
-        </div>
-        {notification.body && (
-          <p id={bodyId} className='text-sm break-words text-muted-foreground'>
-            {notification.body}
-          </p>
-        )}
-        <DateTime
-          value={notification.created_at}
-          className='text-xs text-muted-foreground'
-        />
-      </div>
-      {unread && (
-        <Button
-          variant='ghost'
-          size='icon-sm'
-          aria-label={`Mark “${notification.title}” as read`}
-          aria-describedby={notification.body ? bodyId : undefined}
-          disabled={marking}
-          onClick={onMarkRead}
-        >
-          <Check aria-hidden />
-        </Button>
-      )}
-    </li>
+            <Check aria-hidden />
+          </Button>
+        )
+      }
+    />
   )
 }
 
@@ -131,16 +129,18 @@ export function NotificationList({
               <CheckCheck aria-hidden />
               Mark all as read
             </Button>
-            <ul className='divide-y rounded-md border px-4'>
-              {items.map((notification) => (
-                <NotificationItem
-                  key={notification.id}
-                  notification={notification}
-                  marking={markRead.isPending}
-                  onMarkRead={() => mark([notification.id])}
-                />
-              ))}
-            </ul>
+            <div className='rounded-md border px-3'>
+              <RowList label='Notifications'>
+                {items.map((notification) => (
+                  <NotificationItem
+                    key={notification.id}
+                    notification={notification}
+                    marking={markRead.isPending}
+                    onMarkRead={() => mark([notification.id])}
+                  />
+                ))}
+              </RowList>
+            </div>
           </>
         )
       }}
