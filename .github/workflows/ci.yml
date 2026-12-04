@@ -129,7 +129,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: src/server/go.mod
-          cache-dependency-path: src/server/go.sum
+          # e2e-env.sh only separates this cache key from the go job's, whose -race build differs.
+          cache-dependency-path: |
+            src/server/go.sum
+            tests/scripts/e2e-env.sh
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
