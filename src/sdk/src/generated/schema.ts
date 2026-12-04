@@ -264,7 +264,7 @@ export interface paths {
         };
         get: operations["listGroupMembers"];
         put?: never;
-        /** @description Owner or admin adds one of their friends, as a `member`. No endpoint grants `admin` yet. */
+        /** @description Owner or admin adds one of their friends, as a `member`; a plain member gets 403 `forbidden`, and someone who is not your friend is 404 `not_found`. No endpoint grants `admin` yet. */
         post: operations["addGroupMember"];
         delete?: never;
         options?: never;
@@ -366,7 +366,7 @@ export interface paths {
          * @description Lender only. Tightening limits applies to new requests immediately. The status is
          *     recomputed after every change, so loosening a limit makes an `exhausted` share
          *     `active` again. `ends_at` must be after `starts_at` and in the future, else 400
-         *     `validation_failed`. A revoked or expired share cannot be changed (409).
+         *     `validation_failed`. A revoked or expired share cannot be changed (409 `conflict`).
          */
         patch: operations["updateShare"];
         trace?: never;
@@ -447,7 +447,8 @@ export interface paths {
          * @description Owner accepts the request as proposed, or requester accepts the owner's counter-proposal.
          *     Creates a new share with `approval_mode: auto` and the agreed terms, with `starts_at`
          *     the time of acceptance when the terms set none; access becomes active only now. An `ask` share the requester already holds stays as it is. The other
-         *     party is notified with `share_request_decided`.
+         *     party is notified with `share_request_decided`. Accepting when it is the other party's
+         *     turn, or after the request was answered or withdrawn, is 409 `conflict`.
          */
         post: operations["acceptShareRequest"];
         delete?: never;
@@ -689,7 +690,8 @@ export interface paths {
         /**
          * @description OpenAI-compatible chat completions. `model` is an id from /v1/models:
          *     `<share_id>/<model>` (borrowed) or `<provider_id>/<model>` (own provider).
-         *     Rejections: another user's share or provider, or an unknown id → 404; your share is
+         *     Rejections: another user's share or provider, a group share of a group you have left
+         *     or were removed from, or an unknown id → 404 `not_found`; your share is
          *     paused, revoked or expired, or the model is not allowed → 403 with code
          *     `share_paused`, `share_revoked`, `share_expired` or `model_not_allowed`; your share's
          *     `starts_at` is still ahead → 403 `share_scheduled`; your share has `approval_mode: ask`
