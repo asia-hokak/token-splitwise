@@ -1420,6 +1420,13 @@ components:
       type: [string, "null"]
       enum: [light, dark, null]
       description: The mode the client resolved, never "system".
+    ThemeSource:
+      type: [string, "null"]
+      enum: [tui, gui, null]
+      description: |
+        Which OpenCode front end reported the theme: `tui` for the terminal UI, `gui` for the
+        desktop or web app. Their themes share names but not colours, so a client uses the
+        reporting front end's colours. Null when unknown.
     PreferencesUpdate:
       type: object
       required: [theme, mode]
@@ -1427,12 +1434,18 @@ components:
       properties:
         theme: { $ref: "#/components/schemas/ThemeId" }
         mode: { $ref: "#/components/schemas/ThemeMode" }
+        source:
+          allOf: [{ $ref: "#/components/schemas/ThemeSource" }]
+          description: Optional; omitted is stored as null.
     Preferences:
       type: object
       required: [theme, mode, updated_at]
       properties:
         theme: { $ref: "#/components/schemas/ThemeId" }
         mode: { $ref: "#/components/schemas/ThemeMode" }
+        source:
+          allOf: [{ $ref: "#/components/schemas/ThemeSource" }]
+          description: The source the last save sent; absent or null means unknown.
         updated_at:
           type: [string, "null"]
           format: date-time

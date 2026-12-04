@@ -856,13 +856,24 @@ export interface components {
          * @enum {string|null}
          */
         ThemeMode: "light" | "dark" | null;
+        /**
+         * @description Which OpenCode front end reported the theme: `tui` for the terminal UI, `gui` for the
+         *     desktop or web app. Their themes share names but not colours, so a client uses the
+         *     reporting front end's colours. Null when unknown.
+         * @enum {string|null}
+         */
+        ThemeSource: "tui" | "gui" | null;
         PreferencesUpdate: {
             theme: components["schemas"]["ThemeId"];
             mode: components["schemas"]["ThemeMode"];
+            /** @description Optional; omitted is stored as null. */
+            source?: components["schemas"]["ThemeSource"];
         };
         Preferences: {
             theme: components["schemas"]["ThemeId"];
             mode: components["schemas"]["ThemeMode"];
+            /** @description The source the last save sent; absent or null means unknown. */
+            source?: components["schemas"]["ThemeSource"];
             /**
              * Format: date-time
              * @description Null until the first save; every later save sets it, including one that clears both fields.
