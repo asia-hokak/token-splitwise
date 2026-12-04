@@ -53,16 +53,19 @@ const OVER_HEADER_CASES: [string, number[]][] = [
 const UNDER_HEADER_BYTES = HEADER_LIMIT_BYTES - HEADER_SLACK_BYTES;
 
 const M = (slug: string) => `e2e-uperr-${slug}`;
-const STATUS_CASES: [string, number, "json" | "html" | "huge", boolean][] = [
-  ["400", 400, "json", false],
-  ["401", 401, "json", false],
-  ["500", 500, "json", false],
-  ["500 to a stream request", 500, "json", true],
-  ["503", 503, "json", false],
-  ["503 to a stream request", 503, "json", true],
-  ["502 to a stream request", 502, "json", true],
-  ["502 with a non-JSON HTML body", 502, "html", false],
-  ["500 with an 8 MiB body", 500, "huge", false],
+type ErrorCode = "upstream_error" | "credential_rejected";
+const STATUS_CASES: [string, ErrorCode, number, "json" | "html" | "huge", boolean][] = [
+  ["400", "upstream_error", 400, "json", false],
+  ["401", "credential_rejected", 401, "json", false],
+  ["403", "credential_rejected", 403, "json", false],
+  ["403 to a stream request", "credential_rejected", 403, "json", true],
+  ["500", "upstream_error", 500, "json", false],
+  ["500 to a stream request", "upstream_error", 500, "json", true],
+  ["503", "upstream_error", 503, "json", false],
+  ["503 to a stream request", "upstream_error", 503, "json", true],
+  ["502 to a stream request", "upstream_error", 502, "json", true],
+  ["502 with a non-JSON HTML body", "upstream_error", 502, "html", false],
+  ["500 with an 8 MiB body", "upstream_error", 500, "huge", false],
 ];
 const STATUS_MODELS = STATUS_CASES.map((_, i) => M(`status-${i}`));
 const RATE_LIMIT_CASES: [number | undefined, string][] = [
@@ -84,6 +87,7 @@ const STREAM_MODELS = STREAM_FAULTS.map((_, i) => M(`stream-fault-${i}`));
 type Proxied = { status: number; headers: Headers; text: string; ms: number };
 const FINAL = "false";
 const RETRYABLE = null;
+const RETRY_BY_CODE = { upstream_error: RETRYABLE, credential_rejected: FINAL } as const;
 
 async function proxy(key: string, model: string, stream: boolean, withinMs = RESPONSE_WITHIN_MS): Promise<Proxied> {
   const started = performance.now();
@@ -150,8 +154,8 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
   const shareModel = async (model: string) => `${(await setup()).lent.share.id}/${model}`;
 
   test.each(STATUS_CASES.map((c, i) => [...c, STATUS_MODELS[i]] as const))(
-    "upstream %s: 502 upstream_error after exactly one upstream call, without the upstream message, credential or URL",
-    async (_name, status, kind, stream, model) => {
+    "upstream %s: 502 %s after exactly one upstream call, without the upstream message, credential or URL",
+    async (_name, code, status, kind, stream, model) => {
       const { pair, lent, mock } = await setup();
       mock.setScenario(model, { status, errorBody: upstreamBody(kind, lent.credential, mock.url) });
       const calls = modelCalls(mock, lent, model);
@@ -159,7 +163,7 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
       const res = await proxy(pair.borrower.key, await shareModel(model), stream);
 
       expect(modelCalls(mock, lent, model)).toBe(calls + 1);
-      expectError(res, `upstream ${status}`, RETRYABLE);
+      expectError(res, `upstream ${status}`, RETRY_BY_CODE[code], 502, code);
       expectNothingFromUpstream(res, lent, mock);
     },
     TEST_TIMEOUT_MS,
@@ -183,11 +187,11 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
 
   test.each(STATUS_CASES)(
     "upstream %s on a USD-limited share costs nothing and releases its reservation",
-    async (_name, status, kind, stream) => {
+    async (_name, code, status, kind, stream) => {
       const { pair, limited, mock } = await setup();
       mock.setScenario(PRICED_MODEL, { status, errorBody: upstreamBody(kind, limited.credential, mock.url) });
 
-      expectError(await proxy(pair.borrower.key, `${limited.share.id}/${PRICED_MODEL}`, stream), `upstream ${status}`, RETRYABLE);
+      expectError(await proxy(pair.borrower.key, `${limited.share.id}/${PRICED_MODEL}`, stream), `upstream ${status}`, RETRY_BY_CODE[code], 502, code);
 
       await poll(
         "the share's spent to be zero",
