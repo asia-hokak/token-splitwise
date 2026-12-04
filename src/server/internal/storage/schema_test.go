@@ -261,6 +261,14 @@ func TestSchemaConstraints(t *testing.T) {
 		requireViolation(t, err, checkViolation, "usage_events_tokens_iff_usage_known")
 	})
 
+	t.Run("a price tier without a rate card is rejected", func(t *testing.T) {
+		if err := f.exec(insertUsage, "req-tierless", f.share, f.provider, f.alice, f.bob, nil, nil, "unresolved_pricing"); err != nil {
+			t.Fatal(err)
+		}
+		err := f.exec(`UPDATE usage_events SET rate_card_tier = '>100000' WHERE request_id = 'req-tierless'`)
+		requireViolation(t, err, checkViolation, "usage_events_tier_needs_card")
+	})
+
 	t.Run("recording the same request twice is rejected", func(t *testing.T) {
 		f.resolvedUsage(t, "req-dup", 100)
 		err := f.exec(insertUsage, "req-dup", f.share, f.provider, f.alice, f.bob, int64(100), f.rateID, "resolved")
