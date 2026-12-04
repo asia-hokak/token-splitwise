@@ -4,6 +4,7 @@ import {
   PRICED_MODEL,
   QUIET_MS,
   TEST_TIMEOUT_MS,
+  befriend,
   borrowRows,
   call,
   chat,
@@ -16,6 +17,7 @@ import {
   mockUpstream,
   must,
   nano,
+  newUser,
   poll,
   randomHex,
   upstreamCalls,
@@ -240,6 +242,29 @@ describe.skipIf(!BASE)("share requests", () => {
       const lent = await createMockProvider(p.lender, [ASKED_MODEL]);
       const group = await groupOf(p);
       expectRejected(await sendRequest(p, lent.provider.id, group.id), 404, "not_found");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "accepting a group's request grants the share to the whole group: a member who did not ask can use it, a non-member cannot",
+    async () => {
+      const { p, lent, request, groupName } = await ask(true);
+      expect(request.group).toEqual({ id: expect.any(String), name: groupName });
+      const [member, outsider] = [await newUser(), await newUser()];
+      for (const user of [member, outsider]) await befriend(user, p.lender);
+      must(await call("POST", `/groups/${request.group.id}/members`, { session: p.lender.session, body: { user_id: member.id } }), 201, "add a member who did not ask");
+      const mock = await mockUpstream();
+
+      const accepted = must(await decide(p.lender, request.id, "accept"), 200, "accept");
+      expect((await getShare(p.lender, accepted.share_id)).grantee).toMatchObject({ type: "group", id: request.group.id });
+      expect(await modelIds(member)).toEqual([`${accepted.share_id}/${ASKED_MODEL}`]);
+      must(await chat(member.key, `${accepted.share_id}/${ASKED_MODEL}`), 200, "the member's chat on the group share");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+
+      expect(await modelIds(outsider)).toEqual([]);
+      expectRejected(await chat(outsider.key, `${accepted.share_id}/${ASKED_MODEL}`), 404, "not_found");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
     },
     TEST_TIMEOUT_MS,
   );
