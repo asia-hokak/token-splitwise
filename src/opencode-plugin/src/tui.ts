@@ -143,6 +143,8 @@ const MISSING_SESSION_MESSAGE = `Set TOKEN_SPLITWISE_SESSION_TOKEN to a session 
 const REQUEST_TIMEOUT_MS = 10_000
 const KEY_REFUSED_MESSAGE =
   "The server refused TOKEN_SPLITWISE_API_KEY (HTTP 401). Create a key in the dashboard's Settings → API keys, set it, then restart OpenCode."
+const MISSING_KEY_MESSAGE =
+  'To use models shared with you, set TOKEN_SPLITWISE_API_KEY (dashboard Settings → API keys) and restart OpenCode.'
 
 export default {
   id: PROVIDER_ID,
@@ -152,7 +154,7 @@ export default {
     if (loaded.status === 'not_configured') return
     const [saved, save] = ctx.storage.store<Saved>('notifier', { initial: {} })
     const { config } = loaded
-    void warnIfProxyKeyRefused(ctx.ui, config, fetch)
+    checkProxyKey(ctx.ui, config, fetch).catch(() => {})
     const stopWarning = warnOnModelFallback(
       ctx,
       config.sessionToken === undefined
@@ -261,12 +263,21 @@ function serverFetch(baseUrl: string, fetchImpl: typeof fetch): typeof fetch {
 }
 
 /** The server half's console warnings reach no screen in OpenCode 2.4.1, so the TUI checks the key. */
-export async function warnIfProxyKeyRefused(
+export async function checkProxyKey(
   ui: Ui,
-  { proxyBaseUrl, apiKey }: Config,
+  { proxyBaseUrl, apiKey, sessionToken }: Config,
   fetchImpl: typeof fetch
 ): Promise<void> {
-  if (apiKey === undefined) return
+  if (apiKey === undefined) {
+    // Info, not a warning: a lender who never borrows needs no key.
+    if (sessionToken !== undefined)
+      ui.toast.show({
+        title: 'Token Splitwise',
+        message: MISSING_KEY_MESSAGE,
+        variant: 'info',
+      })
+    return
+  }
   let message: string | undefined
   try {
     const response = await serverFetch(proxyBaseUrl, fetchImpl)(

@@ -1,13 +1,20 @@
 import { unwrap } from '@token-splitwise/sdk'
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import type { Config } from './config'
-import { ENV, KEY, SESSION, fakeContext, stubFetch } from './test-support'
+import {
+  ENV,
+  KEY,
+  SESSION,
+  fakeContext,
+  stubFetch,
+  waitFor,
+} from './test-support'
 import plugin, {
   type Command,
   type SlashCommand,
+  checkProxyKey,
   runCommand,
   setupCommands,
-  warnIfProxyKeyRefused,
 } from './tui'
 
 const listBorrow: Command = async (_ui, client) => {
@@ -143,7 +150,7 @@ describe('runCommand', () => {
   })
 })
 
-describe('warnIfProxyKeyRefused', () => {
+describe('checkProxyKey', () => {
   const CONFIG: Config = {
     apiBaseUrl: 'https://splitwise.test/api',
     proxyBaseUrl: 'https://splitwise.test/v1',
@@ -160,7 +167,7 @@ describe('warnIfProxyKeyRefused', () => {
       )
     )
 
-    await warnIfProxyKeyRefused(ctx.ui, CONFIG, fetchImpl)
+    await checkProxyKey(ctx.ui, CONFIG, fetchImpl)
 
     expect(requests[0]?.url).toBe('https://splitwise.test/v1/models')
     expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${KEY}`)
@@ -182,7 +189,7 @@ describe('warnIfProxyKeyRefused', () => {
       throw new TypeError(`ECONNREFUSED; Authorization: Bearer ${KEY}`)
     })
 
-    await warnIfProxyKeyRefused(ctx.ui, CONFIG, fetchImpl)
+    await checkProxyKey(ctx.ui, CONFIG, fetchImpl)
 
     expect(toasts).toEqual([
       {
@@ -201,25 +208,95 @@ describe('warnIfProxyKeyRefused', () => {
       Response.json({ object: 'list', data: [] })
     )
 
-    await warnIfProxyKeyRefused(ctx.ui, CONFIG, fetchImpl)
+    await checkProxyKey(ctx.ui, CONFIG, fetchImpl)
 
     expect(requests).toHaveLength(1)
     expect(toasts).toEqual([])
   })
 
-  test('makes no request when no key is configured', async () => {
+  test('says how to borrow, without a request, when a session token is set but no key', async () => {
     const { ctx, toasts } = fakeContext()
     const { fetchImpl, requests } = stubFetch(() =>
       Response.json({}, { status: 401 })
     )
 
-    await warnIfProxyKeyRefused(
+    await checkProxyKey(ctx.ui, { ...CONFIG, apiKey: undefined }, fetchImpl)
+
+    expect(requests).toHaveLength(0)
+    expect(toasts).toEqual([
+      {
+        title: 'Token Splitwise',
+        message:
+          'To use models shared with you, set TOKEN_SPLITWISE_API_KEY (dashboard Settings → API keys) and restart OpenCode.',
+        variant: 'info',
+      },
+    ])
+  })
+
+  test('stays quiet without a request when neither a session token nor a key is set', async () => {
+    const { ctx, toasts } = fakeContext()
+    const { fetchImpl, requests } = stubFetch(() =>
+      Response.json({}, { status: 401 })
+    )
+
+    await checkProxyKey(
       ctx.ui,
-      { ...CONFIG, apiKey: undefined },
+      { ...CONFIG, sessionToken: undefined, apiKey: undefined },
       fetchImpl
     )
 
     expect(requests).toHaveLength(0)
     expect(toasts).toEqual([])
+  })
+})
+
+describe('setup', () => {
+  // Bun's test runner fails the test on an unhandled rejection.
+  test('a toast that throws on the key check does not reject into OpenCode', async () => {
+    const { ctx } = fakeContext()
+    const attempted: string[] = []
+    const { fetchImpl, requests } = stubFetch(() =>
+      Response.json({}, { status: 401 })
+    )
+    const names = [
+      'TOKEN_SPLITWISE_URL',
+      'TOKEN_SPLITWISE_SESSION_TOKEN',
+      'TOKEN_SPLITWISE_API_KEY',
+    ]
+    const saved = names.map((name) => process.env[name])
+    for (const name of names) delete process.env[name]
+    process.env.TOKEN_SPLITWISE_API_KEY = KEY
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(fetchImpl)
+    try {
+      const dispose = plugin.setup({
+        ...ctx,
+        options: { serverUrl: 'https://splitwise.test' },
+        ui: {
+          ...ctx.ui,
+          toast: {
+            show: ({ message }) => {
+              attempted.push(message)
+              throw new Error('toast failed')
+            },
+          },
+        },
+      })
+      await waitFor(() =>
+        attempted.some((message) => message.includes('HTTP 401'))
+      )
+      await Bun.sleep(10)
+      await dispose?.()
+
+      expect(requests.map((request) => request.url)).toEqual([
+        'https://splitwise.test/v1/models',
+      ])
+    } finally {
+      fetchSpy.mockRestore()
+      names.forEach((name, index) => {
+        const value = saved[index]
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      })
+    }
   })
 })
