@@ -358,6 +358,18 @@ describe('Splitwise activity', () => {
     expect(table.textContent).not.toContain('$0')
   })
 
+  test('lists input and output tokens, and other categories only when billed', async () => {
+    serve({ 'GET /api/usage': () => Response.json(page([unresolved])) })
+    renderSplitwise()
+    openTab('Activity')
+
+    const table = await screen.findByRole('table', { name: 'Usage activity' })
+    const terms = [...cell(table, 'Tokens').querySelectorAll('dt')].map(
+      (dt) => dt.textContent
+    )
+    expect(terms).toEqual(['In', 'Out', 'Reasoning'])
+  })
+
   test('says "your provider" when you are the lender', async () => {
     serve({
       'GET /api/usage': () =>
@@ -878,6 +890,46 @@ describe('Settle up scope', () => {
       "You can't pay Nia in this scope. Choose another group, or No group."
     )
   })
+})
+
+describe('ledger columns', () => {
+  const usage: Schemas['UsageEvent'] = {
+    id: 'ue_1',
+    occurred_at: '2026-11-30T10:00:00Z',
+    provider_id: 'p_1',
+    model: 'gpt-5',
+    borrower: ME,
+    lender: ANA,
+    resolution: 'resolved',
+    cost: usd('0.5'),
+    own_resource: false,
+    subscription_equivalent: false,
+  }
+
+  test.each([
+    ['Expenses', 'Expenses', 'Expense Amount Kind Date', 'Amount'],
+    ['Activity', 'Usage activity', 'Request Cost Tokens Pricing Date', 'Cost'],
+    [
+      'Settlements',
+      'Settlements',
+      'Payment Amount Status Date Actions',
+      'Amount',
+    ],
+  ])(
+    '%s puts what and how much first, money aligned to the end',
+    async (tab, caption, headers, money) => {
+      serve({ 'GET /api/usage': () => Response.json(page([usage])) })
+      renderSplitwise()
+      openTab(tab)
+
+      const table = await screen.findByRole('table', { name: caption })
+      const heads = [...table.querySelectorAll('thead th')]
+      expect(heads.map((th) => th.textContent).join(' ')).toBe(headers)
+      const moneyHead = heads.find((th) => th.textContent === money)
+      expect(moneyHead?.classList.contains('text-end')).toBe(true)
+      expect(cell(table, money).classList.contains('text-end')).toBe(true)
+    }
+  )
 })
 
 describe('group rows name their group', () => {

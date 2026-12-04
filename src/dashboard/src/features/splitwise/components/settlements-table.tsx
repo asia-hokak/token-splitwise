@@ -1,22 +1,21 @@
+import { useMemo } from 'react'
+import { createColumnHelper, useTable } from '@tanstack/react-table'
 import { CircleCheck, CircleX, Clock } from 'lucide-react'
 import { useMe } from '@/hooks/use-me'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DataTable } from '@/components/data-table/data-table'
 import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+  type DataTableFeatures,
+  dataTableFeatures,
+} from '@/components/data-table/features'
 import { DateTime } from '@/components/date-time'
 import { Money } from '@/components/money'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { type Settlement, nameFor, useSettlements } from '../queries'
 import { GroupLabel } from './group-label'
+import { LedgerEntry, LedgerNote } from './ledger-entry'
 import { useSplitwise } from './splitwise-provider'
 
 const statusDisplay = {
@@ -73,9 +72,79 @@ function Actions({
   )
 }
 
+const helper = createColumnHelper<DataTableFeatures, Settlement>()
+
+function SettlementsLedger({ rows }: { rows: Settlement[] }) {
+  const meId = useMe().data?.id
+  const columns = useMemo(
+    () =>
+      helper.columns([
+        helper.display({
+          id: 'payment',
+          header: 'Payment',
+          meta: { className: 'w-full' },
+          cell: ({ row }) => {
+            const { from, to, group_id, note } = row.original
+            return (
+              <LedgerEntry className='lg:max-w-96'>
+                {nameFor(from, meId)} paid{' '}
+                {to.id === meId ? 'you' : to.display_name}
+                <GroupLabel groupId={group_id} />
+                {note && (
+                  <LedgerNote>
+                    <span
+                      title={note}
+                      className='inline-block max-w-48 truncate align-bottom'
+                    >
+                      {note}
+                    </span>
+                  </LedgerNote>
+                )}
+              </LedgerEntry>
+            )
+          },
+        }),
+        helper.display({
+          id: 'amount',
+          header: 'Amount',
+          meta: { className: 'text-end' },
+          cell: ({ row }) => <Money value={row.original.amount} />,
+        }),
+        helper.display({
+          id: 'status',
+          header: 'Status',
+          cell: ({ row }) => <StatusBadge status={row.original.status} />,
+        }),
+        helper.display({
+          id: 'date',
+          header: 'Date',
+          cell: ({ row }) => (
+            <DateTime
+              value={row.original.created_at}
+              className='text-muted-foreground'
+            />
+          ),
+        }),
+        helper.display({
+          id: 'actions',
+          header: () => <span className='sr-only'>Actions</span>,
+          meta: { className: 'text-end' },
+          cell: ({ row }) => <Actions settlement={row.original} meId={meId} />,
+        }),
+      ]),
+    [meId]
+  )
+  const table = useTable({
+    features: dataTableFeatures,
+    columns,
+    data: rows,
+    getRowId: (row) => row.id,
+  })
+  return <DataTable table={table} caption='Settlements' />
+}
+
 export function SettlementsTable() {
   const { setDialog } = useSplitwise()
-  const me = useMe().data
   const settlements = useSettlements()
 
   return (
@@ -97,56 +166,7 @@ export function SettlementsTable() {
         />
       }
     >
-      {(rows) => (
-        <div className='rounded-md border'>
-          <Table>
-            <TableCaption className='sr-only'>Settlements</TableCaption>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Date</TableHead>
-                <TableHead>Payment</TableHead>
-                <TableHead className='text-end'>Amount</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className='text-end'>
-                  <span className='sr-only'>Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((settlement) => (
-                <TableRow key={settlement.id}>
-                  <TableCell>
-                    <DateTime value={settlement.created_at} />
-                  </TableCell>
-                  <TableCell>
-                    <p className='w-max max-w-56 wrap-anywhere whitespace-normal'>
-                      {nameFor(settlement.from, me?.id)} paid{' '}
-                      {settlement.to.id === me?.id
-                        ? 'you'
-                        : settlement.to.display_name}
-                    </p>
-                    <GroupLabel groupId={settlement.group_id} />
-                    {settlement.note && (
-                      <p className='max-w-64 truncate text-xs text-muted-foreground'>
-                        {settlement.note}
-                      </p>
-                    )}
-                  </TableCell>
-                  <TableCell className='text-end'>
-                    <Money value={settlement.amount} />
-                  </TableCell>
-                  <TableCell>
-                    <StatusBadge status={settlement.status} />
-                  </TableCell>
-                  <TableCell className='text-end'>
-                    <Actions settlement={settlement} meId={me?.id} />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
+      {(rows) => <SettlementsLedger rows={rows} />}
     </PagedSection>
   )
 }

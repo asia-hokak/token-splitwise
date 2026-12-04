@@ -1,19 +1,15 @@
-import { useId, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
+import { createColumnHelper, useTable } from '@tanstack/react-table'
 import { negateMoney } from '@token-splitwise/sdk'
 import { useMe } from '@/hooks/use-me'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
+import { DataTable } from '@/components/data-table/data-table'
 import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+  type DataTableFeatures,
+  dataTableFeatures,
+} from '@/components/data-table/features'
 import { DateTime } from '@/components/date-time'
 import { Money } from '@/components/money'
 import { PagedSection } from '@/components/paged-section'
@@ -26,6 +22,7 @@ import {
   useExpenses,
 } from '../queries'
 import { GroupLabel } from './group-label'
+import { LedgerEntry } from './ledger-entry'
 
 function filterValue(filter: ExpenseFilter) {
   return filter.type === 'all' ? 'all' : `${filter.type}:${filter.id}`
@@ -58,15 +55,71 @@ function amountForMe(expense: Expense, meId: string | undefined) {
   }
 }
 
+const helper = createColumnHelper<DataTableFeatures, Expense>()
+
+function ExpensesLedger({ rows }: { rows: Expense[] }) {
+  const meId = useMe().data?.id
+  const columns = useMemo(
+    () =>
+      helper.columns([
+        helper.display({
+          id: 'expense',
+          header: 'Expense',
+          meta: { className: 'w-full' },
+          cell: ({ row }) => (
+            <LedgerEntry className='lg:max-w-96'>
+              {describe(row.original, meId)}
+              <GroupLabel groupId={row.original.group_id} />
+            </LedgerEntry>
+          ),
+        }),
+        helper.display({
+          id: 'amount',
+          header: 'Amount',
+          meta: { className: 'text-end' },
+          cell: ({ row }) => {
+            const { debtor, creditor } = row.original
+            return (
+              <Money
+                value={amountForMe(row.original, meId)}
+                signed={debtor.id === meId || creditor.id === meId}
+              />
+            )
+          },
+        }),
+        helper.display({
+          id: 'kind',
+          header: 'Kind',
+          cell: ({ row }) =>
+            row.original.kind === 'usage' ? 'Usage' : 'Settlement',
+        }),
+        helper.display({
+          id: 'date',
+          header: 'Date',
+          cell: ({ row }) => (
+            <DateTime
+              value={row.original.occurred_at}
+              className='text-muted-foreground'
+            />
+          ),
+        }),
+      ]),
+    [meId]
+  )
+  const table = useTable({
+    features: dataTableFeatures,
+    columns,
+    data: rows,
+    getRowId: (row) => row.id,
+  })
+  return <DataTable table={table} caption='Expenses' />
+}
+
 export function ExpensesTable() {
   const filterId = useId()
   const [filter, setFilter] = useState<ExpenseFilter>({ type: 'all' })
-  const me = useMe().data
   const entries = useBalances().data?.entries ?? []
   const expenses = useExpenses(filter)
-
-  const meInvolved = (expense: Expense) =>
-    expense.debtor.id === me?.id || expense.creditor.id === me?.id
 
   return (
     <div className='flex flex-col gap-4'>
@@ -116,47 +169,7 @@ export function ExpensesTable() {
           />
         }
       >
-        {(rows) => (
-          <div className='rounded-md border'>
-            <Table>
-              <TableCaption className='sr-only'>Expenses</TableCaption>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Expense</TableHead>
-                  <TableHead>Kind</TableHead>
-                  <TableHead className='text-end'>Amount</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((expense) => (
-                  <TableRow key={expense.id}>
-                    <TableCell>
-                      <DateTime value={expense.occurred_at} />
-                    </TableCell>
-                    <TableCell>
-                      <span className='block w-max max-w-56 wrap-anywhere whitespace-normal'>
-                        {describe(expense, me?.id)}
-                      </span>
-                      <GroupLabel groupId={expense.group_id} />
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant='outline'>
-                        {expense.kind === 'usage' ? 'Usage' : 'Settlement'}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className='text-end'>
-                      <Money
-                        value={amountForMe(expense, me?.id)}
-                        signed={meInvolved(expense)}
-                      />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        )}
+        {(rows) => <ExpensesLedger rows={rows} />}
       </PagedSection>
     </div>
   )
