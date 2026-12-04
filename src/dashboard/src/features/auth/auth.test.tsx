@@ -327,10 +327,12 @@ describe('route guard', () => {
 
     const expired = () =>
       Promise.reject(new ApiError(401, 'unauthenticated', 'Expired.'))
-    await Promise.allSettled([
-      queryClient.fetchQuery({ queryKey: ['a'], queryFn: expired }),
-      queryClient.fetchQuery({ queryKey: ['b'], queryFn: expired }),
-    ])
+    await act(async () => {
+      await Promise.allSettled([
+        queryClient.fetchQuery({ queryKey: ['a'], queryFn: expired }),
+        queryClient.fetchQuery({ queryKey: ['b'], queryFn: expired }),
+      ])
+    })
 
     await screen.findByRole('heading', { level: 1, name: 'Sign in' })
     expect(router.state.location.search).toEqual({ redirect: '/lend' })

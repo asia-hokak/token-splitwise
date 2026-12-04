@@ -368,7 +368,8 @@ describe('API keys', () => {
     })
 
     const opener = await screen.findByRole('button', { name: 'Revoke Laptop' })
-    opener.focus()
+    // Moving focus off the tab trigger blurs its roving-focus group.
+    await act(async () => opener.focus())
     await click(opener)
     const confirm = screen.getByRole('alertdialog', { name: 'Revoke API key?' })
     await click(within(confirm).getByRole('button', { name: 'Revoke' }))

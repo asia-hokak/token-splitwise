@@ -1,6 +1,7 @@
 import { mockFetch } from '@/test/fetch-mock'
 import { renderApp, testUser } from '@/test/render-app'
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
@@ -88,7 +89,9 @@ describe('app shell', () => {
     try {
       const router = renderAt('/lend')
       await screen.findByRole('heading', { level: 1, name: 'Lend' })
-      router.history.push('/does-not-exist')
+      await act(async () => {
+        router.history.push('/does-not-exist')
+      })
       await screen.findByRole('heading', { level: 1, name: 'Page not found' })
 
       expect(FakeEventSource.instances.length).toBe(1)
