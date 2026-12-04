@@ -8,6 +8,7 @@ import { runCommand } from './tui'
 type Borrowable = components['schemas']['Borrowable']
 type Share = components['schemas']['Share']
 type ShareRequest = components['schemas']['ShareRequest']
+type ShareTerms = components['schemas']['ShareTerms']
 
 const NOW = Date.parse('2026-12-04T10:00:00Z')
 
@@ -111,6 +112,53 @@ function server(
       return onOutgoing(request)
     if (request.method === 'POST' && pathname === '/api/share-requests')
       return onPost(request)
+    return Response.json(
+      { error: { code: 'not_found', message: 'not found' } },
+      { status: 404 }
+    )
+  })
+}
+
+const COUNTER_TERMS: ShareTerms = {
+  ends_at: '2026-12-31T00:00:00Z',
+  models: ['gpt-5'],
+  usd_limit: { amount: '3', currency: 'USD' },
+}
+
+function counterServer(
+  request: Partial<ShareRequest> = {},
+  shareStatus: Share['status'] | null = 'active',
+  onDecide?: (request: Request) => Response
+) {
+  const countered = {
+    ...outgoing(undefined, 'countered'),
+    counter_terms: COUNTER_TERMS,
+    ...request,
+  }
+  const accepted = share({
+    id: 'sh_9',
+    provider: { id: 'prov_2', kind: 'openai', display_name: 'Team OpenAI' },
+    status: shareStatus ?? 'active',
+    terms: countered.counter_terms,
+    spent: { amount: '0', currency: 'USD' },
+    requests_used: 0,
+  })
+  return stubFetch((request) => {
+    const { pathname, searchParams } = new URL(request.url)
+    if (pathname === '/api/borrow')
+      return Response.json({ items: [pending], next_cursor: null })
+    if (pathname === '/api/share-requests')
+      return Response.json({
+        items: searchParams.get('status') === 'countered' ? [countered] : [],
+        next_cursor: null,
+      })
+    if (pathname === '/api/shares/sh_9' && shareStatus !== null)
+      return Response.json(accepted)
+    if (request.method === 'POST')
+      return (
+        onDecide?.(request) ??
+        Response.json({ ...countered, status: 'accepted', share_id: 'sh_9' })
+      )
     return Response.json(
       { error: { code: 'not_found', message: 'not found' } },
       { status: 404 }
@@ -336,44 +384,209 @@ describe('/borrow', () => {
     ])
   })
 
-  test('sends a countered group request to the dashboard to answer', async () => {
-    const { ctx, shown, toasts } = fakeContext(['Team OpenAI'])
-    const { fetchImpl } = server([pending], undefined, (request) =>
-      Response.json({
-        items:
-          new URL(request.url).searchParams.get('status') === 'countered'
-            ? [outgoing({ id: 'g_2', name: 'Beta team' }, 'countered')]
-            : [],
-        next_cursor: null,
-      })
+  test('shows a counter-offer with its terms and offers Accept and Decline', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Team OpenAI', undefined])
+    const { fetchImpl, requests } = counterServer()
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[0]?.options?.[0]?.footer).toBe('requested')
+    expect(shown[1]?.title).toBe('Bob proposed different terms')
+    expect(
+      shown[1]?.options?.map(({ title, description }) => ({
+        title,
+        description,
+      }))
+    ).toEqual([
+      {
+        title: 'Accept',
+        description: 'gpt-5 until 2026-12-31 00:00 UTC, up to $3.00',
+      },
+      { title: 'Decline', description: 'close the request' },
+    ])
+    expect(posts(requests)).toEqual([])
+    expect(toasts).toEqual([])
+  })
+
+  test('shows every term of a counter-offer, and the group it is for', async () => {
+    const { ctx, shown } = fakeContext(['Team OpenAI', 'Accept', false])
+    const { fetchImpl } = counterServer({
+      group: { id: 'g_2', name: 'Beta team' },
+      counter_terms: {
+        starts_at: '2026-12-20T09:30:00Z',
+        ends_at: '2026-12-31T00:00:00Z',
+        models: ['gpt-5', 'gpt-5-mini'],
+        request_limit: 50,
+        max_output_tokens: 1,
+      },
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[1]?.title).toBe(
+      'Bob proposed different terms for group Beta team'
+    )
+    expect(shown[2]).toEqual({
+      kind: 'confirm',
+      title: "Accept Bob's counter-offer for Team OpenAI?",
+      message:
+        'gpt-5, gpt-5-mini from 2026-12-20 09:30 UTC until 2026-12-31 00:00 UTC, with no USD cap, at most 50 requests, at most 1 output token per request. Access starts on these terms for the whole group Beta team: every member can use Team OpenAI. Usage you incur is billable to you.',
+    })
+  })
+
+  test('Accept accepts the counter-offer and names the model to pick in /models', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Team OpenAI', 'Accept', true])
+    const { fetchImpl, requests } = counterServer()
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[2]).toEqual({
+      kind: 'confirm',
+      title: "Accept Bob's counter-offer for Team OpenAI?",
+      message:
+        'gpt-5 until 2026-12-31 00:00 UTC, up to $3.00. Access starts on these terms. Usage you incur is billable to you.',
+    })
+    expect(posts(requests).map((post) => new URL(post.url).pathname)).toEqual([
+      '/api/share-requests/req_1/accept',
+    ])
+    expect(toasts).toEqual([
+      {
+        title: 'Counter-offer accepted',
+        message: "Accepted Bob's terms for Team OpenAI. Pick it in /models.",
+        variant: 'success',
+      },
+    ])
+    expect(shown[3]).toEqual({
+      kind: 'alert',
+      title: 'Team OpenAI is ready to use',
+      message: [
+        'Shared by Bob: $3.00 left, until 2026-12-31 00:00 UTC.',
+        'Pick it in /models:',
+        "  gpt-5 · bob's Team OpenAI",
+        'Not listed? It appears in /models within 30 seconds.',
+      ].join('\n'),
+    })
+  })
+
+  test('Accept on a counter-offer that starts later says when it appears in /models', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Team OpenAI', 'Accept', true])
+    const { fetchImpl } = counterServer(
+      {
+        counter_terms: {
+          ...COUNTER_TERMS,
+          starts_at: '2026-12-20T09:30:00Z',
+        },
+      },
+      'scheduled'
     )
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
-    expect(shown[0]?.options?.[0]?.description).toBe(
-      'from Bob · gpt-5 · requested for group Beta team'
-    )
+    expect(shown).toHaveLength(3)
     expect(toasts.map((toast) => toast.message)).toEqual([
-      'Bob proposed different terms for group Beta team. Accept or decline them in the dashboard.',
+      "Accepted Bob's terms for Team OpenAI. It starts 2026-12-20 09:30 UTC and appears in /models then.",
     ])
   })
 
-  test('sends a countered request without a group to the dashboard to answer', async () => {
-    const { ctx, toasts } = fakeContext(['Team OpenAI'])
-    const { fetchImpl } = server([pending], undefined, (request) =>
-      Response.json({
-        items:
-          new URL(request.url).searchParams.get('status') === 'countered'
-            ? [outgoing(undefined, 'countered')]
-            : [],
-        next_cursor: null,
-      })
+  test('Accept still reports success when the new share cannot be loaded', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Team OpenAI', 'Accept', true])
+    const { fetchImpl } = counterServer({}, null)
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown).toHaveLength(3)
+    expect(toasts).toEqual([
+      {
+        title: 'Counter-offer accepted',
+        message:
+          "Accepted Bob's terms for Team OpenAI. Run /borrow to see when you can use it.",
+        variant: 'success',
+      },
+    ])
+  })
+
+  test('Decline declines the counter-offer', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Team OpenAI', 'Decline', true])
+    const { fetchImpl, requests } = counterServer()
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[2]).toEqual({
+      kind: 'confirm',
+      title: "Decline Bob's counter-offer for Team OpenAI?",
+      message: 'The request closes. You can ask again with different terms.',
+    })
+    expect(posts(requests).map((post) => new URL(post.url).pathname)).toEqual([
+      '/api/share-requests/req_1/decline',
+    ])
+    expect(toasts).toEqual([
+      {
+        title: 'Counter-offer declined',
+        message:
+          "Declined Bob's terms for Team OpenAI. Run /borrow to ask again with different terms.",
+        variant: 'success',
+      },
+    ])
+  })
+
+  test.each(['Accept', 'Decline'])(
+    'cancelling the %s confirmation sends nothing',
+    async (decision) => {
+      const { ctx, toasts } = fakeContext(['Team OpenAI', decision, undefined])
+      const { fetchImpl, requests } = counterServer()
+
+      await runCommand(ctx, ENV, fetchImpl, borrow)
+
+      expect(posts(requests)).toEqual([])
+      expect(toasts).toEqual([])
+    }
+  )
+
+  test.each([
+    [
+      404,
+      { code: 'not_found', message: 'not found' },
+      'This counter-offer no longer exists or you no longer have access. Run /borrow again.',
+    ],
+    [
+      409,
+      {
+        code: 'conflict',
+        message: 'This request was withdrawn or already answered.',
+      },
+      'This request was withdrawn or already answered.',
+    ],
+    [
+      409,
+      { code: 'conflict', message: '' },
+      'That changed in the meantime. Run the command again.',
+    ],
+  ])('a %i on Accept shows a clear message', async (status, error, message) => {
+    const { ctx, toasts } = fakeContext(['Team OpenAI', 'Accept', true])
+    const { fetchImpl } = counterServer({}, 'active', () =>
+      Response.json({ error }, { status })
+    )
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(toasts).toEqual([
+      { title: 'Token Splitwise', message, variant: 'error' },
+    ])
+  })
+
+  test('a 404 on Decline shows the same message', async () => {
+    const { ctx, toasts } = fakeContext(['Team OpenAI', 'Decline', true])
+    const { fetchImpl } = counterServer({}, 'active', () =>
+      Response.json(
+        { error: { code: 'not_found', message: 'not found' } },
+        { status: 404 }
+      )
     )
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
     expect(toasts.map((toast) => toast.message)).toEqual([
-      'Bob proposed different terms. Accept or decline them in the dashboard.',
+      'This counter-offer no longer exists or you no longer have access. Run /borrow again.',
     ])
   })
 

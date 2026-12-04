@@ -1,4 +1,9 @@
-import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
+import {
+  type ApiClient,
+  ApiError,
+  type components,
+  unwrap,
+} from '@token-splitwise/sdk'
 import { CommandError } from './errors'
 import {
   PAGE_LIMIT,
@@ -40,7 +45,7 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
     item.pending_request_id === undefined
       ? undefined
       : requests.get(item.pending_request_id)
-  const groupOf = (item: Borrowable) => requestOf(item)?.group
+  const groupOf = (item: Borrowable) => groupName(requestOf(item))
   if (page.items.length === 0) {
     info(
       ui,
@@ -63,14 +68,16 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
     await ui.dialog.alert(readyNotice(item, item.share))
     return
   }
+  const request = requestOf(item)
+  if (request?.status === 'countered' && request.counter_terms) {
+    await answerCounter(ui, client, item, request, request.counter_terms)
+    return
+  }
   if (item.pending_request_id !== undefined) {
-    const group = forGroup(groupOf(item))
     info(
       ui,
       providerName(item),
-      requestOf(item)?.status === 'countered'
-        ? `${userName(item.owner)} proposed different terms${group}. Accept or decline them in the dashboard.`
-        : `You already asked ${userName(item.owner)}${group}. You will be notified of their decision.`
+      `You already asked ${userName(item.owner)}${forGroup(groupOf(item))}. You will be notified of their decision.`
     )
     return
   }
@@ -285,9 +292,7 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
   if (terms === undefined) return
   const confirmed = await ui.dialog.confirm({
     title: 'Send request?',
-    message: `Ask ${owner}${forGroup(group?.name)} for ${terms.models.map((model) => plain(model)).join(', ')} until ${day(terms.ends_at)}, ${
-      terms.usd_limit ? `up to ${usd(terms.usd_limit)}` : 'with no USD cap'
-    }?`,
+    message: `Ask ${owner}${forGroup(group?.name)} for ${termsText(terms)}?`,
     label: { confirm: 'Ask' },
   })
   if (confirmed !== true) return
@@ -306,6 +311,107 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
     'Request sent',
     `Asked ${owner} for access to ${providerName(item)}. You will be notified of their decision.`
   )
+}
+
+async function answerCounter(
+  ui: Ui,
+  client: ApiClient,
+  item: Borrowable,
+  request: ShareRequest,
+  terms: ShareTerms
+): Promise<void> {
+  const owner = userName(item.owner)
+  const provider = providerName(item)
+  const group = groupName(request)
+  const decision = await selectWide(
+    ui,
+    {
+      title: `${owner} proposed different terms${forGroup(group)}`,
+      options: [
+        { title: 'Accept', value: 'accept', description: termsText(terms) },
+        {
+          title: 'Decline',
+          value: 'decline',
+          description: 'close the request',
+        },
+      ] as const,
+    },
+    'xlarge'
+  )
+  if (decision === undefined) return
+  const accept = decision === 'accept'
+  const confirmed = await ui.dialog.confirm({
+    title: `${accept ? 'Accept' : 'Decline'} ${owner}'s counter-offer for ${provider}?`,
+    message: accept
+      ? `${termsText(terms)}. Access starts on these terms${
+          group === undefined
+            ? ''
+            : ` for the whole group ${group}: every member can use ${provider}`
+        }. Usage you incur is billable to you.`
+      : 'The request closes. You can ask again with different terms.',
+    label: { confirm: `${accept ? 'Accept' : 'Decline'} counter-offer` },
+  })
+  if (confirmed !== true) return
+  const path = { params: { path: { requestId: request.id } } }
+  const decided = await unwrap(
+    accept
+      ? client.POST('/share-requests/{requestId}/accept', path)
+      : client.POST('/share-requests/{requestId}/decline', path)
+  ).catch((error: unknown) => {
+    if (error instanceof ApiError && error.status === 404)
+      throw new CommandError(
+        'This counter-offer no longer exists or you no longer have access. Run /borrow again.'
+      )
+    throw error
+  })
+  if (!accept) {
+    success(
+      ui,
+      'Counter-offer declined',
+      `Declined ${owner}'s terms for ${provider}. Run /borrow to ask again with different terms.`
+    )
+    return
+  }
+  const share =
+    decided.share_id === undefined
+      ? undefined
+      : await unwrap(
+          client.GET('/shares/{shareId}', {
+            params: { path: { shareId: decided.share_id } },
+          })
+        ).catch(() => undefined)
+  const next =
+    share?.status === 'active'
+      ? 'Pick it in /models.'
+      : share?.status === 'scheduled'
+        ? `It starts ${startDay(share)} and appears in /models then.`
+        : 'Run /borrow to see when you can use it.'
+  success(
+    ui,
+    'Counter-offer accepted',
+    `Accepted ${owner}'s terms for ${provider}. ${next}`
+  )
+  // Nothing is spent on a share created just now.
+  if (share?.status === 'active')
+    await ui.dialog.alert(
+      readyNotice({ ...item, remaining: share.terms.usd_limit }, share)
+    )
+}
+
+function termsText(terms: ShareTerms): string {
+  const from = terms.starts_at && day(terms.starts_at)
+  return [
+    `${terms.models.map((model) => plain(model)).join(', ')}${from ? ` from ${from}` : ''} until ${day(terms.ends_at)}`,
+    terms.usd_limit ? `up to ${usd(terms.usd_limit)}` : 'with no USD cap',
+    ...(terms.request_limit === undefined
+      ? []
+      : [`at most ${count(terms.request_limit, 'request')}`]),
+    ...(terms.max_output_tokens === undefined
+      ? []
+      : [
+          `at most ${count(terms.max_output_tokens, 'output token')} per request`,
+        ]),
+  ].join(', ')
 }
 
 function limits(item: Borrowable, share: Share): string[] {
@@ -327,7 +433,7 @@ function startDay(share: Share): string {
 
 async function openRequests(
   client: ApiClient
-): Promise<Map<string, { status: ShareRequest['status']; group?: string }>> {
+): Promise<Map<string, ShareRequest>> {
   const pages = await Promise.all(
     OPEN_REQUEST_STATUSES.map((status) =>
       unwrap(
@@ -342,17 +448,11 @@ async function openRequests(
       )
     )
   )
-  return new Map(
-    pages.flat().map((request) => [
-      request.id,
-      {
-        status: request.status,
-        ...(request.group && {
-          group: label(request.group.name, request.group.id),
-        }),
-      },
-    ])
-  )
+  return new Map(pages.flat().map((request) => [request.id, request]))
+}
+
+function groupName(request: ShareRequest | undefined): string | undefined {
+  return request?.group && label(request.group.name, request.group.id)
 }
 
 export function forGroup(name: string | undefined): string {
