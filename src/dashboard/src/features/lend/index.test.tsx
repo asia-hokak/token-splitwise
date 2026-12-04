@@ -1122,6 +1122,36 @@ describe('Incoming share requests', () => {
     expect(row.textContent).toContain('Counter-offer')
     expect(within(row).queryAllByRole('button').length).toBe(0)
   })
+
+  // happy-dom has no layout. At 1280 px the three actions fit on one line only
+  // beside a short limits header; the browser run checks the line itself.
+  test('the request actions share one row beside a short Limits header', async () => {
+    serve({ incoming: () => pageResponse([pendingRequest]) })
+    renderPage(<Lend />)
+
+    const requests = await table('Requests for your providers')
+    const headers = [...requests.querySelectorAll('thead th')].map(
+      (th) => th.textContent
+    )
+    expect(headers).toEqual([
+      'From',
+      'Provider',
+      'Limits',
+      'Period',
+      'Message',
+      'Status',
+      'Received',
+      'Actions',
+    ])
+    const [row] = rowsOf(requests)
+    const buttons = ['Accept', 'Counter', 'Decline'].map((label) =>
+      within(row as HTMLElement).getByRole('button', {
+        name: new RegExp(`^${label} `),
+      })
+    )
+    const box = buttons[0]?.parentElement
+    expect(buttons.every((button) => button.parentElement === box)).toBe(true)
+  })
 })
 
 describe('long names wrap instead of being cut', () => {

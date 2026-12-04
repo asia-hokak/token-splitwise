@@ -23,7 +23,7 @@ function RequestActions({ request }: { request: Row }) {
   if (request.status !== 'pending') return null
   const about = `request from ${request.requester.display_name} for ${request.providerName}`
   return (
-    <div className='flex flex-wrap justify-end gap-2'>
+    <div className='flex flex-wrap justify-end gap-1'>
       <Button
         size='sm'
         aria-label={`Accept ${about}`}
@@ -86,7 +86,7 @@ const columns = helper.columns([
   }),
   helper.display({
     id: 'terms',
-    header: 'Requested limits',
+    header: 'Limits',
     cell: ({ row }) => <ShareLimits terms={row.original.terms} />,
   }),
   helper.display({
