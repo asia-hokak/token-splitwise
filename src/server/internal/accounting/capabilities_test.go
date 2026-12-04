@@ -21,7 +21,9 @@ func TestKnownCapabilities(t *testing.T) {
 		{"opencode_go", "gpt-6-luna", ModelCapabilities{Tools: true, ImageInput: true, ContextTokens: 1_050_000, MaxOutputTokens: 128_000}, true},
 		{"opencode_go", "kimi-k3", ModelCapabilities{}, false},
 		{"chatgpt_codex", "gpt-6.1-sol", ModelCapabilities{Tools: true, ImageInput: true, ContextTokens: 500_000, MaxOutputTokens: 128_000}, true},
-		{"chatgpt_codex", "gpt-6.2-sol", ModelCapabilities{Tools: true, ImageInput: true, ContextTokens: 1_050_000, MaxOutputTokens: 128_000}, true},
+		{"chatgpt_codex", "gpt-6.2-astra", ModelCapabilities{Tools: true, ImageInput: true, ContextTokens: 272_000, MaxOutputTokens: 128_000}, true},
+		{"chatgpt_codex", "gpt-6.2-sol", ModelCapabilities{Tools: true, ImageInput: true, ContextTokens: 500_000, MaxOutputTokens: 128_000}, true},
+		{"chatgpt_codex", "gpt-6-luna", ModelCapabilities{Tools: true, ImageInput: true, ContextTokens: 1_050_000, MaxOutputTokens: 128_000}, true},
 		{"openai", "gpt-6-luna", ModelCapabilities{}, false},
 	}
 	for _, tt := range tests {

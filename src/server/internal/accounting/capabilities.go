@@ -64,23 +64,40 @@ var makerCapabilities = map[string]ModelCapabilities{
 	"gemini-4-neon":             {Tools: true, ImageInput: true, ContextTokens: 1_048_576, MaxOutputTokens: 65_536},
 }
 
+// codexContext is the context window Codex gives a model by default where the Codex docs
+// (https://developers.openai.com/codex/models, which redirects to
+// https://learn.chatgpt.com/docs/models) name one; it replaces the larger API figure. Both
+// sources read 2026-12-04.
+var codexContext = map[string]int64{
+	// https://developers.openai.com/api/docs/models/gpt-6.1-sol: "1,050,000 context window" and
+	// "GPT-6.1 Sol uses a default context window of 500K tokens in Codex and ChatGPT Work."
+	// Codex docs: "GPT-6.1 Sol uses a default context window of 500,000 tokens in Codex and
+	// ChatGPT Work."
+	"gpt-6.1-sol": 500_000,
+	// https://developers.openai.com/api/docs/models/gpt-6.2-astra: "1,050,000 context window".
+	// Codex docs: "Default context in Codex", "272,000 tokens".
+	"gpt-6.2-astra": 272_000,
+	// https://developers.openai.com/api/docs/models/gpt-6.2-sol: "1,050,000 context window".
+	// Codex docs: "Default context in Codex", "500,000 tokens".
+	"gpt-6.2-sol": 500_000,
+}
+
 func init() {
 	for kind, aliases := range providerModels {
 		if !slices.Contains([]string{"github_copilot", "chatgpt_codex", "opencode_go"}, kind) {
 			continue
 		}
 		for _, a := range aliases {
-			if c, ok := makerCapabilities[a.maker]; ok {
-				knownCapabilities[capabilityKey{kind, a.model}] = c
+			c, ok := makerCapabilities[a.maker]
+			if !ok {
+				continue
 			}
+			if n, ok := codexContext[a.maker]; ok && kind == "chatgpt_codex" {
+				c.ContextTokens = n
+			}
+			knownCapabilities[capabilityKey{kind, a.model}] = c
 		}
 	}
-	// "GPT-6.1 Sol uses a default context window of 500K tokens in Codex and ChatGPT Work."
-	// (https://developers.openai.com/api/docs/models/gpt-6.1-sol)
-	codex := capabilityKey{"chatgpt_codex", "gpt-6.1-sol"}
-	c := knownCapabilities[codex]
-	c.ContextTokens = 500_000
-	knownCapabilities[codex] = c
 }
 
 // KnownCapabilities matches (kind, model) exactly, as rate cards do.
