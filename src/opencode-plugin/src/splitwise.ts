@@ -142,10 +142,9 @@ async function settleUp(ui: Ui, client: ApiClient): Promise<void> {
       body: { to_user_id: debt.userId, amount },
     })
   ).catch((error: unknown) => {
-    // Removing a friend keeps the balance, but the server takes payments only between friends (404).
     if (error instanceof ApiError && error.status === 404)
       throw new CommandError(
-        `You can record a payment only to a friend. Add ${debt.name} as a friend again on the dashboard, then settle up.`
+        `You can't pay ${debt.name} anymore: you're not friends and your balance with them is settled.`
       )
     throw error
   })

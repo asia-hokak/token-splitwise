@@ -490,7 +490,7 @@ describe('/splitwise', () => {
     expect(keys[0]).not.toBe(keys[1])
   })
 
-  test('Settle up with someone who is no longer a friend says how to fix it', async () => {
+  test('Settle up refused because the former friend is already settled says so', async () => {
     const { ctx, toasts } = fakeContext(['Settle up', 'Carol', '1', true])
     const { fetchImpl } = server({
       onPost: () =>
@@ -503,7 +503,7 @@ describe('/splitwise', () => {
     await runCommand(ctx, ENV, fetchImpl, splitwise)
 
     expect(toasts.map((toast) => toast.message)).toEqual([
-      'You can record a payment only to a friend. Add Carol as a friend again on the dashboard, then settle up.',
+      "You can't pay Carol anymore: you're not friends and your balance with them is settled.",
     ])
   })
 
