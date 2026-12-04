@@ -7,23 +7,51 @@
     mode = localStorage.getItem('token-splitwise-theme')
     palette = localStorage.getItem('token-splitwise-palette')
   } catch (blockedStorage) {}
-  var darkOnly = [
+  if (palette === 'tokyo-night') palette = 'tokyonight'
+  var opencode = [
+    'amoled',
+    'aura',
+    'ayu',
+    'carbonfox',
+    'catppuccin',
     'catppuccin-frappe',
     'catppuccin-macchiato',
-    'one-dark',
-    'nord',
+    'cobalt2',
+    'cursor',
     'dracula',
-    'tokyo-night',
+    'everforest',
+    'flexoki',
+    'github',
+    'gruvbox',
+    'kanagawa',
+    'lucent-orng',
+    'material',
+    'matrix',
+    'mercury',
+    'monokai',
+    'nightowl',
+    'nord',
+    'oc-2',
+    'one-dark',
+    'onedarkpro',
+    'orng',
+    'osaka-jade',
+    'palenight',
+    'rosepine',
+    'shadesofpurple',
+    'solarized',
+    'synthwave84',
+    'tokyonight',
+    'vercel',
+    'vesper',
+    'zenburn',
   ]
-  var forced = darkOnly.indexOf(palette) !== -1
   var dark =
-    forced ||
     mode === 'dark' ||
     (mode !== 'light' &&
       window.matchMedia('(prefers-color-scheme: dark)').matches)
   var root = document.documentElement
-  if (forced || palette === 'catppuccin')
-    root.setAttribute('data-theme', palette)
+  if (opencode.indexOf(palette) !== -1) root.setAttribute('data-theme', palette)
   else root.removeAttribute('data-theme')
   root.classList.toggle('dark', dark)
   root.style.colorScheme = dark ? 'dark' : 'light'

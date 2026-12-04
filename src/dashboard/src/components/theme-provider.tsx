@@ -4,21 +4,48 @@ const themes = ['light', 'dark', 'system'] as const
 export type Theme = (typeof themes)[number]
 type ResolvedTheme = Exclude<Theme, 'system'>
 
-// Mono is :root/.dark, so it sets no data-theme. public/theme-init.js mirrors
-// this list; theme-init.test.tsx checks the two agree.
+// Mono is :root/.dark, so it sets no data-theme; the rest are OpenCode's GUI
+// themes under OpenCode's own ids, so a theme OpenCode reports maps 1:1.
+// Brand-named ones get a plain label. public/theme-init.js mirrors the ids;
+// theme-init.test.tsx checks the two agree and match theme.css.
 export const palettes = [
-  { value: 'mono', label: 'Mono', darkOnly: false },
-  { value: 'catppuccin', label: 'Catppuccin', darkOnly: false },
-  { value: 'catppuccin-frappe', label: 'Catppuccin Frappé', darkOnly: true },
-  {
-    value: 'catppuccin-macchiato',
-    label: 'Catppuccin Macchiato',
-    darkOnly: true,
-  },
-  { value: 'one-dark', label: 'One Dark', darkOnly: true },
-  { value: 'nord', label: 'Nord', darkOnly: true },
-  { value: 'dracula', label: 'Dracula', darkOnly: true },
-  { value: 'tokyo-night', label: 'Tokyo Night', darkOnly: true },
+  { value: 'mono', label: 'Mono' },
+  { value: 'amoled', label: 'AMOLED' },
+  { value: 'aura', label: 'Aura' },
+  { value: 'ayu', label: 'Ayu' },
+  { value: 'carbonfox', label: 'Carbonfox' },
+  { value: 'catppuccin', label: 'Catppuccin' },
+  { value: 'catppuccin-frappe', label: 'Catppuccin Frappé' },
+  { value: 'catppuccin-macchiato', label: 'Catppuccin Macchiato' },
+  { value: 'github', label: 'Clear Blue' },
+  { value: 'cobalt2', label: 'Cobalt2' },
+  { value: 'dracula', label: 'Dracula' },
+  { value: 'orng', label: 'Ember' },
+  { value: 'lucent-orng', label: 'Ember Tint' },
+  { value: 'everforest', label: 'Everforest' },
+  { value: 'flexoki', label: 'Flexoki' },
+  { value: 'cursor', label: 'Frost' },
+  { value: 'gruvbox', label: 'Gruvbox' },
+  { value: 'kanagawa', label: 'Kanagawa' },
+  { value: 'material', label: 'Material' },
+  { value: 'matrix', label: 'Matrix' },
+  { value: 'mercury', label: 'Mercury' },
+  { value: 'vercel', label: 'Monochrome Blue' },
+  { value: 'monokai', label: 'Monokai' },
+  { value: 'nightowl', label: 'Night Owl' },
+  { value: 'nord', label: 'Nord' },
+  { value: 'one-dark', label: 'One Dark' },
+  { value: 'onedarkpro', label: 'One Dark Pro' },
+  { value: 'osaka-jade', label: 'Osaka Jade' },
+  { value: 'palenight', label: 'Palenight' },
+  { value: 'rosepine', label: 'Rose Pine' },
+  { value: 'shadesofpurple', label: 'Shades of Purple' },
+  { value: 'solarized', label: 'Solarized' },
+  { value: 'synthwave84', label: "Synthwave '84" },
+  { value: 'tokyonight', label: 'Tokyonight' },
+  { value: 'vesper', label: 'Vesper' },
+  { value: 'oc-2', label: 'Warm Grey' },
+  { value: 'zenburn', label: 'Zenburn' },
 ] as const
 export type Palette = (typeof palettes)[number]['value']
 
@@ -32,7 +59,6 @@ type ThemeContextValue = {
   setTheme: (theme: Theme) => void
   palette: Palette
   setPalette: (palette: Palette) => void
-  forcedDark: boolean
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)
@@ -52,9 +78,13 @@ function readStoredTheme(): Theme {
   return themes.find((theme) => theme === stored) ?? 'system'
 }
 
+// Ids that were renamed when the palettes became OpenCode's.
+const aliases: Record<string, Palette> = { 'tokyo-night': 'tokyonight' }
+
 function readStoredPalette(): Palette {
-  const stored = storage()?.getItem(PALETTE_STORAGE_KEY)
-  return palettes.find((p) => p.value === stored)?.value ?? 'mono'
+  const stored = storage()?.getItem(PALETTE_STORAGE_KEY) ?? ''
+  const id = aliases[stored] ?? stored
+  return palettes.find((p) => p.value === id)?.value ?? 'mono'
 }
 
 function systemTheme(): ResolvedTheme {
@@ -65,12 +95,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(readStoredTheme)
   const [palette, setPaletteState] = useState<Palette>(readStoredPalette)
   const [system, setSystem] = useState<ResolvedTheme>(systemTheme)
-  const forcedDark = palettes.some((p) => p.value === palette && p.darkOnly)
-  const resolvedTheme = forcedDark
-    ? 'dark'
-    : theme === 'system'
-      ? system
-      : theme
+  const resolvedTheme = theme === 'system' ? system : theme
 
   useEffect(() => {
     const media = window.matchMedia(DARK_QUERY)
@@ -92,6 +117,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setThemeState(next)
   }
 
+  // A later "Match OpenCode" choice can be one more stored value beside these
+  // ids: while it is set the server-reported id wins, and a manual pick here
+  // replaces it.
   const setPalette = (next: Palette) => {
     storage()?.setItem(PALETTE_STORAGE_KEY, next)
     setPaletteState(next)
@@ -105,7 +133,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         setTheme,
         palette,
         setPalette,
-        forcedDark,
       }}
     >
       {children}

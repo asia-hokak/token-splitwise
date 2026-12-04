@@ -98,26 +98,88 @@ describe('ThemeSwitch', () => {
     expect(root().hasAttribute('data-theme')).toBe(false)
   })
 
-  test('a dark-only palette forces dark and disables the mode items', async () => {
+  test('a stored tokyo-night opens as tokyonight', async () => {
+    localStorage.setItem(PALETTE_STORAGE_KEY, 'tokyo-night')
+    renderSwitch()
+    expect(root().getAttribute('data-theme')).toBe('tokyonight')
+    await openMenu()
+    expect(
+      screen
+        .getByRole('menuitemradio', { name: 'Tokyonight' })
+        .getAttribute('aria-checked')
+    ).toBe('true')
+  })
+
+  test('the mode applies to every theme and is never disabled', async () => {
     localStorage.setItem(THEME_STORAGE_KEY, 'light')
     renderSwitch()
 
-    await choose(/^Tokyo Night/)
-    expect(root().getAttribute('data-theme')).toBe('tokyo-night')
+    await choose('Nord')
+    expect(root().getAttribute('data-theme')).toBe('nord')
+    expect(root().classList.contains('dark')).toBe(false)
+
+    await choose('Dark')
+    expect(root().getAttribute('data-theme')).toBe('nord')
     expect(root().classList.contains('dark')).toBe(true)
-    expect(root().style.colorScheme).toBe('dark')
-    // The stored mode is kept for when a light-capable palette returns.
-    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
 
     await openMenu()
-    expect(
-      screen.getByRole('menuitemradio', { name: /^Tokyo Night/ }).textContent
-    ).toContain('Dark only')
     for (const mode of ['Light', 'Dark', 'System'])
       expect(
         screen
           .getByRole('menuitemradio', { name: mode })
-          .getAttribute('aria-disabled')
-      ).toBe('true')
+          .hasAttribute('aria-disabled')
+      ).toBe(false)
+    expect(screen.getByRole('menu').textContent).not.toContain('Dark only')
+  })
+
+  test('lists Mono, then every OpenCode theme by name', async () => {
+    renderSwitch()
+    await openMenu()
+    const themes = screen.getByRole('group', { name: 'Palette' })
+    expect(
+      [...themes.querySelectorAll('[role="menuitemradio"]')].map(
+        (item) => item.textContent
+      )
+    ).toEqual(themeLabels)
   })
 })
+
+const themeLabels = [
+  'Mono',
+  'AMOLED',
+  'Aura',
+  'Ayu',
+  'Carbonfox',
+  'Catppuccin',
+  'Catppuccin Frappé',
+  'Catppuccin Macchiato',
+  'Clear Blue',
+  'Cobalt2',
+  'Dracula',
+  'Ember',
+  'Ember Tint',
+  'Everforest',
+  'Flexoki',
+  'Frost',
+  'Gruvbox',
+  'Kanagawa',
+  'Material',
+  'Matrix',
+  'Mercury',
+  'Monochrome Blue',
+  'Monokai',
+  'Night Owl',
+  'Nord',
+  'One Dark',
+  'One Dark Pro',
+  'Osaka Jade',
+  'Palenight',
+  'Rose Pine',
+  'Shades of Purple',
+  'Solarized',
+  "Synthwave '84",
+  'Tokyonight',
+  'Vesper',
+  'Warm Grey',
+  'Zenburn',
+]

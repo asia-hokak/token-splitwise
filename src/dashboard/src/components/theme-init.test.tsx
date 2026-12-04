@@ -11,6 +11,9 @@ import { ThemeSwitch } from './theme-switch'
 const initScript = await Bun.file(
   new URL('../../public/theme-init.js', import.meta.url)
 ).text()
+const themeCss = await Bun.file(
+  new URL('../styles/theme.css', import.meta.url)
+).text()
 
 const realMatchMedia = window.matchMedia
 
@@ -59,21 +62,23 @@ function blockStorage() {
 }
 
 const storedModes = ['light', 'dark', 'system', 'evil<script>', null]
-const darkOnly = [
-  'catppuccin-frappe',
-  'catppuccin-macchiato',
-  'one-dark',
-  'nord',
-  'dracula',
+// Mono, a light-and-dark theme, an id that changed, its old alias and junk.
+const storedPalettes = [
+  'mono',
+  'catppuccin',
+  'tokyonight',
   'tokyo-night',
+  'evil<script>',
+  null,
 ]
-const storedPalettes = [...palettes.map((p) => p.value), 'evil<script>', null]
+const ids = new Set(palettes.map((p): string => p.value))
 
-test('the provider marks exactly the dark-only palettes', () => {
-  expect(
-    palettes.filter((p) => p.darkOnly).map((p): string => p.value)
-  ).toEqual(darkOnly)
-})
+function expectedTheme(palette: string | null) {
+  if (palette === 'tokyo-night') return 'tokyonight'
+  return palette !== null && palette !== 'mono' && ids.has(palette)
+    ? palette
+    : null
+}
 
 describe('theme-init.js', () => {
   for (const palette of storedPalettes) {
@@ -85,11 +90,9 @@ describe('theme-init.js', () => {
             localStorage.setItem(PALETTE_STORAGE_KEY, palette)
           if (mode !== null) localStorage.setItem(THEME_STORAGE_KEY, mode)
           setSystemDark(systemDark)
-          const forced = darkOnly.includes(palette ?? '')
-          const dark =
-            forced || mode === 'dark' || (mode !== 'light' && systemDark)
+          const dark = mode === 'dark' || (mode !== 'light' && systemDark)
           const expected = {
-            dataTheme: forced || palette === 'catppuccin' ? palette : null,
+            dataTheme: expectedTheme(palette),
             dark,
             colorScheme: dark ? 'dark' : 'light',
           }
@@ -106,6 +109,33 @@ describe('theme-init.js', () => {
       })
     }
   }
+
+  test('knows every palette the picker offers', () => {
+    const applied = palettes.map((p) => {
+      localStorage.clear()
+      localStorage.setItem(PALETTE_STORAGE_KEY, p.value)
+      resetHtml()
+      new Function(initScript)()
+      return htmlTheme().dataTheme
+    })
+    expect(applied).toEqual(
+      palettes.map((p) => (p.value === 'mono' ? null : p.value))
+    )
+  })
+})
+
+test('the picker offers exactly the themes theme.css defines', () => {
+  const defined = new Set(
+    [...themeCss.matchAll(/\[data-theme='([\w-]+)'\]/g)].map(
+      ([, id = '']) => id
+    )
+  )
+  expect(
+    palettes
+      .map((p): string => p.value)
+      .filter((id) => id !== 'mono')
+      .sort()
+  ).toEqual([...defined].sort())
 })
 
 describe('with storage blocked', () => {
