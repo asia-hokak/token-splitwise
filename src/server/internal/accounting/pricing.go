@@ -119,15 +119,47 @@ func PromptTokens(u *TokenUsage, rule PromptCounting) (int64, bool) {
 	return n, true
 }
 
-// tier picks the first tier whose bound admits the prompt, and labels it for the ledger.
-func (c *RateCard) tier(prompt int64) (*PromptTier, string) {
+// tierIndex picks the first tier whose bound admits the prompt.
+func (c *RateCard) tierIndex(prompt int64) int {
 	last := len(c.Tiers) - 1
 	for i := range last {
-		if t := &c.Tiers[i]; prompt <= t.MaxPromptTokens {
-			return t, "≤" + strconv.FormatInt(t.MaxPromptTokens, 10)
+		if prompt <= c.Tiers[i].MaxPromptTokens {
+			return i
 		}
 	}
-	return &c.Tiers[last], ">" + strconv.FormatInt(c.Tiers[last-1].MaxPromptTokens, 10)
+	return last
+}
+
+func (c *RateCard) tier(prompt int64) (*PromptTier, string) {
+	i := c.tierIndex(prompt)
+	if i < len(c.Tiers)-1 {
+		return &c.Tiers[i], "≤" + strconv.FormatInt(c.Tiers[i].MaxPromptTokens, 10)
+	}
+	return &c.Tiers[i], ">" + strconv.FormatInt(c.Tiers[i-1].MaxPromptTokens, 10)
+}
+
+func (c *RateCard) atTier(t *PromptTier) RateCard {
+	flat := *c
+	flat.PromptCounting, flat.Tiers = "", nil
+	flat.RatesPerMillion, flat.OtherRatesPerMillion, flat.ReasoningAtOutputRate = t.RatesPerMillion, t.OtherRatesPerMillion, t.ReasoningAtOutputRate
+	return flat
+}
+
+// TiersUpTo returns, as flat cards, every tier a prompt of at most maxPrompt tokens could be
+// priced at: a flat card is its own only tier, and an invalid card has none.
+func (c *RateCard) TiersUpTo(maxPrompt int64) []RateCard {
+	if c.Validate() != nil {
+		return nil
+	}
+	if len(c.Tiers) == 0 {
+		return []RateCard{*c}
+	}
+	possible := c.Tiers[:c.tierIndex(maxPrompt)+1]
+	flat := make([]RateCard, len(possible))
+	for i := range possible {
+		flat[i] = c.atTier(&possible[i])
+	}
+	return flat
 }
 
 // Price treats an invalid card as unresolved_pricing; loaders call Validate to reject bad data.
@@ -287,8 +319,8 @@ func Price(usage *TokenUsage, card *RateCard) Valuation {
 		}
 		var t *PromptTier
 		t, v.Tier = card.tier(prompt)
-		rates = &RateCard{RatesPerMillion: t.RatesPerMillion, OtherRatesPerMillion: t.OtherRatesPerMillion,
-			ReasoningAtOutputRate: t.ReasoningAtOutputRate}
+		flat := card.atTier(t)
+		rates = &flat
 	}
 	unpriced := func(what string) Valuation {
 		v.Resolution = UnresolvedPricing
