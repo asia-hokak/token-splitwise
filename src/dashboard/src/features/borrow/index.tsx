@@ -1,5 +1,7 @@
-import { Suspense, useMemo, useState } from 'react'
+import { Suspense, useEffect, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Inbox, Share2 } from 'lucide-react'
+import { isStatus } from '@/lib/api'
 import { useGroupOptions } from '@/hooks/use-options'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
@@ -22,6 +24,13 @@ export function Borrow() {
     ? chosenGroupId
     : null
   const borrowable = useBorrowable(groupId)
+  const queryClient = useQueryClient()
+  // A 404 for the filtered group means we left it; refetching the groups
+  // drops it from the options, which resets groupId and ends this.
+  const leftGroup = groupId !== null && isStatus(borrowable.error, 404)
+  useEffect(() => {
+    if (leftGroup) void queryClient.invalidateQueries({ queryKey: ['groups'] })
+  }, [leftGroup, queryClient])
   const outgoing = useOutgoingRequests()
   // ShareRequest carries only provider_id; names come from the unfiltered
   // list so a group filter does not blank them out.

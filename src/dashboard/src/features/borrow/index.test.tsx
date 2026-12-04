@@ -670,6 +670,35 @@ describe('Borrow page', () => {
     await screen.findByText('Claude Team')
     expect(groupIds.slice(before)).not.toContain('g_lab')
   })
+
+  test('a group the server says you left drops out of the filter', async () => {
+    let left = false
+    const api = serve({
+      borrow: (query) => {
+        if (!query.get('group_id')) return page([usable])
+        left = true
+        return Response.json(
+          { error: { code: 'not_found', message: 'Group not found.' } },
+          { status: 404 }
+        )
+      },
+      groups: () => page(left ? [] : [lab]),
+    })
+    renderPage(<Borrow />)
+
+    await sharedTable()
+    const filter = screen.getByLabelText('Shared through') as HTMLSelectElement
+    await waitFor(() => expect(filter.hasAttribute('disabled')).toBe(false))
+    const groupsBefore = api.gets('/groups')
+    fireEvent.change(filter, { target: { value: 'g_lab' } })
+
+    await waitFor(() => expect(filter.value).toBe(''))
+    await screen.findByText('Claude Team')
+    expect(api.gets('/groups')).toBeGreaterThan(groupsBefore)
+    expect(screen.queryByText("Couldn't load shared providers.") === null).toBe(
+      true
+    )
+  })
 })
 
 describe('using a provider shared with you', () => {
