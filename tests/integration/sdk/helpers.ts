@@ -1,12 +1,10 @@
 import { ApiError, createClient, streamEvents, unwrap, type ApiClient, type StreamedEvent } from "@token-splitwise/sdk";
-import { SESSION_COOKIE, poll, randomHex, within } from "../../e2e/helpers";
+import { BASE, SESSION_COOKIE, poll, randomHex, within } from "../../e2e/helpers";
 
 export * from "@token-splitwise/sdk";
+export { BASE, ORIGIN, TEST_TIMEOUT_MS } from "../../e2e/helpers";
 
-export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "") || undefined;
 export const API = `${BASE}/api`;
-export const ORIGIN = process.env.TS_E2E_ALLOWED_ORIGIN || "http://localhost:5173";
-export const TEST_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 
 if (!BASE) {

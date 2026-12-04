@@ -1,7 +1,7 @@
-import { nano, poll as pollFor, randomHex, url } from "../e2e/helpers";
+import { BASE, PRICED_MODEL, nano, poll as pollFor, randomHex, url } from "../e2e/helpers";
 import { DEFAULT_USAGE, type MockUpstream, sharedMockUpstream } from "../mocks/upstream";
 
-export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "") || undefined;
+export { BASE, PRICED_MODEL };
 
 if (!BASE) {
   console.warn(
@@ -13,8 +13,6 @@ export const TEST_TIMEOUT_MS = 120_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const POLL_TIMEOUT_MS = 20_000;
 
-// Only this model is on tests/fixtures/rate-card.sql.
-export const PRICED_MODEL = "ts-mock-priced";
 // Mock DEFAULT_USAGE on the card: 10 input × 1000 + 5 output × 2000 nano-USD.
 export const COST_PER_REQUEST = 20_000n;
 export const PER_USER_IN_FLIGHT = 16;

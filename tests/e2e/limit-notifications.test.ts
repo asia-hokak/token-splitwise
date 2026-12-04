@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   BASE,
   PRICED_MODEL,
+  QUIET_MS,
   TEST_TIMEOUT_MS,
   befriend,
   call,
@@ -23,8 +24,6 @@ import {
   type User,
 } from "./helpers";
 
-// Notifications may be written after the proxied response, so an absence is only checked after this wait.
-const QUIET_MS = 1_000;
 const EXPIRES_IN_MS = 3_000;
 
 const TITLES = {

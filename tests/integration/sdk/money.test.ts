@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { poll, randomHex } from "../../e2e/helpers";
+import { PRICED_MODEL, poll, randomHex } from "../../e2e/helpers";
 import { DEFAULT_USAGE, sharedMockUpstream } from "../../mocks/upstream";
 import {
   BASE,
@@ -14,8 +14,7 @@ import {
   type Money,
 } from "./helpers";
 
-// Must match tests/fixtures/rate-card.sql: input 1000 + output 2000 nano-USD per token.
-const PRICED_MODEL = "ts-mock-priced";
+// tests/fixtures/rate-card.sql: input 1000 + output 2000 nano-USD per token.
 const COST_NANO = 20_000n;
 
 function exact(money: Money | undefined): bigint {
