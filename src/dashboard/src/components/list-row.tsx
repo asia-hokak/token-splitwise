@@ -33,6 +33,8 @@ type RowMenuItem = {
 type ListRowProps = {
   title: string
   subject?: string
+  titleId?: string
+  titleClassName?: string
   meta?: React.ReactNode
   status?: React.ReactNode
   action?: React.ReactNode
@@ -42,6 +44,8 @@ type ListRowProps = {
 export function ListRow({
   title,
   subject = title,
+  titleId,
+  titleClassName,
   meta,
   status,
   action,
@@ -65,7 +69,12 @@ export function ListRow({
     <li className='flex min-h-10 items-start gap-2 py-1 sm:items-center'>
       <div className='flex min-w-0 flex-1 flex-col gap-x-4 gap-y-1 py-1.5 sm:flex-row sm:items-center sm:py-0'>
         <div className='flex min-w-0 flex-1 flex-col sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-x-2'>
-          <span className='font-medium wrap-anywhere'>{title}</span>
+          <span
+            id={titleId}
+            className={cn('font-medium wrap-anywhere', titleClassName)}
+          >
+            {title}
+          </span>
           {meta && (
             <span className='text-xs wrap-anywhere text-muted-foreground'>
               {meta}
