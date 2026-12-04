@@ -127,10 +127,12 @@ async function shareProvider(
   if (provider === undefined) return
   const recipient = await pickRecipient(ui, client, providerName(provider))
   if (recipient === undefined) return
+  const group = recipient.grantee.type === 'group'
+  const to = group ? `group ${recipient.name}` : recipient.name
   const terms = await pickTerms(
     ui,
     provider.models,
-    `Share ${providerName(provider)} with ${recipient.name}`,
+    `Share ${providerName(provider)} with ${to}`,
     LIMIT_HINT
   )
   if (terms === undefined) return
@@ -152,7 +154,7 @@ async function shareProvider(
   if (approval === undefined) return
   const confirmed = await ui.dialog.confirm({
     title: 'Share provider?',
-    message: `Share ${providerName(provider)} with ${recipient.name}: ${termsSummary(terms)}, ${
+    message: `Share ${providerName(provider)} with ${to}: ${termsSummary(terms)}, ${
       approval === 'auto' ? 'usable right away' : 'access on request'
     }.${
       provider.credential_set === false
@@ -176,7 +178,7 @@ async function shareProvider(
   success(
     ui,
     'Shared',
-    `${recipient.name} can ${approval === 'auto' ? 'now use' : 'now ask for'} ${providerName(provider)}.`
+    `${group ? `Group ${recipient.name}` : recipient.name} can ${approval === 'auto' ? 'now use' : 'now ask for'} ${providerName(provider)}.`
   )
 }
 
@@ -205,7 +207,7 @@ async function pickRecipient(
       title: label(group.name, group.id),
       value: {
         grantee: { type: 'group' as const, id: group.id },
-        name: `group ${label(group.name, group.id)}`,
+        name: label(group.name, group.id),
       },
       description: count(group.member_count, 'member'),
       category: 'Groups',

@@ -150,6 +150,38 @@ describe('lend: share a provider', () => {
     expect(body).not.toHaveProperty('usd_limit')
   })
 
+  test.each([
+    ['Right away', 'Group Night Owls can now use Work Claude.'],
+    ['Ask first', 'Group Night Owls can now ask for Work Claude.'],
+  ])(
+    'shares with a group (%p) and starts the toast with "Group"',
+    async (approval, message) => {
+      const { ctx, shown, toasts } = fakeContext([
+        'Share a provider',
+        'Work Claude',
+        'Night Owls',
+        'All models',
+        '1 day',
+        '',
+        approval,
+        true,
+      ])
+      const { fetchImpl, requests } = server({
+        groups: [{ id: 'g-1', name: 'Night Owls', member_count: 3 }],
+        reply: () => Response.json(SHARE, { status: 201 }),
+      })
+
+      await runCommand(ctx, ENV, fetchImpl, lend)
+
+      const body = await posts(requests)[0]?.json()
+      expect(body.grantee).toEqual({ type: 'group', id: 'g-1' })
+      expect(shown.at(-1)?.message).toStartWith(
+        'Share Work Claude with group Night Owls:'
+      )
+      expect(toasts).toEqual([{ title: 'Shared', message, variant: 'success' }])
+    }
+  )
+
   test.each(['abc', '0', '-5', '1.0000000001', '1e3'])(
     'rejects the USD limit %p before sending anything',
     async (limit) => {
