@@ -27,7 +27,9 @@ function body(kind: string, fields: Json = {}): Json {
     visibility: "friends",
     subscription: true,
   };
-  if (kind === "github_copilot") base.credential_type = "oauth";
+  if (kind === "github_copilot") {
+    Object.assign(base, { credential_type: "oauth", wire_apis: { "sub-model-a": "chat_completions", "sub-model-b": "anthropic_messages" } });
+  }
   if (kind === "chatgpt_codex") {
     Object.assign(base, { credential_type: "oauth", credential_expires_at: inOneHour(), credential_account_id: crypto.randomUUID() });
   }
@@ -55,8 +57,8 @@ describe.skipIf(!BASE)("subscription providers", () => {
       const go = must(await create(owner, "opencode_go"), 201, "go");
 
       expect(copilot.credential_type).toBe("oauth");
+      expect(copilot.wire_apis).toEqual({ "sub-model-a": "chat_completions", "sub-model-b": "anthropic_messages" });
       expect(Object.keys(copilot)).not.toContain("credential_expires_at");
-      expect(Object.keys(copilot)).not.toContain("wire_apis");
 
       expect(codex.credential_type).toBe("oauth");
       expect(Date.parse(codex.credential_expires_at)).toBeGreaterThan(Date.now());
@@ -87,7 +89,9 @@ describe.skipIf(!BASE)("subscription providers", () => {
     ["go without wire apis", "opencode_go", { wire_apis: undefined }, "wire_apis"],
     ["go with a model missing", "opencode_go", { wire_apis: { "sub-model-a": "responses" } }, "wire_apis"],
     ["go with an unknown wire api", "opencode_go", { wire_apis: { "sub-model-a": "responses", "sub-model-b": "x" } }, "wire_apis"],
-    ["copilot with wire apis", "github_copilot", { wire_apis: {} }, "wire_apis"],
+    ["copilot without wire apis", "github_copilot", { wire_apis: undefined }, "wire_apis"],
+    ["copilot with mismatched ids", "github_copilot", { wire_apis: { "sub-model-a": "responses", "sub-model-c": "responses" } }, "wire_apis"],
+    ["codex with wire apis", "chatgpt_codex", { wire_apis: { "sub-model-a": "responses", "sub-model-b": "responses" } }, "wire_apis"],
     ["go with a base url", "opencode_go", { base_url: "https://opencode.ai/inference/go" }, "base_url"],
     ["copilot on another host", "github_copilot", { base_url: "https://example.com" }, "base_url"],
     ["copilot on the bare domain", "github_copilot", { base_url: "https://githubcopilot.com" }, "base_url"],
@@ -139,6 +143,8 @@ describe.skipIf(!BASE)("subscription providers", () => {
       expectInvalid(await patch(copilot.id, { credential: token(), credential_expires_at: inOneHour() }), "credential_expires_at");
       expectInvalid(await patch(copilot.id, { subscription: false }), "subscription");
       expectInvalid(await patch(go.id, { models: ["sub-model-a"] }), "wire_apis");
+      expectInvalid(await patch(copilot.id, { models: ["sub-model-a"] }), "wire_apis");
+      expectInvalid(await patch(copilot.id, { models: ["sub-model-a"], wire_apis: { "sub-model-b": "responses" } }), "wire_apis");
       expectInvalid(await patch(go.id, { wire_apis: { "sub-model-a": "responses", "sub-model-b": "responses" } }), "wire_apis");
       expectInvalid(await patch(go.id, { models: ["sub-model-a"], wire_apis: { "sub-model-b": "responses" } }), "wire_apis");
 
@@ -153,6 +159,12 @@ describe.skipIf(!BASE)("subscription providers", () => {
         "go models",
       );
       expect(regrouped.wire_apis).toEqual({ "sub-model-a": "chat_completions", "sub-model-c": "responses" });
+      const copilotModels = must(
+        await patch(copilot.id, { models: ["sub-model-a"], wire_apis: { "sub-model-a": "responses" } }),
+        200,
+        "copilot models",
+      );
+      expect(copilotModels.wire_apis).toEqual({ "sub-model-a": "responses" });
     },
     TEST_TIMEOUT_MS,
   );
