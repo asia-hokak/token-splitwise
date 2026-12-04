@@ -159,7 +159,7 @@ func TestOpenCredentialFailureIsUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		got, err := s.openCredential(t.Context(), testProviderID, c)
+		got, _, err := s.openCredential(t.Context(), testProviderID, c)
 		if !errors.Is(err, ErrCredentialUnavailable) || got != nil {
 			t.Fatalf("openCredential = %q, %v; want nil, ErrCredentialUnavailable", got, err)
 		}
@@ -175,7 +175,7 @@ func TestOpenCredentialFailureIsUnavailable(t *testing.T) {
 	if c.ciphertext, c.nonce, c.version, err = s.sealer.seal(testProviderID, testCredential); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.openCredential(t.Context(), testProviderID, c); err != nil || !bytes.Equal(got, testCredential) {
+	if got, _, err := s.openCredential(t.Context(), testProviderID, c); err != nil || !bytes.Equal(got, testCredential) {
 		t.Fatalf("openCredential = %q, %v", got, err)
 	}
 	if s.isUnreadable(testProviderID) {

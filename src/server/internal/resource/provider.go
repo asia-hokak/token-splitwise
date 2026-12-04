@@ -330,7 +330,7 @@ func (s *Service) updateProvider(ctx context.Context, ownerID, id string, in pro
 				return err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE providers SET credential_ciphertext = $2, credential_nonce = $3,
-				credential_key_version = $4 WHERE id = $1`, id, ct, nonce, version); err != nil {
+				credential_key_version = $4, credential_problem_notified = false WHERE id = $1`, id, ct, nonce, version); err != nil {
 				return fmt.Errorf("resource: update credential: %w", err)
 			}
 		}
@@ -448,4 +448,32 @@ func declineOpenRequests(ctx context.Context, tx pgx.Tx, providerID string) erro
 		}
 	}
 	return nil
+}
+
+// CredentialProblem tells the provider's owner that its credential was refused (expired=false) or
+// has expired, once per credential: only a PATCH that sets the credential re-arms it.
+func (s *Service) CredentialProblem(ctx context.Context, providerID string, expired bool) error {
+	if !isID(providerID) {
+		return ErrNotFound
+	}
+	return storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var ownerID, name string
+		err := tx.QueryRow(ctx, `UPDATE providers SET credential_problem_notified = true
+			WHERE id = $1 AND deleted_at IS NULL AND NOT credential_problem_notified
+			RETURNING owner_id::text, display_name`, providerID).Scan(&ownerID, &name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("resource: arm credential notice: %w", err)
+		}
+		body := name + " refused its stored credential. Re-enter or reconnect it."
+		if expired {
+			body = name + "'s sign-in expired. Open OpenCode to renew it."
+		}
+		// No subject: the contract's notification subjects do not include providers.
+		return storage.InsertNotification(ctx, tx, storage.Notification{
+			UserID: ownerID, Kind: "provider_credential_problem", Title: "Provider needs attention", Body: body,
+		})
+	})
 }

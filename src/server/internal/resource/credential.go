@@ -68,25 +68,50 @@ func (s *Sealer) open(providerID string, ciphertext, nonce []byte, keyVersion in
 	return plaintext, nil
 }
 
-// openCredential is Sealer.open for admission. Failure means the stored credential is unusable with the
-// current key, typically after a restore under another TS_CREDENTIAL_ENCRYPTION_KEY.
-func (s *Service) openCredential(ctx context.Context, providerID string, c credentialRow) ([]byte, error) {
-	plaintext, err := s.sealer.open(providerID, c.ciphertext, c.nonce, c.version)
+// accountIDAAD binds a chatgpt_codex account id to its provider under an AAD no credential uses
+// (a provider id never contains "/"), so the credential and account id ciphertexts of one
+// provider cannot be swapped.
+func accountIDAAD(providerID string) string {
+	if providerID == "" {
+		return ""
+	}
+	return providerID + "/account_id"
+}
+
+// openSealed opens the credential and, when stored, the account id. Both results are secrets.
+func (s *Sealer) openSealed(providerID string, c credentialRow) (credential, accountID []byte, err error) {
+	credential, err = s.open(providerID, c.ciphertext, c.nonce, c.version)
+	if err != nil || c.accountCiphertext == nil {
+		return credential, nil, err
+	}
+	accountID, err = s.open(accountIDAAD(providerID), c.accountCiphertext, c.accountNonce, c.version)
+	if err != nil {
+		clear(credential)
+		return nil, nil, err
+	}
+	return credential, accountID, nil
+}
+
+// openCredential is Sealer.openSealed for admission. Failure means the stored credential is unusable
+// with the current key, typically after a restore under another TS_CREDENTIAL_ENCRYPTION_KEY.
+func (s *Service) openCredential(ctx context.Context, providerID string, c credentialRow) (credential, accountID []byte, err error) {
+	credential, accountID, err = s.sealer.openSealed(providerID, c)
 	if err != nil {
 		if s.markUnreadable(providerID) {
 			slog.ErrorContext(ctx, "resource: provider credential cannot be decrypted with the current key",
 				"provider_id", providerID, "key_version", c.version)
 		}
-		return nil, ErrCredentialUnavailable
+		return nil, nil, ErrCredentialUnavailable
 	}
 	s.forgetUnreadable(providerID) // a re-seal can race a failed admission that read the old row
-	return plaintext, nil
+	return credential, accountID, nil
 }
 
 // CheckCredentials opens every stored credential once, so unusable ones show as unset before
 // anyone tries to use them.
 func (s *Service) CheckCredentials(ctx context.Context) error {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, credential_ciphertext, credential_nonce, credential_key_version
+	rows, err := s.pool.Query(ctx, `SELECT id::text, credential_ciphertext, credential_nonce,
+			credential_account_id_ciphertext, credential_account_id_nonce, credential_key_version
 		FROM providers WHERE deleted_at IS NULL`)
 	if err != nil {
 		return fmt.Errorf("resource: check credentials: %w", err)
@@ -96,13 +121,14 @@ func (s *Service) CheckCredentials(ctx context.Context) error {
 		c      credentialRow
 		failed []string
 	)
-	_, err = pgx.ForEachRow(rows, []any{&id, &c.ciphertext, &c.nonce, &c.version}, func() error {
-		plaintext, err := s.sealer.open(id, c.ciphertext, c.nonce, c.version)
+	_, err = pgx.ForEachRow(rows, []any{&id, &c.ciphertext, &c.nonce, &c.accountCiphertext, &c.accountNonce, &c.version}, func() error {
+		credential, accountID, err := s.sealer.openSealed(id, c)
 		if err != nil {
 			s.markUnreadable(id)
 			failed = append(failed, id)
 		}
-		clear(plaintext)
+		clear(credential)
+		clear(accountID)
 		return nil
 	})
 	if err != nil {

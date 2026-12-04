@@ -31,7 +31,10 @@ type Admission struct {
 	LenderID        string
 	GroupID         string
 	Subscription    bool
+	CredentialType  string // api_key or oauth
 	Credential      []byte // decrypted: never log or persist it
+	AccountID       []byte // decrypted chatgpt_codex account id, nil otherwise: never log or persist it
+	WireAPI         string // the admitted model's wire API for opencode_go, "" otherwise
 	MaxOutputTokens int
 	ReservedNano    int64 // pass to Settle or Release
 }
@@ -83,8 +86,9 @@ func effectiveMaxOutput(requested int, shareCap *int) int {
 }
 
 type credentialRow struct {
-	ciphertext, nonce []byte
-	version           int
+	ciphertext, nonce               []byte
+	accountCiphertext, accountNonce []byte // nil unless the kind is chatgpt_codex
+	version                         int
 }
 
 func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model string, req AdmitRequest) (Admission, error) {
@@ -92,7 +96,9 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 		p                        shareParties
 		providerID, status, mode string
 		kind, baseURL            string
+		credentialType, wireAPI  string
 		startsAt, endsAt         time.Time
+		credentialExpiresAt      *time.Time
 		usdLimit                 *int64
 		requestLimit, maxOutput  *int
 		spent, reserved          int64
@@ -105,12 +111,15 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 			COALESCE(s.grantee_group_id::text, ''), s.status, s.approval_mode, s.starts_at, s.ends_at,
 			s.usd_limit_nano, s.request_limit, s.max_output_tokens, s.spent_nano, s.reserved_nano, s.requests_used,
 			p.kind, COALESCE(p.base_url, ''), p.deleted_at IS NOT NULL, p.subscription,
-			p.credential_ciphertext, p.credential_nonce, p.credential_key_version,
+			p.credential_type, p.credential_expires_at, COALESCE(p.wire_apis ->> $2, ''),
+			p.credential_ciphertext, p.credential_nonce, p.credential_account_id_ciphertext,
+			p.credential_account_id_nonce, p.credential_key_version,
 			EXISTS (SELECT 1 FROM share_models sm WHERE sm.share_id = s.id AND sm.model = $2)
 		FROM shares s JOIN providers p ON p.id = s.provider_id WHERE s.id = $1 FOR NO KEY UPDATE OF s`, id, model).Scan(
 		&providerID, &p.lender, &p.user, &p.group, &status, &mode, &startsAt, &endsAt,
 		&usdLimit, &requestLimit, &maxOutput, &spent, &reserved, &requestsUsed,
-		&kind, &baseURL, &deleted, &subscription, &cred.ciphertext, &cred.nonce, &cred.version, &modelAllowed)
+		&kind, &baseURL, &deleted, &subscription, &credentialType, &credentialExpiresAt, &wireAPI,
+		&cred.ciphertext, &cred.nonce, &cred.accountCiphertext, &cred.accountNonce, &cred.version, &modelAllowed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Admission{}, errNotAShare
 	}
@@ -155,11 +164,13 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 		return Admission{}, ErrModelNotAllowed
 	case requestLimit != nil && requestsUsed >= *requestLimit:
 		return Admission{}, ErrLimitExhausted
+	case expired(credentialExpiresAt, now):
+		return Admission{}, ErrCredentialExpired
 	}
 
 	a := Admission{ShareID: id, ProviderID: providerID, ProviderKind: kind, BaseURL: baseURL,
-		LenderID: p.lender, GroupID: p.group, Subscription: subscription,
-		MaxOutputTokens: effectiveMaxOutput(req.MaxOutputTokens, maxOutput)}
+		LenderID: p.lender, GroupID: p.group, Subscription: subscription, CredentialType: credentialType,
+		WireAPI: wireAPI, MaxOutputTokens: effectiveMaxOutput(req.MaxOutputTokens, maxOutput)}
 	if usdLimit != nil {
 		var reserve accounting.Money
 		priced := false
@@ -205,22 +216,30 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 	}
 
 	// Last, so a failure rolls back the reservation and the request count with the transaction.
-	if a.Credential, err = s.openCredential(ctx, providerID, cred); err != nil {
+	if a.Credential, a.AccountID, err = s.openCredential(ctx, providerID, cred); err != nil {
 		return Admission{}, err
 	}
 	return a, nil
+}
+
+func expired(expiresAt *time.Time, now time.Time) bool {
+	return expiresAt != nil && !now.Before(*expiresAt)
 }
 
 func (s *Service) admitOwn(ctx context.Context, tx pgx.Tx, userID, id, model string, req AdmitRequest) (Admission, error) {
 	a := Admission{ProviderID: id, LenderID: userID, MaxOutputTokens: effectiveMaxOutput(req.MaxOutputTokens, nil)}
 	var (
 		cred         credentialRow
+		expiresAt    *time.Time
 		modelAllowed bool
 	)
-	err := tx.QueryRow(ctx, `SELECT p.kind, COALESCE(p.base_url, ''), p.subscription, p.credential_ciphertext, p.credential_nonce,
-			p.credential_key_version, EXISTS (SELECT 1 FROM provider_models m WHERE m.provider_id = p.id AND m.model = $3)
+	err := tx.QueryRow(ctx, `SELECT p.kind, COALESCE(p.base_url, ''), p.subscription, p.credential_type,
+			p.credential_expires_at, COALESCE(p.wire_apis ->> $3, ''), p.credential_ciphertext, p.credential_nonce,
+			p.credential_account_id_ciphertext, p.credential_account_id_nonce, p.credential_key_version,
+			EXISTS (SELECT 1 FROM provider_models m WHERE m.provider_id = p.id AND m.model = $3)
 		FROM providers p WHERE p.id = $1 AND p.owner_id = $2 AND p.deleted_at IS NULL`, id, userID, model).Scan(
-		&a.ProviderKind, &a.BaseURL, &a.Subscription, &cred.ciphertext, &cred.nonce, &cred.version, &modelAllowed)
+		&a.ProviderKind, &a.BaseURL, &a.Subscription, &a.CredentialType, &expiresAt, &a.WireAPI,
+		&cred.ciphertext, &cred.nonce, &cred.accountCiphertext, &cred.accountNonce, &cred.version, &modelAllowed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Admission{}, ErrNotFound
 	}
@@ -230,7 +249,10 @@ func (s *Service) admitOwn(ctx context.Context, tx pgx.Tx, userID, id, model str
 	if !modelAllowed {
 		return Admission{}, ErrModelNotAllowed
 	}
-	if a.Credential, err = s.openCredential(ctx, id, cred); err != nil {
+	if expired(expiresAt, s.clock()) {
+		return Admission{}, ErrCredentialExpired
+	}
+	if a.Credential, a.AccountID, err = s.openCredential(ctx, id, cred); err != nil {
 		return Admission{}, err
 	}
 	return a, nil

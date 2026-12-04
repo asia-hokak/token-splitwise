@@ -29,6 +29,7 @@ var (
 	ErrLimitCannotCover      = fmt.Errorf("%w: cannot cover this request", ErrLimitExhausted)
 	ErrPricingUnavailable    = errors.New("resource: no price for this model on a USD-capped share")
 	ErrCredentialUnavailable = errors.New("resource: the provider's credential cannot be decrypted")
+	ErrCredentialExpired     = errors.New("resource: the provider's credential has expired")
 )
 
 // ShareScheduledError is ErrShareScheduled with the time the share starts.
