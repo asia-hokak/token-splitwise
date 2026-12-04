@@ -108,10 +108,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Deploy:** `deploy/README.md` has the steps to upgrade from v0.1.3 and links here for
   what changed.
 - **Dashboard:** Settings › Appearance, and a menu on the sign-in and sign-up pages, pick
-  Light, Dark or System, and a theme: Mono, the default, or one of OpenCode's 36 GUI themes,
-  such as Catppuccin, Nord, Dracula and Tokyonight, each in light and dark. OpenCode's own
-  default theme comes first, as "OpenCode", then Mono, then the rest by name. The choice is
-  kept in the browser.
+  Light, Dark or System, and a theme: Mono, the default, one of OpenCode's 45 desktop
+  themes, such as OpenCode, Catppuccin, Nord and Tokyonight, or one of its 32 terminal themes.
+  Each looks as OpenCode itself renders it: OpenCode's own theme code resolves the colours at
+  build time and the dashboard only maps them, so the OpenCode theme's accent is OpenCode's
+  blue. The choice is kept in the browser.
 - **Docs:** `THIRD_PARTY_NOTICES.md` carries OpenCode's MIT licence, which covers the themes
   derived from it, and the Catppuccin, Nord and Dracula licences.
 - **Server:** `GET` and `PUT /api/me/preferences` store a user's display `theme` and
@@ -263,14 +264,20 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   through the real server and loads it in headless Firefox under the server's CSP: sign-in,
   every main page, a dialog and a toast. A CSP violation, console error or request off the
   loopback host fails it. CI runs it in black-box shard 1, and `gate.sh` runs it with
-  `GATE_DASHBOARD_CSP=1`; `FIREFOX` picks the browser.
-
+  `GATE_DASHBOARD_CSP=1`; `FIREFOX` picks the browser. It builds the dashboard with
+  `bun --bun`, as the image does, so it tests the exact files the image ships.
+- **OpenCode plugin, Dashboard:** a borrower can ask for different terms on a provider they
+  can already use: `/borrow` offers "Ask for different terms" on a ready provider, and
+  Borrow's row menu has the same item. The request starts from the current share's terms,
+  and the current share stays active until the owner accepts, which adds a second share.
 
 ### Changed
 
-- **Dashboard:** the image now ships the SolidJS dashboard built from OpenCode's own UI
-  components and themes, in place of the React one. `src/dashboard/` holds it;
-  `THIRD_PARTY_NOTICES.md` lists the packages its bundle contains.
+- **Dashboard:** the image now ships a SolidJS dashboard built from OpenCode's own UI
+  components, styles and theme code (OpenCode 2.4.4, MIT, vendored unmodified), in place of
+  the React one. It has the same pages, dialogs, palette and shortcuts. `src/dashboard/`
+  holds it, and `THIRD_PARTY_NOTICES.md` lists every package its bundle contains, with
+  React Spectrum's Apache-2.0 licence for the code Kobalte derives from it.
 - **Deploy:** `deploy/release-check.sh`'s `pinned-images` gate also fails on an unpinned
   gitleaks or shellcheck image, and unless the Dockerfile's Bun tag, CI's `bun-version` and
   `package.json`'s `packageManager` name the same version. The `dashboard` gate no longer
