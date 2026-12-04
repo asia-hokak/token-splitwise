@@ -46,6 +46,7 @@ export const MALFORMED_FRAME = "data: {not json\n\n";
 export const KEEP_ALIVE_FRAME = ": keep-alive\n\n";
 export const PADDING_HEADER = "x-mock-padding";
 const DEFAULT_WAIT_MS = 10_000;
+const DROP_AFTER_MS = 500;
 
 export async function startMockUpstream(opts: { port?: number } = {}): Promise<MockUpstream> {
   const scenarios = new Map<string, Scenario>();
@@ -111,9 +112,7 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
     if (s.headerDelayMs) await delay(s.headerDelayMs, req.signal);
     if (s.resetBeforeResponse) {
       finished = true;
-      server.timeout(req, 1);
-      await new Promise((resolve) => req.signal.addEventListener("abort", resolve));
-      return new Response(null);
+      return new Response(new ReadableStream({ start: (controller) => controller.error() }));
     }
     if (s.status !== undefined) {
       finished = true;
@@ -146,12 +145,7 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
       onCancel: markAborted,
       onDone: () => {
         finished = true;
-        // Bun closes a timed-out connection without ending the chunked body: an abrupt drop.
-        if (s.endAbruptly) {
-          server.timeout(req, 1);
-          return false;
-        }
-        return true;
+        return !s.endAbruptly;
       },
     });
   }
@@ -366,7 +360,7 @@ function openaiFrames(id: number, model: string, content: string, usage: MockUsa
 function sseResponse(
   frames: string[],
   opts: { stallAt: number | null; keepAliveMs?: number; headers: Record<string, string> },
-  // onDone returns false to leave the stream open after the last frame.
+  // onDone returns false to drop the connection after the last frame instead of ending the body.
   hooks: { onStall(): void; onCancel(): void; onDone(): boolean },
 ): Response {
   const encoder = new TextEncoder();
@@ -396,7 +390,10 @@ function sseResponse(
       }
       if (next === frames.length) return hold();
       controller.enqueue(encoder.encode(frames[next++]));
-      if (next === frames.length && hooks.onDone()) controller.close();
+      if (next !== frames.length) return;
+      if (hooks.onDone()) controller.close();
+      // An errored stream resets the connection at once, dropping chunks Bun has not written yet.
+      else setTimeout(() => controller.error(), DROP_AFTER_MS).unref();
     },
     cancel() {
       clearInterval(keepAlive);
