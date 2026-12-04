@@ -150,8 +150,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `credential_expired` or `credential_rejected`, on any kind of provider, the owner gets one
   `provider_credential_problem` notification, "Provider needs attention", whose subject is the
   provider; setting the credential again re-arms it. A failure reported for a credential the
-  owner has since replaced sends nothing and leaves the new one armed. The SDK accepts the new kind and subject,
-  the dashboard lists and toasts it, and the OpenCode plugin toasts it.
+  owner has since replaced sends nothing and leaves the new one armed. The SDK accepts the
+  new kind and subject, the dashboard lists and toasts it, and the OpenCode plugin toasts it.
 - **Server, proxy:** ChatGPT Codex requests are always streamed upstream, as OpenCode does,
   and collected back into one response for a client that did not ask to stream. The 10 MiB
   cap of a non-stream body applies to what the answer keeps, not to the per-token stream
