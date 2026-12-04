@@ -1,7 +1,7 @@
 import { Show } from 'solid-js'
 import type { components } from '@token-splitwise/sdk'
 import { Money } from '@/components/money'
-import { formatCount, formatPeriod } from '@/lib/format'
+import { formatCount, formatCountOf, formatPeriod } from '@/lib/format'
 
 type ShareTerms = components['schemas']['ShareTerms']
 
@@ -14,7 +14,7 @@ export function formatLimits({
     <>
       Limit {usd_limit && <Money value={usd_limit} />}
       {usd_limit && request_limit !== undefined && ', '}
-      {request_limit !== undefined && `${formatCount(request_limit)} requests`}
+      {request_limit !== undefined && formatCountOf(request_limit, 'request')}
     </>
   )
 }

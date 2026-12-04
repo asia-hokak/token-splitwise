@@ -3,7 +3,12 @@ import { dotted } from '@/components/dotted'
 import { ListRow, RowList } from '@/components/list-row'
 import { Money } from '@/components/money'
 import { StatusBadge } from '@/components/share-status'
-import { formatCount, formatPeriod, providerKindLabels } from '@/lib/format'
+import {
+  formatCount,
+  formatCountOf,
+  formatPeriod,
+  providerKindLabels,
+} from '@/lib/format'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
 import { accessStatus, canAsk } from './access'
@@ -86,7 +91,7 @@ function meta({ provider, owner, via, remaining, share }: Borrowable) {
       )),
     share &&
       requestLimit !== undefined &&
-      `${formatCount(share.requests_used)} of ${formatCount(requestLimit)} requests used`,
+      `${formatCount(share.requests_used)} of ${formatCountOf(requestLimit, 'request')} used`,
     share && formatPeriod(share.terms),
   ])
 }

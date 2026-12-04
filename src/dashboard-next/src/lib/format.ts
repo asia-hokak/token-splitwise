@@ -73,6 +73,11 @@ export function formatCount(value: number) {
   return count.format(value)
 }
 
+// "1 request", "12,345 requests".
+export function formatCountOf(value: number, noun: string) {
+  return `${formatCount(value)} ${value === 1 ? noun : `${noun}s`}`
+}
+
 // Ledger token counts: "12.3K". Keep the exact count available beside it.
 export function formatCompactCount(value: number) {
   return compactCount.format(value)

@@ -8,7 +8,7 @@ import { PagedSection } from '@/components/paged-section'
 import { ShareStatus } from '@/components/share-status'
 import { EmptyState } from '@/components/states'
 import { errorMessage, toastError } from '@/lib/errors'
-import { formatCount, formatPeriod } from '@/lib/format'
+import { formatCount, formatCountOf, formatPeriod } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -48,10 +48,9 @@ function granteeName(share: Share) {
 }
 
 function requestsUsed({ requests_used, terms }: Share) {
-  const used = formatCount(requests_used)
   return terms.request_limit === undefined
-    ? `${used} requests`
-    : `${used} of ${formatCount(terms.request_limit)} requests`
+    ? formatCountOf(requests_used, 'request')
+    : `${formatCount(requests_used)} of ${formatCountOf(terms.request_limit, 'request')}`
 }
 
 function PauseResumeButton(props: {
