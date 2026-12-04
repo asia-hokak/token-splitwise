@@ -61,30 +61,23 @@ export function PagedSection<T>(props: {
         <Match when={pagedStatus(props.query) === 'empty'}>{props.empty}</Match>
         <Match when={pagedStatus(props.query) === 'list'}>
           {props.children(items)}
-          <Show
-            when={!props.query.isFetchNextPageError}
-            fallback={
-              <ErrorState
-                title='We could not load more.'
-                description={errorMessage(props.query.error)}
-                retrying={props.query.isFetchingNextPage}
-                onRetry={retry(() => props.query.fetchNextPage())}
-              />
-            }
-          >
-            <Show when={props.query.hasNextPage}>
-              <Button
-                class='mt-2 self-start'
-                variant={props.query.isFetchingNextPage ? 'loading' : 'neutral'}
-                aria-disabled={props.query.isFetchingNextPage}
-                onClick={() => {
-                  if (!props.query.isFetchingNextPage)
-                    keepingFocus(() => props.query.fetchNextPage())()
-                }}
-              >
-                Load more
-              </Button>
-            </Show>
+          <Show when={props.query.isFetchNextPageError}>
+            <p role='alert' class='mt-2 text-[13px] text-v2-state-fg-danger'>
+              {errorMessage(props.query.error)}
+            </p>
+          </Show>
+          <Show when={props.query.hasNextPage}>
+            <Button
+              class='mt-2 self-start'
+              variant={props.query.isFetchingNextPage ? 'loading' : 'neutral'}
+              aria-disabled={props.query.isFetchingNextPage}
+              onClick={() => {
+                if (!props.query.isFetchingNextPage)
+                  keepingFocus(() => props.query.fetchNextPage())()
+              }}
+            >
+              Load more
+            </Button>
           </Show>
         </Match>
       </Switch>
