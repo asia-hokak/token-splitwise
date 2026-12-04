@@ -86,7 +86,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Dashboard, OpenCode plugin:** an ask-first share the borrower must request reads "On
   request" on Borrow and the group page, and "on request" in `/borrow`. A scheduled share
   in `/borrow` says when it starts instead of offering to ask. Asking from a share that is
-  ask-first, paused or expired starts from that share's models, period and USD limit.
+  ask-first or paused starts from that share's models, period and USD limit.
 - **OpenCode plugin:** when OpenCode falls back from a configured Token Splitwise model that
   is not available yet, a toast says so once per session, naming the model and its lender
   and how to switch back in `/models`. It cannot stop that first request.
