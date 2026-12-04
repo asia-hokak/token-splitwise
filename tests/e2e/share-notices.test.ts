@@ -5,6 +5,7 @@ import {
   TEST_TIMEOUT_MS,
   befriend,
   call,
+  chat,
   createMockProvider,
   createShare,
   displayName,
@@ -22,6 +23,11 @@ import {
 
 const REVOKED = "Share revoked";
 const ASK_HOW = "; ask for access with /borrow or on the Borrow page.";
+const startsSoon = () => ({ starts_at: new Date(Date.now() + 3_000).toISOString() });
+
+async function started(lender: User, share: Json, suffix = ""): Promise<Json> {
+  return { title: "Share started", body: `Your share of ${share.provider.display_name} from ${await displayName(lender)} has started.${suffix}` };
+}
 
 async function shareNotices(user: User, shareId: string, kind: string): Promise<Json[]> {
   return (await listed(user, "/notifications"))
@@ -73,6 +79,40 @@ async function expectEachLenderActionTold(lender: User, share: Json, grantees: U
 }
 
 describe.skipIf(!BASE)("share_changed notices", () => {
+  test(
+    "a scheduled share tells the borrower once when it starts, not again after a request, and the lender gets nothing",
+    async () => {
+      const p = await friendsPair();
+      const model = "e2e-notice-started";
+      const { share } = await lend(p, [model], { models: [model], ...startsSoon() });
+      const told: [User, Json[]][] = [
+        [p.borrower, [await started(p.lender, share)]],
+        [p.lender, []],
+      ];
+      await expectTold(share.id, told);
+      must(await chat(p.borrower.key, `${share.id}/${model}`), 200, "request after starts_at");
+      await expectTold(share.id, told);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a scheduled group share tells every other member once when it starts, and the lender gets nothing",
+    async () => {
+      const g = await groupWithLendingMember("started");
+      const model = "e2e-notice-started-group";
+      const { provider } = await createMockProvider(g.lender, [model]);
+      const share = await createShare(g.lender, provider.id, { groupId: g.group.id }, { models: [model], ...startsSoon() });
+      const told = await started(g.lender, share, g.suffix);
+      await expectTold(share.id, [
+        [g.owner, [told]],
+        [g.member, [told]],
+        [g.lender, []],
+      ]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   test(
     "a lender updating, pausing, resuming and revoking a direct share tells the borrower each time, and the lender gets nothing",
     async () => {
