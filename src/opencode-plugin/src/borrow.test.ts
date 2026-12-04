@@ -579,36 +579,6 @@ describe('/borrow', () => {
     ])
   })
 
-  test('Ask on an expired share starts from its whole original period', async () => {
-    const { ctx, shown } = fakeContext([
-      'Bob Anthropic',
-      'Claude Haiku 4.5',
-      '30 days',
-      undefined,
-    ])
-    const terms = {
-      ...share().terms,
-      starts_at: new Date(Date.now() - 37 * 86_400_000).toISOString(),
-      ends_at: new Date(Date.now() - 7 * 86_400_000).toISOString(),
-      models: ['claude-haiku-4-5'],
-    }
-    const { fetchImpl } = server([
-      item({ share: share({ status: 'expired', terms }) }),
-    ])
-
-    await runCommand(ctx, ENV, fetchImpl, borrow)
-
-    expect(
-      shown
-        .slice(1, 4)
-        .map(({ kind, current, value }) => ({ kind, current, value }))
-    ).toEqual([
-      { kind: 'select', current: ['claude-haiku-4-5'], value: undefined },
-      { kind: 'select', current: 30, value: undefined },
-      { kind: 'prompt', current: undefined, value: '$10.00' },
-    ])
-  })
-
   test('Ask on a revoked share starts from no preselected terms', async () => {
     const { ctx, shown } = fakeContext([
       'Bob Anthropic',

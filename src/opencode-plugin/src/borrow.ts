@@ -226,7 +226,7 @@ export async function pickTerms(
   if (models === undefined) return undefined
   const days = await ui.dialog.select({
     title: 'For how long?',
-    ...(prefill && { current: nearestDays(prefill) }),
+    ...(prefill && { current: nearestDays(prefill.ends_at) }),
     options: TERMS_DAYS.map((days) => ({
       title: count(days, 'day'),
       value: days,
@@ -243,11 +243,8 @@ export async function pickTerms(
   return askTerms(models, days, usdLimit)
 }
 
-function nearestDays({ starts_at, ends_at }: ShareTerms): number {
-  const end = Date.parse(ends_at)
-  // An ended share has no time left, so offer its whole period again.
-  const from = end > Date.now() ? Date.now() : Date.parse(starts_at ?? ends_at)
-  const left = (end - from) / DAY_MS
+function nearestDays(endsAt: string): number {
+  const left = (Date.parse(endsAt) - Date.now()) / DAY_MS
   return TERMS_DAYS.reduce((best, days) =>
     Math.abs(days - left) < Math.abs(best - left) ? days : best
   )
@@ -265,9 +262,7 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
     item.provider.models,
     `Ask ${owner} for access to ${providerName(item)}`,
     'Most you may spend on this share. Leave blank to ask without a cap.',
-    item.share?.approval_mode === 'ask' ||
-      item.share?.status === 'paused' ||
-      item.share?.status === 'expired'
+    item.share?.approval_mode === 'ask' || item.share?.status === 'paused'
       ? item.share.terms
       : undefined
   )
