@@ -80,12 +80,13 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
     };
     requests.push(rec);
 
-    const route = path.replace(/^\/v1(?=\/)/, "");
+    // OpenCode Go serves each wire API under its own prefix; the others under /v1 or none.
+    const route = path.replace(/^\/(?:openai\/|anthropic\/)?v1(?=\/)/, "");
     if (req.method === "GET" && route === "/models") {
       const data = [...scenarios.keys()].map((id) => ({ id, object: "model", created: 0, owned_by: "mock" }));
       return Response.json({ object: "list", data });
     }
-    if (req.method !== "POST" || (route !== "/chat/completions" && route !== "/responses")) {
+    if (req.method !== "POST" || !["/chat/completions", "/responses", "/messages"].includes(route)) {
       return Response.json(
         { error: { message: `mock upstream: no route for ${req.method} ${path}`, type: "not_found" } },
         { status: 404 },
@@ -128,16 +129,23 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
     const id = nextId++;
     const padding = Object.fromEntries((s.paddingHeaders ?? []).map((n, i) => [`${PADDING_HEADER}-${i}`, "x".repeat(n)]));
 
-    const responses = route === "/responses";
     if (body.stream !== true) {
       finished = true;
-      const payload = responses ? responsesObject(id, model, content, usage) : openaiCompletion(id, model, content, usage);
+      const payload =
+        route === "/responses"
+          ? responsesObject(id, model, content, usage)
+          : route === "/messages"
+            ? anthropicMessage(id, model, content, usage)
+            : openaiCompletion(id, model, content, usage);
       return Response.json(payload, { headers: padding });
     }
 
-    const { frames, preamble } = responses
-      ? responsesFrames(id, model, content, usage)
-      : openaiFrames(id, model, content, usage, includeUsage(body));
+    const { frames, preamble } =
+      route === "/responses"
+        ? responsesFrames(id, model, content, usage)
+        : route === "/messages"
+          ? anthropicFrames(id, model, content, usage)
+          : openaiFrames(id, model, content, usage, includeUsage(body));
     const contentChunks = splitContent(content).length;
     const afterChunks = (n: number | undefined) => (n === undefined ? null : preamble + Math.min(n, contentChunks));
     const malformedAt = afterChunks(s.malformedFrameAfterChunks);
@@ -404,6 +412,52 @@ function responsesFrames(id: number, model: string, content: string, usage: Mock
   frames.push(event("response.output_text.done", { ...item, text: content, logprobs: [] }));
   frames.push(event("response.output_item.done", { output_index: 0, item: responsesMessage(id, content, "completed") }));
   frames.push(event("response.completed", { response: responsesObject(id, model, content, usage) }));
+  return { frames, preamble: 2 };
+}
+
+function anthropicUsage(u: MockUsage) {
+  const cached = u.cached_tokens ?? 0;
+  return {
+    input_tokens: u.prompt_tokens - cached,
+    cache_read_input_tokens: cached,
+    cache_creation_input_tokens: 0,
+    output_tokens: u.completion_tokens,
+  };
+}
+
+function anthropicMessage(id: number, model: string, content: string, usage: MockUsage | null) {
+  return {
+    id: `msg_mock_${id}`,
+    type: "message",
+    role: "assistant",
+    model,
+    content: [{ type: "text", text: content }],
+    stop_reason: "end_turn",
+    stop_sequence: null,
+    ...(usage ? { usage: anthropicUsage(usage) } : {}),
+  };
+}
+
+// As Anthropic: message_start carries the input usage, message_delta the final output count.
+function anthropicFrames(id: number, model: string, content: string, usage: MockUsage | null): Frames {
+  const event = (type: string, payload: Record<string, unknown>) => `event: ${type}\n${data({ type, ...payload })}`;
+  const start = { ...anthropicMessage(id, model, "", usage), content: [], stop_reason: null };
+  if (usage) start.usage = { ...anthropicUsage(usage), output_tokens: 1 };
+  const frames = [
+    event("message_start", { message: start }),
+    event("content_block_start", { index: 0, content_block: { type: "text", text: "" } }),
+  ];
+  for (const piece of splitContent(content)) {
+    frames.push(event("content_block_delta", { index: 0, delta: { type: "text_delta", text: piece } }));
+  }
+  frames.push(event("content_block_stop", { index: 0 }));
+  frames.push(
+    event("message_delta", {
+      delta: { stop_reason: "end_turn", stop_sequence: null },
+      ...(usage ? { usage: { output_tokens: usage.completion_tokens } } : {}),
+    }),
+  );
+  frames.push(event("message_stop", {}));
   return { frames, preamble: 2 };
 }
 

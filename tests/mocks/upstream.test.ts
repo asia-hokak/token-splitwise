@@ -344,6 +344,88 @@ test.each<[Scenario, string]>([
   expect(() => mock.setScenario("m", scenario)).toThrow(message);
 });
 
+test.each([
+  ["/openai/v1/chat/completions", "chat.completion"],
+  ["/openai/v1/responses", "response"],
+])("OpenCode Go path %s is served in its wire API's shape and recorded verbatim", async (path, object) => {
+  const res = await post(path, { model: "m", messages: [], input: "hi" }, { authorization: "Bearer mock-go-key" });
+  expect(res.status).toBe(200);
+  expect((await res.json()).object).toBe(object);
+  expect(mock.requests[0].path).toBe(path);
+  expect(mock.requests[0].headers.authorization).toBe("Bearer mock-go-key");
+});
+
+const anthropicUsage = { input_tokens: 70, cache_read_input_tokens: 30, cache_creation_input_tokens: 0, output_tokens: 40 };
+
+test.each(["/messages", "/v1/messages", "/anthropic/v1/messages"])(
+  "Anthropic non-stream at %s returns a message with text and usage",
+  async (path) => {
+    mock.setScenario("m", { usage });
+    const res = await post(path, { model: "m", max_tokens: 16, messages: [] }, { "x-api-key": "mock-anthropic-key" });
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({ type: "message", role: "assistant", model: "m", stop_reason: "end_turn" });
+    expect(body.content).toEqual([{ type: "text", text: DEFAULT_CONTENT }]);
+    expect(body.usage).toEqual(anthropicUsage);
+    expect(mock.requests[0].path).toBe(path);
+    expect(mock.requests[0].headers["x-api-key"]).toBe("mock-anthropic-key");
+  },
+);
+
+test("Anthropic stream sends typed events, text deltas and usage on message_start and message_delta", async () => {
+  mock.setScenario("m", { usage, content: "a b c" });
+  const res = await post("/anthropic/v1/messages", { model: "m", max_tokens: 16, messages: [], stream: true });
+  expect(res.headers.get("content-type")).toBe("text/event-stream");
+  const text = await res.text();
+  expect(text).not.toContain("[DONE]");
+  const events = text
+    .split("\n\n")
+    .filter((f) => f.trim() !== "")
+    .map((f) => {
+      const [eventLine, dataLine] = f.split("\n");
+      const payload = JSON.parse(dataLine!.slice("data: ".length));
+      expect(eventLine).toBe(`event: ${payload.type}`);
+      return payload;
+    });
+  expect(events.map((e) => e.type)).toEqual([
+    "message_start",
+    "content_block_start",
+    "content_block_delta",
+    "content_block_delta",
+    "content_block_delta",
+    "content_block_stop",
+    "message_delta",
+    "message_stop",
+  ]);
+  expect(events.filter((e) => e.type === "content_block_delta").map((e) => e.delta.text).join("")).toBe("a b c");
+  expect(events[0].message.usage).toEqual({ ...anthropicUsage, output_tokens: 1 });
+  expect(events[6].delta.stop_reason).toBe("end_turn");
+  expect(events[6].usage).toEqual({ output_tokens: 40 });
+});
+
+test("usage null omits usage from an Anthropic message and its stream", async () => {
+  mock.setScenario("m", { usage: null });
+  const body = await (await post("/messages", { model: "m", messages: [] })).json();
+  expect(body.content[0].text).toBe(DEFAULT_CONTENT);
+  expect("usage" in body).toBe(false);
+  const stream = await (await post("/messages", { model: "m", messages: [], stream: true })).text();
+  expect(stream).toContain("message_stop");
+  expect(stream).not.toContain('"usage"');
+});
+
+test("Anthropic stream faults count text deltas after the two preamble events", async () => {
+  mock.setScenario("m", { usage, content: "a b c", endAfterChunks: 1 });
+  const text = await (await post("/messages", { model: "m", messages: [], stream: true })).text();
+  expect(parseSse(text).map((f) => JSON.parse(f.data).type)).toEqual(["message_start", "content_block_start", "content_block_delta"]);
+});
+
+test("forced status applies to the Anthropic route", async () => {
+  mock.setScenario("m", { status: 401 });
+  const res = await post("/anthropic/v1/messages", { model: "m", messages: [] });
+  expect(res.status).toBe(401);
+  expect(typeof (await res.json()).error.message).toBe("string");
+});
+
 test("unprefixed path is served and recorded verbatim with lower-cased headers", async () => {
   const res = await post("/chat/completions", { model: "m", messages: [] }, { "X-Api-Key": "mock-forwarded-cred" });
   expect(res.status).toBe(200);
