@@ -1,4 +1,4 @@
-import { type ParentProps, lazy } from 'solid-js'
+import { ErrorBoundary, type ParentProps, lazy } from 'solid-js'
 import { Navigate, Route, Router } from '@solidjs/router'
 import { QueryClientProvider } from '@tanstack/solid-query'
 import { SignIn } from '@/features/auth/sign-in'
@@ -7,6 +7,7 @@ import { setNotifier } from '@/lib/notify'
 import { createQueryClient } from '@/lib/query-client'
 import { NotFound } from '@/shell/not-found'
 import { showNotification } from '@/shell/notifier'
+import { BarePageError } from '@/shell/page-error'
 import { SignedIn } from '@/shell/signed-in'
 import { ThemeProvider } from '@/theme/theme'
 import { DialogProvider } from '@/vendor/opencode-ui/src/context/dialog'
@@ -21,7 +22,9 @@ function Root(props: ParentProps) {
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <DialogProvider>
-          {props.children}
+          <ErrorBoundary fallback={BarePageError}>
+            {props.children}
+          </ErrorBoundary>
           <Toast.Region />
         </DialogProvider>
       </ThemeProvider>

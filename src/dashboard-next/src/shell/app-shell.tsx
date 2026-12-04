@@ -1,4 +1,5 @@
 import {
+  ErrorBoundary,
   For,
   type ParentProps,
   Show,
@@ -15,6 +16,7 @@ import { shortcutKeys } from '@/lib/shortcuts'
 import { AccountMenu } from './account'
 import { navItems } from './nav'
 import { useOpenCodeTheme } from './opencode-theme'
+import { ShellPageError } from './page-error'
 import { PaletteButton, usePalette } from './palette'
 import { useSessionExpiryRedirect } from './session-expiry'
 import { useShortcut } from './use-shortcut'
@@ -134,7 +136,9 @@ export function AppShell(props: ParentProps) {
           tabIndex={-1}
           class='min-h-0 flex-1 overflow-auto rounded-[10px] bg-v2-background-bg-base p-6 shadow-[var(--v2-elevation-raised)] max-sm:p-4'
         >
-          {props.children}
+          <ErrorBoundary fallback={ShellPageError}>
+            {props.children}
+          </ErrorBoundary>
         </main>
       </div>
     </div>
