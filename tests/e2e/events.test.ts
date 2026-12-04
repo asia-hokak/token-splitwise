@@ -209,4 +209,20 @@ describe.skipIf(!BASE)("friend request notifications", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  test(
+    "?unread=true lists only the notifications not yet marked read, and without it both are listed",
+    async () => {
+      const target = await newUser();
+      for (const sender of [await newUser(), await newUser()]) await sendFriendRequest(sender, target);
+      const [kept, marked] = await poll("two notifications", () => notifications(target), (items) => items.length === 2);
+      const unreadIds = async () =>
+        must(await call("GET", "/notifications?unread=true&limit=100", { session: target.session }), 200, "list unread notifications").items.map((n: { id: string }) => n.id);
+      expect((await unreadIds()).sort()).toEqual([kept.id, marked.id].sort());
+      must(await call("POST", "/notifications/read", { session: target.session, body: { ids: [marked.id] } }), 204, "mark one read");
+      expect(await unreadIds()).toEqual([kept.id]);
+      expect((await notifications(target)).map((n) => n.id).sort()).toEqual([kept.id, marked.id].sort());
+    },
+    TEST_TIMEOUT_MS,
+  );
 });
