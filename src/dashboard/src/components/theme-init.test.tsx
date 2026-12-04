@@ -1,6 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { THEME_STORAGE_KEY, ThemeProvider } from './theme-provider'
+import {
+  PALETTE_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+  ThemeProvider,
+  palettes,
+} from './theme-provider'
 import { ThemeSwitch } from './theme-switch'
 
 const initScript = await Bun.file(
@@ -23,6 +28,7 @@ function setSystemDark(dark: boolean) {
 function htmlTheme() {
   const root = document.documentElement
   return {
+    dataTheme: root.getAttribute('data-theme'),
     dark: root.classList.contains('dark'),
     colorScheme: root.style.colorScheme,
   }
@@ -31,6 +37,7 @@ function htmlTheme() {
 function resetHtml() {
   document.documentElement.className = ''
   document.documentElement.style.colorScheme = ''
+  document.documentElement.removeAttribute('data-theme')
 }
 
 afterEach(() => {
@@ -51,23 +58,51 @@ function blockStorage() {
   }
 }
 
-const storedValues = ['light', 'dark', 'system', 'evil<script>', null]
+const storedModes = ['light', 'dark', 'system', 'evil<script>', null]
+const darkOnly = [
+  'catppuccin-frappe',
+  'catppuccin-macchiato',
+  'one-dark',
+  'nord',
+  'dracula',
+  'tokyo-night',
+]
+const storedPalettes = [...palettes.map((p) => p.value), 'evil<script>', null]
+
+test('the provider marks exactly the dark-only palettes', () => {
+  expect(
+    palettes.filter((p) => p.darkOnly).map((p): string => p.value)
+  ).toEqual(darkOnly)
+})
 
 describe('theme-init.js', () => {
-  for (const systemDark of [false, true]) {
-    for (const stored of storedValues) {
-      test(`stored ${stored} with system ${systemDark ? 'dark' : 'light'} matches ThemeProvider`, () => {
-        if (stored !== null) localStorage.setItem(THEME_STORAGE_KEY, stored)
-        setSystemDark(systemDark)
-        const dark = stored === 'dark' || (stored !== 'light' && systemDark)
-        const expected = { dark, colorScheme: dark ? 'dark' : 'light' }
+  for (const palette of storedPalettes) {
+    for (const mode of storedModes) {
+      test(`palette ${palette} with mode ${mode} matches ThemeProvider`, () => {
+        for (const systemDark of [false, true]) {
+          localStorage.clear()
+          if (palette !== null)
+            localStorage.setItem(PALETTE_STORAGE_KEY, palette)
+          if (mode !== null) localStorage.setItem(THEME_STORAGE_KEY, mode)
+          setSystemDark(systemDark)
+          const forced = darkOnly.includes(palette ?? '')
+          const dark =
+            forced || mode === 'dark' || (mode !== 'light' && systemDark)
+          const expected = {
+            dataTheme: forced || palette === 'catppuccin' ? palette : null,
+            dark,
+            colorScheme: dark ? 'dark' : 'light',
+          }
 
-        new Function(initScript)()
-        expect(htmlTheme()).toEqual(expected)
+          resetHtml()
+          new Function(initScript)()
+          expect(htmlTheme()).toEqual(expected)
 
-        resetHtml()
-        render(<ThemeProvider>{null}</ThemeProvider>)
-        expect(htmlTheme()).toEqual(expected)
+          resetHtml()
+          const { unmount } = render(<ThemeProvider>{null}</ThemeProvider>)
+          expect(htmlTheme()).toEqual(expected)
+          unmount()
+        }
       })
     }
   }
@@ -89,9 +124,10 @@ describe('with storage blocked', () => {
       )
       expect(htmlTheme().dark).toBe(true)
 
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Switch to light theme' })
-      )
+      fireEvent.keyDown(screen.getByRole('button', { name: 'Change theme' }), {
+        key: 'Enter',
+      })
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'Light' }))
       expect(htmlTheme().dark).toBe(false)
     } finally {
       restoreStorage()
