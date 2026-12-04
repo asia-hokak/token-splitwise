@@ -14,8 +14,11 @@ export function currentUser() {
   return unwrap(api.GET('/me')).catch(() => undefined)
 }
 
-export function signInHref(redirect: string | undefined) {
-  return redirect ? `/sign-in?${new URLSearchParams({ redirect })}` : '/sign-in'
+export function authHref(
+  page: '/sign-in' | '/sign-up',
+  redirect: string | undefined
+) {
+  return redirect ? `${page}?${new URLSearchParams({ redirect })}` : page
 }
 
 // Only same-origin, in-app paths. URL parsing normalises tabs, backslashes and

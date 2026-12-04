@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { safeRedirect, signInHref } from './session'
+import { authHref, safeRedirect } from './session'
 
 describe('safeRedirect', () => {
   test.each([
@@ -40,8 +40,8 @@ describe('safeRedirect', () => {
 })
 
 test('the sign-in link carries the page to return to', () => {
-  expect(signInHref(undefined)).toBe('/sign-in')
-  expect(signInHref('/settings?tab=friends')).toBe(
+  expect(authHref('/sign-up', undefined)).toBe('/sign-up')
+  expect(authHref('/sign-in', '/settings?tab=friends')).toBe(
     '/sign-in?redirect=%2Fsettings%3Ftab%3Dfriends'
   )
 })
