@@ -13,6 +13,16 @@ func TestKnownCapabilities(t *testing.T) {
 		{"anthropic", "claude-haiku-4-5", ModelCapabilities{}, false},
 		{"anthropic", "unknown-model", ModelCapabilities{}, false},
 		{"openai_compatible", "claude-opus-5-5", ModelCapabilities{}, false},
+		{"github_copilot", "claude-opus-5.5", ModelCapabilities{Tools: true, ImageInput: true, ContextTokens: 1_000_000, MaxOutputTokens: 128_000}, true},
+		{"github_copilot", "claude-haiku-4.5", ModelCapabilities{Tools: true, ImageInput: true, ContextTokens: 200_000, MaxOutputTokens: 64_000}, true},
+		{"github_copilot", "claude-fable-5", ModelCapabilities{}, false},
+		{"github_copilot", "gemini-4-neon", ModelCapabilities{Tools: true, ImageInput: true, ContextTokens: 1_048_576, MaxOutputTokens: 65_536}, true},
+		{"github_copilot", "grok-4.7", ModelCapabilities{}, false},
+		{"opencode_go", "gpt-6-luna", ModelCapabilities{Tools: true, ImageInput: true, ContextTokens: 1_050_000, MaxOutputTokens: 128_000}, true},
+		{"opencode_go", "kimi-k3", ModelCapabilities{}, false},
+		{"chatgpt_codex", "gpt-6.1-sol", ModelCapabilities{Tools: true, ImageInput: true, ContextTokens: 500_000, MaxOutputTokens: 128_000}, true},
+		{"chatgpt_codex", "gpt-6.2-sol", ModelCapabilities{Tools: true, ImageInput: true, ContextTokens: 1_050_000, MaxOutputTokens: 128_000}, true},
+		{"openai", "gpt-6-luna", ModelCapabilities{}, false},
 	}
 	for _, tt := range tests {
 		got, ok := KnownCapabilities(tt.kind, tt.model)
