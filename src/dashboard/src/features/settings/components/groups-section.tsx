@@ -3,15 +3,7 @@ import { Plus, UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { ListRow, RowList } from '@/components/list-row'
 import { PagedSection, toastError } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { useCreateGroup, useGroups } from '../queries'
@@ -65,51 +57,38 @@ export function GroupsSection() {
           }
         >
           {(items) => (
-            <Table>
-              <TableCaption className='sr-only'>Groups</TableCaption>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Group</TableHead>
-                  <TableHead className='text-end'>Members</TableHead>
-                  <TableHead>Your role</TableHead>
-                  <TableHead className='text-end'>
-                    <span className='sr-only'>Actions</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((group) => (
-                  <TableRow key={group.id}>
-                    <TableCell>
-                      <p className='w-max max-w-56 font-medium wrap-anywhere whitespace-normal'>
-                        {group.name}
-                      </p>
-                      {group.description && (
-                        <p className='max-w-64 truncate text-muted-foreground'>
-                          {group.description}
-                        </p>
-                      )}
-                    </TableCell>
-                    <TableCell className='text-end tabular-nums'>
-                      {group.member_count}
-                    </TableCell>
-                    <TableCell>
+            <RowList label='Groups'>
+              {items.map((group) => (
+                <ListRow
+                  key={group.id}
+                  title={group.name}
+                  meta={
+                    <>
+                      {group.member_count === 1
+                        ? '1 member'
+                        : `${group.member_count} members`}
+                      {group.description && ` · ${group.description}`}
+                    </>
+                  }
+                  status={
+                    <span>
+                      <span className='sr-only'>Your role </span>
                       <RoleBadge role={group.my_role} />
-                    </TableCell>
-                    <TableCell className='text-end'>
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        aria-label={`Open ${group.name}`}
-                        onClick={() => setSelectedId(group.id)}
-                      >
-                        Open
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                    </span>
+                  }
+                  action={
+                    <Button
+                      variant='outline'
+                      size='sm'
+                      aria-label={`Open ${group.name}`}
+                      onClick={() => setSelectedId(group.id)}
+                    >
+                      Open
+                    </Button>
+                  }
+                />
+              ))}
+            </RowList>
           )}
         </PagedSection>
       </CardContent>

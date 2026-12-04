@@ -3,7 +3,7 @@ import { describedText } from '@/test/aria'
 import { type Handler, serveRoutes } from '@/test/fetch-mock'
 import { page } from '@/test/page'
 import { renderPage } from '@/test/render'
-import { cell, wraps, wrapsText } from '@/test/wrap'
+import { wraps, wrapsText } from '@/test/wrap'
 import type { QueryClient } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { components } from '@token-splitwise/sdk'
@@ -911,15 +911,21 @@ describe('Groups', () => {
       user_id: 'u_ana',
     })
 
-    await click(await screen.findByRole('button', { name: 'Remove Bob' }))
-    const confirm = screen.getByRole('alertdialog', { name: 'Remove Bob?' })
+    await chooseRowAction('Bob', 'Remove')
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Remove Bob?',
+    })
     await click(within(confirm).getByRole('button', { name: 'Remove member' }))
     expect(callsTo('DELETE', '/api/groups/g_1/members/u_bob')).toHaveLength(1)
     await waitFor(() =>
       expect(
-        screen.queryByRole('button', { name: 'Remove Bob' }) === null
+        screen.queryByRole('button', { name: 'More actions for Bob' }) === null
       ).toBe(true)
     )
+    screen.getByText('@me · Joined', { exact: false })
+    expect(
+      screen.queryByRole('button', { name: 'More actions for Mia' }) === null
+    ).toBe(true)
   })
 
   test('removing a member refreshes Borrow', async () => {
@@ -927,8 +933,10 @@ describe('Groups', () => {
     const borrowStale = seedBorrow(renderPage(<GroupsSection />).queryClient)
     await openGroup('GPU pool')
 
-    await click(await screen.findByRole('button', { name: 'Remove Bob' }))
-    const confirm = screen.getByRole('alertdialog', { name: 'Remove Bob?' })
+    await chooseRowAction('Bob', 'Remove')
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Remove Bob?',
+    })
     await click(within(confirm).getByRole('button', { name: 'Remove member' }))
     expect(callsTo('DELETE', '/api/groups/g_1/members/u_bob')).toHaveLength(1)
     await waitFor(() => expect(borrowStale()).toBe(true))
@@ -961,17 +969,26 @@ describe('Groups', () => {
     renderPage(<GroupsSection />)
     await openGroup('GPU pool')
 
-    const leave = await screen.findByRole('button', { name: 'Leave GPU pool' })
+    await screen.findByRole('button', { name: 'More actions for Mia' })
     expect(screen.queryByRole('button', { name: 'Edit group' }) === null).toBe(
       true
     )
     expect(screen.queryByLabelText('Friend to add') === null).toBe(true)
-    expect(screen.queryByRole('button', { name: 'Remove Bob' }) === null).toBe(
-      true
-    )
+    expect(
+      screen.queryByRole('button', { name: 'More actions for Bob' }) === null
+    ).toBe(true)
 
-    await click(leave)
-    const confirm = screen.getByRole('alertdialog', { name: 'Leave GPU pool?' })
+    const trigger = await chooseRowAction('Mia', 'Leave group')
+    let confirm = await screen.findByRole('alertdialog', {
+      name: 'Leave GPU pool?',
+    })
+    await click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement === trigger).toBe(true))
+
+    await chooseRowAction('Mia', 'Leave group')
+    confirm = await screen.findByRole('alertdialog', {
+      name: 'Leave GPU pool?',
+    })
     await click(within(confirm).getByRole('button', { name: 'Leave group' }))
     expect(callsTo('DELETE', '/api/groups/g_1/members/u_me')).toHaveLength(1)
     await screen.findByRole('button', { name: 'Open GPU pool' })
@@ -1011,8 +1028,10 @@ describe('Groups', () => {
     renderPage(<GroupsSection />)
     await openGroup('GPU pool')
 
-    await click(await screen.findByRole('button', { name: 'Leave GPU pool' }))
-    const confirm = screen.getByRole('alertdialog', { name: 'Leave GPU pool?' })
+    await chooseRowAction('Mia', 'Leave group')
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Leave GPU pool?',
+    })
     await click(within(confirm).getByRole('button', { name: 'Leave group' }))
 
     await screen.findByText("You're no longer in GPU pool.")
@@ -1026,8 +1045,10 @@ describe('Groups', () => {
     renderPage(<GroupsSection />)
     await openGroup('GPU pool')
 
-    await click(await screen.findByRole('button', { name: 'Remove Bob' }))
-    const confirm = screen.getByRole('alertdialog', { name: 'Remove Bob?' })
+    await chooseRowAction('Bob', 'Remove')
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Remove Bob?',
+    })
     await click(within(confirm).getByRole('button', { name: 'Remove member' }))
 
     await screen.findByText('Bob was already removed.')
@@ -1075,22 +1096,20 @@ describe('Groups', () => {
     serveGroup(GROUP)
     renderPage(<GroupsSection />)
 
-    const table = await screen.findByRole('table', { name: 'Groups' })
-    expect(wrapsText(cell(table, 'Group'), 'GPU pool')).toBe(true)
+    const list = await screen.findByRole('list', { name: 'Groups' })
+    expect(wrapsText(list, 'GPU pool')).toBe(true)
   })
 
-  test('long names wrap: the group heading and Member cells', async () => {
+  test('long names wrap: the group heading and member rows', async () => {
     serveGroup(GROUP)
     renderPage(<GroupsSection />)
     await openGroup('GPU pool')
 
     expect(wraps(screen.getByRole('heading', { name: 'GPU pool' }))).toBe(true)
-    const table = await screen.findByRole('table', {
+    const list = await screen.findByRole('list', {
       name: 'Members of GPU pool',
     })
-    await waitFor(() =>
-      expect(wrapsText(cell(table, 'Member', 1), 'Bob')).toBe(true)
-    )
+    await waitFor(() => expect(wrapsText(list, 'Bob')).toBe(true))
   })
 })
 

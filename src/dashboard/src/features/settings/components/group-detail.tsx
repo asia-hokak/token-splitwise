@@ -6,17 +6,9 @@ import { useMe } from '@/hooks/use-me'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DateOnly } from '@/components/date-time'
+import { ListRow, RowList } from '@/components/list-row'
 import { PagedSection, toastError } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { ErrorState } from '@/components/states/error-state'
@@ -70,7 +62,7 @@ function MembersList({
   return (
     <div className='flex flex-col gap-4'>
       {canManage(group) && (
-        <Suspense fallback={<Skeleton className='h-9' />}>
+        <Suspense fallback={<Skeleton className='h-8' />}>
           <AddMemberForm
             groupId={group.id}
             memberIds={new Set(loaded.map((member) => member.user.id))}
@@ -84,60 +76,42 @@ function MembersList({
         empty={<EmptyState title='No members' />}
       >
         {(items) => (
-          <Table>
-            <TableCaption className='sr-only'>
-              Members of {group.name}
-            </TableCaption>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Member</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead>Joined</TableHead>
-                <TableHead className='text-end'>
-                  <span className='sr-only'>Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((member) => {
-                const action = meId && memberAction(group, member, meId)
-                return (
-                  <TableRow key={member.user.id}>
-                    <TableCell>
-                      <p className='w-max max-w-56 font-medium wrap-anywhere whitespace-normal'>
-                        {member.user.display_name}
-                      </p>
-                      <p className='text-muted-foreground'>
-                        @{member.user.handle}
-                      </p>
-                    </TableCell>
-                    <TableCell>
-                      <RoleBadge role={member.role} />
-                    </TableCell>
-                    <TableCell>
+          <RowList label={`Members of ${group.name}`}>
+            {items.map((member) => {
+              const action = meId && memberAction(group, member, meId)
+              return (
+                <ListRow
+                  key={member.user.id}
+                  title={member.user.display_name}
+                  meta={
+                    <>
+                      @{member.user.handle} · Joined{' '}
                       <DateOnly value={member.joined_at} />
-                    </TableCell>
-                    <TableCell className='text-end'>
-                      {action && (
-                        <Button
-                          variant='outline'
-                          size='sm'
-                          aria-label={
-                            action === 'leave'
-                              ? `Leave ${group.name}`
-                              : `Remove ${member.user.display_name}`
-                          }
-                          onClick={() => onRemove(member, action === 'leave')}
-                        >
-                          {action === 'leave' ? 'Leave' : 'Remove'}
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
+                    </>
+                  }
+                  status={
+                    <span>
+                      <span className='sr-only'>Role </span>
+                      <RoleBadge role={member.role} />
+                    </span>
+                  }
+                  menu={
+                    action
+                      ? [
+                          {
+                            label:
+                              action === 'leave' ? 'Leave group' : 'Remove',
+                            destructive: true,
+                            onSelect: () =>
+                              onRemove(member, action === 'leave'),
+                          },
+                        ]
+                      : []
+                  }
+                />
+              )
+            })}
+          </RowList>
         )}
       </PagedSection>
     </div>
