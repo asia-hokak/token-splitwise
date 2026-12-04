@@ -675,19 +675,19 @@ describe('applySettings', () => {
     expect(order).toEqual(['server', 'tui'])
   })
 
-  test('passes on that the server half could not reload the provider', async () => {
-    const { ctx } = fakeContext([], async () => ({
-      status: 'reload_failed',
-      models: 1,
-    }))
+  test.each(['reload_failed', 'refresh_failed'] as const)(
+    'passes on the status %p from the server half',
+    async (status) => {
+      const { ctx } = fakeContext([], async () => ({ status, models: 1 }))
 
-    expect(
-      await applySettings(ctx, {
-        restart: async () => {},
-        stop: async () => {},
-      })
-    ).toEqual({ status: 'reload_failed', models: 1 })
-  })
+      expect(
+        await applySettings(ctx, {
+          restart: async () => {},
+          stop: async () => {},
+        })
+      ).toEqual({ status, models: 1 })
+    }
+  )
 
   test.each([
     ['fails', () => Promise.reject(new Error('rpc.unavailable'))],

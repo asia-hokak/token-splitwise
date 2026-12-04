@@ -61,7 +61,8 @@ export interface PluginContext {
 }
 
 export interface ReloadResult {
-  readonly status: 'ready' | 'no_key' | 'not_configured' | 'reload_failed'
+  readonly status:
+    'ready' | 'no_key' | 'not_configured' | 'reload_failed' | 'refresh_failed'
   readonly models: number
   readonly reason?: string
 }
@@ -78,7 +79,13 @@ export const SETTINGS_RPC = {
         properties: {
           status: {
             type: 'string',
-            enum: ['ready', 'no_key', 'not_configured', 'reload_failed'],
+            enum: [
+              'ready',
+              'no_key',
+              'not_configured',
+              'reload_failed',
+              'refresh_failed',
+            ],
           },
           models: { type: 'integer', minimum: 0 },
           reason: { type: 'string' },
@@ -201,11 +208,18 @@ export async function setupProvider(
         if (isNew)
           notes.push(`${list.reason}; the provider was added without models`)
       }
-      result = {
-        status: 'ready',
-        models: models.length,
-        ...(!list.ok && { reason: list.reason }),
-      }
+      result =
+        !list.ok && !isNew
+          ? {
+              status: 'refresh_failed',
+              models: models.length,
+              reason: list.reason,
+            }
+          : {
+              status: 'ready',
+              models: models.length,
+              ...(!list.ok && { reason: list.reason }),
+            }
     }
     if (stopped) return result
     const shown = new Set(notes.filter((note) => note !== undefined))

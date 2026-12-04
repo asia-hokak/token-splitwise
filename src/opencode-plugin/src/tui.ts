@@ -274,7 +274,8 @@ function parseReloadResult(answer: unknown): ReloadResult | undefined {
     (status !== 'ready' &&
       status !== 'no_key' &&
       status !== 'not_configured' &&
-      status !== 'reload_failed') ||
+      status !== 'reload_failed' &&
+      status !== 'refresh_failed') ||
     typeof models !== 'number' ||
     !Number.isInteger(models) ||
     models < 0 ||

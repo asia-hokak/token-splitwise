@@ -526,6 +526,10 @@ function outcome(result: ReloadResult | undefined): [string, Variant] {
       "The provider wasn't reloaded; it retries within about 30 s.",
       'warning',
     ]
+  if (result.status === 'refresh_failed') {
+    const kept = `Couldn't refresh the models; keeping the ${result.models} you had`
+    return [reason === '' ? `${kept}.` : `${kept} (${reason}).`, 'warning']
+  }
   const models = `Provider updated: ${count(result.models, 'model')}`
   return reason === ''
     ? [`${models}.`, 'success']

@@ -536,6 +536,20 @@ describe('after a change', () => {
       "Saved. The provider wasn't reloaded; it retries within about 30 s.",
     ],
     [
+      { status: 'refresh_failed', models: 2 },
+      'warning',
+      "Saved. Couldn't refresh the models; keeping the 2 you had.",
+    ],
+    [
+      {
+        status: 'refresh_failed',
+        models: 2,
+        reason: 'GET /v1/models returned HTTP 503',
+      },
+      'warning',
+      "Saved. Couldn't refresh the models; keeping the 2 you had (GET /v1/models returned HTTP 503).",
+    ],
+    [
       { status: 'not_configured', models: 0, reason: 'no server URL is set' },
       'warning',
       'Saved. Token Splitwise is not set up: no server URL is set.',

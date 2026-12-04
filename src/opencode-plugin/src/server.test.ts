@@ -433,6 +433,25 @@ describe('setupProvider', () => {
     expect(await rpc.reload?.()).toEqual({ status: 'reload_failed', models: 1 })
   })
 
+  test('the reload RPC says when it kept the models of a registered provider', async () => {
+    const { ctx, rpc, latest } = fakeContext()
+    let up = true
+    const { fetchImpl } = stubFetch(() => {
+      if (up) return modelList(['s1/model-a', 's2/model-b'])
+      throw new TypeError('connect ECONNREFUSED')
+    })
+
+    await setup(ctx, ENV, fetchImpl, 60_000)
+    up = false
+
+    expect(await rpc.reload?.()).toEqual({
+      status: 'refresh_failed',
+      models: 2,
+      reason: 'GET /v1/models failed: the server could not be reached',
+    })
+    expect(latest()[0]?.models).toHaveLength(2)
+  })
+
   test('stops refreshing when unloaded mid-refresh, without reloading', async () => {
     const { ctx, added } = fakeContext()
     const { promise: answered, resolve: answer } =
@@ -599,7 +618,7 @@ describe('setupProvider', () => {
     await setup(ctx, ENV, fetchImpl, 60_000)
 
     expect(await rpc.reload?.()).toEqual({
-      status: 'ready',
+      status: 'refresh_failed',
       models: 0,
       reason:
         'GET /v1/models returned HTTP 401 (check the API key in /splitwise → Settings)',
