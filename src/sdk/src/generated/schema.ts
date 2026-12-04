@@ -865,7 +865,7 @@ export interface components {
             mode: components["schemas"]["ThemeMode"];
             /**
              * Format: date-time
-             * @description Null until the first save.
+             * @description Null until the first save; every later save sets it, including one that clears both fields.
              */
             updated_at: string | null;
         };

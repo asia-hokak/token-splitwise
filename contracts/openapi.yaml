@@ -1422,7 +1422,7 @@ components:
         updated_at:
           type: [string, "null"]
           format: date-time
-          description: Null until the first save.
+          description: Null until the first save; every later save sets it, including one that clears both fields.
     UserRef:
       type: object
       required: [id, handle, display_name]
