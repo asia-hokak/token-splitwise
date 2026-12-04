@@ -39,7 +39,7 @@ const UNREAD_LIMIT = 100
 const SEEN_LIMIT = 100
 const SUMMARY_TIMEOUT_MS = 10_000
 const TITLE_CHARS = 80
-const BODY_CHARS = 300
+const BODY_CHARS = 320
 const APP = 'Token Splitwise'
 const WINDOW_CLOSED = Symbol('window closed')
 

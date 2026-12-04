@@ -355,7 +355,7 @@ test('bounds an oversized list of saved ids, keeping the newest', async () => {
 test('shows server text only as bounded plain text', async () => {
   const hostile = notification('n1', {
     title: '\u001b[31mAlice‮ wants\n\tyour​ share\u0007',
-    body: `${'x'.repeat(301)}\r\n`,
+    body: `${'x'.repeat(321)}\r\n`,
   })
   const run = start(
     { events: [() => openStream(hostile)] },
@@ -364,7 +364,7 @@ test('shows server text only as bounded plain text', async () => {
   await waitFor(() => run.toasts.length === 1)
   const [toast] = run.toasts
   expect(toast?.title).toBe('[31mAlice wants your share')
-  expect(toast?.message).toBe(`${'x'.repeat(299)}…`)
+  expect(toast?.message).toBe(`${'x'.repeat(319)}…`)
   run.controller.abort()
   await run.done
 })
@@ -388,6 +388,26 @@ test('shows the longest removed-from-group body whole', async () => {
   )
   await waitFor(() => run.toasts.length === 1)
   expect(run.toasts[0]?.message).toBe(body)
+  run.controller.abort()
+  await run.done
+})
+
+test('shows the longest share-updated body whole', async () => {
+  const updated = `${lender} now approves each request for ${provider}; ask for access with /borrow or on the Borrow page. The share is with the group "${group}".`
+  expect(updated).toHaveLength(307)
+  const run = start(
+    {
+      events: [
+        () =>
+          openStream(
+            notification('n1', { title: 'Share updated', body: updated })
+          ),
+      ],
+    },
+    { saved: { lastEventId: 'n0' } }
+  )
+  await waitFor(() => run.toasts.length === 1)
+  expect(run.toasts[0]?.message).toBe(updated)
   run.controller.abort()
   await run.done
 })
