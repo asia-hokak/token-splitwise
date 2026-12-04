@@ -118,6 +118,37 @@ func TestBorrowVisibilityAndUsability(t *testing.T) {
 	}
 }
 
+func TestBorrowVia(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	g := f.group("g", alice, bob)
+	friendsP := f.provider(alice, visibilityFriends)
+	groupsP := f.provider(alice, visibilityGroups, g)
+	direct := f.provider(alice, visibilityPrivate)
+	viaGroup := f.provider(alice, visibilityPrivate)
+	f.share(alice, direct.ID, toUser(bob), approvalAsk, f.terms())
+	f.share(alice, viaGroup.ID, toGroup(g), approvalAsk, f.terms())
+
+	byOwner := granteeRef{Type: granteeTypeUser, ID: alice, DisplayName: "alice"}
+	byGroup := granteeRef{Type: granteeTypeGroup, ID: g, DisplayName: "g"}
+	check := func(name, group, providerID string, want granteeRef) {
+		t.Helper()
+		if got := f.borrow(bob, group)[providerID].Via; got != want {
+			t.Errorf("%s: via = %+v, want %+v", name, got, want)
+		}
+	}
+	check("groups provider of a friend", "", groupsP.ID, byGroup)
+	check("friends provider without a share", "", friendsP.ID, byOwner)
+	check("direct share", "", direct.ID, byOwner)
+	check("group share", "", viaGroup.ID, byGroup)
+
+	f.share(alice, groupsP.ID, toUser(bob), approvalAsk, f.terms())
+	check("groups provider with a direct share", "", groupsP.ID, byOwner)
+	check("group_id with a direct share", g, groupsP.ID, byGroup)
+	check("group_id on a group share", g, viaGroup.ID, byGroup)
+}
+
 func TestShareRequestFlows(t *testing.T) {
 	f := newFixture(t)
 	alice, bob, carol, eve := f.user("alice"), f.user("bob"), f.user("carol"), f.user("eve")

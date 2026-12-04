@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -44,23 +45,33 @@ func usableNow(sh share, friends bool, now time.Time) bool {
 
 func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int, cursor string) ([]borrowable, error) {
 	var group any
+	var groupVia granteeRef
 	if groupID != "" {
 		if !isID(groupID) {
 			return nil, &validationError{Fields: map[string]string{"group_id": "must be a group id"}}
 		}
 		group = groupID
+		groupVia = granteeRef{Type: granteeTypeGroup, ID: groupID}
+		err := s.pool.QueryRow(ctx, `SELECT g.name FROM groups g JOIN group_members gm ON gm.group_id = g.id
+			WHERE g.id = $1 AND gm.user_id = $2`, groupID, userID).Scan(&groupVia.DisplayName)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("resource: borrow group: %w", err)
+		}
 	}
 	after, n := pageArgs(limit, cursor)
 	rows, err := s.pool.Query(ctx, `SELECT p.id::text, p.kind, p.display_name, o.id::text, o.handle, o.display_name,
 			ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id ORDER BY m.model),
 			EXISTS (SELECT 1 FROM friendships f
 				WHERE f.user_a = least(p.owner_id, $1::uuid) AND f.user_b = greatest(p.owner_id, $1::uuid)),
-			COALESCE(vg.id::text, ''), COALESCE(vg.name, '')
+			p.visibility = 'friends', COALESCE(vg.id::text, ''), COALESCE(vg.name, '')
 		FROM providers p JOIN users o ON o.id = p.owner_id
 		LEFT JOIN LATERAL (SELECT g.id, g.name FROM provider_visible_groups v
 			JOIN group_members gm ON gm.group_id = v.group_id AND gm.user_id = $1
 			JOIN groups g ON g.id = v.group_id
-			WHERE v.provider_id = p.id AND p.visibility = 'groups' AND ($2::uuid IS NULL OR v.group_id = $2)
+			WHERE v.provider_id = p.id AND p.visibility = 'groups'
 			ORDER BY g.id LIMIT 1) vg ON true
 		WHERE `+visibleProvider+` AND ($3::uuid IS NULL OR p.id < $3::uuid)
 		ORDER BY p.id DESC LIMIT $4`, userID, group, after, n)
@@ -68,15 +79,15 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 		return nil, fmt.Errorf("resource: borrow: %w", err)
 	}
 	type row struct {
-		b       borrowable
-		friends bool
-		via     granteeRef
+		b                         borrowable
+		friends, visibleToFriends bool
+		via                       granteeRef
 	}
 	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
 		var it row
 		err := r.Scan(&it.b.Provider.ID, &it.b.Provider.Kind, &it.b.Provider.DisplayName,
 			&it.b.Owner.ID, &it.b.Owner.Handle, &it.b.Owner.DisplayName, &it.b.Models, &it.friends,
-			&it.via.ID, &it.via.DisplayName)
+			&it.visibleToFriends, &it.via.ID, &it.via.DisplayName)
 		it.via.Type = granteeTypeGroup
 		return it, err
 	})
@@ -112,9 +123,11 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 		}
 		friendship := granteeRef{Type: granteeTypeUser, ID: b.Owner.ID, DisplayName: b.Owner.DisplayName}
 		switch {
+		case groupID != "":
+			b.Via = groupVia
 		case b.Share != nil && b.Share.Grantee.Type == granteeTypeGroup:
 			b.Via = b.Share.Grantee
-		case b.Share != nil || it.friends:
+		case b.Share != nil || it.friends && it.visibleToFriends:
 			b.Via = friendship
 		default:
 			b.Via = it.via
