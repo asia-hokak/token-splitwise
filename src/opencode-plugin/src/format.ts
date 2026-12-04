@@ -16,6 +16,12 @@ const ROW_WIDTH = { large: 80, xlarge: 108 } as const
 const TITLE_WIDTH = 61
 const DETAIL_SEPARATOR = ' · '
 export const UNKNOWN_AMOUNT = 'an unknown amount'
+export const PAGE_LIMIT = 100
+
+export interface Page<Item> {
+  readonly items: readonly Item[]
+  readonly next_cursor?: string | null
+}
 
 // Names and messages are written by other users: control, format (bidi, zero-width) and lone
 // surrogate characters could move the cursor, restyle or reorder the text around them.
@@ -139,6 +145,15 @@ export function parseUsd(text: string): Money | undefined {
   } catch {
     return undefined
   }
+}
+
+export function firstPage(
+  title: string,
+  page: Pick<Page<unknown>, 'next_cursor'>
+): string {
+  return typeof page.next_cursor === 'string'
+    ? `${title} (first ${PAGE_LIMIT})`
+    : title
 }
 
 export function count(n: number, noun: string): string {

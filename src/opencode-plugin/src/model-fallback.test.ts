@@ -1,6 +1,6 @@
 import { type components, createClient } from '@token-splitwise/sdk'
 import { expect, test } from 'bun:test'
-import { PAGE_LIMIT } from './borrow'
+import { PAGE_LIMIT } from './format'
 import { warnOnModelFallback } from './model-fallback'
 import { fakeContext, stubFetch, waitFor } from './test-support'
 import type { CatalogModel, ConfigEntry, ModelRef, TuiEvents } from './tui'

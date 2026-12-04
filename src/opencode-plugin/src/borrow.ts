@@ -1,8 +1,10 @@
 import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
 import { CommandError } from './errors'
 import {
+  PAGE_LIMIT,
   count,
   day,
+  firstPage,
   info,
   label,
   modelSummary,
@@ -21,7 +23,6 @@ type Share = components['schemas']['Share']
 type ShareRequest = components['schemas']['ShareRequest']
 type ShareTerms = components['schemas']['ShareTerms']
 
-export const PAGE_LIMIT = 100
 const TERMS_DAYS = [1, 7, 30] as const
 const DAY_MS = 86_400_000
 const MAX_TERMS_MODELS = 100
@@ -337,15 +338,6 @@ async function openRequests(
       },
     ])
   )
-}
-
-export function firstPage(
-  title: string,
-  page: { readonly next_cursor?: string | null }
-): string {
-  return typeof page.next_cursor === 'string'
-    ? `${title} (first ${PAGE_LIMIT})`
-    : title
 }
 
 export function forGroup(name: string | undefined): string {

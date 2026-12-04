@@ -1,8 +1,11 @@
 import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
-import { PAGE_LIMIT, firstPage, forGroup, pickTerms } from './borrow'
+import { forGroup, pickTerms } from './borrow'
 import {
+  PAGE_LIMIT,
+  type Page,
   count,
   day,
+  firstPage,
   info,
   label,
   modelSummary,
@@ -45,11 +48,6 @@ const REQUEST_ROW_PROVIDER_WIDTH = 24
 const REQUEST_ROW_NAMES_WIDTH = 38
 const LIMIT_HINT = 'Most they may spend. Leave blank for no cap.'
 const CREDENTIAL_MISSING = 'credential missing — re-enter it in the dashboard'
-
-interface Page<Item> {
-  readonly items: readonly Item[]
-  readonly next_cursor?: string | null
-}
 
 interface Recipient {
   readonly grantee: Pick<Grantee, 'type' | 'id'>

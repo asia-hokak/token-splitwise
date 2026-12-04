@@ -1,6 +1,6 @@
 import type { components } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
-import { PAGE_LIMIT } from './borrow'
+import { PAGE_LIMIT } from './format'
 import { friends } from './friends'
 import { ENV, fakeContext, posts, stubFetch } from './test-support'
 import { runCommand } from './tui'

@@ -4,20 +4,25 @@ import {
   type components,
   unwrap,
 } from '@token-splitwise/sdk'
-import { PAGE_LIMIT, firstPage } from './borrow'
 import { CommandError, failureMessage } from './errors'
-import { count, day, info, label, plain, selectWide, success } from './format'
+import {
+  PAGE_LIMIT,
+  type Page,
+  count,
+  day,
+  firstPage,
+  info,
+  label,
+  plain,
+  selectWide,
+  success,
+} from './format'
 import type { SelectOption, Ui } from './tui'
 
 type FriendRequest = components['schemas']['FriendRequest']
 type Group = components['schemas']['Group']
 type GroupMember = components['schemas']['GroupMember']
 type UserRef = components['schemas']['UserRef']
-
-interface Page<Item> {
-  readonly items: readonly Item[]
-  readonly next_cursor?: string | null
-}
 
 const HANDLE = /^[a-z0-9_]{3,32}$/
 const MAX_GROUP_NAME = 64

@@ -1,6 +1,6 @@
 import { type ApiClient, unwrap } from '@token-splitwise/sdk'
-import { MAX_MODEL_ID_LENGTH, PAGE_LIMIT, ownerName } from './borrow'
-import { plain } from './format'
+import { MAX_MODEL_ID_LENGTH, ownerName } from './borrow'
+import { PAGE_LIMIT, plain } from './format'
 import { PROVIDER_ID } from './server'
 import type { ModelRef, TuiContext } from './tui'
 
