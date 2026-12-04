@@ -35,6 +35,8 @@ const DAY_MS = 86_400_000
 const MAX_TERMS_MODELS = 100
 export const MAX_MODEL_ID_LENGTH = 128
 const MAX_MESSAGE_LENGTH = 500
+const MAX_REQUEST_LIMIT = 1_000_000_000
+const MAX_OUTPUT_TOKENS = 1_000_000
 // The statuses that set Borrowable.pending_request_id.
 const OPEN_REQUEST_STATUSES = ['pending', 'countered'] as const
 
@@ -292,6 +294,16 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
       : undefined
   )
   if (terms === undefined) return
+  const more = await ui.dialog.select({
+    title: 'More terms?',
+    options: [
+      { title: 'Send request', value: false },
+      { title: 'Advanced: start time, request limit, output cap', value: true },
+    ],
+  })
+  if (more === undefined) return
+  const asked = more ? await advancedTerms(ui, terms) : terms
+  if (asked === undefined) return
   const typed = await ui.dialog.prompt({
     title: 'Message (optional)',
     description: `Sent to ${owner} with your request. Up to ${MAX_MESSAGE_LENGTH} characters.`,
@@ -304,7 +316,7 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
     )
   const confirmed = await ui.dialog.confirm({
     title: 'Send request?',
-    message: `Ask ${owner}${forGroup(group?.name)} for ${termsText(terms)}?`,
+    message: `Ask ${owner}${forGroup(group?.name)} for ${termsText(asked)}?`,
     label: { confirm: 'Ask' },
   })
   if (confirmed !== true) return
@@ -314,7 +326,7 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
       body: {
         provider_id: item.provider.id,
         ...(group && { group_id: group.id }),
-        terms,
+        terms: asked,
         ...(message && { message }),
       },
     })
@@ -324,6 +336,94 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
     'Request sent',
     `Asked ${owner} for access to ${providerName(item)}. You will be notified of their decision.`
   )
+}
+
+async function advancedTerms(
+  ui: Ui,
+  terms: ShareTerms
+): Promise<ShareTerms | undefined> {
+  const start = await promptValid(
+    ui,
+    {
+      title: 'Start time (optional)',
+      description:
+        'In UTC, as YYYY-MM-DD HH:MM. Leave blank to start when accepted.',
+      placeholder: 'YYYY-MM-DD HH:MM',
+    },
+    parseStart
+  )
+  if (start === undefined) return undefined
+  const requests = await promptValid(
+    ui,
+    {
+      title: 'Request limit (optional)',
+      description: 'Most requests you may send. Leave blank for no limit.',
+      placeholder: '100',
+    },
+    (text) => parseWhole(text, MAX_REQUEST_LIMIT)
+  )
+  if (requests === undefined) return undefined
+  const output = await promptValid(
+    ui,
+    {
+      title: 'Output cap (optional)',
+      description: 'Most output tokens per request. Leave blank for no cap.',
+      placeholder: '4096',
+    },
+    (text) => parseWhole(text, MAX_OUTPUT_TOKENS)
+  )
+  if (output === undefined) return undefined
+  // pickTerms counted the chosen period from now; the server needs ends_at after starts_at.
+  const period = nearestDays(terms.ends_at) * DAY_MS
+  return {
+    ...terms,
+    ...(start !== null && {
+      ends_at: new Date(start + period).toISOString(),
+      starts_at: new Date(start).toISOString(),
+    }),
+    ...(requests !== null && { request_limit: requests }),
+    ...(output !== null && { max_output_tokens: output }),
+  }
+}
+
+/** undefined when cancelled, null when left blank. */
+async function promptValid(
+  ui: Ui,
+  prompt: { title: string; description: string; placeholder: string },
+  parse: (text: string) => number | string
+): Promise<number | null | undefined> {
+  let typed: string | undefined
+  let problem: string | undefined
+  for (;;) {
+    typed = await ui.dialog.prompt({
+      ...prompt,
+      ...(problem !== undefined && { description: problem }),
+      ...(typed !== undefined && { value: typed }),
+    })
+    if (typed === undefined) return undefined
+    if (typed.trim() === '') return null
+    const parsed = parse(typed.trim())
+    if (typeof parsed === 'number') return parsed
+    problem = parsed
+  }
+}
+
+function parseStart(text: string): number | string {
+  const match = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})$/.exec(text)
+  const minute = match && `${match[1]}T${match[2]}`
+  const at = minute ? Date.parse(`${minute}:00Z`) : NaN
+  // Date.parse rolls 2099-02-30 over to March instead of failing.
+  if (Number.isNaN(at) || new Date(at).toISOString().slice(0, 16) !== minute)
+    return 'Enter a UTC time as YYYY-MM-DD HH:MM, or leave it blank.'
+  if (at <= Date.now()) return 'The start time must be in the future.'
+  return at
+}
+
+function parseWhole(text: string, max: number): number | string {
+  const n = /^\d+$/.test(text) ? Number(text) : 0
+  return n >= 1 && n <= max
+    ? n
+    : `Enter a whole number from 1 to ${max}, or leave it blank.`
 }
 
 async function answerCounter(

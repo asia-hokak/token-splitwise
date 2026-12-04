@@ -11,6 +11,12 @@ type ShareRequest = components['schemas']['ShareRequest']
 type ShareTerms = components['schemas']['ShareTerms']
 
 const NOW = Date.parse('2026-12-04T10:00:00Z')
+const DAY_MS = 86_400_000
+const ADVANCED = 'Advanced: start time, request limit, output cap'
+
+function utcMinute(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 16).replace('T', ' ')
+}
 
 const bob = { id: 'u_bob', handle: 'bob', display_name: 'Bob' }
 const models = [
@@ -329,6 +335,7 @@ describe('/borrow', () => {
       'Claude Sonnet 4.5',
       '7 days',
       '$10.00',
+      'Send request',
       '',
       true,
     ])
@@ -674,6 +681,7 @@ describe('/borrow', () => {
       'Claude Haiku 4.5',
       '7 days',
       '$5',
+      'Send request',
       '',
       true,
     ])
@@ -714,6 +722,7 @@ describe('/borrow', () => {
       'Claude Haiku 4.5',
       '7 days',
       '$10.00',
+      'Send request',
       '',
       true,
     ])
@@ -765,6 +774,7 @@ describe('/borrow', () => {
       'Shared models',
       '30 days',
       '',
+      'Send request',
       '',
       true,
     ])
@@ -802,6 +812,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      'Send request',
       '',
       false,
     ])
@@ -824,6 +835,7 @@ describe('/borrow', () => {
       'Claude Haiku 4.5',
       '7 days',
       '$10.00',
+      'Send request',
       '',
       undefined,
     ])
@@ -934,6 +946,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      'Send request',
       '',
       true,
     ])
@@ -962,6 +975,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      'Send request',
       '',
       true,
     ])
@@ -986,6 +1000,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      'Send request',
       '',
       true,
     ])
@@ -1002,6 +1017,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '  ',
+      'Send request',
       '',
       true,
     ])
@@ -1020,6 +1036,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      'Send request',
       '  For the Friday demo  ',
       true,
     ])
@@ -1027,7 +1044,7 @@ describe('/borrow', () => {
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
-    expect(shown[4]).toEqual({
+    expect(shown[5]).toEqual({
       kind: 'prompt',
       title: 'Message (optional)',
       description: 'Sent to Bob with your request. Up to 500 characters.',
@@ -1043,6 +1060,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      'Send request',
       '   ',
       true,
     ])
@@ -1059,6 +1077,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      'Send request',
       'x'.repeat(501),
     ])
     const { fetchImpl, requests } = server([item()])
@@ -1077,6 +1096,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      'Send request',
       '\u{1f600}'.repeat(500),
       true,
     ])
@@ -1095,6 +1115,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      'Send request',
       undefined,
     ])
     const { fetchImpl, requests } = server([item()])
@@ -1111,6 +1132,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      'Send request',
       '',
       false,
     ])
@@ -1120,6 +1142,197 @@ describe('/borrow', () => {
 
     expect(posts(requests)).toEqual([])
     expect(toasts).toEqual([])
+  })
+
+  test('Send request sends exactly the body Ask sent before Advanced', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'Claude Haiku 4.5',
+      '7 days',
+      '$5',
+      'Send request',
+      '',
+      true,
+    ])
+    const { fetchImpl, requests } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[4]).toMatchObject({
+      kind: 'select',
+      title: 'More terms?',
+      options: [{ title: 'Send request' }, { title: ADVANCED }],
+    })
+    const body = await posts(requests)[0]!.json()
+    expect(Object.keys(body)).toEqual(['provider_id', 'terms'])
+    expect(Object.keys(body.terms)).toEqual(['ends_at', 'models', 'usd_limit'])
+  })
+
+  test('Advanced sends a start time, request limit and output cap, the period counted from the start', async () => {
+    const start = Math.floor((Date.now() + 2 * DAY_MS) / 60_000) * 60_000
+    const end = start + 7 * DAY_MS
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '7 days',
+      '',
+      ADVANCED,
+      utcMinute(start),
+      '100',
+      '2000',
+      '',
+      true,
+    ])
+    const { fetchImpl, requests } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(
+      shown.slice(5, 8).map(({ kind, title }) => ({ kind, title }))
+    ).toEqual([
+      { kind: 'prompt', title: 'Start time (optional)' },
+      { kind: 'prompt', title: 'Request limit (optional)' },
+      { kind: 'prompt', title: 'Output cap (optional)' },
+    ])
+    expect((await posts(requests)[0]!.json()).terms).toEqual({
+      ends_at: new Date(end).toISOString(),
+      models: ['claude-sonnet-4-5', 'claude-haiku-4-5'],
+      starts_at: new Date(start).toISOString(),
+      request_limit: 100,
+      max_output_tokens: 2000,
+    })
+    expect(shown.find((dialog) => dialog.kind === 'confirm')?.message).toBe(
+      `Ask Bob for claude-sonnet-4-5, claude-haiku-4-5 from ${utcMinute(start)} UTC until ${utcMinute(end)} UTC, with no USD cap, at most 100 requests, at most 2000 output tokens per request?`
+    )
+  })
+
+  test('Advanced with every field left blank sends none of them', async () => {
+    const { ctx } = fakeContext([
+      'Bob Anthropic',
+      'Claude Haiku 4.5',
+      '7 days',
+      '$5',
+      ADVANCED,
+      '',
+      '  ',
+      '',
+      '',
+      true,
+    ])
+    const { fetchImpl, requests } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    const body = await posts(requests)[0]!.json()
+    expect(Object.keys(body)).toEqual(['provider_id', 'terms'])
+    expect(Object.keys(body.terms)).toEqual(['ends_at', 'models', 'usd_limit'])
+  })
+
+  test('Advanced asks again for an invalid value, with the reason and the typed text', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '',
+      ADVANCED,
+      'tomorrow',
+      '2099-02-30 10:00',
+      '',
+      '0',
+      '1.5',
+      '1000000001',
+      '1000000000',
+      '1000001',
+      '1000000',
+      '',
+      true,
+    ])
+    const { fetchImpl, requests } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    const startError =
+      'Enter a UTC time as YYYY-MM-DD HH:MM, or leave it blank.'
+    const requestError =
+      'Enter a whole number from 1 to 1000000000, or leave it blank.'
+    const outputError =
+      'Enter a whole number from 1 to 1000000, or leave it blank.'
+    expect(
+      shown
+        .slice(5, 14)
+        .map(({ description, value }) => ({ description, value }))
+    ).toEqual([
+      {
+        description:
+          'In UTC, as YYYY-MM-DD HH:MM. Leave blank to start when accepted.',
+        value: undefined,
+      },
+      { description: startError, value: 'tomorrow' },
+      { description: startError, value: '2099-02-30 10:00' },
+      {
+        description: 'Most requests you may send. Leave blank for no limit.',
+        value: undefined,
+      },
+      { description: requestError, value: '0' },
+      { description: requestError, value: '1.5' },
+      { description: requestError, value: '1000000001' },
+      {
+        description: 'Most output tokens per request. Leave blank for no cap.',
+        value: undefined,
+      },
+      { description: outputError, value: '1000001' },
+    ])
+    const { terms } = await posts(requests)[0]!.json()
+    expect(terms).not.toHaveProperty('starts_at')
+    expect(terms.request_limit).toBe(1_000_000_000)
+    expect(terms.max_output_tokens).toBe(1_000_000)
+  })
+
+  test('Advanced refuses a start time in the past', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '',
+      ADVANCED,
+      utcMinute(Date.now() - 60_000),
+      '',
+      '',
+      '',
+      '',
+      true,
+    ])
+    const { fetchImpl, requests } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[6]?.description).toBe('The start time must be in the future.')
+    expect((await posts(requests)[0]!.json()).terms).not.toHaveProperty(
+      'starts_at'
+    )
+  })
+
+  test('cancelling More terms or an Advanced prompt sends nothing', async () => {
+    for (const answers of [
+      [undefined],
+      [ADVANCED, undefined],
+      [ADVANCED, '', undefined],
+      [ADVANCED, '', '', undefined],
+    ]) {
+      const { ctx, toasts } = fakeContext([
+        'Bob Anthropic',
+        'All models',
+        '1 day',
+        '',
+        ...answers,
+      ])
+      const { fetchImpl, requests } = server([item()])
+
+      await runCommand(ctx, ENV, fetchImpl, borrow)
+
+      expect(posts(requests)).toEqual([])
+      expect(toasts).toEqual([])
+    }
   })
 
   test('an invalid USD limit is reported before anything is sent', async () => {
@@ -1145,6 +1358,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      'Send request',
       '',
       true,
     ])
