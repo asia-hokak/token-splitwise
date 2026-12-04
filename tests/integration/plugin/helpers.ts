@@ -1,10 +1,21 @@
 import { expect } from "bun:test";
-import { type SelectOption, type SlashCommand, type TuiContext, type Ui, setupCommands } from "../../../src/opencode-plugin/src/tui";
+import {
+  type CatalogModel,
+  type ConfigEntry,
+  type ModelRef,
+  type SelectOption,
+  type SlashCommand,
+  type TuiContext,
+  type TuiEvents,
+  type Ui,
+  setupCommands,
+} from "../../../src/opencode-plugin/src/tui";
 import { BASE, type User, within } from "../../e2e/helpers";
 
 export type Answer = string | boolean | undefined;
 export type Toast = Parameters<Ui["toast"]["show"]>[0];
 export type Shown = { kind: "alert" | "confirm" | "prompt" | "select"; title: string; message?: string; options?: SelectOption<unknown>[] };
+export type Scripted = { config?: ConfigEntry[]; models?: CatalogModel[]; agents?: { id: string; model?: ModelRef }[] };
 
 const COMMAND_TIMEOUT_MS = 30_000;
 
@@ -13,7 +24,8 @@ export function envFor(user: User) {
 }
 
 // A select answer is an option title; a prompt a string; a confirm a boolean.
-export function scriptedTui(answers: Answer[] = []) {
+export function scriptedTui(answers: Answer[] = [], scripted: Scripted = {}) {
+  const handlers = new Map<keyof TuiEvents, Set<(event: never) => void>>();
   const shown: Shown[] = [];
   const toasts: Toast[] = [];
   const stored = new Map<string, object>();
@@ -59,6 +71,18 @@ export function scriptedTui(answers: Answer[] = []) {
         return [value, async (mutate: (draft: Value) => void) => mutate(value)] as const;
       },
     },
+    client: { config: { get: async () => scripted.config ?? [] } },
+    data: {
+      on: (type, handler) => {
+        const set = handlers.get(type) ?? new Set();
+        handlers.set(type, set.add(handler));
+        return () => void set.delete(handler);
+      },
+      location: { agent: { list: () => scripted.agents }, model: { list: () => scripted.models } },
+    },
+  };
+  const emit = <Type extends keyof TuiEvents>(type: Type, event: TuiEvents[Type]) => {
+    for (const handler of handlers.get(type) ?? []) (handler as (event: TuiEvents[Type]) => void)(event);
   };
   return {
     ctx,
@@ -68,6 +92,7 @@ export function scriptedTui(answers: Answer[] = []) {
     commands: () => commands,
     scriptError: () => scriptError,
     answersLeft: () => answers.length,
+    emit,
   };
 }
 
