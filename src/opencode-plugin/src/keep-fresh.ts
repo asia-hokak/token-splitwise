@@ -9,6 +9,8 @@ const MAX_BACKOFF = 16
 /** A Codex provider registered from OpenCode: ids and an expiry time only, never a token. */
 export interface Login {
   readonly origin: string
+  /** A hash of the server and the session that saved it; absent on logins saved before. */
+  readonly owner?: string
   readonly provider: string
   readonly credential: string
   readonly expires?: number
@@ -44,6 +46,7 @@ export async function rememberLogin(
 export async function startKeepFresh({
   client,
   origin,
+  owner,
   opencode,
   storage,
   signal,
@@ -51,6 +54,8 @@ export async function startKeepFresh({
 }: {
   readonly client: ApiClient
   readonly origin: string
+  /** Who the session belongs to, hashed as `Login.owner`. */
+  readonly owner: string
   readonly opencode: { readonly credential: { list(): Promise<unknown> } }
   readonly storage: Storage
   readonly signal: AbortSignal
@@ -60,6 +65,8 @@ export async function startKeepFresh({
     initial: { logins: [] },
   })
   const sent = new Map<string, string>()
+  // Unconfirmed logins the server hid from this session: not retried until the next start.
+  const hidden = new Set<string>()
 
   const refresh = async (login: Login, value: unknown): Promise<void> => {
     const codex = codexSignIn(value)
@@ -80,6 +87,12 @@ export async function startKeepFresh({
       )
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 404)) throw error
+      // The server scopes a provider by owner, so only its owner's 404 means it is gone. Another
+      // account, or a later session of the same one, keeps the login and adopts it on a 2xx.
+      if (login.owner !== owner) {
+        hidden.add(login.provider)
+        return
+      }
       await save((draft) => {
         draft.logins = draft.logins.filter(
           (other) =>
@@ -92,14 +105,16 @@ export async function startKeepFresh({
     await save((draft) => {
       draft.logins = draft.logins.map((other) =>
         other.origin === origin && other.provider === login.provider
-          ? { ...other, expires: codex.expires }
+          ? { ...other, owner, expires: codex.expires }
           : other
       )
     })
   }
 
   const tick = async (): Promise<boolean> => {
-    const mine = saved.logins.filter((login) => login.origin === origin)
+    const mine = saved.logins.filter(
+      (login) => login.origin === origin && !hidden.has(login.provider)
+    )
     if (mine.length === 0) return true
     try {
       const credentials = records(await opencode.credential.list())

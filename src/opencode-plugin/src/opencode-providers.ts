@@ -80,7 +80,7 @@ export interface CodexSignIn {
 export async function fromOpenCode(
   ui: Ui,
   client: ApiClient,
-  { origin, opencode, storage }: CommandContext,
+  { origin, owner, opencode, storage }: CommandContext,
   registered: readonly Provider[]
 ): Promise<{ provider: Provider; login?: Login } | undefined> {
   let lists: [unknown, unknown, unknown]
@@ -127,7 +127,12 @@ export async function fromOpenCode(
     return picked.codex !== undefined && picked.credentialId !== undefined
       ? {
           provider: twin,
-          login: { origin, provider: twin.id, credential: picked.credentialId },
+          login: {
+            origin,
+            owner,
+            provider: twin.id,
+            credential: picked.credentialId,
+          },
         }
       : { provider: twin }
   }
@@ -139,6 +144,7 @@ export async function fromOpenCode(
   )
     await rememberLogin(storage, {
       origin,
+      owner,
       provider: created.id,
       credential: picked.credentialId,
       expires: picked.codex.expires,

@@ -159,6 +159,8 @@ interface Saved {
 export interface CommandContext {
   /** The Token Splitwise server's origin, as the user configured it. */
   readonly origin: string
+  /** The account keep-fresh remembers a login for, hashed like the notifier's position. */
+  readonly owner: string
   readonly opencode: TuiContext['client']
   readonly storage: TuiContext['storage']
 }
@@ -239,6 +241,7 @@ export function startBackground(
         : startKeepFresh({
             client,
             origin: new URL(config.apiBaseUrl).origin,
+            owner,
             opencode: ctx.client,
             storage: ctx.storage,
             signal: controller.signal,
@@ -373,6 +376,7 @@ export async function runCommand(
       })
     return await command(ctx.ui, connected.client, {
       origin: connected.origin,
+      owner: connected.owner,
       opencode: ctx.client,
       storage: ctx.storage,
     })
@@ -406,7 +410,13 @@ function connect(
   ctx: TuiContext,
   env: Env,
   fetchImpl: typeof fetch
-): { readonly client: ApiClient; readonly origin: string } | string {
+):
+  | {
+      readonly client: ApiClient
+      readonly origin: string
+      readonly owner: string
+    }
+  | string {
   const { loaded, notes } = loadTuiConfig(ctx, env)
   if (notes.length > 0) toast(ctx.ui, notes.join(' '), 'warning')
   if (loaded.status === 'not_configured')
@@ -416,6 +426,7 @@ function connect(
   return {
     client: createApiClient(config, serverFetch(config.apiBaseUrl, fetchImpl)),
     origin: new URL(config.apiBaseUrl).origin,
+    owner: positionOwner(config),
   }
 }
 
