@@ -21,7 +21,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `COMPOSE_ENV_FILES` and `COMPOSE_PROJECT_NAME` it used, and reminds you to add
   `deploy/compose.tls.yaml` on a TLS deployment.
 - **Dashboard, OpenCode plugin:** a borrower now sees which group their own share requests
-  were made for: in Borrow's requests table, and in `/borrow` for pending and countered
+  were made for: in Borrow's requests, and in `/borrow` for pending and countered
   requests. Accepting a group counter-offer in the dashboard says the whole group gets access.
 - **Server, auth:** `POST /api/auth/logout-all` revokes every session, or every other one with
   `keep_current`, and `POST /api/me/password` revokes the other sessions and shares login's
@@ -34,7 +34,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   list and in the share confirmation.
 - **Server, proxy:** `/v1` errors that a retry cannot fix carry `x-should-retry: false`, so
   OpenAI-compatible clients such as OpenCode do not retry them: 400, 402, 403, 404, and 502
-  `credential_unavailable` or `upstream_blocked`, and 502 `upstream_error` once the upstream
+  `credential_unavailable`, `credential_expired`, `credential_rejected` or `upstream_blocked`,
+  and 502 `upstream_error` once the upstream
   may have accepted the request (a timeout, reset or broken response after it was sent, or
   the maximum duration), since a retry could be billed twice. 429 `rate_limited` and
   `upstream_rate_limited`, and `upstream_error` for an upstream error status or before the
@@ -89,8 +90,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docs/install.md` is pinned by digest; a missing file fails the gate too).
 - **Dashboard, OpenCode plugin:** an ask-first share the borrower must request reads "On
   request" on Borrow and the group page, and "on request" in `/borrow`. A scheduled share
-  in `/borrow` says when it starts instead of offering to ask. Asking from a share that is
-  ask-first or paused starts from that share's models, period and USD limit.
+  in `/borrow` says when it starts; one that needs approval reads "scheduled, on request"
+  and offers Ask. Asking from a share that is ask-first or paused starts from that share's
+  models, period and USD limit, and in `/borrow` also its request limit and output cap.
 - **OpenCode plugin:** when OpenCode falls back from a configured Token Splitwise model that
   is not available yet, a toast says so once per session, naming the model and its lender
   and how to switch back in `/models`. It cannot stop that first request.
@@ -105,26 +107,164 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   filter falls back to all friends and groups when its group is gone.
 - **Deploy:** `deploy/README.md` has the steps to upgrade from v0.1.3 and links here for
   what changed.
-- **Dashboard:** a theme menu in every page's header picks Light, Dark or System, and a
-  theme: Mono, the default, or one of OpenCode's 36 GUI themes, such as Catppuccin, Nord,
-  Dracula and Tokyonight, each in light and dark. OpenCode's own default theme comes first,
-  as "OpenCode", then Mono, then the rest by name. The choice is kept in the browser.
+- **Dashboard:** Settings › Appearance, and a menu on the sign-in and sign-up pages, pick
+  Light, Dark or System, and a theme: Mono, the default, or one of OpenCode's 36 GUI themes,
+  such as Catppuccin, Nord, Dracula and Tokyonight, each in light and dark. OpenCode's own
+  default theme comes first, as "OpenCode", then Mono, then the rest by name. The choice is
+  kept in the browser.
 - **Docs:** `THIRD_PARTY_NOTICES.md` carries OpenCode's MIT licence, which covers the themes
   derived from it, and the Catppuccin, Nord and Dracula licences.
-- **Server:** `GET` and `PUT /api/me/preferences` store a user's display `theme` and `mode`.
-  Both are null until the first save, and `PUT` replaces both, either of which may be null.
-  `theme` is any id of 1 to 32 lowercase letters, digits or hyphens, not checked against a
-  list; `mode` is `light` or `dark`. With the session cookie a `PUT` needs an allowed
-  `Origin`, as other cookie writes do; a bearer token needs none. Migration `0009` adds the
-  table; a user's row is deleted with the user.
-- **OpenCode plugin:** at startup the plugin checks `TOKEN_SPLITWISE_API_KEY` with the
-  server and shows a warning toast when the server refuses it or cannot be reached, naming
-  the variable and the server but never the key. Before, borrowed models were just missing.
-  With a session token but no API key, an info toast says to set `TOKEN_SPLITWISE_API_KEY`
-  to use models shared with you.
+- **Server:** `GET` and `PUT /api/me/preferences` store a user's display `theme` and
+  `mode`, and `source`, the OpenCode front end that reported them. All are null until the
+  first save, and `PUT` replaces all three, any of which may be null or, for `source`,
+  omitted. `theme` is any id of 1 to 32 lowercase letters, digits or hyphens, not checked
+  against a list; `mode` is `light` or `dark`; `source` is `tui` or `gui`. With the session
+  cookie a `PUT` needs an allowed `Origin`, as other cookie writes do; a bearer token needs
+  none. Migration `0009` adds the table and `0010` the `source` column; a user's row is
+  deleted with the user.
+- **OpenCode plugin:** at startup, and after each change in Settings, the plugin checks the
+  API key with the server and shows a warning toast when the server refuses it or cannot be
+  reached, naming the server but never the key, and pointing at `/splitwise` → Settings.
+  Before, borrowed models were just missing. With a session token but no API key, an info
+  toast says to add an API key in `/splitwise` → Settings to use models shared with you.
 - **Tests and CI:** CI can be started by hand on any branch with
   `gh workflow run CI --ref <branch>`, and the `docker` job lints `deploy/*.sh` and
   `tests/scripts/*.sh` with shellcheck, pinned by digest.
+**Server, proxy:** three subscription provider kinds, shared from OpenCode instead of added
+  on the dashboard: `github_copilot`, `chatgpt_codex` and `opencode_go` (migration `0011`).
+  Each must have `subscription` true and has a `credential_type`: Copilot and Codex send an
+  OAuth access token, OpenCode Go a key. Codex also takes `credential_expires_at` and a
+  1–256 character `credential_account_id`, and `PATCH` renews its token with the new expiry.
+  Copilot and Go route each model by `wire_apis` (`chat_completions`, `responses` or
+  `anthropic_messages`), which must name exactly the ids in `models`. A Copilot or Codex
+  `base_url` is optional and must be https on port 443 on a `githubcopilot.com` subdomain or on
+  `chatgpt.com`; Go takes none. The proxy calls each kind the way OpenCode does, translating
+  OpenAI's Responses API and Anthropic's Messages API to and from chat completions; a request
+  field the Responses API cannot carry is 400 `validation_failed` before anything is sent.
+  Claude Pro and Max sign-ins cannot be shared: OpenCode 2.4.4 never hands that token to a
+  plugin.
+- **Server, proxy:** a Codex sign-in past its `credential_expires_at` is refused before
+  anything is sent, reserved or recorded, with 502 `credential_expired` and
+  `x-should-retry: false`, telling the borrower to ask the lender to open OpenCode. After a
+  `credential_expired` or `credential_rejected`, on any kind of provider, the owner gets one
+  `provider_credential_problem` notification, "Provider needs attention", whose subject is the
+  provider; setting the credential again re-arms it. The SDK accepts the new kind and subject,
+  the dashboard lists and toasts it, and the OpenCode plugin toasts it.
+- **Server, proxy:** ChatGPT Codex requests are always streamed upstream, as OpenCode does,
+  and collected back into one response for a client that did not ask to stream, capped at
+  10 MiB like any non-stream body. Every Codex request body is sent zstd-compressed, since the
+  backend refuses large uncompressed bodies; other kinds still send plain JSON. The server now
+  depends on `github.com/klauspost/compress`, for its zstd package only.
+- **Server, sharing:** the Codex backend takes no output limit, so a share of a Codex
+  provider cannot promise one: `max_output_tokens` on a share, a share request or a
+  counter-offer is 400 `validation_failed`. The dashboard's share and request forms still
+  offer the field, so a value there is refused; `/borrow` does not offer it. On a USD-limited
+  share, a Codex request reserves the model's maximum output (128,000 tokens for each seeded
+  Codex model), or the share's whole remaining USD for a model the server does not know.
+- **OpenCode plugin:** providers can now be registered from the plugin. `/lend` → **Share a
+  provider from OpenCode** lists the OpenCode providers the server can serve: an Anthropic or
+  OpenAI API key on the official API, a provider from `opencode.json` with an https base URL
+  that OpenCode serves as OpenAI-compatible, a GitHub Copilot or ChatGPT Codex sign-in, and an
+  OpenCode Go key. It registers the chosen one as a private provider with its chat models (at
+  most 100, all ticked) and continues into sharing it; a provider already registered with the
+  same kind, name and base URL is reused without sending the key again. For a sign-in, only
+  the access token or key is sent, never the refresh token, and the confirmation says the login
+  will be shared and that the provider's terms may not allow it. Keys OpenCode reads from
+  environment variables, plain-http providers and other sign-ins are listed as not shared, with
+  the reason. It needs OpenCode 2.4.4 and is TUI-only. Before, providers could be registered
+  only on the dashboard.
+- **OpenCode plugin:** while the TUI runs with a session token, it checks OpenCode's ChatGPT
+  Codex sign-in every 60 seconds and sends the server the renewed token and expiry for each
+  Codex provider it registered or reused, backing off up to 16 minutes after failures.
+  Borrowers can use a Codex share only while the owner's OpenCode runs. The desktop app does
+  not keep a Codex sign-in fresh.
+- **Server, accounting:** a rate card can price by prompt length (migration `0012`): a request
+  is priced wholly at the one tier its prompt falls in, counting cached input and cache writes
+  as each maker does, and a usage event's `pricing.version` names the tier, such as
+  `<version>; tier ≤100000`. A reservation is priced at the dearest tier the request's prompt
+  could reach, so a long prompt never reserves at the lower tier's rates.
+- **Server, accounting:** built-in rate cards now cover OpenAI API models and the models GitHub
+  Copilot, ChatGPT Codex and OpenCode Go serve, at each maker's standard list price, beside the
+  Anthropic ones: 110 cards in all. Claude Haiku 5.5 is priced by prompt length (up to and over
+  100,000 tokens), as are OpenAI's long-context and xAI's long-prompt models; Gemini 3.8 Flash's
+  price change on 2027-01-01 is a second, dated card. A model with no verifiable maker price
+  still has no card, so its usage stays unpriced and a USD-limited share refuses it with 403
+  `pricing_unavailable`. Before, only Anthropic API models had built-in rate cards.
+- **Server, proxy, OpenCode plugin:** `/v1/models` items carry `capabilities` (`tools`,
+  `image_input`, `context_tokens` and `max_output_tokens`) for models in the server's built-in
+  table: Anthropic API models, and the ChatGPT Codex and OpenCode Go models whose maker
+  publishes both limits; three Codex models take the smaller context Codex gives them by
+  default. GitHub Copilot models have none, since Copilot may serve lower limits. The plugin
+  hands them to OpenCode, so it stops sending images or oversized prompts to a model that
+  refuses them; a model without them keeps OpenCode's defaults.
+- **Dashboard:** subscription providers are named GitHub Copilot, ChatGPT (Codex) and OpenCode
+  Go on Lend and Borrow. Add provider still offers only the pay-per-use kinds; editing a
+  subscription provider changes only its name and visibility, and its row does not offer to
+  re-enter the credential, which comes from the owner's OpenCode.
+- **OpenCode plugin:** `/splitwise` → Settings sets the server URL, API key and session token,
+  and applies a change without restarting OpenCode. It checks a pasted key or token with the
+  server before saving, asking "Save anyway?" when the server can't be reached, and with a
+  session but no API key it can create one for this computer. The toast after a change says
+  when the provider could not be reloaded or its models refreshed, and that the old models were
+  kept. Settings are saved to `$XDG_DATA_HOME/token-splitwise/plugin.json` (by default under
+  `~/.local/share`) with mode 0600; environment variables still win. A saved key or token is
+  used only with the server it was saved for, and moving to another server or forgetting the
+  settings signs the saved session out and revokes the key this computer created. The file is
+  ignored, with a warning naming the reason, if it is a symlink, owned by another user, readable
+  by others, over 16 KiB or not valid. Without a working setup, `/splitwise`, `/borrow`, `/lend`
+  and `/friends` open Settings instead of failing.
+- **OpenCode plugin:** `/friends` answers, sends and removes friend requests and friends, and
+  manages groups: list members, add a friend, remove a member or leave, and create a group. A
+  sent request cannot be withdrawn. The friend and group hints in `/borrow` and `/lend` now
+  name it after the dashboard. TUI-only.
+- **OpenCode plugin:** `/borrow` Ask takes an optional message to the owner, of up to 500
+  characters, and under Advanced a UTC start time, request limit and per-request output cap
+  (none for a ChatGPT Codex provider). A request the owner countered shows their terms and can
+  be accepted or declined from `/borrow`; a row too narrow for every term ends with how many
+  more there are, and the confirmation lists them all.
+- **OpenCode plugin:** `/lend` → Your shares → Modify changes a scheduled, active, paused or
+  exhausted share's models, period and USD limit, sending only what changed; a blank limit
+  removes it. Approval mode is still changed on the dashboard.
+- **OpenCode plugin:** `/splitwise` Settle up lists the groups you owe beside friends and
+  records a payment to a member in that group; Settlements names the group a payment was made
+  in. Activity lists your recent notifications, up to 200, without marking them read.
+- **OpenCode plugin:** the OpenCode desktop app shows Token Splitwise notifications, with a
+  session token, and configuration warnings as toasts, asks for attention on a share request,
+  and adds **Open Token Splitwise dashboard** to its command palette. Notifications that
+  arrived while the app was closed are counted, not shown one by one, and nothing is marked
+  read. The commands stay TUI-only, and the web UI still loads only the provider. The session
+  token and API key never reach the app's window.
+- **OpenCode plugin, Dashboard:** with a session token, the plugin reports OpenCode's theme and
+  light or dark mode to the server: the TUI's `/theme` choice, checked every 5 seconds, and the
+  desktop app's saved theme. Settings › Appearance in the dashboard has Mode, Theme and a Match
+  OpenCode setting that follows the last report, saying what it follows, such as "Following
+  OpenCode: Catppuccin, dark". A theme the dashboard has no palette for applies the mode only.
+  Picking a theme or mode by hand turns Match off. The sign-in and sign-up pages drop the
+  followed theme, since the next account may be someone else's.
+- **Dashboard:** a command palette, opened with mod+K or the Search button in the header, goes
+  to any page or Settings tab, toggles the sidebar and picks a mode or theme. Mod+, opens
+  Settings and mod+B toggles the sidebar; shortcuts are ignored while typing in a field, and
+  the sidebar toggle's tooltip shows its shortcut.
+- **Docs:** the project is licensed under the GNU Affero General Public License v3.0 only
+  (`AGPL-3.0-only`). `LICENSE` holds the unmodified text, every workspace package declares it,
+  and the README says what it asks of anyone who runs a modified version as a service.
+  Third-party code keeps its own licence. Before, no licence had been chosen.
+- **Deploy:** the Docker image ships `LICENSE` and `THIRD_PARTY_NOTICES.md`, read-only, in
+  `/app/licenses/`, and a guard test fails if the final stage stops copying either.
+  `THIRD_PARTY_NOTICES.md` now carries the full licence text of everything linked into the
+  server binary or rendered into the dashboard build.
+- **Server, Tests and CI:** `TS_UPSTREAM_TEST_BASE_URL`, for tests only, sends every provider
+  with a fixed or default upstream base to a mock, keeping each kind's path; a stored
+  `base_url` is never replaced. The server refuses to start unless it is an absolute http(s)
+  URL on a loopback host, with no credentials, query or fragment, whose `host:port` is also in
+  `TS_UPSTREAM_ALLOW_INSECURE_HOSTS`, and logs a warning while it is set. Never set it in a
+  deployment; a guard test fails if a deploy file, `.env.example` or Compose file mentions it.
+- **Tests and CI:** `tests/scripts/dashboard-csp-smoke.sh` builds the dashboard, serves it
+  through the real server and loads it in headless Firefox under the server's CSP: sign-in,
+  every main page, a dialog and a toast. A CSP violation, console error or request off the
+  loopback host fails it. CI runs it in black-box shard 1, and `gate.sh` runs it with
+  `GATE_DASHBOARD_CSP=1`; `FIREFOX` picks the browser.
+
 
 ### Changed
 
@@ -267,6 +407,28 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   "gpt-4o · Alice's Mock OpenAI", and `/borrow`, `/lend` and `/splitwise` rows put the
   amount, state or provider before people's names, so OpenCode's row width cuts names rather
   than facts.
+**Server, proxy:** a provider that answers 401 or 403 now gets 502 `credential_rejected`
+  with `x-should-retry: false`, telling the borrower to ask the lender to re-enter or reconnect
+  the credential, instead of a retryable 502 `upstream_error`. As before, the provider's
+  answer is not passed on and the request costs nothing. Other upstream statuses are
+  unchanged.
+- **Dashboard:** the dashboard looks closer to OpenCode's desktop app: Inter at 14px, smaller
+  corners, 32px buttons, fields and tabs without resting shadows, borders instead of card
+  shadows, themed scrollbars and a tighter sidebar. Each page has one 48px header bar with the
+  page title, its actions and Search, instead of a large title and subtitle. Content is at most
+  1080px wide, 720px in Settings. Dialogs are 480px, or 680px for share terms, with the header
+  and footer kept in view; toasts are 320px wide and each has a close button.
+- **Dashboard:** friends, friend requests, groups, members, API keys, Lend's providers, shares
+  and requests, Borrow's providers and requests, notifications and Splitwise balances are
+  lists of rows instead of tables, so nothing scrolls sideways on a 375px screen. Each row
+  shows at most one action and puts the rest in its "···" menu. Splitwise's totals are one row
+  of figures, its ledgers keep each entry on one line, and Activity shows token counts as 2.6M
+  or 812.4K, with the exact counts one press or tap away. Notifications lead with their
+  message, and unread ones are bold with a dot.
+- **Dashboard:** empty, error and loading states sit where the first row would, in the rows'
+  own shape. Try again shows a spinner while it retries, and is offered only where a retry can
+  work: not for a 401, 403 or 404.
+
 
 ### Removed
 
@@ -346,7 +508,6 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   cancelled and the provider's open share requests are declined.
 - **Dashboard:** after the event stream reconnects, every list an event can change is
   refetched, not only notifications, so changes made while it was down appear.
-- **Dashboard:** Lend's incoming requests table fits at 1280px, with Decline in view.
 - **Dashboard:** a request rejected with 400 `validation_failed` now names each rejected
   field and why, for example `Ends at: must be in the future.`, instead of `request
   validation failed`. The provider dialog, which shows these next to their fields, no longer
@@ -411,7 +572,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **OpenCode plugin:** notification toasts show bodies of up to 320 characters whole, so the
   longest share notices are not cut.
 - **OpenCode plugin:** `/borrow` on a request the owner countered says they proposed
-  different terms, to accept or decline in the dashboard. Before, it said you had already
+  different terms and offers to accept or decline them. Before, it said you had already
   asked and would be notified of their decision.
 - **SDK:** the `/api/events` reader waits at most 5 minutes when the stream answers 429 with
   a longer `Retry-After`. Before, a `Retry-After` of a day paused OpenCode's notifications
@@ -458,6 +619,27 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Dashboard:** a table too wide for the screen, such as on a phone, shows a fade at its
   edge and "Scroll for more" until scrolled to the end, and can be scrolled from the
   keyboard. A table that fits is unchanged.
+**OpenCode plugin:** the notifier no longer resumes from another account's place in the
+  event stream after OpenCode starts with a different session token or server, which replayed
+  that account's old notifications or skipped its own. A first start with nothing unread now
+  saves its place, so the next start shows what arrived while OpenCode was closed instead of
+  only counting it.
+- **OpenCode plugin:** lists the plugin filters or searches read every page, up to 10, so a
+  payment awaiting you behind 50 settlements, or a group past the first page in `/lend`, is no
+  longer left out. A list cut short says so in its title.
+- **OpenCode plugin:** list rows fit the dialog OpenCode draws for the terminal's width, so
+  below 90 or 118 columns details are dropped whole instead of cut mid-word.
+- **Dashboard:** share requests name their provider "Name unavailable" when the provider list
+  fails to load, instead of "Unknown provider", and their actions say "your provider" or
+  "Ana's provider".
+- **Dashboard:** a group admin is no longer offered Remove on another admin's row, which the
+  server refused with 403; an owner may remove anyone else, an admin only plain members.
+- **Dashboard:** a wide Splitwise ledger no longer makes the whole page scroll sideways at
+  768px and 1024px, which pushed Settle up and Search off screen.
+- **Dashboard:** keyboard focus stays in the list after marking a notification read, and in
+  the page section after Try again or Load more succeeds, instead of falling to the top of the
+  page.
+
 
 ### Security
 
@@ -479,6 +661,22 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `secrets/` and `node_modules` at any depth, not only at the repository root. Before, a
   `src/dashboard/.env` or a `src/server/*.key` was copied into a build stage and its cache;
   the final image never held them.
+**Server, notifications:** resuming `/api/events` from another user's notification id, by
+  `Last-Event-ID` or `last_event_id`, replays nothing, as for an id never issued. Before, it
+  replayed the caller's own notifications from that id's time, and showed whether the id
+  existed.
+- **Server:** a Codex provider's account id is encrypted like its credential, under
+  its own associated data, never returned and wiped when the provider is deleted. The OpenCode
+  plugin scrubs the key, token and account id from a refused registration's message.
+- **OpenCode plugin:** a provider or group shown by its id in `/borrow`, for want of a name, has
+  terminal control, bidi and newline characters removed, as names already did.
+
+### Install and upgrade
+
+- The server applies migrations `0010` (theme `source`), `0011` (subscription provider kinds,
+  their credential columns and `provider_credential_problem`) and `0012` (prompt-tiered rate
+  cards and a usage event's tier) at startup. Existing providers get `credential_type`
+  `api_key`, and existing rate cards and usage events are unchanged.
 
 ## [0.1.3] - 2026-12-04
 
