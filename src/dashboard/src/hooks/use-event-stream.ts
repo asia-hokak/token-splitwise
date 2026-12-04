@@ -31,6 +31,8 @@ const everyAffectedQuery = [
 ]
 
 const MAX_RECONNECT_DELAY_MS = 30_000
+// The server caps streams per user, and a refused EventSource cannot see why.
+const REFUSALS_BEFORE_WARNING = 3
 export const SEEN_IDS_CAP = 500
 
 // Delivery is at least once and up to 10 s out of id order, so a repeat is
@@ -63,6 +65,7 @@ export function useEventStream() {
     let source: EventSource | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let failures = 0
+    let warned = false
     let disposed = false
 
     const invalidate = (key: string) =>
@@ -110,14 +113,22 @@ export function useEventStream() {
     }
 
     const reconnectUnlessSignedOut = async () => {
+      let apiReachable = true
       try {
         await queryClient.fetchQuery({ ...meQueryOptions, staleTime: 0 })
       } catch (error) {
         if (isUnauthorized(error)) return
+        apiReachable = false
       }
       if (disposed) return
       const delay = Math.min(1000 * 2 ** failures, MAX_RECONNECT_DELAY_MS)
       failures += 1
+      if (apiReachable && !warned && failures >= REFUSALS_BEFORE_WARNING) {
+        warned = true
+        toast.warning(
+          'Live updates are paused. Close other Token Splitwise tabs or reload this one.'
+        )
+      }
       timer = setTimeout(connect, delay)
     }
 

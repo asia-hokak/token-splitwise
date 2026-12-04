@@ -185,6 +185,30 @@ describe('deduplicating at-least-once delivery', () => {
     unmount()
   })
 
+  test('a third refused stream in a row says live updates are paused', async () => {
+    const { unmount } = renderStream()
+    const paused =
+      'Live updates are paused. Close other Token Splitwise tabs or reload this one.'
+    const refuse = async (index: number) => {
+      await waitFor(
+        () => expect(FakeEventSource.instances.length).toBe(index + 1),
+        { timeout: 3000 }
+      )
+      const stream = FakeEventSource.instances[index]
+      if (stream) stream.readyState = FakeEventSource.CLOSED
+      act(() => stream?.onerror?.())
+    }
+
+    await refuse(0)
+    await refuse(1)
+    await settle()
+    expect(screen.queryAllByText(paused).length).toBe(0)
+
+    await refuse(2)
+    await waitFor(() => expect(screen.queryAllByText(paused).length).toBe(1))
+    unmount()
+  }, 10_000)
+
   test('remembers only the most recent ids, oldest forgotten first', () => {
     const { invalidations, unmount } = renderStream()
     const [stream] = FakeEventSource.instances
