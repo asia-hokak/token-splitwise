@@ -2,6 +2,7 @@ import {
   type ApiClient,
   ApiError,
   type Money,
+  type Notification,
   type components,
   formatAmount,
   toNano,
@@ -19,6 +20,7 @@ import {
   success,
   usd,
 } from './format'
+import { notificationText } from './notifier'
 import { SETTINGS, SETTINGS_OPTION } from './settings'
 import type { SelectOption, Ui } from './tui'
 
@@ -38,6 +40,7 @@ interface Debt {
 }
 
 export const LIST_LIMIT = 50
+export const ACTIVITY_PAGES = 4
 // The contract's largest page: a settlement's group missing from it is named as one you left.
 const GROUPS_LIMIT = 100
 export const AWAITING_YOU = 'Waiting for your confirmation'
@@ -59,6 +62,11 @@ export async function splitwise(
         title: 'Expenses',
         value: showExpenses,
         description: 'Recent usage with tokens and pricing',
+      },
+      {
+        title: 'Activity',
+        value: showActivity,
+        description: 'Recent notifications, newest first',
       },
       {
         title: 'Settle up',
@@ -251,6 +259,53 @@ async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
       ? `Confirmed: ${from} paid you ${amount}.`
       : `Rejected ${from}'s payment of ${amount}.`
   )
+}
+
+async function showActivity(ui: Ui, client: ApiClient): Promise<void> {
+  const items: Notification[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < ACTIVITY_PAGES; page++) {
+    const { items: batch, next_cursor } = await unwrap(
+      client.GET('/notifications', {
+        params: { query: { limit: LIST_LIMIT, ...(cursor && { cursor }) } },
+      })
+    )
+    items.push(...batch)
+    cursor = next_cursor ?? undefined
+    if (cursor === undefined) break
+  }
+  if (items.length === 0) {
+    info(ui, 'Activity', 'No notifications yet.')
+    return
+  }
+  const details = await selectWide(
+    ui,
+    {
+      title:
+        cursor === undefined
+          ? 'Activity'
+          : `Activity (latest ${items.length}; the dashboard has the rest)`,
+      placeholder: 'Search notifications',
+      options: items.map(activityChoice),
+    },
+    'xlarge'
+  )
+  if (details !== undefined) {
+    await ui.dialog.alert({ title: 'Activity', message: details })
+  }
+}
+
+export function activityChoice(
+  notification: Notification
+): SelectOption<string> {
+  const { title, body } = notificationText(notification)
+  const footer = day(notification.created_at)
+  return {
+    title,
+    value: [title, footer, body].filter(Boolean).join('\n'),
+    ...(body !== '' && { description: body }),
+    footer,
+  }
 }
 
 function listTitle(title: string, nextCursor: string | null | undefined) {

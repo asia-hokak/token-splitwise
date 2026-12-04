@@ -246,9 +246,18 @@ function burstToast(burst: readonly Notification[]): Toast {
     : { title: APP, message: `${title} ${more}`, variant: 'info' }
 }
 
+export function notificationText(notification: Notification): {
+  title: string
+  body: string
+} {
+  return {
+    title: plain(notification.title, 'New notification', TITLE_CHARS),
+    body: plain(notification.body, '', BODY_CHARS),
+  }
+}
+
 function notificationToast(notification: Notification): Toast {
-  const title = plain(notification.title, 'New notification', TITLE_CHARS)
-  const body = plain(notification.body, '', BODY_CHARS)
+  const { title, body } = notificationText(notification)
   return body === ''
     ? { title: APP, message: title, variant: 'info' }
     : { title, message: body, variant: 'info' }

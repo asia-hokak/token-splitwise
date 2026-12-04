@@ -745,6 +745,7 @@ describe('openSplitwise', () => {
     expect(shown[0]?.options?.map((option) => option.title)).toEqual([
       'Balances',
       'Expenses',
+      'Activity',
       'Settle up',
       'Settlements',
       'Settings',

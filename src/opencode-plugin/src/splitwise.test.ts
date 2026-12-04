@@ -1,9 +1,12 @@
-import type { components } from '@token-splitwise/sdk'
+import type { Notification, components } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
 import { selectWide } from './format'
+import { notificationText } from './notifier'
 import {
+  ACTIVITY_PAGES,
   AWAITING_YOU,
   LIST_LIMIT,
+  activityChoice,
   balanceMessage,
   settlementChoices,
   splitwise,
@@ -99,11 +102,26 @@ const alpha: Group = {
   created_at: '2026-01-01T00:00:00Z',
 }
 
+function notice(id: string, extra: Partial<Notification> = {}): Notification {
+  return {
+    id,
+    kind: 'settlement_proposed',
+    title: 'Payment to confirm',
+    body: 'Bob says they paid you 1.25 USD. Confirm or reject it.',
+    created_at: '2026-12-03T10:00:00Z',
+    ...extra,
+  }
+}
+
 interface Fixture {
   balances?: BalanceSummary
   usage?: UsageEvent[]
   settlements?: Settlement[]
   members?: (typeof me)[]
+  notifications?: (cursor: string | null) => {
+    items: Notification[]
+    next_cursor: string | null
+  }
   nextCursor?: string | null
   onPost?: (request: Request) => Response
 }
@@ -113,6 +131,7 @@ function server({
   usage: events = [],
   settlements = [],
   members = [me, bob],
+  notifications = () => ({ items: [], next_cursor: null }),
   nextCursor = null,
   onPost = (request) =>
     Response.json(settlement({ status: 'confirmed' }), {
@@ -139,6 +158,10 @@ function server({
         })),
         next_cursor: null,
       })
+    if (route === 'GET /api/notifications')
+      return Response.json(
+        notifications(new URL(request.url).searchParams.get('cursor'))
+      )
     if (request.method === 'POST') return onPost(request)
     return Response.json(
       { error: { code: 'not_found', message: 'not found' } },
@@ -423,6 +446,7 @@ describe('/splitwise', () => {
     expect(shown[0]?.options?.map((option) => option.title)).toEqual([
       'Balances',
       'Expenses',
+      'Activity',
       'Settle up',
       'Settlements',
       'Settings',
@@ -836,4 +860,123 @@ describe('/splitwise', () => {
       expect(toasts[0]?.message).not.toContain('\u001b')
     }
   )
+
+  test('Activity lists notifications newest first, as the notifier words them', async () => {
+    const items = [
+      notice('n2', { title: `Payment${RLO} confirmed`, body: undefined }),
+      notice('n1', { created_at: '2026-12-02T08:00:00Z' }),
+    ]
+    const { ctx, shown, toasts } = fakeContext(['Activity', undefined])
+    const { fetchImpl } = server({
+      notifications: () => ({ items, next_cursor: null }),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expect(shown[1]?.title).toBe('Activity')
+    expect(
+      shown[1]?.options?.map(({ title, description, footer }) => ({
+        title,
+        description,
+        footer,
+      }))
+    ).toEqual([
+      {
+        title: 'Payment confirmed',
+        description: undefined,
+        footer: '2026-12-03 10:00 UTC',
+      },
+      {
+        title: 'Payment to confirm',
+        description: 'Bob says they paid you 1.25 USD. Confirm or reject it.',
+        footer: '2026-12-02 08:00 UTC',
+      },
+    ])
+    expect(activityChoice(items[1]!)).toMatchObject({
+      title: notificationText(items[1]!).title,
+      description: notificationText(items[1]!).body,
+    })
+    expect(toasts).toEqual([])
+  })
+
+  test('picking an Activity entry shows all of it', async () => {
+    const { ctx, shown } = fakeContext(['Activity', 'Payment to confirm'])
+    const { fetchImpl } = server({
+      notifications: () => ({ items: [notice('n1')], next_cursor: null }),
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expect(shown[2]).toEqual({
+      kind: 'alert',
+      title: 'Activity',
+      message: [
+        'Payment to confirm',
+        '2026-12-03 10:00 UTC',
+        'Bob says they paid you 1.25 USD. Confirm or reject it.',
+      ].join('\n'),
+    })
+  })
+
+  test('Activity follows next_cursor and stops after a bounded number of pages', async () => {
+    const { ctx, shown } = fakeContext(['Activity', undefined])
+    const { fetchImpl, requests } = server({
+      notifications: (cursor) => {
+        const page = Number(cursor ?? '0')
+        return { items: [notice(`n${page}`)], next_cursor: String(page + 1) }
+      },
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    const lists = requests
+      .filter((request) => request.url.includes('/api/notifications'))
+      .map((request) => new URL(request.url).searchParams)
+    expect(lists.map((query) => query.get('cursor'))).toEqual([
+      null,
+      ...Array.from({ length: ACTIVITY_PAGES - 1 }, (_, i) => String(i + 1)),
+    ])
+    expect(
+      lists.every((query) => query.get('limit') === String(LIST_LIMIT))
+    ).toBe(true)
+    expect(lists.every((query) => query.get('unread') === null)).toBe(true)
+    expect(shown[1]?.title).toBe(
+      `Activity (latest ${ACTIVITY_PAGES}; the dashboard has the rest)`
+    )
+    expect(shown[1]?.options).toHaveLength(ACTIVITY_PAGES)
+  })
+
+  test('Activity with no notifications says so', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Activity'])
+    const { fetchImpl } = server()
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expect(shown).toHaveLength(1)
+    expect(toasts).toEqual([
+      { title: 'Activity', message: 'No notifications yet.', variant: 'info' },
+    ])
+  })
+
+  test('Activity never marks anything read', async () => {
+    const unread = [notice('n2'), notice('n1')]
+    const { fetchImpl, requests } = server({
+      notifications: (cursor) =>
+        cursor === null
+          ? { items: unread.slice(0, 1), next_cursor: 'c2' }
+          : { items: unread.slice(1), next_cursor: null },
+    })
+    for (const answer of [undefined, 'Payment to confirm']) {
+      const { ctx } = fakeContext(['Activity', answer])
+      await runCommand(ctx, ENV, fetchImpl, splitwise)
+    }
+
+    expect(requests.length).toBeGreaterThan(0)
+    expect(requests.map((request) => request.method)).not.toContain('POST')
+    expect(
+      requests.filter((request) =>
+        new URL(request.url).pathname.startsWith('/api/notifications/read')
+      )
+    ).toEqual([])
+  })
 })
