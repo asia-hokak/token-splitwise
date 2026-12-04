@@ -215,3 +215,19 @@ func TestRecordUsagePricesWithACardInsertedAfterStartup(t *testing.T) {
 		t.Fatalf("newest event = %+v, %v", events, err)
 	}
 }
+
+func TestLoadRateCardsAcceptsSubscriptionKinds(t *testing.T) {
+	pool := storagetest.NewDB(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, kind := range []string{"github_copilot", "chatgpt_codex", "opencode_go"} {
+		card := testCard("m", "v1", t0)
+		card.ProviderKind = kind
+		if err := ledger.LoadRateCards(ctx, pool, []accounting.RateCard{card}); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if got, _, err := ledger.LookupRateCard(ctx, pool, kind, "m", t0); err != nil || got == nil {
+			t.Fatalf("%s: lookup = %v, %v", kind, got, err)
+		}
+	}
+}

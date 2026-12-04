@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -168,6 +169,79 @@ func TestSchemaConstraints(t *testing.T) {
 		}
 		for _, url := range []string{"ftp://example.com/v1", "example.com/v1"} {
 			requireViolation(t, f.exec(insertCompatible, f.bob, url), checkViolation, "providers_base_url_scheme")
+		}
+	})
+
+	t.Run("provider credential notice about a provider is allowed", func(t *testing.T) {
+		if err := f.exec(`INSERT INTO notifications (user_id, kind, title, subject_type, subject_id)
+			VALUES ($1, 'provider_credential_problem', 't', 'provider', $2)`, f.bob, f.provider); err != nil {
+			t.Fatal(err)
+		}
+		requireViolation(t, f.exec(`INSERT INTO notifications (user_id, kind, title, subject_type, subject_id)
+			VALUES ($1, 'share_expired', 't', 'group', $2)`, f.bob, f.provider), checkViolation, "notifications_subject_type_check")
+	})
+
+	t.Run("subscription provider columns must match the kind", func(t *testing.T) {
+		const insert = `INSERT INTO providers (owner_id, kind, display_name, base_url, credential_ciphertext,
+			credential_nonce, credential_key_version, subscription, credential_type, credential_expires_at,
+			credential_account_id_ciphertext, credential_account_id_nonce, wire_apis)
+			VALUES ($1, $2, 'p', $3, '\x01', '\x02', 1, $4, $5, $6, $7, $7, $8)`
+		var (
+			expires = time.Now()
+			account = []byte{1}
+		)
+		ok := []struct {
+			kind    string
+			baseURL any
+			oauth   bool
+			expires any
+			account any
+			wire    any
+		}{
+			{"github_copilot", nil, true, nil, nil, nil},
+			{"github_copilot", "https://api.githubcopilot.com", true, nil, nil, nil},
+			{"chatgpt_codex", "https://chatgpt.com/backend-api/codex", true, expires, account, nil},
+			{"opencode_go", nil, false, nil, nil, `{"m": "responses"}`},
+		}
+		credentialType := func(oauth bool) string {
+			if oauth {
+				return "oauth"
+			}
+			return "api_key"
+		}
+		for _, c := range ok {
+			if err := f.exec(insert, f.bob, c.kind, c.baseURL, true, credentialType(c.oauth), c.expires, c.account, c.wire); err != nil {
+				t.Fatalf("%s: %v", c.kind, err)
+			}
+		}
+		for _, c := range []struct {
+			name, kind   string
+			baseURL      any
+			subscription bool
+			oauth        bool
+			expires      any
+			account      any
+			wire         any
+			constraint   string
+		}{
+			{"go with a base_url", "opencode_go", "https://opencode.ai/inference/go", true, false, nil, nil, `{}`, "providers_base_url_by_kind"},
+			{"anthropic with a base_url", "anthropic", "https://api.anthropic.com", false, false, nil, nil, nil, "providers_base_url_by_kind"},
+			{"copilot not a subscription", "github_copilot", nil, false, true, nil, nil, nil, "providers_subscription_kinds"},
+			{"copilot with an api key", "github_copilot", nil, true, false, nil, nil, nil, "providers_credential_type_by_kind"},
+			{"openai with oauth", "openai", nil, false, true, nil, nil, nil, "providers_credential_type_by_kind"},
+			{"codex without an expiry", "chatgpt_codex", nil, true, true, nil, account, nil, "providers_expiry_iff_codex"},
+			{"copilot with an expiry", "github_copilot", nil, true, true, expires, nil, nil, "providers_expiry_iff_codex"},
+			{"codex without an account id", "chatgpt_codex", nil, true, true, expires, nil, nil, "providers_account_id_iff_codex"},
+			{"go with an account id", "opencode_go", nil, true, false, nil, account, `{}`, "providers_account_id_iff_codex"},
+			{"go without wire apis", "opencode_go", nil, true, false, nil, nil, nil, "providers_wire_apis_iff_go"},
+			{"go with a wire api list", "opencode_go", nil, true, false, nil, nil, `[]`, "providers_wire_apis_iff_go"},
+			{"copilot with wire apis", "github_copilot", nil, true, true, nil, nil, `{}`, "providers_wire_apis_iff_go"},
+		} {
+			err := f.exec(insert, f.bob, c.kind, c.baseURL, c.subscription, credentialType(c.oauth), c.expires, c.account, c.wire)
+			if err == nil {
+				t.Fatalf("%s: accepted", c.name)
+			}
+			requireViolation(t, err, checkViolation, c.constraint)
 		}
 	})
 
