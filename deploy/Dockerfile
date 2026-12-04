@@ -3,10 +3,15 @@
 FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS dashboard
 WORKDIR /build
 
+# Manifests first, so a source-only change reuses the install layer.
 COPY package.json bun.lock ./
+COPY src/sdk/package.json ./src/sdk/
+COPY src/dashboard/package.json ./src/dashboard/
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile
+
 COPY src/sdk/ ./src/sdk/
 COPY src/dashboard/ ./src/dashboard/
-RUN bun install --frozen-lockfile && bun run --cwd src/dashboard build
+RUN bun run --cwd src/dashboard build
 
 FROM golang:1.27@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS server
 WORKDIR /build/server
