@@ -360,8 +360,8 @@ func TestSweeperAndUsableModels(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m := models[0]; m.ProviderDisplayName != "Alice Claude" || m.Own != own {
-			t.Fatalf("%s model = %+v, want provider display name Alice Claude and own %t", m.ID, m, own)
+		if m := models[0]; m.ProviderDisplayName != "Alice Claude" || m.Own != own || m.ProviderKind != kindAnthropic {
+			t.Fatalf("%s model = %+v, want provider display name Alice Claude, own %t and kind %s", m.ID, m, own, kindAnthropic)
 		}
 	}
 
