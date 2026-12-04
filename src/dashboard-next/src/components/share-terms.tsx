@@ -5,6 +5,20 @@ import { formatCount, formatPeriod } from '@/lib/format'
 
 type ShareTerms = components['schemas']['ShareTerms']
 
+export function formatLimits({
+  usd_limit,
+  request_limit,
+}: Pick<ShareTerms, 'usd_limit' | 'request_limit'>) {
+  if (!usd_limit && request_limit === undefined) return 'No cap'
+  return (
+    <>
+      Limit {usd_limit && <Money value={usd_limit} />}
+      {usd_limit && request_limit !== undefined && ', '}
+      {request_limit !== undefined && `${formatCount(request_limit)} requests`}
+    </>
+  )
+}
+
 export function ShareTermsSummary(props: { terms: ShareTerms }) {
   return (
     <dl class='grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-[6px] border border-v2-border-border-base p-3 text-[13px] text-v2-text-text-base'>

@@ -85,20 +85,6 @@ export function formatPeriod(terms: Pick<ShareTerms, 'starts_at' | 'ends_at'>) {
     : `Until ${end}`
 }
 
-// React rendered the limit with <Money> (exact); this is text, so the amount
-// is rounded to cents like every default money display.
-export function formatLimits({
-  usd_limit,
-  request_limit,
-}: Pick<ShareTerms, 'usd_limit' | 'request_limit'>) {
-  if (!usd_limit && request_limit === undefined) return 'No cap'
-  const parts = [
-    usd_limit && (formatUsd(usd_limit.amount) ?? '—'),
-    request_limit !== undefined && `${formatCount(request_limit)} requests`,
-  ].filter(Boolean)
-  return `Limit ${parts.join(', ')}`
-}
-
 export const providerKindLabels: Record<
   components['schemas']['ProviderKind'],
   string
