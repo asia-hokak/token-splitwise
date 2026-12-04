@@ -879,6 +879,7 @@ export interface components {
         GroupWrite: {
             /** @description Must not be blank. */
             name: string;
+            /** @description May be empty, but not only whitespace. */
             description?: string;
         };
         Group: {
