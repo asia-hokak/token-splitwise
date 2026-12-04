@@ -195,6 +195,14 @@ export async function allPages<Item>(
   return { items, next_cursor: cursor ?? null }
 }
 
+export function listAll<Item>(
+  fetchPage: (query: { limit: number; cursor?: string }) => Promise<Page<Item>>,
+  limit = PAGE_LIMIT,
+  maxPages = MAX_PAGES
+): Promise<Page<Item>> {
+  return allPages((cursor) => fetchPage({ limit, cursor }), maxPages)
+}
+
 export function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`
 }

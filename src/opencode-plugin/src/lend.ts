@@ -8,12 +8,12 @@ import { forGroup, pickTerms } from './borrow'
 import {
   PAGE_LIMIT,
   type Page,
-  allPages,
   count,
   day,
   firstPage,
   info,
   label,
+  listAll,
   modelSummary,
   plain,
   selectWide,
@@ -66,20 +66,8 @@ interface Recipient {
 
 export async function lend(ui: Ui, client: ApiClient): Promise<void> {
   const [providers, shares, requests] = await Promise.all([
-    allPages((cursor) =>
-      unwrap(
-        client.GET('/providers', {
-          params: { query: { limit: PAGE_LIMIT, cursor } },
-        })
-      )
-    ),
-    allPages((cursor) =>
-      unwrap(
-        client.GET('/shares', {
-          params: { query: { limit: PAGE_LIMIT, cursor } },
-        })
-      )
-    ),
+    listAll((query) => unwrap(client.GET('/providers', { params: { query } }))),
+    listAll((query) => unwrap(client.GET('/shares', { params: { query } }))),
     unwrap(
       client.GET('/share-requests', {
         params: {
@@ -208,20 +196,8 @@ async function pickRecipient(
   provider: string
 ): Promise<Recipient | undefined> {
   const [friends, groups] = await Promise.all([
-    allPages((cursor) =>
-      unwrap(
-        client.GET('/friends', {
-          params: { query: { limit: PAGE_LIMIT, cursor } },
-        })
-      )
-    ),
-    allPages((cursor) =>
-      unwrap(
-        client.GET('/groups', {
-          params: { query: { limit: PAGE_LIMIT, cursor } },
-        })
-      )
-    ),
+    listAll((query) => unwrap(client.GET('/friends', { params: { query } }))),
+    listAll((query) => unwrap(client.GET('/groups', { params: { query } }))),
   ])
   const options: SelectOption<Recipient>[] = [
     ...friends.items.map(({ user }) => ({

@@ -10,14 +10,13 @@ import {
 } from '@token-splitwise/sdk'
 import { CommandError } from './errors'
 import {
-  PAGE_LIMIT,
   type Page,
   UNKNOWN_AMOUNT,
-  allPages,
   day,
   firstPage,
   info,
   label,
+  listAll,
   parseUsd,
   plain,
   selectWide,
@@ -188,13 +187,10 @@ async function groupMember(
 ): Promise<{ id: string; name: string } | undefined> {
   const [me, page] = await Promise.all([
     unwrap(client.GET('/me')),
-    allPages((cursor) =>
+    listAll((query) =>
       unwrap(
         client.GET('/groups/{groupId}/members', {
-          params: {
-            path: { groupId: group.id },
-            query: { limit: PAGE_LIMIT, cursor },
-          },
+          params: { path: { groupId: group.id }, query },
         })
       )
     ),
@@ -217,20 +213,11 @@ async function groupMember(
 async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
   const [me, page, groups] = await Promise.all([
     unwrap(client.GET('/me')),
-    allPages((cursor) =>
-      unwrap(
-        client.GET('/settlements', {
-          params: { query: { limit: LIST_LIMIT, cursor } },
-        })
-      )
+    listAll(
+      (query) => unwrap(client.GET('/settlements', { params: { query } })),
+      LIST_LIMIT
     ),
-    allPages((cursor) =>
-      unwrap(
-        client.GET('/groups', {
-          params: { query: { limit: PAGE_LIMIT, cursor } },
-        })
-      )
-    ),
+    listAll((query) => unwrap(client.GET('/groups', { params: { query } }))),
   ])
   if (page.items.length === 0) {
     info(ui, 'Settlements', 'No settlements yet.')
@@ -278,13 +265,9 @@ async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
 }
 
 async function showActivity(ui: Ui, client: ApiClient): Promise<void> {
-  const { items, next_cursor } = await allPages(
-    (cursor) =>
-      unwrap(
-        client.GET('/notifications', {
-          params: { query: { limit: LIST_LIMIT, cursor } },
-        })
-      ),
+  const { items, next_cursor } = await listAll(
+    (query) => unwrap(client.GET('/notifications', { params: { query } })),
+    LIST_LIMIT,
     ACTIVITY_PAGES
   )
   if (items.length === 0) {
