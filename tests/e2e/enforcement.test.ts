@@ -7,6 +7,7 @@ import {
   TEST_TIMEOUT_MS,
   balances,
   befriend,
+  borrowRows,
   call,
   chat,
   expectFinal,
@@ -423,6 +424,31 @@ describe.skipIf(!BASE)("share enforcement", () => {
   );
 
   test(
+    "unfriending revokes direct shares in both directions: each grantee gets 403 share_revoked before upstream and no longer lists the share in /v1/models",
+    async () => {
+      const [a, b] = [await newUser(), await newUser()];
+      await befriend(a, b);
+      const mock = await mockUpstream();
+      const model = "e2e-enforce-unfriend";
+      const directions: Pair[] = [
+        { lender: a, borrower: b },
+        { lender: b, borrower: a },
+      ];
+      const lent = await Promise.all(directions.map((p) => lend(p, [model], { models: [model] })));
+      must(await call("DELETE", `/friends/${b.id}`, { session: a.session }), 204, "unfriend");
+      for (const [i, p] of directions.entries()) {
+        const { share, credential } = lent[i];
+        expect(await shareStatus(p, share.id)).toBe("revoked");
+        expectFinal(await chat(p.borrower.key, `${share.id}/${model}`), 403, "share_revoked");
+        expect(upstreamCalls(mock, credential)).toHaveLength(0);
+        const models = must(await call("GET", "/v1/models", { key: p.borrower.key }), 200, "list models").data;
+        expect(models.filter((m: Json) => m.id.startsWith(`${share.id}/`))).toEqual([]);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "resuming a share paused past its ends_at leaves it expired: 403 share_expired before upstream",
     async () => {
       const p = await pair();
@@ -490,6 +516,22 @@ describe.skipIf(!BASE)("share enforcement", () => {
   );
 
   test(
+    "switching an active auto share to ask takes effect at once: the next request is 403 share_requires_approval before upstream and /borrow shows the share unusable",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const model = "e2e-enforce-to-ask";
+      const lent = await lend(p, [model], { models: [model] });
+      must(await chat(p.borrower.key, `${lent.share.id}/${model}`), 200, "request before the update");
+      await updateShare(p, lent.share.id, { approval_mode: "ask" });
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_requires_approval");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+      expect(await borrowRows(p.borrower, lent.provider.id)).toEqual([{ usable: false, shareId: lent.share.id }]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "lowering usd_limit to what was spent makes the next request 402 limit_exhausted before upstream",
     async () => {
       const p = await pair();
@@ -535,6 +577,23 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const res = await patchShare(p, lent.share.id, { ends_at: endsAt(startsAt) });
       expectRejected(res, 400, "validation_failed");
       expect(res.body.error.fields?.ends_at).toBeDefined();
+      expect(await getShare(p, lent.share.id)).toEqual(before);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each(["revoked", "expired"] as const)(
+    "a share that is %s cannot be changed: PATCH is 409, also one moving ends_at into the future, and the share stays as it was",
+    async (status) => {
+      const p = await pair();
+      const model = `e2e-enforce-patch-${status}`;
+      const endsAt = status === "expired" ? Date.now() + 2_000 : Date.now() + HOUR_MS;
+      const lent = await lend(p, [model], { models: [model], ends_at: new Date(endsAt).toISOString() });
+      if (status === "revoked") must(await changeState(p, lent.share.id, "revoke"), 200, "revoke");
+      const before = await poll(`share status ${status}`, () => getShare(p, lent.share.id), (s) => s.status === status);
+      for (const body of [{ request_limit: 10 }, { ends_at: new Date(Date.now() + HOUR_MS).toISOString() }]) {
+        expectRejected(await patchShare(p, lent.share.id, body), 409);
+      }
       expect(await getShare(p, lent.share.id)).toEqual(before);
     },
     TEST_TIMEOUT_MS,
