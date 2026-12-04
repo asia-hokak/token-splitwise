@@ -588,6 +588,38 @@ describe('insecure origin', () => {
     ])
   })
 
+  test.each([
+    [
+      'plain http',
+      false,
+      'Your account is ready. Sign in over https to use it.',
+    ],
+    ['https', true, 'Your account is ready.'],
+  ])(
+    'a new account on %s is told how to use it',
+    async (_, secure, message) => {
+      setSecureContext(secure)
+      let signedIn = false
+      routes({
+        'GET /api/me': () =>
+          signedIn ? Response.json(testUser) : unauthorized(),
+        'POST /api/auth/register': () => {
+          signedIn = true
+          return session()
+        },
+      })
+      renderApp('/sign-up')
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Create an account',
+      })
+
+      fillSignUp()
+
+      await screen.findByText(message)
+    }
+  )
+
   test('a 401 during an action never says the session expired', async () => {
     setSecureContext(false)
     notificationsThenUnauthorized()

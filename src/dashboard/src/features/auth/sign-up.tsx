@@ -4,7 +4,7 @@ import { unwrap } from '@token-splitwise/sdk'
 import { Loader2 } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
-import { api, isStatus } from '@/lib/api'
+import { api, isInsecureOrigin, isStatus } from '@/lib/api'
 import { z } from '@/lib/zod'
 import { Button } from '@/components/ui/button'
 import {
@@ -72,7 +72,11 @@ export function SignUp() {
           body: { display_name, handle, password, session_mode: 'cookie' },
         })
       )
-      toast.success('Your account is ready.')
+      toast.success(
+        isInsecureOrigin()
+          ? 'Your account is ready. Sign in over https to use it.'
+          : 'Your account is ready.'
+      )
       await finishSignIn(session.user, redirect)
     } catch (error) {
       if (isStatus(error, 409)) {
