@@ -7,6 +7,7 @@ import {
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
 import { cursorPages } from '@/lib/fetch-all-pages'
+import { awaitRefreshOnSuccess } from '@/lib/query-client'
 
 export type BalanceEntry = components['schemas']['BalanceEntry']
 export type Expense = components['schemas']['Expense']
@@ -102,7 +103,8 @@ export function useCreateSettlement() {
           body,
         })
       ),
-    onSettled: invalidateLedger,
+    onSettled: (_data, error) =>
+      awaitRefreshOnSuccess(error, invalidateLedger()),
   })
 }
 
@@ -121,7 +123,8 @@ export function useRespondSettlement() {
           params: { path: { settlementId, decision } },
         })
       ),
-    onSettled: invalidateLedger,
+    onSettled: (_data, error) =>
+      awaitRefreshOnSuccess(error, invalidateLedger()),
   })
 }
 

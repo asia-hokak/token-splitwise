@@ -40,3 +40,13 @@ export function createQueryClient() {
     },
   })
 }
+
+// For onSettled: a failed mutation still refreshes, but rejects at once. Its
+// refetch often fails too, and waiting for the retries delays the error.
+// invalidateQueries never rejects, so dropping the promise is safe.
+export function awaitRefreshOnSuccess(
+  error: unknown,
+  refresh: Promise<unknown>
+) {
+  return error === null ? refresh : undefined
+}

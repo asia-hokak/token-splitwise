@@ -1,8 +1,13 @@
-import { MutationObserver, onlineManager } from '@tanstack/react-query'
+import {
+  MutationObserver,
+  QueryObserver,
+  onlineManager,
+} from '@tanstack/react-query'
 import { ApiError } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
 import { fetchAllPages } from './fetch-all-pages'
 import {
+  awaitRefreshOnSuccess,
   createQueryClient,
   queryRetryDelay,
   shouldRetryQuery,
@@ -114,6 +119,43 @@ describe('createQueryClient', () => {
       expect(await Promise.race([settled, stillPaused])).toBe('Failed to fetch')
     } finally {
       onlineManager.setOnline(true)
+    }
+  })
+
+  test('a failed mutation rejects without waiting for a retrying refetch', async () => {
+    const queryClient = createQueryClient()
+    queryClient.setQueryData(['list'], [])
+    const unsubscribe = new QueryObserver(queryClient, {
+      queryKey: ['list'],
+      queryFn: async () => {
+        throw new TypeError('Failed to fetch')
+      },
+      staleTime: Infinity,
+    }).subscribe(() => {})
+    try {
+      const mutation = new MutationObserver(queryClient, {
+        mutationFn: async () => {
+          throw new TypeError('Failed to fetch')
+        },
+        onSettled: (_data, error) =>
+          awaitRefreshOnSuccess(
+            error,
+            queryClient.invalidateQueries({ queryKey: ['list'] })
+          ),
+      })
+      const settled = mutation.mutate().then(
+        () => 'resolved',
+        () => 'rejected'
+      )
+      const stillWaiting = new Promise((resolve) =>
+        setTimeout(() => resolve('waiting'), 100)
+      )
+
+      expect(await Promise.race([settled, stillWaiting])).toBe('rejected')
+      expect(queryClient.getQueryState(['list'])?.fetchStatus).toBe('fetching')
+    } finally {
+      unsubscribe()
+      await queryClient.cancelQueries()
     }
   })
 })

@@ -8,6 +8,7 @@ import {
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api, removeOrGone } from '@/lib/api'
 import { PAGE_SIZE, cursorPages } from '@/lib/fetch-all-pages'
+import { awaitRefreshOnSuccess } from '@/lib/query-client'
 
 type ProviderCreate = components['schemas']['ProviderCreate']
 type ProviderUpdate = components['schemas']['ProviderUpdate']
@@ -194,7 +195,7 @@ export function useChangeShareState() {
 }
 
 export function useAcceptRequest() {
-  const onSettled = useInvalidate(lendKeys.incoming, lendKeys.shares)
+  const invalidate = useInvalidate(lendKeys.incoming, lendKeys.shares)
   return useMutation({
     mutationFn: (requestId: string) =>
       unwrap(
@@ -202,12 +203,12 @@ export function useAcceptRequest() {
           params: { path: { requestId } },
         })
       ),
-    onSettled,
+    onSettled: (_data, error) => awaitRefreshOnSuccess(error, invalidate()),
   })
 }
 
 export function useDeclineRequest() {
-  const onSettled = useInvalidate(lendKeys.incoming)
+  const invalidate = useInvalidate(lendKeys.incoming)
   return useMutation({
     mutationFn: (requestId: string) =>
       unwrap(
@@ -215,12 +216,12 @@ export function useDeclineRequest() {
           params: { path: { requestId } },
         })
       ),
-    onSettled,
+    onSettled: (_data, error) => awaitRefreshOnSuccess(error, invalidate()),
   })
 }
 
 export function useCounterRequest() {
-  const onSettled = useInvalidate(lendKeys.incoming)
+  const invalidate = useInvalidate(lendKeys.incoming)
   return useMutation({
     mutationFn: ({
       requestId,
@@ -235,6 +236,6 @@ export function useCounterRequest() {
           body: terms,
         })
       ),
-    onSettled,
+    onSettled: (_data, error) => awaitRefreshOnSuccess(error, invalidate()),
   })
 }

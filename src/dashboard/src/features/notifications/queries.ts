@@ -6,6 +6,7 @@ import {
 import { unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
 import { cursorPages } from '@/lib/fetch-all-pages'
+import { awaitRefreshOnSuccess } from '@/lib/query-client'
 
 export type { Notification } from '@token-splitwise/sdk'
 
@@ -42,7 +43,10 @@ export function useMarkRead() {
         )
       }
     },
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: ['notifications'] }),
+    onSettled: (_data, error) =>
+      awaitRefreshOnSuccess(
+        error,
+        queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      ),
   })
 }

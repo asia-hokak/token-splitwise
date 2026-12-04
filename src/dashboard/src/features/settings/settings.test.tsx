@@ -371,6 +371,58 @@ describe('API keys', () => {
     await screen.findByText('No API keys yet')
   })
 
+  test('a failed revoke shows its error without waiting for the refresh', async () => {
+    serve({
+      'GET /api/me/api-keys': () =>
+        callsTo('GET', '/api/me/api-keys').length === 1
+          ? Response.json(page([KEY]))
+          : new Promise<Response>(() => {}),
+      'DELETE /api/me/api-keys/k_1': () => {
+        throw new TypeError('Failed to fetch')
+      },
+    })
+    renderPage(<ApiKeysSection />)
+
+    await click(await screen.findByRole('button', { name: 'Revoke Laptop' }))
+    const confirm = screen.getByRole('alertdialog', { name: 'Revoke API key?' })
+    await click(within(confirm).getByRole('button', { name: 'Revoke' }))
+
+    await within(confirm).findByText(
+      "Can't reach the server. Check your connection and try again."
+    )
+    expect(callsTo('GET', '/api/me/api-keys')).toHaveLength(2)
+  })
+
+  test('a revoke closes only once the list has refreshed', async () => {
+    let release = () => {}
+    const refreshed = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    serve({
+      'GET /api/me/api-keys': async () => {
+        if (callsTo('GET', '/api/me/api-keys').length === 1) {
+          return Response.json(page([KEY]))
+        }
+        await refreshed
+        return Response.json(page([]))
+      },
+      'DELETE /api/me/api-keys/k_1': () => noContent(),
+    })
+    renderPage(<ApiKeysSection />)
+
+    await click(await screen.findByRole('button', { name: 'Revoke Laptop' }))
+    const confirm = screen.getByRole('alertdialog', { name: 'Revoke API key?' })
+    await click(within(confirm).getByRole('button', { name: 'Revoke' }))
+    await waitFor(() =>
+      expect(callsTo('GET', '/api/me/api-keys')).toHaveLength(2)
+    )
+    expect(screen.queryByRole('alertdialog') === null).toBe(false)
+
+    await act(async () => release())
+    await screen.findByText('No API keys yet')
+    expect(screen.queryByRole('alertdialog') === null).toBe(true)
+  })
+
   test('revoking the last key leaves focus on its tab panel, not body', async () => {
     let keys = [KEY]
     serve({
@@ -593,6 +645,32 @@ describe('Friends', () => {
     await screen.findByText('Ana was already removed.')
     expect(screen.queryByRole('alertdialog') === null).toBe(true)
     await screen.findByText('No friends yet')
+  })
+
+  test('a failed removal shows its error without waiting for the refresh', async () => {
+    serve({
+      'GET /api/friends': () =>
+        callsTo('GET', '/api/friends').length === 1
+          ? Response.json(
+              page([
+                { user: ANA, since: '2026-04-02T00:00:00Z', net: usd('0') },
+              ])
+            )
+          : new Promise<Response>(() => {}),
+      'DELETE /api/friends/u_ana': () => {
+        throw new TypeError('Failed to fetch')
+      },
+    })
+    renderPage(<FriendsList />)
+
+    await click(await screen.findByRole('button', { name: 'Remove Ana' }))
+    const confirm = screen.getByRole('alertdialog', { name: 'Remove Ana?' })
+    await click(within(confirm).getByRole('button', { name: 'Remove friend' }))
+
+    await within(confirm).findByText(
+      "Can't reach the server. Check your connection and try again."
+    )
+    expect(callsTo('GET', '/api/friends')).toHaveLength(2)
   })
 })
 

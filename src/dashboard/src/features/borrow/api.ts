@@ -7,6 +7,7 @@ import {
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
 import { PAGE_SIZE, cursorPages } from '@/lib/fetch-all-pages'
+import { awaitRefreshOnSuccess } from '@/lib/query-client'
 
 type ShareRequestCreate = components['schemas']['ShareRequestCreate']
 
@@ -79,7 +80,8 @@ export function useAskForAccess() {
           body,
         })
       ),
-    onSettled: () => invalidateBorrow(queryClient),
+    onSettled: (_data, error) =>
+      awaitRefreshOnSuccess(error, invalidateBorrow(queryClient)),
   })
 }
 
@@ -102,6 +104,7 @@ export function useRespondToCounterOffer() {
               params: { path: { requestId } },
             })
       ),
-    onSettled: () => invalidateBorrow(queryClient),
+    onSettled: (_data, error) =>
+      awaitRefreshOnSuccess(error, invalidateBorrow(queryClient)),
   })
 }

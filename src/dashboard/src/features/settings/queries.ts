@@ -7,6 +7,7 @@ import {
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api, removeOrGone } from '@/lib/api'
 import { PAGE_SIZE, cursorPages } from '@/lib/fetch-all-pages'
+import { awaitRefreshOnSuccess } from '@/lib/query-client'
 
 export type ApiKey = components['schemas']['ApiKey']
 export type Friend = components['schemas']['Friend']
@@ -154,8 +155,11 @@ export function useRevokeApiKey() {
       removeOrGone(
         api.DELETE('/me/api-keys/{keyId}', { params: { path: { keyId } } })
       ),
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: settingsKeys.apiKeys }),
+    onSettled: (_data, error) =>
+      awaitRefreshOnSuccess(
+        error,
+        queryClient.invalidateQueries({ queryKey: settingsKeys.apiKeys })
+      ),
   })
 }
 
@@ -168,8 +172,9 @@ export function useRemoveFriend() {
       ),
     // The server revokes shares too, so every page's data may be stale.
     onSuccess: () => queryClient.invalidateQueries(),
-    onError: () =>
-      queryClient.invalidateQueries({ queryKey: settingsKeys.friends }),
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: settingsKeys.friends })
+    },
   })
 }
 
@@ -200,14 +205,17 @@ export function useRespondFriendRequest() {
           params: { path: { requestId, decision } },
         })
       ),
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: settingsKeys.friendRequests,
-        }),
-        queryClient.invalidateQueries({ queryKey: settingsKeys.friends }),
-        queryClient.invalidateQueries({ queryKey: settingsKeys.borrow }),
-      ]),
+    onSettled: (_data, error) =>
+      awaitRefreshOnSuccess(
+        error,
+        Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: settingsKeys.friendRequests,
+          }),
+          queryClient.invalidateQueries({ queryKey: settingsKeys.friends }),
+          queryClient.invalidateQueries({ queryKey: settingsKeys.borrow }),
+        ])
+      ),
   })
 }
 
@@ -228,8 +236,11 @@ export function useUpdateGroup(groupId: string) {
         api.PATCH('/groups/{groupId}', { params: { path: { groupId } }, body })
       ),
     // Settled, not success: after a 403 the cached my_role is stale too.
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: settingsKeys.groups }),
+    onSettled: (_data, error) =>
+      awaitRefreshOnSuccess(
+        error,
+        queryClient.invalidateQueries({ queryKey: settingsKeys.groups })
+      ),
   })
 }
 
@@ -243,8 +254,11 @@ export function useAddGroupMember(groupId: string) {
           body: { user_id: userId },
         })
       ),
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: settingsKeys.groups }),
+    onSettled: (_data, error) =>
+      awaitRefreshOnSuccess(
+        error,
+        queryClient.invalidateQueries({ queryKey: settingsKeys.groups })
+      ),
   })
 }
 
@@ -260,11 +274,14 @@ export function useRemoveGroupMember(groupId: string) {
     // Leaving revokes our group shares, which other pages show. Removing
     // someone else revokes theirs to the group, which Borrow shows.
     onSettled: (_data, error, { leaving }) =>
-      leaving && !error
-        ? queryClient.invalidateQueries()
-        : Promise.all([
-            queryClient.invalidateQueries({ queryKey: settingsKeys.groups }),
-            queryClient.invalidateQueries({ queryKey: settingsKeys.borrow }),
-          ]),
+      awaitRefreshOnSuccess(
+        error,
+        leaving && !error
+          ? queryClient.invalidateQueries()
+          : Promise.all([
+              queryClient.invalidateQueries({ queryKey: settingsKeys.groups }),
+              queryClient.invalidateQueries({ queryKey: settingsKeys.borrow }),
+            ])
+      ),
   })
 }
