@@ -219,7 +219,7 @@ async function pickRecipient(
     info(
       ui,
       'No one to share with',
-      'Add friends or create a group on the dashboard first.'
+      'Add friends or create a group with /friends or on the dashboard first.'
     )
     return undefined
   }
