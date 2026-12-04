@@ -211,7 +211,7 @@ once per session, naming both.
 
 | Command | Does |
 |---|---|
-| `/borrow` | Lists providers shared with you. A ready one names its models as `/models` shows them; for another, asks the owner for models, 1, 7 or 30 days, an optional USD limit and an optional message. When the owner proposes different terms, shows them and accepts or declines them |
+| `/borrow` | Lists providers shared with you. A ready one names its models as `/models` shows them; for another, asks the owner for models, 1, 7 or 30 days, an optional USD limit, under Advanced an optional UTC start time (the days count from it), request limit and output cap, and an optional message. When the owner proposes different terms, shows them and accepts or declines them |
 | `/lend` | Shares a provider with a friend or group, modifies (models, period, USD limit), pauses, resumes or revokes a share, and accepts, declines or counters a request. Providers are registered on the dashboard |
 | `/splitwise` | Shows balances, recent expenses and Activity (your recent notifications, without marking them read), records a payment to a friend or to a member of a group you owe, and confirms or rejects one to you. Settings is here too |
 | `/friends` | Accepts or declines a friend request, sends one by handle and removes a friend. Lists your groups and their members, adds a friend to a group, removes a member or leaves, and creates a group |
