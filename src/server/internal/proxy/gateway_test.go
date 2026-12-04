@@ -258,13 +258,36 @@ type fakeResources struct {
 	g       *gateway
 	baseURL string
 	kind    string
+	// Guarded by g.mu.
+	problems   []credentialProblem
+	problemErr error
+	onAdmit    func()
+}
+
+type credentialProblem struct {
+	providerID string
+	expired    bool
+	ctxErr     error
+}
+
+func (f *fakeResources) CredentialProblem(ctx context.Context, providerID string, expired bool) error {
+	f.g.mu.Lock()
+	defer f.g.mu.Unlock()
+	f.problems = append(f.problems, credentialProblem{providerID, expired, ctx.Err()})
+	return f.problemErr
 }
 
 func (f *fakeResources) Admit(ctx context.Context, userID, id, model string, req resource.AdmitRequest) (resource.Admission, error) {
 	g := f.g
 	g.mu.Lock()
-	err := g.admitErr
+	err, onAdmit := g.admitErr, f.onAdmit
 	g.mu.Unlock()
+	if onAdmit != nil {
+		onAdmit()
+	}
+	if errors.Is(err, resource.ErrCredentialExpired) {
+		return resource.Admission{ProviderID: g.provider}, err
+	}
 	if err != nil {
 		return resource.Admission{}, err
 	}
@@ -1382,6 +1405,7 @@ func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 		"upstream_error":         "The provider failed to answer.",
 		"credential_unavailable": "The lender's credential for this provider can't be used; ask them to re-enter it in the dashboard.",
 		"credential_rejected":    "The provider rejected the lender's credential; ask them to re-enter or reconnect it in the dashboard.",
+		"credential_expired":     "The lender's sign-in for this provider has expired; ask them to open OpenCode to renew it.",
 		"internal":               "The server hit an unexpected error; try again.",
 	}[code]; pinned && msg != want && msg != stopMessages[code] && (code != "limit_exhausted" || msg != msgCannotCover) {
 		t.Errorf("%s message = %q, want %q", code, msg, want)
@@ -1389,7 +1413,7 @@ func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	final, known := map[string]bool{
 		"validation_failed": true, "not_found": true, "share_paused": true, "share_revoked": true,
 		"share_expired": true, "share_scheduled": true, "share_requires_approval": true, "model_not_allowed": true,
-		"pricing_unavailable": true, "limit_exhausted": true, "credential_unavailable": true, "credential_rejected": true, "upstream_blocked": true,
+		"pricing_unavailable": true, "limit_exhausted": true, "credential_unavailable": true, "credential_rejected": true, "credential_expired": true, "upstream_blocked": true,
 		"upstream_rate_limited": false, "rate_limited": false, "internal": false,
 	}[code]
 	if got := rec.Header().Get("x-should-retry"); code != "upstream_error" && (!known || final != (got == "false") || !final && got != "") {

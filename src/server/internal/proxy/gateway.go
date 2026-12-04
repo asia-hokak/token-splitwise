@@ -28,6 +28,7 @@ type Resources interface {
 	Admit(ctx context.Context, userID, id, model string, req resource.AdmitRequest) (resource.Admission, error)
 	Release(ctx context.Context, shareID string, reservedNano int64) error
 	UsableModels(ctx context.Context, userID string) ([]resource.UsableModel, error)
+	CredentialProblem(ctx context.Context, providerID string, expired bool) error
 }
 
 type UsageRecorder interface {
@@ -178,6 +179,9 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		writeAdmitError(w, r, err)
+		if errors.Is(err, resource.ErrCredentialExpired) && adm.ProviderID != "" {
+			h.credentialProblem(r.Context(), adm.ProviderID, true)
+		}
 		return
 	}
 	req.UpstreamModel, req.MaxOutputTokens = model, adm.MaxOutputTokens
@@ -208,6 +212,19 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, res, err)
 		}
 	}
+	if errors.Is(err, errCredentialRejected) {
+		h.credentialProblem(r.Context(), adm.ProviderID, false)
+	}
+}
+
+// credentialProblem tells the owner; resource sends it once per credential.
+func (h *handler) credentialProblem(reqCtx context.Context, providerID string, expired bool) {
+	ctx, cancel := detached(reqCtx)
+	defer cancel()
+	if err := h.d.Resources.CredentialProblem(ctx, providerID, expired); err != nil {
+		slog.ErrorContext(ctx, "proxy: credential problem notice failed", "request_id", api.RequestID(ctx),
+			"provider_id", providerID, "error", err)
+	}
 }
 
 func writeAdmitError(w http.ResponseWriter, r *http.Request, err error) {
@@ -228,6 +245,7 @@ func writeAdmitError(w http.ResponseWriter, r *http.Request, err error) {
 			"This share has less left than this request could cost; ask the lender to raise the limit, or set a lower max_tokens."},
 		{resource.ErrLimitExhausted, http.StatusPaymentRequired, "limit_exhausted", "This share's limit is used up. Pick another model, or ask the lender to raise the limit."},
 		{resource.ErrCredentialUnavailable, http.StatusBadGateway, "credential_unavailable", "The lender's credential for this provider can't be used; ask them to re-enter it in the dashboard."},
+		{resource.ErrCredentialExpired, http.StatusBadGateway, "credential_expired", "The lender's sign-in for this provider has expired; ask them to open OpenCode to renew it."},
 	}
 	if errors.Is(err, resource.ErrNotFound) {
 		fail(w, http.StatusNotFound, errNotFound)
@@ -264,7 +282,7 @@ func invalidBody(w http.ResponseWriter, message, detail string) {
 func fail(w http.ResponseWriter, status int, e v1Error) {
 	switch {
 	case status == http.StatusBadRequest, status == http.StatusPaymentRequired, status == http.StatusForbidden,
-		status == http.StatusNotFound, e.Code == "credential_unavailable", e.Code == "credential_rejected", e.Code == "upstream_blocked":
+		status == http.StatusNotFound, e.Code == "credential_unavailable", e.Code == "credential_expired", e.Code == "credential_rejected", e.Code == "upstream_blocked":
 		w.Header().Set("x-should-retry", "false")
 	}
 	api.WriteJSON(w, status, map[string]v1Error{"error": e})
