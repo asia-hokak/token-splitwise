@@ -178,7 +178,8 @@ export async function pickTerms(
   available: readonly Model[],
   title: string,
   limitHint: string,
-  prefill?: ShareTerms
+  prefill?: ShareTerms,
+  keepEnd = false
 ): Promise<ShareTerms | undefined> {
   // ShareTerms.models bounds: a server list outside them would only earn a 400.
   const usable = available.filter(
@@ -229,13 +230,22 @@ export async function pickTerms(
     ],
   })
   if (models === undefined) return undefined
-  const days = await ui.dialog.select({
+  const keep = keepEnd ? prefill?.ends_at : undefined
+  const days = await ui.dialog.select<number | string>({
     title: 'For how long?',
-    ...(prefill && { current: nearestDays(prefill.ends_at) }),
-    options: TERMS_DAYS.map((days) => ({
-      title: count(days, 'day'),
-      value: days,
-    })),
+    ...(prefill && { current: keep ?? nearestDays(prefill.ends_at) }),
+    options: [
+      ...(keep === undefined
+        ? []
+        : [
+            {
+              title: 'Keep current end',
+              value: keep,
+              description: `until ${day(keep)}`,
+            },
+          ]),
+      ...TERMS_DAYS.map((days) => ({ title: count(days, 'day'), value: days })),
+    ],
   })
   if (days === undefined) return undefined
   const usdLimit = await ui.dialog.prompt({
@@ -245,7 +255,8 @@ export async function pickTerms(
     ...(prefill?.usd_limit && { value: usd(prefill.usd_limit) }),
   })
   if (usdLimit === undefined) return undefined
-  return askTerms(models, days, usdLimit)
+  if (typeof days === 'number') return askTerms(models, days, usdLimit)
+  return { ...askTerms(models, 0, usdLimit), ends_at: days }
 }
 
 function nearestDays(endsAt: string): number {

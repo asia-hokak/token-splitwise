@@ -430,6 +430,7 @@ describe('lend: your shares', () => {
 
     expect(shown[1]?.options).toHaveLength(1)
     expect(shown[2]?.options?.map((option) => option.title)).toEqual([
+      'Modify',
       'Resume',
       'Revoke',
     ])
@@ -505,6 +506,201 @@ describe('lend: your shares', () => {
     expect(toasts.map((toast) => toast.variant)).toEqual(['error'])
     expect(toasts[0]?.message).toBe('This share is already paused.')
   })
+})
+
+describe('lend: modify a share', () => {
+  const ENDS_AT = '2099-01-31T00:00:00Z'
+  const CAPPED = {
+    ...SHARE,
+    status: 'exhausted',
+    terms: {
+      ends_at: ENDS_AT,
+      models: ['claude-a'],
+      usd_limit: { amount: '5', currency: 'USD' },
+      request_limit: 50,
+    },
+  }
+  const MODIFY = ['Your shares', 'Work Claude → Bob', 'Modify']
+
+  function patches(requests: Request[]): Request[] {
+    return requests.filter((request) => request.method === 'PATCH')
+  }
+
+  function modify(
+    answers: (string | boolean | undefined)[],
+    reply: (request: Request) => Response = () =>
+      Response.json({ ...CAPPED, status: 'active' })
+  ) {
+    const context = fakeContext([...MODIFY, ...answers])
+    const fake = server({ shares: [CAPPED], reply })
+    return {
+      ...context,
+      ...fake,
+      run: () => runCommand(context.ctx, ENV, fake.fetchImpl, lend),
+    }
+  }
+
+  test.each([
+    ['scheduled', ['Modify', 'Revoke']],
+    ['active', ['Modify', 'Pause', 'Revoke']],
+    ['paused', ['Modify', 'Resume', 'Revoke']],
+    ['exhausted', ['Modify', 'Revoke']],
+  ])('offers Modify on a %s share', async (status, actions) => {
+    const { ctx, shown } = fakeContext([
+      'Your shares',
+      'Work Claude → Bob',
+      undefined,
+    ])
+    const { fetchImpl } = server({ shares: [{ ...SHARE, status }] })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown[2]?.options?.map((option) => option.title)).toEqual(actions)
+  })
+
+  test("prefills the prompts with the share's current terms", async () => {
+    const { shown, run } = modify([undefined])
+    await run()
+    const { shown: later, run: runLater } = modify(['Claude A', undefined])
+    await runLater()
+    const { shown: last, run: runLast } = modify([
+      'Claude A',
+      'Keep current end',
+      undefined,
+    ])
+    await runLast()
+
+    expect(shown[3]?.current).toEqual(['claude-a'])
+    expect(later[4]).toMatchObject({ title: 'For how long?', current: ENDS_AT })
+    expect(later[4]?.options?.[0]).toMatchObject({
+      title: 'Keep current end',
+      description: 'until 2099-01-31 00:00 UTC',
+    })
+    expect(last[5]).toMatchObject({ kind: 'prompt', value: '$5.00' })
+  })
+
+  test('raises the limit with a PATCH carrying only the changed field', async () => {
+    const { requests, toasts, shown, run } = modify(
+      ['Claude A', 'Keep current end', '$20', true],
+      () =>
+        Response.json({
+          ...CAPPED,
+          status: 'active',
+          terms: {
+            ...CAPPED.terms,
+            usd_limit: { amount: '20', currency: 'USD' },
+          },
+        })
+    )
+
+    await run()
+
+    const [patch] = patches(requests)
+    expect(patch?.url).toBe('https://splitwise.test/api/shares/s-1')
+    expect(await patch?.json()).toEqual({
+      usd_limit: { amount: '20', currency: 'USD' },
+    })
+    expect(posts(requests)).toHaveLength(0)
+    expect(shown.at(-1)).toMatchObject({
+      kind: 'confirm',
+      title: 'Modify share?',
+      message:
+        'Work Claude → Bob: claude-a · up to $20.00 · until 2099-01-31 00:00 UTC. Tighter limits apply to new requests immediately.',
+    })
+    expect(toasts).toEqual([
+      {
+        title: 'Share updated',
+        message:
+          'Work Claude → Bob is now active: claude-a · up to $20.00 · until 2099-01-31 00:00 UTC.',
+        variant: 'success',
+      },
+    ])
+  })
+
+  test('a blank limit clears the cap with null', async () => {
+    const { requests, run } = modify(['Claude A', 'Keep current end', '', true])
+    await run()
+    expect(await patches(requests)[0]?.json()).toEqual({ usd_limit: null })
+  })
+
+  test('sends new models and a new end, and leaves the limit alone', async () => {
+    const { requests, run } = modify(['All models', '7 days', '$5.00', true])
+
+    await run()
+
+    const body = await patches(requests)[0]?.json()
+    expect(Object.keys(body).sort()).toEqual(['ends_at', 'models'])
+    expect(body.models).toEqual(['claude-a', 'claude-b'])
+    expect(Date.parse(body.ends_at) - Date.now()).toBeGreaterThan(
+      6.9 * 86_400_000
+    )
+  })
+
+  test('sends nothing when nothing changed', async () => {
+    const { requests, toasts, run } = modify([
+      'Claude A',
+      'Keep current end',
+      '$5.00',
+    ])
+    await run()
+    expect(patches(requests)).toHaveLength(0)
+    expect(toasts).toEqual([
+      {
+        title: 'Nothing changed',
+        message: 'Work Claude → Bob keeps its terms.',
+        variant: 'info',
+      },
+    ])
+  })
+
+  test.each([
+    [[undefined]],
+    [['Claude A', undefined]],
+    [['Claude A', 'Keep current end', undefined]],
+    [['Claude A', 'Keep current end', '$20', false]],
+  ])('sends nothing when cancelled at any step (%#)', async (answers) => {
+    const { requests, toasts, run } = modify(answers)
+    await run()
+    expect(patches(requests)).toHaveLength(0)
+    expect(posts(requests)).toHaveLength(0)
+    expect(toasts).toEqual([])
+  })
+
+  test.each([
+    [
+      400,
+      'validation_failed',
+      { ends_at: 'must be after starts_at' },
+      'The server rejected the request: ends_at must be after starts_at',
+    ],
+    [409, 'conflict', {}, 'This share was revoked.'],
+    [
+      404,
+      'not_found',
+      {},
+      'That item does not exist or is not visible to you.',
+    ],
+  ])(
+    'a %i says why the change failed',
+    async (status, code, fields, message) => {
+      const { toasts, run } = modify(['Claude A', '1 day', '$20', true], () =>
+        Response.json(
+          {
+            error: {
+              code,
+              message: code === 'conflict' ? 'This share was revoked.' : 'x',
+              ...(Object.keys(fields).length > 0 && { fields }),
+            },
+          },
+          { status }
+        )
+      )
+      await run()
+      expect(toasts).toEqual([
+        { title: 'Token Splitwise', message, variant: 'error' },
+      ])
+    }
+  )
 })
 
 describe('lend: requests for access', () => {

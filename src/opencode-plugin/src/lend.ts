@@ -1,4 +1,9 @@
-import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
+import {
+  type ApiClient,
+  type components,
+  toNano,
+  unwrap,
+} from '@token-splitwise/sdk'
 import { forGroup, pickTerms } from './borrow'
 import {
   PAGE_LIMIT,
@@ -26,20 +31,23 @@ type Share = components['schemas']['Share']
 type ShareStatus = components['schemas']['ShareStatus']
 type ShareRequest = components['schemas']['ShareRequest']
 type ShareTerms = components['schemas']['ShareTerms']
+type ShareUpdate = components['schemas']['ShareUpdate']
+type Model = components['schemas']['Model']
 
-type ShareAction = 'pause' | 'resume' | 'revoke'
+type ShareAction = 'modify' | 'pause' | 'resume' | 'revoke'
 type Decision = 'accept' | 'counter' | 'decline'
 
 // Mirrors the server's transitions, so the menu never offers a guaranteed 409.
 const SHARE_ACTIONS: Record<ShareStatus, readonly ShareAction[]> = {
-  scheduled: ['revoke'],
-  active: ['pause', 'revoke'],
-  paused: ['resume', 'revoke'],
-  exhausted: ['revoke'],
+  scheduled: ['modify', 'revoke'],
+  active: ['modify', 'pause', 'revoke'],
+  paused: ['modify', 'resume', 'revoke'],
+  exhausted: ['modify', 'revoke'],
   expired: [],
   revoked: [],
 }
 const ACTION_LABELS: Record<ShareAction, string> = {
+  modify: 'Modify',
   pause: 'Pause',
   resume: 'Resume',
   revoke: 'Revoke',
@@ -98,7 +106,7 @@ export async function lend(ui: Ui, client: ApiClient): Promise<void> {
   })
   if (choice === 'share') await shareProvider(ui, client, providers)
   if (choice === 'shares')
-    await manageShare(ui, client, { ...shares, items: live })
+    await manageShare(ui, client, { ...shares, items: live }, providers.items)
   if (choice === 'requests')
     await answerRequest(ui, client, requests, providers.items)
 }
@@ -233,7 +241,8 @@ async function pickRecipient(
 async function manageShare(
   ui: Ui,
   client: ApiClient,
-  shares: Page<Share>
+  shares: Page<Share>,
+  providers: readonly Provider[]
 ): Promise<void> {
   if (shares.items.length === 0) {
     info(ui, 'Your shares', 'You are not sharing anything right now.')
@@ -260,6 +269,13 @@ async function manageShare(
     })),
   })
   if (action === undefined) return
+  if (action === 'modify') {
+    const models =
+      providers.find((item) => item.id === share.provider.id)?.models ??
+      share.terms.models.map((id) => ({ id }))
+    await modifyShare(ui, client, share, models, `${provider} → ${grantee}`)
+    return
+  }
   if (action === 'revoke') {
     const confirmed = await ui.dialog.confirm({
       title: 'Revoke share?',
@@ -278,6 +294,63 @@ async function manageShare(
     'Share updated',
     `${provider} → ${grantee} is now ${plain(updated.status)}.`
   )
+}
+
+async function modifyShare(
+  ui: Ui,
+  client: ApiClient,
+  share: Share,
+  models: readonly Model[],
+  name: string
+): Promise<void> {
+  const terms = await pickTerms(
+    ui,
+    models,
+    `Modify ${name}`,
+    LIMIT_HINT,
+    share.terms,
+    true
+  )
+  if (terms === undefined) return
+  const body = changedTerms(share.terms, terms)
+  if (Object.keys(body).length === 0) {
+    info(ui, 'Nothing changed', `${name} keeps its terms.`)
+    return
+  }
+  const confirmed = await ui.dialog.confirm({
+    title: 'Modify share?',
+    message: `${name}: ${termsSummary(terms)}. Tighter limits apply to new requests immediately.`,
+    label: { confirm: 'Save changes' },
+  })
+  if (confirmed !== true) return
+  const updated = await unwrap(
+    client.PATCH('/shares/{shareId}', {
+      params: { path: { shareId: share.id } },
+      body,
+    })
+  )
+  success(
+    ui,
+    'Share updated',
+    `${name} is now ${plain(updated.status)}: ${termsSummary(updated.terms)}.`
+  )
+}
+
+// Only what changed: an empty PATCH still notifies every grantee, and request_limit and
+// max_output_tokens, which these prompts never ask for, must stay as they are.
+function changedTerms(before: ShareTerms, after: ShareTerms): ShareUpdate {
+  const nanos = (terms: ShareTerms) =>
+    terms.usd_limit && toNano(terms.usd_limit)
+  const sameModels =
+    after.models.length === before.models.length &&
+    after.models.every((model) => before.models.includes(model))
+  return {
+    ...(after.ends_at !== before.ends_at && { ends_at: after.ends_at }),
+    ...(!sameModels && { models: after.models }),
+    ...(nanos(after) !== nanos(before) && {
+      usd_limit: after.usd_limit ?? null,
+    }),
+  }
 }
 
 async function answerRequest(
