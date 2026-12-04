@@ -149,10 +149,16 @@ export default {
     const loaded = loadConfig(ctx.options)
     if (loaded.status === 'not_configured') return
     const [saved, save] = ctx.storage.store<Saved>('notifier', { initial: {} })
-    const stopWarning = warnOnModelFallback(ctx)
+    const { config } = loaded
+    const stopWarning = warnOnModelFallback(
+      ctx,
+      config.sessionToken === undefined
+        ? undefined
+        : createApiClient(config, serverFetch(config.apiBaseUrl, fetch))
+    )
     const controller = new AbortController()
     const stopped = startNotifier({
-      config: loaded.config,
+      config,
       signal: controller.signal,
       toast: (toast) => ctx.ui.toast.show(toast),
       saved,

@@ -23,7 +23,7 @@ export const PAGE_LIMIT = 100
 const TERMS_DAYS = [1, 7, 30] as const
 const DAY_MS = 86_400_000
 const MAX_TERMS_MODELS = 100
-const MAX_MODEL_ID_LENGTH = 128
+export const MAX_MODEL_ID_LENGTH = 128
 // The statuses that set Borrowable.pending_request_id.
 const OPEN_REQUEST_STATUSES = ['pending', 'countered'] as const
 
@@ -371,6 +371,6 @@ function providerName(item: Borrowable): string {
   return plain(item.provider.display_name, item.provider.id)
 }
 
-function ownerName(item: Borrowable): string {
+export function ownerName(item: Borrowable): string {
   return plain(item.owner.display_name, item.owner.handle)
 }

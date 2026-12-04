@@ -1,12 +1,45 @@
+import { type components, createClient } from '@token-splitwise/sdk'
 import { expect, test } from 'bun:test'
+import { PAGE_LIMIT } from './borrow'
 import { warnOnModelFallback } from './model-fallback'
-import { fakeContext } from './test-support'
+import { fakeContext, stubFetch, waitFor } from './test-support'
 import type { CatalogModel, ConfigEntry, ModelRef, TuiEvents } from './tui'
 
 const SCHEDULED = '01a23e4c-9aab-7690-8d5a-e7b9940b1991/ts-mock-priced'
 const OTHER = '01a23e4c-9aa5-787a-98fb-b888f3b31481/ts-mock-priced'
 const OTHER_NAME = "ts-mock-priced · Carol's Team OpenAI"
 const MESSAGE = `Your configured model ${SCHEDULED} isn't available yet; OpenCode is using ${OTHER_NAME}. Pick ${SCHEDULED} in /models once it's ready.`
+const NAMED = `Your configured model ts-mock-priced from Bob isn't available yet; OpenCode is using ${OTHER_NAME}. Pick ts-mock-priced from Bob in /models once it's ready.`
+
+function borrowable(shareId: string): components['schemas']['Borrowable'] {
+  const bob = { id: 'u_bob', handle: 'bob', display_name: 'Bob' }
+  const provider = {
+    id: 'prov_1',
+    kind: 'openai_compatible' as const,
+    display_name: 'Bob Mock',
+  }
+  return {
+    provider: { ...provider, models: [{ id: 'ts-mock-priced' }] },
+    owner: bob,
+    via: { type: 'user', id: 'u_bob' },
+    usable: false,
+    share: {
+      id: shareId,
+      provider,
+      lender: bob,
+      grantee: { type: 'user', id: 'u_alice' },
+      status: 'scheduled',
+      approval_mode: 'auto',
+      terms: { ends_at: '2026-12-31T00:00:00Z', models: ['ts-mock-priced'] },
+      spent: { amount: '0', currency: 'USD' },
+      requests_used: 0,
+      created_at: '2026-12-01T00:00:00Z',
+    },
+  }
+}
+
+const listing = (...items: components['schemas']['Borrowable'][]) =>
+  Response.json({ items })
 
 const splitwise = (id: string): ModelRef => ({
   providerID: 'token-splitwise',
@@ -17,33 +50,42 @@ function watch({
   config = [configFile({ providerID: 'token-splitwise', model: SCHEDULED })],
   catalog = [{ ...splitwise(OTHER), name: OTHER_NAME }],
   agents = [],
+  borrow,
 }: {
   config?: ConfigEntry[] | (() => Promise<ConfigEntry[]>)
   catalog?: CatalogModel[] | null
   agents?: { id: string; model?: ModelRef }[]
+  borrow?: (request: Request) => Response | Promise<Response>
 } = {}) {
   const { ctx, toasts } = fakeContext()
+  const { fetchImpl, requests } = stubFetch(borrow ?? (() => Response.error()))
+  const client =
+    borrow &&
+    createClient({ baseUrl: 'https://splitwise.test/api', fetch: fetchImpl })
   const handlers: {
     [Type in keyof TuiEvents]: ((event: TuiEvents[Type]) => void)[]
   } = { 'session.step.started': [], 'config.updated': [] }
-  warnOnModelFallback({
-    ...ctx,
-    client: {
-      config: {
-        get: typeof config === 'function' ? config : async () => config,
+  warnOnModelFallback(
+    {
+      ...ctx,
+      client: {
+        config: {
+          get: typeof config === 'function' ? config : async () => config,
+        },
+      },
+      data: {
+        on: (type, handler) => {
+          handlers[type].push(handler)
+          return () => {}
+        },
+        location: {
+          agent: { list: () => agents },
+          model: { list: () => catalog ?? undefined },
+        },
       },
     },
-    data: {
-      on: (type, handler) => {
-        handlers[type].push(handler)
-        return () => {}
-      },
-      location: {
-        agent: { list: () => agents },
-        model: { list: () => catalog ?? undefined },
-      },
-    },
-  })
+    client
+  )
   const step = async (sessionID: string, model = splitwise(OTHER)) => {
     for (const handler of handlers['session.step.started'])
       handler({ data: { sessionID, agent: 'build', model } })
@@ -53,7 +95,7 @@ function watch({
     for (const handler of handlers['config.updated']) handler({})
     await Bun.sleep(1)
   }
-  return { toasts, step, configUpdated }
+  return { toasts, requests, step, configUpdated }
 }
 
 function configFile(
@@ -202,4 +244,54 @@ test('reads the configured model again when the config changes', async () => {
   await step('ses_2')
 
   expect(toasts.map((toast) => toast.sessionID)).toEqual(['ses_2'])
+})
+
+test('names the configured model and its lender when the share is shared with you', async () => {
+  const { toasts, requests, step } = watch({
+    borrow: () =>
+      listing(
+        borrowable(OTHER.split('/')[0]!),
+        borrowable(SCHEDULED.split('/')[0]!)
+      ),
+  })
+
+  await step('ses_1')
+  await waitFor(() => toasts.length > 0)
+
+  expect(toasts.map((toast) => toast.message)).toEqual([NAMED])
+  expect(requests.map((request) => request.url)).toEqual([
+    `https://splitwise.test/api/borrow?limit=${PAGE_LIMIT}`,
+  ])
+})
+
+test('names the configured model by its id when the lookup fails or misses the share', async () => {
+  for (const borrow of [
+    () => new Response(null, { status: 500 }),
+    () => Response.error(),
+    () => listing(borrowable(OTHER.split('/')[0]!)),
+  ]) {
+    const { toasts, step } = watch({ borrow })
+
+    await step('ses_1')
+    await waitFor(() => toasts.length > 0)
+
+    expect(toasts.map((toast) => toast.message)).toEqual([MESSAGE])
+  }
+})
+
+test('warns once when a second step starts while the lender is looked up', async () => {
+  const { toasts, requests, step } = watch({
+    borrow: async () => {
+      await Bun.sleep(20)
+      return listing(borrowable(SCHEDULED.split('/')[0]!))
+    },
+  })
+
+  await step('ses_1')
+  await step('ses_1')
+  await waitFor(() => toasts.length > 0)
+  await Bun.sleep(30)
+
+  expect(toasts.map((toast) => toast.message)).toEqual([NAMED])
+  expect(requests).toHaveLength(1)
 })

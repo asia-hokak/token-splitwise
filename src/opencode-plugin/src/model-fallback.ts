@@ -1,3 +1,5 @@
+import { type ApiClient, unwrap } from '@token-splitwise/sdk'
+import { MAX_MODEL_ID_LENGTH, PAGE_LIMIT, ownerName } from './borrow'
 import { plain } from './format'
 import { PROVIDER_ID } from './server'
 import type { ModelRef, TuiContext } from './tui'
@@ -8,7 +10,10 @@ const MAX_NAME_CHARS = 360
 
 // OpenCode 2.4.1 silently runs another model when the configured one is missing from the
 // catalog, which bills a different lender's share.
-export function warnOnModelFallback(ctx: TuiContext): () => void {
+export function warnOnModelFallback(
+  ctx: TuiContext,
+  client?: ApiClient
+): () => void {
   let configured = configuredModel(ctx)
   const warned = new Set<string>()
   try {
@@ -17,14 +22,15 @@ export function warnOnModelFallback(ctx: TuiContext): () => void {
         configured = configuredModel(ctx)
       }),
       ctx.data.on('session.step.started', ({ data }) => {
-        void configured.then((model) => {
+        void configured.then(async (model) => {
           try {
-            const message = fallbackMessage(ctx, data.agent, model, data.model)
-            if (message === undefined || warned.has(data.sessionID)) return
+            const wanted = missingModel(ctx, data.agent, model, data.model)
+            if (wanted === undefined || warned.has(data.sessionID)) return
             warned.add(data.sessionID)
+            const name = await modelName(client, wanted.id)
             ctx.ui.toast.show({
               title: 'Token Splitwise',
-              message,
+              message: fallbackMessage(ctx, name, data.model),
               variant: 'warning',
               sessionID: data.sessionID,
             })
@@ -41,12 +47,12 @@ export function warnOnModelFallback(ctx: TuiContext): () => void {
   }
 }
 
-function fallbackMessage(
+function missingModel(
   ctx: TuiContext,
   agent: string,
   model: ModelRef | undefined,
   used: ModelRef
-): string | undefined {
+): ModelRef | undefined {
   const wanted =
     ctx.data.location.agent.list()?.find((item) => item.id === agent)?.model ??
     model
@@ -58,9 +64,38 @@ function fallbackMessage(
     sameModel(used, wanted)
   )
     return undefined
-  const name = plain(wanted.id, '', MAX_ID_CHARS)
+  return wanted
+}
+
+// A catalog id is <share id>/<model>, which the user cannot match to a name in /models.
+async function modelName(
+  client: ApiClient | undefined,
+  id: string
+): Promise<string> {
+  const raw = plain(id, '', MAX_ID_CHARS)
+  const slash = id.indexOf('/')
+  const model = plain(id.slice(slash + 1), '', MAX_MODEL_ID_LENGTH)
+  if (client === undefined || slash <= 0 || model === '') return raw
+  try {
+    const page = await unwrap(
+      client.GET('/borrow', { params: { query: { limit: PAGE_LIMIT } } })
+    )
+    const item = page.items.find(
+      (item) => item.share?.id === id.slice(0, slash)
+    )
+    return item === undefined ? raw : `${model} from ${ownerName(item)}`
+  } catch {
+    return raw
+  }
+}
+
+function fallbackMessage(
+  ctx: TuiContext,
+  name: string,
+  used: ModelRef
+): string {
   const usedName = plain(
-    catalog.find((item) => sameModel(item, used))?.name,
+    ctx.data.location.model.list()?.find((item) => sameModel(item, used))?.name,
     plain(used.id, '', MAX_ID_CHARS),
     MAX_NAME_CHARS
   )
