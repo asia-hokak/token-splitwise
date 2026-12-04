@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { BASE, type Json, TEST_TIMEOUT_MS, type User, listed, newUser } from "../../e2e/helpers";
+import { BASE, type Json, TEST_TIMEOUT_MS, type User, befriend, createGroup, listed, newUser, sendFriendRequest } from "../../e2e/helpers";
 import { selectOptions, slash, type Toast } from "./helpers";
 
 const GROUP = "Plugin friends";
@@ -75,6 +75,47 @@ describe.skipIf(!BASE)("/friends against the server", () => {
       expect(toasts(removed.toasts)).toEqual([{ title: "Friends", message: `Removed ${bName}.`, variant: "success" }]);
       expect(await friendIds(a)).toEqual([]);
       expect(await friendIds(b)).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "C's request, declined by its recipient, leaves both request lists empty and makes no friendship",
+    async () => {
+      const [c, recipient] = [await newUser(), await newUser()];
+      await sendFriendRequest(c, recipient);
+
+      const declined = await slash(recipient, "friends", ["Friend requests", `E2E ${c.handle}`, "Decline"]);
+      expect(toasts(declined.toasts)).toEqual([{ title: "Friend requests", message: `Declined E2E ${c.handle}'s request.`, variant: "success" }]);
+      expect(await listed(recipient, "/friend-requests?direction=incoming")).toEqual([]);
+      expect(await listed(c, "/friend-requests?direction=outgoing")).toEqual([]);
+      expect(await friendIds(recipient)).toEqual([]);
+      expect(await friendIds(c)).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a member leaves a group after confirming; the owner's own row offers no action",
+    async () => {
+      const [owner, member] = [await newUser(), await newUser()];
+      const [ownerName, memberName] = [`E2E ${owner.handle}`, `E2E ${member.handle}`];
+      await befriend(owner, member);
+      const team = await createGroup(owner, [member], "Plugin leave");
+      const memberIds = async () => (await listed(owner, `/groups/${team.id}/members`)).map((m) => m.user.id).sort();
+
+      const ownRow = await slash(owner, "friends", ["Groups", team.name, ownerName]);
+      expect(selectOptions(ownRow.shown, team.name).find((o) => o.title === ownerName)?.footer).toBeUndefined();
+      expect(ownRow.shown.filter((s) => s.kind === "confirm")).toEqual([]);
+      expect(ownRow.toasts).toEqual([]);
+      expect(await memberIds()).toEqual([owner.id, member.id].sort());
+
+      const leaving = await slash(member, "friends", ["Groups", team.name, memberName, true]);
+      const footers = Object.fromEntries(selectOptions(leaving.shown, team.name).map((o) => [o.title, o.footer]));
+      expect(footers).toEqual({ [ownerName]: undefined, [memberName]: "leave" });
+      expect(leaving.shown.at(-1)).toMatchObject({ kind: "confirm", title: `Leave ${team.name}?` });
+      expect(toasts(leaving.toasts)).toEqual([{ title: team.name, message: `You left ${team.name}.`, variant: "success" }]);
+      expect(await memberIds()).toEqual([owner.id]);
     },
     TEST_TIMEOUT_MS,
   );
