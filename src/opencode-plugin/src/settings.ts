@@ -98,7 +98,7 @@ export async function openSettings(
     env,
     fetchImpl,
     apply,
-    path: settingsPath(env) ?? 'the settings file',
+    path: shownPath(env),
   }
   let opening = true
   for (;;) {
@@ -573,6 +573,16 @@ function sessionText(
   const until =
     session.expiresAt === undefined ? undefined : day(session.expiresAt)
   return until === undefined ? `@${handle}` : `@${handle} until ${until}`
+}
+
+// A select row drops a detail that does not fit, and the full path rarely does.
+function shownPath(env: Env): string {
+  const path = settingsPath(env)
+  if (path === undefined) return 'the settings file'
+  const home = env.HOME
+  return home && path.startsWith(`${home}/`)
+    ? `~${path.slice(home.length)}`
+    : path
 }
 
 function originOf(url: string | undefined): string | undefined {

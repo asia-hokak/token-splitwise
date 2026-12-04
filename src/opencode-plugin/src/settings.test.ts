@@ -122,6 +122,19 @@ describe('the Settings screen', () => {
     })
   })
 
+  test('shortens a settings file in the home directory to ~ so the source fits', async () => {
+    const { env } = tempDataHome()
+    const home = env.XDG_DATA_HOME
+    const inHome = { HOME: home, XDG_DATA_HOME: `${home}/.local/share` }
+    saveSettings(inHome, { url: ORIGIN })
+
+    const { shown } = await settings([], { env: inHome })
+
+    expect(rows(shown).Server).toBe(
+      `${ORIGIN} · saved in ~/.local/share/token-splitwise/plugin.json`
+    )
+  })
+
   test('names the environment and the opencode.json option as sources', async () => {
     const { env } = tempDataHome()
     const tui = fakeContext([undefined])
