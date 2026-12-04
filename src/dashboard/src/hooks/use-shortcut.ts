@@ -1,11 +1,11 @@
 import { useEffect, useEffectEvent } from 'react'
 import {
-  type BindableShortcut,
+  type ShortcutId,
   isTypingTarget,
   matchesShortcut,
 } from '@/lib/shortcuts'
 
-export function useShortcut(id: BindableShortcut, handler: () => void) {
+export function useShortcut(id: ShortcutId, handler: () => void) {
   const onShortcut = useEffectEvent(handler)
 
   useEffect(() => {

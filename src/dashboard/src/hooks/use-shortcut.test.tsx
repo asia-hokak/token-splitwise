@@ -155,4 +155,20 @@ describe('useGlobalShortcuts', () => {
     fireEvent.keyDown(document.body, { key: 'b', ctrlKey: true })
     expect(screen.getByTestId('sidebar').textContent).toBe('collapsed')
   })
+
+  test('mod+b does nothing inside an input', async () => {
+    setPlatform('Linux x86_64')
+    renderWithRouter(
+      <>
+        <SidebarState />
+        <input aria-label='Search' />
+      </>
+    )
+    await screen.findByText('/borrow')
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Search' }), {
+      key: 'b',
+      ctrlKey: true,
+    })
+    expect(screen.getByTestId('sidebar').textContent).toBe('expanded')
+  })
 })

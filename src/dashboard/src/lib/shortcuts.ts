@@ -6,10 +6,6 @@ export const shortcuts = {
 
 export type ShortcutId = keyof typeof shortcuts
 
-// ui/sidebar already binds mod+b; binding it again would toggle twice, so it
-// is listed above only for its chip.
-export type BindableShortcut = Exclude<ShortcutId, 'sidebar'>
-
 const spokenKeys: Record<string, string> = { ',': 'Comma' }
 
 function isMacPlatform() {
