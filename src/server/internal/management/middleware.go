@@ -268,7 +268,7 @@ func stateChanging(method string) bool {
 func unauthorized(w http.ResponseWriter, mode api.Auth) {
 	msg := "missing or invalid credentials"
 	if mode == api.ProxyKey {
-		msg = "This API key is missing or invalid. Create a new key in the dashboard."
+		msg = "This API key is missing or invalid. Create a new key in the dashboard, set it where your client reads its key, and restart the client."
 	}
 	api.Error(w, http.StatusUnauthorized, "unauthorized", msg)
 }

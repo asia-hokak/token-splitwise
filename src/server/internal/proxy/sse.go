@@ -106,16 +106,16 @@ func sseErrorType(code string) string {
 func stopCode(cause error) (status int, code, reason string) {
 	switch {
 	case errors.Is(cause, resource.ErrShareRevoked):
-		return http.StatusForbidden, "share_revoked", "This share was revoked; the request was stopped."
+		return http.StatusForbidden, "share_revoked", "The request was stopped: this share was revoked. Pick another model, or ask for access again with /borrow."
 	case errors.Is(cause, resource.ErrShareExpired):
-		return http.StatusForbidden, "share_expired", "This share has expired; the request was stopped."
+		return http.StatusForbidden, "share_expired", "The request was stopped: this share has expired. Pick another model, or ask for access again with /borrow."
 	case errors.Is(cause, resource.ErrLimitExhausted):
-		return http.StatusPaymentRequired, "limit_exhausted", "This share's limit is used up; the request was stopped."
+		return http.StatusPaymentRequired, "limit_exhausted", "The request was stopped: this share's limit is used up. Pick another model, or ask the lender to raise the limit."
 	}
 	return 0, "request_cancelled", "The request was cancelled."
 }
 
-const msgUpstreamError = "The provider failed to answer; try again."
+const msgUpstreamError = "The provider failed to answer."
 
 var errStreamEvent = fmt.Errorf("%w: error event in stream", errUpstream)
 

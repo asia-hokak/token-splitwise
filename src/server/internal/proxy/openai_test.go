@@ -244,6 +244,9 @@ func assertGenericErrorEnd(t *testing.T, body, code string) {
 		t.Fatalf("last event = %v, want exactly message, type %q and code %q", last, typ, code)
 	}
 	assertSentence(t, code, msg)
+	if code == "upstream_error" && msg != "The provider failed to answer." {
+		t.Fatalf("upstream_error message = %q", msg)
+	}
 	if strings.Contains(body, "[DONE]") {
 		t.Fatalf("stream with an error also sent [DONE]")
 	}

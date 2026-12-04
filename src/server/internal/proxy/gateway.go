@@ -204,15 +204,16 @@ func writeAdmitError(w http.ResponseWriter, r *http.Request, err error) {
 		code, reason string
 	}{
 		{resource.ErrSharePaused, http.StatusForbidden, "share_paused", "This share is paused; ask the lender to resume it."},
-		{resource.ErrShareRevoked, http.StatusForbidden, "share_revoked", "This share was revoked."},
-		{resource.ErrShareExpired, http.StatusForbidden, "share_expired", "This share has expired."},
+		{resource.ErrShareRevoked, http.StatusForbidden, "share_revoked", "This share was revoked. Pick another model, or ask for access again with /borrow."},
+		{resource.ErrShareExpired, http.StatusForbidden, "share_expired", "This share has expired. Pick another model, or ask for access again with /borrow."},
 		{resource.ErrShareRequiresApproval, http.StatusForbidden, "share_requires_approval",
 			"This share needs the lender's approval; ask for access with /borrow in OpenCode or on the dashboard's Borrow page."},
 		{resource.ErrModelNotAllowed, http.StatusForbidden, "model_not_allowed", "This share does not include that model; pick another from the model list."},
-		{resource.ErrPricingUnavailable, http.StatusForbidden, "pricing_unavailable", "This model has no known price, so it can't be used on a share with a dollar limit."},
+		{resource.ErrPricingUnavailable, http.StatusForbidden, "pricing_unavailable",
+			"This model has no known price, so it can't be used on a share with a dollar limit; ask the lender to pick a priced model, or use another model."},
 		{resource.ErrLimitCannotCover, http.StatusPaymentRequired, "limit_exhausted",
 			"This share has less left than this request could cost; ask the lender to raise the limit, or set a lower max_tokens."},
-		{resource.ErrLimitExhausted, http.StatusPaymentRequired, "limit_exhausted", "This share's limit is used up."},
+		{resource.ErrLimitExhausted, http.StatusPaymentRequired, "limit_exhausted", "This share's limit is used up. Pick another model, or ask the lender to raise the limit."},
 		{resource.ErrCredentialUnavailable, http.StatusBadGateway, "credential_unavailable", "The lender's credential for this provider can't be used; ask them to re-enter it in the dashboard."},
 	}
 	if errors.Is(err, resource.ErrNotFound) {

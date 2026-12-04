@@ -475,9 +475,9 @@ func TestGatewayStoppedShareEndsStreamWithAdmissionCode(t *testing.T) {
 }
 
 var stopMessages = map[string]string{
-	"share_revoked":   "This share was revoked; the request was stopped.",
-	"share_expired":   "This share has expired; the request was stopped.",
-	"limit_exhausted": "This share's limit is used up; the request was stopped.",
+	"share_revoked":   "The request was stopped: this share was revoked. Pick another model, or ask for access again with /borrow.",
+	"share_expired":   "The request was stopped: this share has expired. Pick another model, or ask for access again with /borrow.",
+	"limit_exhausted": "The request was stopped: this share's limit is used up. Pick another model, or ask the lender to raise the limit.",
 }
 
 func assertStopEnd(t *testing.T, body, code string) {
@@ -817,7 +817,7 @@ func TestGatewayLimitMessages(t *testing.T) {
 		err  error
 		want string
 	}{
-		{resource.ErrLimitExhausted, "This share's limit is used up."},
+		{resource.ErrLimitExhausted, "This share's limit is used up. Pick another model, or ask the lender to raise the limit."},
 		{resource.ErrLimitCannotCover, msgCannotCover},
 	} {
 		g.mu.Lock()
@@ -1330,9 +1330,11 @@ func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	msg, _ := e["message"].(string)
 	assertSentence(t, code, msg)
 	if want, pinned := map[string]string{
-		"share_revoked":          "This share was revoked.",
-		"share_expired":          "This share has expired.",
-		"limit_exhausted":        "This share's limit is used up.",
+		"share_revoked":          "This share was revoked. Pick another model, or ask for access again with /borrow.",
+		"share_expired":          "This share has expired. Pick another model, or ask for access again with /borrow.",
+		"limit_exhausted":        "This share's limit is used up. Pick another model, or ask the lender to raise the limit.",
+		"pricing_unavailable":    "This model has no known price, so it can't be used on a share with a dollar limit; ask the lender to pick a priced model, or use another model.",
+		"upstream_error":         "The provider failed to answer.",
 		"credential_unavailable": "The lender's credential for this provider can't be used; ask them to re-enter it in the dashboard.",
 		"internal":               "The server hit an unexpected error; try again.",
 	}[code]; pinned && msg != want && msg != stopMessages[code] && (code != "limit_exhausted" || msg != msgCannotCover) {

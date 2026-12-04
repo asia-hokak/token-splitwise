@@ -469,7 +469,7 @@ func TestBodyDeadlineSparesStreams(t *testing.T) {
 }
 
 const (
-	v1Unauthorized = "This API key is missing or invalid. Create a new key in the dashboard."
+	v1Unauthorized = "This API key is missing or invalid. Create a new key in the dashboard, set it where your client reads its key, and restart the client."
 	v1RateLimited  = "Too many requests from your account; wait a moment and try again."
 	v1Internal     = "The server hit an unexpected error; try again."
 )
