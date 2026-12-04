@@ -23,24 +23,61 @@ if (BASE && !ENABLED) {
 
 const MAX_ATTEMPTS = 50;
 
+const failLogin = (user: User) =>
+  call("POST", "/auth/login", { body: { handle: user.handle, password: `wrong-${crypto.randomUUID()}`, session_mode: "bearer" } });
+
+const failPasswordChange = (user: User) =>
+  call("POST", "/me/password", {
+    token: user.token,
+    body: { current_password: `wrong-${crypto.randomUUID()}`, new_password: `new-pw-${crypto.randomUUID()}` },
+  });
+
+function expectRateLimited(res: Res): void {
+  expectStatus(res, 429);
+  expect(res.body?.error?.code).toBe("rate_limited");
+  expect(res.headers.get("retry-after") ?? "").toMatch(/^[1-9][0-9]*$/);
+}
+
+function expectWrongCurrentPassword(res: Res): void {
+  expectStatus(res, 400);
+  expect(res.body?.error?.code).toBe("validation_failed");
+  expect(res.body?.error?.fields).toHaveProperty("current_password");
+}
+
 describe.skipIf(!ENABLED)("login rate limiting", () => {
   test(`repeated failed logins reach 429 rate_limited with an integer Retry-After within ${MAX_ATTEMPTS} attempts`, async () => {
     const user = await registerUser();
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      const res = await call("POST", "/auth/login", {
-        body: { handle: user.handle, password: `wrong-${crypto.randomUUID()}`, session_mode: "bearer" },
-      });
+      const res = await failLogin(user);
       if (res.status === 429) {
-        expect(res.body?.error?.code).toBe("rate_limited");
-        const retryAfter = res.headers.get("retry-after") ?? "";
-        expect(retryAfter).toMatch(/^[0-9]+$/);
-        expect(Number(retryAfter)).toBeGreaterThanOrEqual(1);
-        console.log(`tests/security/rate-limit: 429 after ${attempt} failed logins, Retry-After ${retryAfter}`);
+        expectRateLimited(res);
+        console.log(`tests/security/rate-limit: 429 after ${attempt} failed logins, Retry-After ${res.headers.get("retry-after")}`);
         return;
       }
       expectStatus(res, 401);
     }
     throw new Error(`no 429 after ${MAX_ATTEMPTS} failed logins`);
+  });
+
+  test("failed logins and failed password changes for one handle and address drain one bucket, and another handle is unaffected", async () => {
+    const calibration = await registerUser();
+    let burst = 0;
+    for (let res = await failLogin(calibration); res.status !== 429; res = await failLogin(calibration)) {
+      expectStatus(res, 401);
+      if (++burst >= MAX_ATTEMPTS) throw new Error(`no 429 after ${MAX_ATTEMPTS} failed logins`);
+    }
+
+    const user = await registerUser();
+    for (let attempt = 0; attempt < burst; attempt++) {
+      if (attempt % 2 === 0) expectStatus(await failLogin(user), 401);
+      else expectWrongCurrentPassword(await failPasswordChange(user));
+    }
+    expectRateLimited(await failLogin(user));
+    expectRateLimited(await failPasswordChange(user));
+
+    const other = await registerUser();
+    expectStatus(await failLogin(other), 401);
+    expectWrongCurrentPassword(await failPasswordChange(other));
   });
 });
 
