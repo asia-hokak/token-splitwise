@@ -6,7 +6,8 @@ import { StatusBadge } from '@/components/share-status'
 import { formatCount, formatPeriod, providerKindLabels } from '@/lib/format'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
-import { accessStatus } from './access'
+import { accessStatus, canAsk } from './access'
+import { AskDialog } from './ask-dialog'
 import { GroupMembers } from './group-members'
 import type { Borrowable } from './queries'
 import { UseDialog } from './use-dialog'
@@ -15,7 +16,20 @@ const MODELS_SHOWN = 3
 
 function PrimaryAction(props: { borrowable: Borrowable }) {
   const dialog = useDialog()
-  const { provider, share } = props.borrowable
+  const { owner, provider, share } = props.borrowable
+  if (canAsk(props.borrowable)) {
+    return (
+      <Button
+        variant='outline'
+        aria-label={`Ask ${owner.display_name} for ${provider.display_name}`}
+        onClick={() =>
+          void dialog.show(() => <AskDialog borrowable={props.borrowable} />)
+        }
+      >
+        Ask
+      </Button>
+    )
+  }
   if (props.borrowable.usable && share) {
     return (
       <Button
