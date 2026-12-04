@@ -339,6 +339,36 @@ func TestDeletingACodexProviderWipesItsAccountID(t *testing.T) {
 	}
 }
 
+func TestCodexShareCannotCapOutput(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	codex := f.codexProvider(alice, f.now.Add(time.Hour))
+	claude := f.provider(alice, visibilityFriends)
+	capped := f.terms()
+	capped.MaxOutputTokens = intp(100)
+
+	_, err := f.s.createShare(f.ctx, alice, shareCreate{ProviderID: codex.ID, Grantee: toUser(bob), ApprovalMode: approvalAuto, Terms: capped})
+	wantFields(t, err, "max_output_tokens")
+	f.share(alice, claude.ID, toUser(bob), approvalAuto, capped)
+
+	sh := f.share(alice, codex.ID, toUser(bob), approvalAuto, f.terms())
+	_, err = f.s.updateShare(f.ctx, alice, sh.ID, shareUpdate{SetMaxOutputTokens: true, MaxOutputTokens: intp(100)})
+	wantFields(t, err, "max_output_tokens")
+	if _, err := f.s.updateShare(f.ctx, alice, sh.ID, shareUpdate{SetMaxOutputTokens: true}); err != nil {
+		t.Fatalf("clearing the cap: %v", err)
+	}
+
+	_, err = f.s.createShareRequest(f.ctx, bob, shareRequestCreate{ProviderID: codex.ID, Terms: capped})
+	wantFields(t, err, "max_output_tokens")
+	req, err := f.s.createShareRequest(f.ctx, bob, shareRequestCreate{ProviderID: codex.ID, Terms: f.terms()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.s.counterShareRequest(f.ctx, alice, req.ID, capped)
+	wantFields(t, err, "max_output_tokens")
+}
+
 func TestCredentialProblemNotifiesTheOwnerOnce(t *testing.T) {
 	f := newFixture(t)
 	alice := f.user("alice")

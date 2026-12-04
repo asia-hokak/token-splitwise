@@ -27,6 +27,7 @@ type shareRequest struct {
 	ID           string
 	ProviderID   string
 	ProviderName string
+	ProviderKind string
 	GroupID      string
 	GroupName    string
 	Requester    api.UserRef
@@ -74,7 +75,7 @@ func decodeTerms(b []byte) (shareTerms, error) {
 	return t, nil
 }
 
-const requestColumns = `r.id::text, r.provider_id::text, p.display_name, COALESCE(r.group_id::text, ''), COALESCE(g.name, ''),
+const requestColumns = `r.id::text, r.provider_id::text, p.display_name, p.kind, COALESCE(r.group_id::text, ''), COALESCE(g.name, ''),
 	ru.id::text, ru.handle, ru.display_name, ou.id::text, ou.handle, ou.display_name,
 	r.status, r.terms, r.counter_terms, r.message, COALESCE(r.share_id::text, ''), r.created_at, r.updated_at
 	FROM share_requests r JOIN users ru ON ru.id = r.requester_id JOIN users ou ON ou.id = r.owner_id
@@ -85,7 +86,7 @@ func scanRequest(row pgx.Row) (shareRequest, error) {
 		r              shareRequest
 		terms, counter []byte
 	)
-	err := row.Scan(&r.ID, &r.ProviderID, &r.ProviderName, &r.GroupID, &r.GroupName, &r.Requester.ID, &r.Requester.Handle, &r.Requester.DisplayName,
+	err := row.Scan(&r.ID, &r.ProviderID, &r.ProviderName, &r.ProviderKind, &r.GroupID, &r.GroupName, &r.Requester.ID, &r.Requester.Handle, &r.Requester.DisplayName,
 		&r.Owner.ID, &r.Owner.Handle, &r.Owner.DisplayName, &r.Status, &terms, &counter, &r.Message, &r.ShareID,
 		&r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
@@ -149,11 +150,11 @@ func (s *Service) createShareRequest(ctx context.Context, requesterID string, in
 	}
 	var created shareRequest
 	err = storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var ownerID, id string
+		var ownerID, id, kind string
 		var models []string
-		err := tx.QueryRow(ctx, `SELECT p.owner_id::text, ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id)
+		err := tx.QueryRow(ctx, `SELECT p.owner_id::text, p.kind, ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id)
 			FROM providers p WHERE p.id = $3 AND `+visibleProvider+` FOR SHARE OF p`,
-			requesterID, group, in.ProviderID).Scan(&ownerID, &models)
+			requesterID, group, in.ProviderID).Scan(&ownerID, &kind, &models)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -172,6 +173,7 @@ func (s *Service) createShareRequest(ctx context.Context, requesterID string, in
 			f.add("group_id", "required unless you are friends with the provider's owner")
 		}
 		checkModelSubset(f, in.Terms.Models, models)
+		checkOutputCap(f, kind, in.Terms.MaxOutputTokens)
 		if err := f.err(); err != nil {
 			return err
 		}
@@ -226,7 +228,7 @@ func lockRequest(ctx context.Context, tx pgx.Tx, userID, id string) (shareReques
 	if err != nil {
 		return shareRequest{}, nil, err
 	}
-	models, err := liveProviderModels(ctx, tx, r.ProviderID, r.Owner.ID)
+	models, _, err := liveProviderModels(ctx, tx, r.ProviderID, r.Owner.ID)
 	if errors.Is(err, ErrNotFound) {
 		return shareRequest{}, nil, conflict("This provider was deleted.")
 	}
@@ -362,6 +364,7 @@ func (s *Service) counterShareRequest(ctx context.Context, ownerID, id string, t
 			return conflict("This request was withdrawn or already answered.")
 		}
 		checkModelSubset(f, terms.Models, models)
+		checkOutputCap(f, r.ProviderKind, terms.MaxOutputTokens)
 		if err := f.err(); err != nil {
 			return err
 		}

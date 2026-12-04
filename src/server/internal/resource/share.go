@@ -197,6 +197,13 @@ func checkLimits(f fieldErrors, usd *accounting.Money, requests, maxOutput *int)
 	}
 }
 
+// The Codex backend takes no output limit, so a share of it cannot promise one.
+func checkOutputCap(f fieldErrors, kind string, maxOutput *int) {
+	if kind == kindChatGPTCodex && maxOutput != nil {
+		f.add("max_output_tokens", "not allowed on a share of a chatgpt_codex provider")
+	}
+}
+
 func checkModelSubset(f fieldErrors, models, providerModels []string) {
 	for _, m := range models {
 		if !slices.Contains(providerModels, m) {
@@ -207,18 +214,17 @@ func checkModelSubset(f fieldErrors, models, providerModels []string) {
 }
 
 // FOR SHARE keeps the provider from being deleted until the caller's transaction ends.
-func liveProviderModels(ctx context.Context, tx pgx.Tx, providerID, ownerID string) ([]string, error) {
-	var models []string
-	err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id)
+func liveProviderModels(ctx context.Context, tx pgx.Tx, providerID, ownerID string) (models []string, kind string, err error) {
+	err = tx.QueryRow(ctx, `SELECT ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id), p.kind
 		FROM providers p WHERE p.id = $1 AND p.owner_id = $2 AND p.deleted_at IS NULL FOR SHARE`,
-		providerID, ownerID).Scan(&models)
+		providerID, ownerID).Scan(&models, &kind)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return nil, "", ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("resource: lock provider: %w", err)
+		return nil, "", fmt.Errorf("resource: lock provider: %w", err)
 	}
-	return models, nil
+	return models, kind, nil
 }
 
 func nanosOrNil(m *accounting.Money) *int64 {
@@ -296,7 +302,7 @@ func (s *Service) createShare(ctx context.Context, lenderID string, in shareCrea
 
 	var id string
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		models, err := liveProviderModels(ctx, tx, in.ProviderID, lenderID)
+		models, kind, err := liveProviderModels(ctx, tx, in.ProviderID, lenderID)
 		if err != nil {
 			return err
 		}
@@ -318,6 +324,7 @@ func (s *Service) createShare(ctx context.Context, lenderID string, in shareCrea
 			}
 		}
 		checkModelSubset(f, in.Terms.Models, models)
+		checkOutputCap(f, kind, in.Terms.MaxOutputTokens)
 		if err := f.err(); err != nil {
 			return err
 		}
@@ -376,27 +383,27 @@ func (s *Service) listShares(ctx context.Context, lenderID, status string, limit
 }
 
 // lockShareProvider locks the provider before the share, the order deleteProvider and updateProvider
-// take them in, so the two cannot deadlock. It returns the provider's models, none if it is deleted.
-func lockShareProvider(ctx context.Context, tx pgx.Tx, lenderID, shareID string) ([]string, error) {
+// take them in, so the two cannot deadlock. It returns the provider's kind and models, none if it
+// is deleted.
+func lockShareProvider(ctx context.Context, tx pgx.Tx, lenderID, shareID string) (models []string, kind string, err error) {
 	if !isID(shareID) {
-		return nil, ErrNotFound
+		return nil, "", ErrNotFound
 	}
-	var models []string
 	var deleted bool
-	err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id),
-			p.deleted_at IS NOT NULL
+	err = tx.QueryRow(ctx, `SELECT ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id),
+			p.kind, p.deleted_at IS NOT NULL
 		FROM providers p WHERE p.id = (SELECT s.provider_id FROM shares s WHERE s.id = $1 AND s.lender_id = $2)
-		FOR SHARE OF p`, shareID, lenderID).Scan(&models, &deleted)
+		FOR SHARE OF p`, shareID, lenderID).Scan(&models, &kind, &deleted)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
+		return nil, "", ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("resource: lock share provider: %w", err)
+		return nil, "", fmt.Errorf("resource: lock share provider: %w", err)
 	}
 	if deleted {
-		return nil, nil
+		return nil, kind, nil
 	}
-	return models, nil
+	return models, kind, nil
 }
 
 // Grantees get ErrNotFound too: only the lender may change a share.
@@ -439,7 +446,7 @@ func (s *Service) updateShare(ctx context.Context, lenderID, id string, in share
 	}
 
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		providerModels, err := lockShareProvider(ctx, tx, lenderID, id)
+		providerModels, kind, err := lockShareProvider(ctx, tx, lenderID, id)
 		if err != nil {
 			return err
 		}
@@ -469,6 +476,7 @@ func (s *Service) updateShare(ctx context.Context, lenderID, id string, in share
 		}
 		if in.SetMaxOutputTokens {
 			next.MaxOutputTokens = in.MaxOutputTokens
+			checkOutputCap(f, kind, in.MaxOutputTokens)
 		}
 		if in.ApprovalMode != nil {
 			mode = *in.ApprovalMode
