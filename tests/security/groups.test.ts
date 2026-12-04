@@ -81,9 +81,11 @@ describe.skipIf(!BASE)("group isolation", () => {
     expect(await memberIds(A, g1)).toContain(A.id);
   });
 
-  test("member B cannot add its friend E to G1 (403) and the members are unchanged", async () => {
+  test("member B cannot add its friend E to G1 (403 forbidden) and the members are unchanged", async () => {
     const before = (await memberIds(A, g1)).sort();
-    expectStatus(await call("POST", `/groups/${g1}/members`, { token: B.token, body: { user_id: E.id } }), 403);
+    const res = await call("POST", `/groups/${g1}/members`, { token: B.token, body: { user_id: E.id } });
+    expectStatus(res, 403);
+    expect(errorOf(res).code).toBe("forbidden");
     expect((await memberIds(A, g1)).sort()).toEqual(before);
   });
 

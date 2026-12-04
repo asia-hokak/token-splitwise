@@ -166,7 +166,9 @@ describe.skipIf(!BASE)("object authorization between users", () => {
     expectStatus(res, 409);
     expect(errorOf(res).code).toBe("conflict");
     await expectShareRequestUntouched();
-    expectStatus(await call("POST", `/share-requests/${shareRequestId}/accept`, { token: C.token }), 404, 409);
+    const accept = await call("POST", `/share-requests/${shareRequestId}/accept`, { token: C.token });
+    expectStatus(accept, 409);
+    expect(errorOf(accept).code).toBe("conflict");
     await expectShareRequestUntouched();
   });
 
