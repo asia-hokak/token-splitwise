@@ -1,5 +1,20 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { BASE, TEST_TIMEOUT_MS, befriend, call, createMockProvider, createShare, displayName, listed, must, newUser, type Json, type User } from "./helpers";
+import {
+  BASE,
+  TEST_TIMEOUT_MS,
+  befriend,
+  call,
+  createMockProvider,
+  createShare,
+  displayName,
+  expectRejected,
+  listed,
+  mockUpstream,
+  must,
+  newUser,
+  type Json,
+  type User,
+} from "./helpers";
 
 const MODEL = "e2e-visibility";
 
@@ -88,6 +103,44 @@ describe.skipIf(!BASE)("what friends and fellow group members see", () => {
       await expectVisibleNotUsable(friend, id);
       await patch("private");
       await expectHidden(friend, id);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "creating a groups provider needs a non-empty visible_group_ids of groups the owner belongs to",
+    async () => {
+      const mock = await mockUpstream();
+      const foreignGroupId = must(await call("POST", "/groups", { session: friend.session, body: { name: "e2e foreign" } }), 201, "create group").id;
+      for (const ids of [undefined, [], [foreignGroupId]]) {
+        const res = await call("POST", "/providers", {
+          session: owner.session,
+          body: { kind: "openai_compatible", display_name: "e2e refused", base_url: `${mock.url}/v1`, credential: "mock-cred-refused", models: [MODEL], visibility: "groups", visible_group_ids: ids },
+        });
+        expectRejected(res, 400, "validation_failed");
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a PATCH that leaves visibility groups keeps visible_group_ids, and one to friends clears it",
+    async () => {
+      const id = await provider({ visibility: "groups", visible_group_ids: [groupId] });
+      const patch = (body: Json) => call("PATCH", `/providers/${id}`, { session: owner.session, body });
+      const groupIds = async () => must(await call("GET", `/providers/${id}`, { session: owner.session }), 200, "get provider").visible_group_ids ?? [];
+      must(await patch({ display_name: "e2e renamed" }), 200, "rename");
+      must(await patch({ visibility: "groups" }), 200, "stay groups");
+      expect(await groupIds()).toEqual([groupId]);
+      await expectVisibleNotUsable(member, id);
+      expectRejected(await patch({ visible_group_ids: [] }), 400, "validation_failed");
+      expect(await groupIds()).toEqual([groupId]);
+
+      must(await patch({ visibility: "friends" }), 200, "set friends");
+      expect(await groupIds()).toEqual([]);
+      await expectHidden(member, id);
+      await expectVisibleNotUsable(friend, id);
+      expectRejected(await patch({ visibility: "groups" }), 400, "validation_failed");
     },
     TEST_TIMEOUT_MS,
   );
