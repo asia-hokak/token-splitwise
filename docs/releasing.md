@@ -51,6 +51,9 @@ automatically; each push is a deliberate, manual step.
 
 2. Push the branch: `git push origin release/v0.1`.
 3. Wait for CI on that push to pass on GitHub.
+   If the push started no run (CI never ran on the branch's current head),
+   `gh workflow run CI --ref release/v0.1` starts one; follow it with
+   `gh run list --branch release/v0.1` as in step 4.
 4. Tag the exact commit that CI run checked, not the branch, which may have moved since:
    `git tag -a v0.1.0 -m "v0.1.0" <sha>`. The sha is on the green run's page in GitHub Actions,
    or in `gh run list --branch release/v0.1 --json headSha,conclusion`. If
