@@ -6,7 +6,7 @@ For running the stack with Docker Compose, see [deploy/README.md](../deploy/READ
 
 | Tool | Version | Source of the version |
 |---|---|---|
-| Go | 1.27 | `go 1.27` in `src/server/go.mod`; CI reads the same file |
+| Go | 1.27 | `go 1.27` in `src/server/go.mod`; CI and the image build with the exact version pinned in `deploy/Dockerfile` |
 | Bun | 1.4.5 (at least 1.4.0) | CI pins 1.4.5; `engines.bun` in `package.json` |
 | Docker | with Compose v2 | only for PostgreSQL and the deployment |
 

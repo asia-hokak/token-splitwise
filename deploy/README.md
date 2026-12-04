@@ -256,7 +256,9 @@ it appears: `deploy/Dockerfile` (the `FROM` lines and the `# syntax=` line),
 `deploy/compose.yaml`, `deploy/release-check.sh`, `.github/workflows/ci.yml` (including
 `rhysd/actionlint` in the `docker` job's workflow lint step), `PG_IMAGE` in
 `tests/scripts/e2e-env.sh`, and `docs/install.md`. The `pinned-images` gate
-fails on any of these left without a digest. Bumping
+fails on any of these left without a digest. Bumping `golang` also means setting the same
+x.y.z as `go-version` in both `setup-go` steps of `.github/workflows/ci.yml`, and the gate
+checks that they match. Bumping
 `postgres:18-alpine` within 18 brings minor and security releases only. A major PostgreSQL
 upgrade cannot reuse the data volume. Instead: dump, stop, point `deploy/compose.yaml` at the
 new major, start on a new empty volume, restore.
