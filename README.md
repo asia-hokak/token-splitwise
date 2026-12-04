@@ -1,108 +1,125 @@
 # token-splitwise
 
-Self-hosted LLM resource sharing and expense management, in the shape of Splitwise: register
-the upstream providers you are authorized to use, share them with friends or groups under
-explicit limits, and let the server forward requests, enforce access and account for every
-request in USD.
+Share your LLM API access with friends, and split the bill like Splitwise.
 
-OpenCode is the primary client. A responsive dashboard covers desktop and mobile.
+You add the upstream providers you are allowed to use (an Anthropic, OpenAI or other
+OpenAI-compatible key) and share them with friends or groups, with limits on requests, dollars and time.
+Borrowers use the shared models from OpenCode or any OpenAI-compatible client. The server
+forwards each request, enforces the limits and records the cost in USD, so everyone can
+settle up later.
 
-> **Status: early.** The server, dashboard, OpenCode plugin, SDK, deployment files and CI are
-> on `main`. See [Current state](#current-state).
+Your provider keys are encrypted on the server and never shown to borrowers.
 
-## Architecture
+## 1. Run the server
 
-Four subsystems in one Bun monorepo, deployed as a modular monolith:
-
-| Subsystem | Path | Role |
-|---|---|---|
-| Server | `src/server/` | Go. Proxy API, management API, events, and it serves the compiled dashboard |
-| Dashboard | `src/dashboard/` | React + TypeScript + Vite + Tailwind v4 + shadcn/ui |
-| OpenCode plugin | `src/opencode-plugin/` | `/borrow`, `/lend`, `/splitwise`, notifications, custom provider |
-| Shared SDK | `src/sdk/` | Generated-from-contract API client, types and event interfaces |
-
-PostgreSQL is the authoritative store. The Go server serves everything itself — no Nginx,
-Caddy, Redis or Kubernetes. `contracts/openapi.yaml` is the source of truth for the HTTP
-surface: it leads, and the SDK follows it, never the reverse.
-
-## Requirements
-
-Go 1.27+, Bun 1.4+, Docker with Compose v2+ (for PostgreSQL). No global installs are needed.
-
-## Getting started
+You need Docker with Compose v2. From the repository root:
 
 ```sh
-bun install              # installs every workspace
-(cd src/server && go build -o /dev/null ./...)
-cp .env.example .env     # for Docker Compose only; then fill in the empty secrets
+cp .env.example .env
 chmod 600 .env
 ```
 
-Only Docker Compose reads `.env`; see [deploy/README.md](deploy/README.md). The server reads
-only its process environment, and Vite reads only `src/dashboard/.env`. `.env` is
-git-ignored; it must never be committed.
+Fill in the three empty secrets in `.env`, and set `TS_PUBLIC_URL`:
 
-- [docs/install.md](docs/install.md): local development, tests against a throwaway
-  PostgreSQL, the OpenCode plugin, environment variables
-- [docs/architecture.md](docs/architecture.md): how the parts fit together
-- [deploy/README.md](deploy/README.md): Docker Compose deployment, backup and restore
-- [docs/releasing.md](docs/releasing.md): branches, cutting and tagging releases, patch releases
+| Variable | Value |
+|---|---|
+| `POSTGRES_PASSWORD` | output of `openssl rand -hex 32` |
+| `TS_DATABASE_URL` | `postgres://token_splitwise:<POSTGRES_PASSWORD>@db:5432/token_splitwise?sslmode=disable` |
+| `TS_CREDENTIAL_ENCRYPTION_KEY` | output of `openssl rand -base64 32`. **Back it up separately**: without it, stored provider keys cannot be decrypted |
+| `TS_PUBLIC_URL` | the address people will open, e.g. `http://localhost:8080` |
 
-## Repository layout
+Start it:
 
-```text
-src/                     all application source code
-  server/                Go server (module root)
-    cmd/server/          entrypoint
-    internal/proxy/      gateway, upstream adapters
-    internal/resource/   sharing, scheduling, quota
-    internal/accounting/ usage, pricing, USD ledger
-    internal/auth/       users, friends, groups
-    internal/storage/    persistence
-    internal/management/ management API, events
-    migrations/          sequentially numbered, immutable once merged
-  dashboard/             web dashboard
-  opencode-plugin/       OpenCode integration
-  sdk/                   shared API client (follows the contract)
-contracts/openapi.yaml   API contract (leads the SDK)
-tests/                   e2e, integration, security, performance, mocks, fixtures, scripts
-deploy/                  Dockerfile, compose.yaml and the deployment guide
-docs/                    architecture, local development and release docs
-tmp/                     scratch space — git-ignored, never committed
+```sh
+docker compose -f deploy/compose.yaml --env-file .env up -d --build --wait
+curl -fsS http://127.0.0.1:8080/healthz   # {"status":"ok"}
 ```
 
-## Conventions
+It listens on `127.0.0.1:8080` only. To let other machines in, set up HTTPS first; see
+[deploy/README.md](deploy/README.md), which also covers backups, upgrades and reverse
+proxies.
 
-- **Bun** is the package manager. No npm, pnpm or yarn lockfile.
-- Money is never a float. USD amounts cross the API as exact decimal strings and are stored
-  as integers; pricing source and effective version are kept with every priced row so
-  historical rates stay reproducible.
-- Writes stay inside the project root or `/tmp`. Scratch work, experiments and worktrees live
-  in `tmp/`.
-- Secrets, real `.env` files, keys, logs, build output and `tmp/` are never committed; the
-  staged diff is reviewed and secret-scanned before every commit.
-- Commits are Conventional Commits with a component scope; branches are
-  `<type>/<scope>-<short-slug>`.
+## 2. Use the dashboard
 
-## Current state
+Open `TS_PUBLIC_URL` in a browser and sign up.
 
-| Area | State |
+1. **Settings → Friends / Groups:** add friends by handle, or make a group.
+2. **Lend:** add a provider (its base URL, key and models), then **Share** it with a friend
+   or group. Pick the models, how long, an optional request or USD limit, and whether
+   they can use it right away or must ask first.
+3. **Borrow:** see what is shared with you. **Use** gives you the model ids; **Ask** requests
+   access when the lender wants to approve first.
+4. **Splitwise:** see who owes whom, record a payment, and confirm payments made to you.
+
+## 3. Use it from OpenCode
+
+The plugin works with OpenCode 2.4.1 and is not published yet. Run `bun install` once in this
+repository, then add the plugin to your `opencode.json`:
+
+```json
+{ "plugins": ["file:///absolute/path/to/token-splitwise/src/opencode-plugin"] }
+```
+
+Set these in the environment OpenCode starts from, then restart OpenCode:
+
+```sh
+export TOKEN_SPLITWISE_URL=http://localhost:8080        # your TS_PUBLIC_URL
+export TOKEN_SPLITWISE_API_KEY=tsk_...                  # Settings → API keys → Create
+export TOKEN_SPLITWISE_SESSION_TOKEN=...                # Settings → API keys → Connect OpenCode
+```
+
+Then in OpenCode:
+
+| | |
 |---|---|
-| Repository hygiene, env template, layout | done |
-| `contracts/openapi.yaml` v0 | in use; the SDK is generated from it |
-| SDK (`src/sdk`) | typed client, event stream reader, money helpers, with tests |
-| Deployment (`deploy/`) | done; `compose.yaml` health-checks the server with `/app/server healthcheck` and caps its memory and pids; `deploy/compose.tls.yaml` adds optional server-side TLS |
-| CI (`.github/workflows/ci.yml`) | Go (gofmt, vet, govulncheck, race tests, build); Bun (install, audit, generated SDK check, lint, format, typecheck, test, build); workflow lint; shell lint; image build and Compose smoke test; black-box suites in 3 shards; secret scan |
-| Server (`src/server`) | proxy (`/v1`), management API and event stream (`/api`), auth, resources, accounting. Applies migrations and loads rate cards on startup, serves the dashboard from `TS_DASHBOARD_DIR`, and serves HTTPS when `TS_TLS_CERT_FILE` and `TS_TLS_KEY_FILE` are set |
-| Dashboard (`src/dashboard`) | sign-in, sign-up, Borrow, Lend, Splitwise, Notifications and Settings pages, with tests |
-| `tests/` | black-box e2e, integration, security and performance suites. `tests/scripts/gate.sh <server-worktree>` runs every test file, each live one against a fresh server; it needs Docker, Go, Bun, `curl`, `openssl` and `timeout`. `tests/scripts/e2e-env.sh` runs one command against a single server |
-| OpenCode plugin (`src/opencode-plugin`) | provider for the proxy's `/v1` models, `/borrow`, `/lend` and `/splitwise` commands, and notification toasts from `/api/events`, with tests |
+| `/models` | borrowed models appear as `token-splitwise/<share>/<model>` |
+| `/borrow` | see what is shared with you, or ask for access |
+| `/lend` | share a provider, pause or revoke a share, answer requests |
+| `/splitwise` | balances, recent expenses, record or confirm a payment |
+
+Notifications (new shares, requests, limits almost used, payments) show up as toasts.
+
+**Other clients:** any OpenAI-compatible client works with base URL `<TS_PUBLIC_URL>/v1`
+and your `tsk_...` key as the API key.
+
+## Documentation
+
+- [deploy/README.md](deploy/README.md): deployment, HTTPS, backup and restore, upgrades
+- [docs/install.md](docs/install.md): local development, every environment variable, the
+  plugin in detail
+- [docs/architecture.md](docs/architecture.md): how the parts fit together
+- [docs/releasing.md](docs/releasing.md): branches and releases
+- [CHANGELOG.md](CHANGELOG.md): what changed
+- [contracts/openapi.yaml](contracts/openapi.yaml): the HTTP API
+
+## Development
+
+Needs Go 1.27, Bun 1.4 and Docker. Bun is the only package manager.
+
+```sh
+bun install
+bun run lint && bun run typecheck && bun run test && bun run build
+(cd src/server && go vet ./... && go build ./...)
+bash tests/scripts/gate.sh "$PWD"          # every black-box suite, each against a fresh server
+bash deploy/release-check.sh               # everything a release needs
+```
+
+| Path | What |
+|---|---|
+| `src/server/` | Go server: the `/v1` proxy, the `/api` management API and events, and it serves the dashboard. PostgreSQL is its only store |
+| `src/dashboard/` | React dashboard (Vite, Tailwind, shadcn/ui) |
+| `src/opencode-plugin/` | OpenCode provider, commands and notifications |
+| `src/sdk/` | TypeScript client generated from `contracts/openapi.yaml` |
+| `tests/` | black-box e2e, integration, security and performance suites |
+| `deploy/` | Dockerfile, Compose files and the deployment guide |
+
+The contract leads: change `contracts/openapi.yaml` first, then regenerate the SDK with
+`cd src/sdk && bun run generate`. Never commit `.env`, keys, logs or `tmp/`.
 
 ## Security
 
-Upstream provider credentials are encrypted at rest and never disclosed to borrowers; proxy
-API keys are hashed. Prompts and responses are not persisted by default. Report a
-vulnerability privately rather than in a public issue.
+Report a vulnerability privately, not in a public issue. Prompts and responses are not stored
+by default.
 
 ## License
 
