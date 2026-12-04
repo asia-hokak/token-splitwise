@@ -48,7 +48,6 @@ const SMALL_USAGE: MockUsage = { prompt_tokens: 300, completion_tokens: 40 };
 const SLOW_MODEL = "e2e-order-slow";
 const FAST_MODEL = "e2e-order-fast";
 const FILTER_MODEL = "e2e-usage-filter";
-const EVENT_GAP_MS = 1_000;
 const NO_BALANCE = { total: 0n, you_owe: 0n, you_are_owed: 0n, entries: [] };
 
 describe.skipIf(!BASE)("accounting", () => {
@@ -637,26 +636,40 @@ describe.skipIf(!BASE)("accounting", () => {
   );
 
   test(
-    "/usage since and until keep the events recorded well inside the range and drop those well outside it",
+    "/usage since includes an event at exactly its occurred_at and until excludes it; until just after it includes it",
     async () => {
       const p = await friendsPair();
       const { share } = await lend(p, [FILTER_MODEL], { models: [FILTER_MODEL] });
       const events: Json[] = [];
       for (const n of [1, 2, 3]) {
-        if (n > 1) await Bun.sleep(EVENT_GAP_MS);
         const seen = await usageIds(p.borrower);
         must(await chat(p.borrower.key, `${share.id}/${FILTER_MODEL}`), 200, `request ${n}`);
         events.push(await newUsageEvent(p.borrower, seen));
       }
-      // Midway between two events, so the filters' unstated boundary inclusivity cannot matter.
-      const between = (a: Json, b: Json) => encodeURIComponent(new Date((Date.parse(a.occurred_at) + Date.parse(b.occurred_at)) / 2).toISOString());
-      const [first, second] = [between(events[0], events[1]), between(events[1], events[2])];
+      const at = (e: Json) => encodeURIComponent(e.occurred_at);
+      // Date reads occurred_at to whole milliseconds, so one more is after it whatever precision it carries.
+      const justAfter = (e: Json) => encodeURIComponent(new Date(Date.parse(e.occurred_at) + 1).toISOString());
       const listedIndexes = async (query: string) => (await listed(p.borrower, `/usage?${query}`)).map((e) => events.findIndex((ev) => ev.id === e.id)).sort();
       expect({
-        since: await listedIndexes(`since=${first}`),
-        until: await listedIndexes(`until=${second}`),
-        both: await listedIndexes(`since=${first}&until=${second}`),
-      }).toEqual({ since: [1, 2], until: [0, 1], both: [1] });
+        sinceAt: await listedIndexes(`since=${at(events[1])}`),
+        untilAt: await listedIndexes(`until=${at(events[1])}`),
+        untilJustAfter: await listedIndexes(`until=${justAfter(events[1])}`),
+        sinceAtUntilAt: await listedIndexes(`since=${at(events[1])}&until=${at(events[2])}`),
+      }).toEqual({ sinceAt: [1, 2], untilAt: [0], untilJustAfter: [0, 1], sinceAtUntilAt: [1] });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each([
+    ["equal to", 0],
+    ["before", -1],
+  ] as const)(
+    "/usage with until %s since is 400 validation_failed",
+    async (_, untilOffsetMs) => {
+      const user = await newUser();
+      const since = Date.parse("2026-01-01T00:00:00Z");
+      const query = `since=${new Date(since).toISOString()}&until=${new Date(since + untilOffsetMs).toISOString()}`;
+      expectRejected(await call("GET", `/usage?${query}`, { session: user.session }), 400, "validation_failed");
     },
     TEST_TIMEOUT_MS,
   );
