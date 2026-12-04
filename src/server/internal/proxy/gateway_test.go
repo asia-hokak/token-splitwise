@@ -1302,6 +1302,50 @@ func TestEstimateReserveNeverUndershoots(t *testing.T) {
 	}
 }
 
+func TestEstimateReserveAtTheHighestTierThePromptBoundAllows(t *testing.T) {
+	var haiku *accounting.RateCard
+	for _, c := range accounting.AnthropicRateCards() {
+		if c.Model == "claude-haiku-5-5" {
+			haiku = &c
+		}
+	}
+	// Haiku 5.5 per million: 1h cache writes $0.20, output $0.50 up to 100,000 prompt tokens; $1.00 and $2.50 above.
+	for _, tc := range []struct {
+		name   string
+		prompt int64
+		want   int64
+	}{
+		{"short prompt", 50_000, 10_000_000 + 500_000},
+		{"prompt bound exactly at the tier bound", 100_000, 20_000_000 + 500_000},
+		{"prompt bound one over the tier bound", 100_001, 100_001_000 + 2_500_000},
+		{"long prompt", 150_000, 150_000_000 + 2_500_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, ok := estimateReserve(haiku, tc.prompt, 1000); !ok || got.Nanos() != tc.want {
+				t.Fatalf("estimate = %d %v, want %d", got.Nanos(), ok, tc.want)
+			}
+		})
+	}
+}
+
+func TestEstimateReserveTakesTheDearestTierThePromptCouldFallIn(t *testing.T) {
+	rates := func(input, output int64) accounting.PromptTier {
+		return accounting.PromptTier{RatesPerMillion: map[accounting.Category]int64{
+			accounting.CategoryInput: input * 1_000_000, accounting.CategoryOutput: output * 1_000_000}}
+	}
+	cheapAbove := &accounting.RateCard{ProviderKind: kindOpenAICompatible, Model: "m", Source: "s", Version: "v",
+		EffectiveFrom: time.Unix(0, 0), PromptCounting: accounting.PromptInputAndCache,
+		Tiers: []accounting.PromptTier{rates(10, 20), rates(1, 2)}}
+	cheapAbove.Tiers[0].MaxPromptTokens = 1000
+
+	if got, ok := estimateReserve(cheapAbove, 2000, 100); !ok || got.Nanos() != 2000*10+100*20 {
+		t.Fatalf("estimate = %d %v, want the dearer lower tier's %d", got.Nanos(), ok, 2000*10+100*20)
+	}
+	if got, ok := estimateReserve(cheapAbove, 500, 100); !ok || got.Nanos() != 500*10+100*20 {
+		t.Fatalf("estimate = %d %v, want %d", got.Nanos(), ok, 500*10+100*20)
+	}
+}
+
 // flakyRecorder fails its first fails calls, then records through UsageRecorder.
 type flakyRecorder struct {
 	UsageRecorder

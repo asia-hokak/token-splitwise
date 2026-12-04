@@ -371,9 +371,26 @@ func promptTokenBound(req parsedRequest) int64 {
 	return n
 }
 
+// The prompt could fall in any tier up to the bound's, and tier rates need not rise, so the
+// dearest of those tiers is reserved.
+func estimateReserve(card *accounting.RateCard, promptTokens int64, maxOutput int) (accounting.Money, bool) {
+	tiers := card.TiersUpTo(promptTokens)
+	var worst accounting.Money
+	for i := range tiers {
+		m, ok := estimateAtFlatRates(&tiers[i], promptTokens, maxOutput)
+		if !ok {
+			return accounting.Money{}, false
+		}
+		if m.Nanos() > worst.Nanos() {
+			worst = m
+		}
+	}
+	return worst, len(tiers) > 0
+}
+
 // Every prompt token is priced at the dearest prompt-side rate and the whole output cap at
 // the dearest output-side rate.
-func estimateReserve(card *accounting.RateCard, promptTokens int64, maxOutput int) (accounting.Money, bool) {
+func estimateAtFlatRates(card *accounting.RateCard, promptTokens int64, maxOutput int) (accounting.Money, bool) {
 	in, out := promptTokens, int64(maxOutput)
 	prompt, ok := dearest(card,
 		accounting.TokenUsage{Input: in},
