@@ -418,6 +418,47 @@ describe.skipIf(!BASE)("accounting", () => {
     TEST_TIMEOUT_MS,
   );
 
+  type Payment = { payer: User; payee: User; group_id?: string };
+  test.each<[string, () => Promise<Payment>]>([
+    ["a stranger", async () => ({ payer: await newUser(), payee: await newUser() })],
+    [
+      "a former friend with no balance left",
+      async () => {
+        const { borrower: payer, lender: payee } = await friendsPair();
+        must(await call("DELETE", `/friends/${payee.id}`, { session: payer.session }), 204, "unfriend");
+        return { payer, payee };
+      },
+    ],
+    [
+      "a friend and group-mate, under the group_id of another group they are not in",
+      async () => {
+        const { borrower: payer, lender: payee } = await friendsPair();
+        const group = async (name: string) => must(await call("POST", "/groups", { session: payer.session, body: { name } }), 201, "create group").id;
+        const shared = await group("e2e shared");
+        must(await call("POST", `/groups/${shared}/members`, { session: payer.session, body: { user_id: payee.id } }), 201, "add member");
+        return { payer, payee, group_id: await group("e2e without payee") };
+      },
+    ],
+  ])(
+    "paying %s is 404 not_found, records no settlement or expense for either side and notifies no one",
+    async (_name, setup) => {
+      const { payer, payee, ...scope } = await setup();
+      const records = () => Promise.all([payer, payee].flatMap((u) => [listed(u, "/settlements"), listed(u, "/expenses")]));
+      const before = await records();
+
+      const res = await call("POST", "/settlements", {
+        session: payer.session,
+        headers: { "idempotency-key": crypto.randomUUID() },
+        body: { to_user_id: payee.id, amount: usd(1_000_000_000n), ...scope },
+      });
+      expectRejected(res, 404, "not_found");
+      await Bun.sleep(QUIET_MS);
+      expect(await records()).toEqual(before);
+      expect((await listed(payee, "/notifications")).filter((n) => n.kind === "settlement_proposed")).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   test(
     "the proposer cannot confirm its own settlement",
     async () => {
