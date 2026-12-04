@@ -72,11 +72,17 @@ export function AppShell(props: ParentProps) {
 
   return (
     <div class='flex h-dvh min-h-0 bg-v2-background-bg-deep'>
+      {/* The router turns a same-page link into a scroll only, so focus
+          #content here; preventDefault makes the router skip the click. */}
       <a
         href='#content'
         class='sr-only z-50 rounded-[6px] bg-v2-background-bg-base p-2 focus:not-sr-only focus:absolute focus:start-2 focus:top-2'
+        on:click={(event) => {
+          event.preventDefault()
+          document.getElementById('content')?.focus()
+        }}
       >
-        Skip to content
+        Skip to main content
       </a>
       <Show when={open()}>
         <Show when={narrow()}>
