@@ -6,14 +6,28 @@ import { ErrorState } from './error-state'
 import { LoadingState } from './loading-state'
 
 describe('LoadingState', () => {
-  test('announces a busy status with readable text and skeleton rows', () => {
+  test('announces one polite status with readable text and skeleton rows', () => {
     const { container } = render(
       <LoadingState label='Loading loans…' rows={3} />
     )
     const status = screen.getByRole('status')
-    expect(status.getAttribute('aria-busy')).toBe('true')
+    // aria-busy would tell a screen reader to hold the label back.
+    expect(status.hasAttribute('aria-busy')).toBe(false)
     expect(status.textContent).toBe('Loading loans…')
-    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBe(3)
+    const rows = container.querySelectorAll('[aria-hidden] > div')
+    expect(rows.length).toBe(3)
+    expect(rows[0]?.className).toContain('min-h-10')
+    expect(rows[0]?.querySelectorAll('[data-slot="skeleton"]').length).toBe(2)
+  })
+
+  test('the table layout draws bordered ledger rows', () => {
+    const { container } = render(
+      <LoadingState label='Loading expenses…' rows={2} layout='table' />
+    )
+    const table = container.querySelector('[aria-hidden]')
+    expect(table?.className).toContain('border')
+    expect(table?.children.length).toBe(2)
+    expect(table?.children[0]?.className).toContain('h-10')
   })
 })
 
