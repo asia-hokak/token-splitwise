@@ -212,9 +212,29 @@ once per session, naming both.
 | Command | Does |
 |---|---|
 | `/borrow` | Lists providers shared with you. A ready one names its models as `/models` shows them; for another, asks the owner for models, 1, 7 or 30 days, an optional USD limit, under Advanced an optional UTC start time (the days count from it), request limit and output cap, and an optional message; an Ask on a share that needs a request starts from that share's terms, including its request limit and output cap. When the owner proposes different terms, shows them (a row that cannot fit them all ends with how many more there are) and accepts or declines them |
-| `/lend` | Shares a provider with a friend or group, modifies (models, period, USD limit), pauses, resumes or revokes a share, and accepts, declines or counters a request. Providers are registered on the dashboard |
+| `/lend` | Shares a provider with a friend or group, modifies (models, period, USD limit), pauses, resumes or revokes a share, and accepts, declines or counters a request. Providers are registered on the dashboard, or from OpenCode (see below) |
 | `/splitwise` | Shows balances, recent expenses and Activity (your recent notifications, without marking them read), records a payment to a friend or to a member of a group you owe, and confirms or rejects one to you. Settings is here too |
 | `/friends` | Accepts or declines a friend request, sends one by handle and removes a friend. Lists your groups and their members, adds a friend to a group, removes a member or leaves, and creates a group |
+
+#### Sharing a provider from OpenCode
+
+`/lend` → **Share a provider from OpenCode** registers one of your OpenCode API keys on the
+server, then continues as **Share a provider**. It lists, under **Ready to share**, an
+Anthropic or OpenAI API key (OpenCode must use the official API) and a provider from your own
+`opencode.json` with an `@ai-sdk/openai-compatible` package and an https `baseURL`. Each comes
+with its chat models, at most 100, all ticked; untick any to leave them out. The confirmation
+names the provider, kind, base URL, model count and visibility (private; change it on the
+dashboard) and says where the key will be stored encrypted. If the server already has a
+provider with the same kind, name and base URL, it offers that one instead and sends no key.
+
+Under **Not shared from OpenCode** it lists, with the reason, subscription logins (such as a
+Claude or ChatGPT sign-in), a provider without an https base URL or without a key
+OpenCode shows, and keys OpenCode reads from environment variables itself, such as
+`ANTHROPIC_API_KEY`: add those on the dashboard. A key in `opencode.json`, also as
+`{env:NAME}`, or saved with `opencode auth login` is offered. Other OpenCode providers, such as
+GitHub Copilot or DeepSeek, are not listed. The key is read through OpenCode's own API, never
+from its files, and is not shown, logged or saved by the plugin. This is TUI-only: the desktop
+app has no `/lend`.
 
 Without a server or a session token, or with an invalid setting, `/borrow`, `/lend` and
 `/friends` show no error: they open a menu titled with what is missing ("Token Splitwise is not
