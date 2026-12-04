@@ -183,6 +183,7 @@ added, and a `[token-splitwise]` warning says why.
 | `/borrow` | Lists providers shared with you. A ready one names its models as `/models` shows them; for another, asks the owner for models, 1, 7 or 30 days and an optional USD limit |
 | `/lend` | Shares a provider with a friend or group, pauses, resumes or revokes a share, and accepts, declines or counters a request. Providers are registered on the dashboard |
 | `/splitwise` | Shows balances and recent expenses, records a payment to a friend, and confirms or rejects one to you. Settings is here too |
+| `/friends` | Accepts or declines a friend request, sends one by handle and removes a friend. Lists your groups and their members, adds a friend to a group, removes a member or leaves, and creates a group |
 
 A command that fails shows one error toast saying why. Notifications arrive as toasts, several
 within half a second as one. The first start toasts the number of unread ones; later starts
