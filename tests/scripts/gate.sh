@@ -42,6 +42,9 @@ Prints one line per run (verdict, file, mode, counts, exit code, server log or r
 total. A run fails if it exits non-zero, times out, reports a failure, or neither passes nor
 fails a test.
 
+The server is built once into \$ROOT/tmp/runtime/gate-<id>/server, removed at exit, and
+passed to every run but dns-stub as TS_E2E_SERVER_BIN.
+
 Files: each run's output is kept at \$ROOT/tmp/logs/gate-<id>/<n>.log.
 Exit status: 0 if every run passed; 1 otherwise; 2 on a usage error; 130/143 on INT/TERM, which
 are passed on to the run in flight and waited for, so e2e-env.sh cleans up first.
@@ -69,8 +72,11 @@ if ! bun "$SCRIPT_DIR/check-local-packages.ts"; then
 fi
 
 unset TS_E2E_BASE_URL TS_E2E_RATE_LIMIT
-LOG_DIR=$ROOT/tmp/logs/gate-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
-mkdir -p -- "$LOG_DIR"
+gate_id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+LOG_DIR=$ROOT/tmp/logs/gate-$gate_id
+BIN_DIR=$ROOT/tmp/runtime/gate-$gate_id
+mkdir -p -- "$LOG_DIR" "$BIN_DIR"
+trap 'rm -rf -- "$BIN_DIR"' EXIT
 
 runs=0 failed=0 total_pass=0 total_skip=0 total_fail=0 child=
 
@@ -85,6 +91,16 @@ stop() { # <signal> <status>
 }
 trap 'stop INT 130' INT
 trap 'stop TERM 143' TERM
+
+if ! (
+  cd -- "$worktree/src/server" &&
+    GOCACHE=${GOCACHE:-$ROOT/tmp/cache/go-build} GOMODCACHE=${GOMODCACHE:-$ROOT/tmp/cache/go-mod} \
+      GOTOOLCHAIN=local GOFLAGS=-modcacherw go build -o "$BIN_DIR/server" ./cmd/server
+); then
+  printf 'gate: error: go build failed in %s/src/server\n' "$worktree" >&2
+  exit 1
+fi
+export TS_E2E_SERVER_BIN=$BIN_DIR/server
 
 count() { # <pass|skip|fail> <log>: the sum of bun's summary lines of that kind
   sed -nE "s/^ *([0-9]+) $1\$/\\1/p" "$2" | awk '{ n += $1 } END { print n + 0 }'
@@ -127,7 +143,7 @@ for file in tests/**/*.test.ts; do
       run "$file" rate-limit "$E2E" "$worktree" -- env TS_E2E_RATE_LIMIT=1 bun test "./$file"
       ;;
     tests/security/rebinding.test.ts)
-      run "$file" dns-stub "$E2E" --dns-stub "$worktree" -- bun test "./$file"
+      run "$file" dns-stub env -u TS_E2E_SERVER_BIN "$E2E" --dns-stub "$worktree" -- bun test "./$file"
       ;;
     tests/security/tls.test.ts)
       run "$file" tls "$E2E" --tls "$worktree" -- bun test "./$file"

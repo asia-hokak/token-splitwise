@@ -12,6 +12,8 @@
   limiter (keyed by handle and IP) allows a burst of 10 and then one per 90 s.
   `tests/e2e/credential-key.test.ts` runs in its own new-key mode: the server is restarted
   on the same database with a new credential key between a before and an after run.
+- `TS_E2E_SERVER_BIN=<absolute path>` makes `e2e-env.sh` run that server binary instead of
+  building one; `gate.sh` builds the server once and sets it for every run but dns-stub.
 
 In a git worktree, run `bun install --frozen-lockfile` there first. Without its own
 `node_modules`, Bun resolves `@token-splitwise/sdk` to the main checkout's `src/sdk`, so both

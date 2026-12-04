@@ -119,6 +119,9 @@ Environment knobs:
                           override the test defaults above; a Go duration of one
                           positive integer and unit (s, m or h), e.g. 300s
   GOCACHE, GOMODCACHE     default to \$ROOT/tmp/cache/go-build and \$ROOT/tmp/cache/go-mod
+  TS_E2E_SERVER_BIN       absolute path of a server binary to run instead of building one
+                          from <server-worktree>; must be an executable file; not with
+                          --dns-stub, which builds a static one for its container
 
 Files: the server log is kept at \$ROOT/tmp/logs/e2e-<id>-server.log (path printed at exit);
 the runtime dir \$ROOT/tmp/runtime/e2e-<id>/ is removed.
@@ -203,6 +206,13 @@ done
 ((!(new_key && dns_stub))) || usage_error "--restart-with-new-key cannot be combined with --dns-stub"
 ((!(tls && dns_stub))) || usage_error "--tls cannot be combined with --dns-stub: the certificate is for 127.0.0.1"
 ((!(tls && https_public_url))) || usage_error "--tls cannot be combined with --https-public-url: each tests one HSTS trigger alone"
+server_bin=""
+if [[ -v TS_E2E_SERVER_BIN ]]; then
+  server_bin=$TS_E2E_SERVER_BIN
+  ((!dns_stub)) || usage_error "TS_E2E_SERVER_BIN cannot be combined with --dns-stub, which builds a static server for its container"
+  [[ $server_bin == /* && -f $server_bin && -x $server_bin ]] ||
+    usage_error "TS_E2E_SERVER_BIN must be the absolute path of an executable file, got '$server_bin'"
+fi
 
 duration_s() { # <Go duration>: a positive integer and one unit, s, m or h
   [[ $1 =~ ^([0-9]{1,6})(s|m|h)$ ]] || return 1
@@ -310,8 +320,13 @@ container_ip() {
   docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$1"
 }
 
-log "building server from $worktree/src/server"
-go_build "$worktree/src/server" "$RUNTIME_DIR/server" ./cmd/server || die "go build failed in $worktree/src/server"
+if [[ -n $server_bin ]]; then
+  log "using the prebuilt server $server_bin"
+else
+  log "building server from $worktree/src/server"
+  go_build "$worktree/src/server" "$RUNTIME_DIR/server" ./cmd/server || die "go build failed in $worktree/src/server"
+  server_bin=$RUNTIME_DIR/server
+fi
 if ((dns_stub)); then
   go_build "$ROOT" "$RUNTIME_DIR/dns-stub" tests/scripts/dns-stub.go || die "go build of the DNS stub failed"
   NETWORK=ts-test-dns-$run_id-net
@@ -450,7 +465,7 @@ start_server() {
         -v "$RUNTIME_DIR/server:/server:ro" -v "$RUNTIME_DIR/resolv.conf:/etc/resolv.conf:ro" \
         "${env_args[@]}" --entrypoint /server "$PG_IMAGE"
     fi
-    exec "$RUNTIME_DIR/server"
+    exec "$server_bin"
   ) >>"$LOG_FILE" 2>&1 &
   SERVER_PID=$!
 
