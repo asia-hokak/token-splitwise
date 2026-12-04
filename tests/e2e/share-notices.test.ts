@@ -61,19 +61,29 @@ async function groupWithLendingMember(slug: string, terms: Partial<ShareTerms> =
   return { owner, lender, member, group, share, suffix, provider: provider.display_name as string, noLongerInGroup: { title: REVOKED, body: body + suffix } };
 }
 
-const LENDER_ACTIONS = [
-  { method: "PATCH", path: "", body: { request_limit: 10 }, title: "Share updated", did: "changed the terms of" },
-  { method: "POST", path: "/pause", title: "Share paused", did: "paused" },
-  { method: "POST", path: "/resume", title: "Share resumed", did: "resumed" },
-  { method: "POST", path: "/revoke", title: REVOKED, did: "revoked" },
+type LenderAction = { method: string; path: string; body?: Json; title: string; says: (lender: string, provider: string) => string };
+const yourShare = (did: string) => (lender: string, provider: string) => `${lender} ${did} your share of ${provider}.`;
+const UPDATED = "Share updated";
+
+const LENDER_ACTIONS: LenderAction[] = [
+  { method: "PATCH", path: "", body: { request_limit: 10 }, title: UPDATED, says: yourShare("changed the terms of") },
+  { method: "POST", path: "/pause", title: "Share paused", says: yourShare("paused") },
+  { method: "POST", path: "/resume", title: "Share resumed", says: yourShare("resumed") },
+  { method: "POST", path: "/revoke", title: REVOKED, says: yourShare("revoked") },
 ];
 
-async function expectEachLenderActionTold(lender: User, share: Json, grantees: User[], suffix = ""): Promise<void> {
+const ASK_UPDATES: LenderAction[] = [
+  { method: "PATCH", path: "", body: { approval_mode: "ask" }, title: UPDATED, says: (lender, provider) => `${lender} now approves each request for ${provider}${ASK_HOW}` },
+  { method: "PATCH", path: "", body: { request_limit: 10 }, title: UPDATED, says: yourShare("changed the terms of") },
+  { method: "PATCH", path: "", body: { approval_mode: "auto" }, title: UPDATED, says: yourShare("changed the terms of") },
+];
+
+async function expectEachLenderActionTold(lender: User, share: Json, grantees: User[], suffix = "", actions = LENDER_ACTIONS): Promise<void> {
   const name = await displayName(lender);
   const told: Json[] = [];
-  for (const { method, path, body, title, did } of LENDER_ACTIONS) {
+  for (const { method, path, body, title, says } of actions) {
     must(await call(method, `/shares/${share.id}${path}`, { session: lender.session, body }), 200, title);
-    told.unshift({ title, body: `${name} ${did} your share of ${share.provider.display_name}.${suffix}` });
+    told.unshift({ title, body: says(name, share.provider.display_name) + suffix });
     await expectTold(share.id, [...grantees.map((user): [User, Json[]] => [user, told]), [lender, []]]);
   }
 }
@@ -129,6 +139,26 @@ describe.skipIf(!BASE)("share_changed notices", () => {
     async () => {
       const g = await groupWithLendingMember("lender-actions");
       await expectEachLenderActionTold(g.lender, g.share, [g.owner, g.member], g.suffix);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a lender switching a direct share to ask says how to ask for access, and any other change is a plain update",
+    async () => {
+      const p = await friendsPair();
+      const model = "e2e-notice-ask-update";
+      const { share } = await lend(p, [model], { models: [model] });
+      await expectEachLenderActionTold(p.lender, share, [p.borrower], "", ASK_UPDATES);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a lender switching a group share to ask tells every other member how to ask for access, and any other change is a plain update",
+    async () => {
+      const g = await groupWithLendingMember("ask-update");
+      await expectEachLenderActionTold(g.lender, g.share, [g.owner, g.member], g.suffix, ASK_UPDATES);
     },
     TEST_TIMEOUT_MS,
   );
