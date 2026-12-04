@@ -449,6 +449,14 @@ const UPPER_CASES: Case[] = [
     send: (v) => post("/notifications/read", { ids: [v] }),
   },
   {
+    key: "putPreferences body:theme pattern",
+    values: { at: [`${hex(31)}-`], beyond: hex(33) },
+    ok: 200,
+    field: "theme",
+    send: (v) => call("PUT", "/me/preferences", { session: A.session, body: { theme: v, mode: null } }),
+    echo: (b) => b.theme,
+  },
+  {
     key: baseUrlKey,
     values: { at: [urlOfLength(PLACEHOLDER_ORIGIN, limit(baseUrlKey))], beyond: urlOfLength(PLACEHOLDER_ORIGIN, limit(baseUrlKey) + 1) },
     ok: 201,
