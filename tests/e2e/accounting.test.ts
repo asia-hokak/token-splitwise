@@ -48,6 +48,7 @@ const SMALL_USAGE: MockUsage = { prompt_tokens: 300, completion_tokens: 40 };
 const SLOW_MODEL = "e2e-order-slow";
 const FAST_MODEL = "e2e-order-fast";
 const FILTER_MODEL = "e2e-usage-filter";
+const EVENT_GAP_MS = 1_000;
 const NO_BALANCE = { total: 0n, you_owe: 0n, you_are_owed: 0n, entries: [] };
 
 describe.skipIf(!BASE)("accounting", () => {
@@ -631,6 +632,31 @@ describe.skipIf(!BASE)("accounting", () => {
         any: ["borrowed", "lent", "own"],
         none: ["borrowed", "lent", "own"],
       });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/usage since and until keep the events recorded well inside the range and drop those well outside it",
+    async () => {
+      const p = await friendsPair();
+      const { share } = await lend(p, [FILTER_MODEL], { models: [FILTER_MODEL] });
+      const events: Json[] = [];
+      for (const n of [1, 2, 3]) {
+        if (n > 1) await Bun.sleep(EVENT_GAP_MS);
+        const seen = await usageIds(p.borrower);
+        must(await chat(p.borrower.key, `${share.id}/${FILTER_MODEL}`), 200, `request ${n}`);
+        events.push(await newUsageEvent(p.borrower, seen));
+      }
+      // Midway between two events, so the filters' unstated boundary inclusivity cannot matter.
+      const between = (a: Json, b: Json) => encodeURIComponent(new Date((Date.parse(a.occurred_at) + Date.parse(b.occurred_at)) / 2).toISOString());
+      const [first, second] = [between(events[0], events[1]), between(events[1], events[2])];
+      const listedIndexes = async (query: string) => (await listed(p.borrower, `/usage?${query}`)).map((e) => events.findIndex((ev) => ev.id === e.id)).sort();
+      expect({
+        since: await listedIndexes(`since=${first}`),
+        until: await listedIndexes(`until=${second}`),
+        both: await listedIndexes(`since=${first}&until=${second}`),
+      }).toEqual({ since: [1, 2], until: [0, 1], both: [1] });
     },
     TEST_TIMEOUT_MS,
   );
