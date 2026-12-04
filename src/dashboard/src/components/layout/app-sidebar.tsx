@@ -39,12 +39,15 @@ export function AppSidebar() {
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size='lg' asChild>
+            <SidebarMenuButton
+              asChild
+              className='font-semibold group-data-[collapsible=icon]:p-1.5!'
+            >
               <Link to='/'>
-                <div className='flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground'>
-                  <Coins className='size-4' aria-hidden />
-                </div>
-                <span className='truncate font-semibold'>Token Splitwise</span>
+                <span className='flex size-5 shrink-0 items-center justify-center rounded-sm bg-sidebar-primary text-sidebar-primary-foreground'>
+                  <Coins className='size-3.5' aria-hidden />
+                </span>
+                <span>Token Splitwise</span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>

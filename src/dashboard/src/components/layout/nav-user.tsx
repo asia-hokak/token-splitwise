@@ -57,25 +57,22 @@ export function NavUser() {
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <SidebarMenuButton
-              size='lg'
-              className='data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground'
-            >
-              <div
+            <SidebarMenuButton className='h-10 group-data-[collapsible=icon]:p-1.5! data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground md:h-10'>
+              <span
                 aria-hidden
-                className='flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-accent font-semibold text-sidebar-accent-foreground'
+                className='flex size-5 shrink-0 items-center justify-center rounded-sm border border-sidebar-border text-xs font-medium'
               >
                 {initial}
-              </div>
-              <div className='grid flex-1 text-start text-sm leading-tight'>
-                <span className='truncate font-semibold'>
+              </span>
+              <span className='grid min-w-0 flex-1 leading-tight'>
+                <span className='truncate font-medium'>
                   {user.display_name}
                 </span>
                 <span className='truncate text-xs text-muted-foreground'>
                   @{user.handle}
                 </span>
-              </div>
-              <ChevronsUpDown className='ms-auto size-4' aria-hidden />
+              </span>
+              <ChevronsUpDown className='text-muted-foreground' aria-hidden />
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent
