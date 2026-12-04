@@ -39,7 +39,7 @@ export function AppShell(props: ParentProps) {
   useOpenCodeTheme()
   const navigate = useNavigate()
   const location = useLocation()
-  const openPalette = usePalette()
+  const openPalette = usePalette({ toggleSidebar: () => toggle() })
   const media = window.matchMedia(NARROW)
   const [narrow, setNarrow] = createSignal(media.matches)
   const onMedia = () => setNarrow(media.matches)
