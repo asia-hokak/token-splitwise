@@ -125,3 +125,10 @@
 :root[data-theme-switching] *::after {
   transition: none !important;
 }
+
+/* Our notifications put the whole message in the title, which OpenCode's toast
+   cuts to one line; React's wraps it. */
+.toast-v2 > [data-content] > [data-title] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
