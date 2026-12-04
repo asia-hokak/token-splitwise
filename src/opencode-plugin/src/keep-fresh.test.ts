@@ -202,11 +202,12 @@ describe('Codex keep-fresh', () => {
     }
   )
 
-  test('backs off while the server or OpenCode fails, and never logs a token', async () => {
+  test('backs off a failing login and a failing credential list, and never logs a token', async () => {
     const logged: unknown[] = []
     const debug = console.debug
     console.debug = (...args) => void logged.push(args)
     let calls = 0
+    const patchedAt: number[] = []
     const run = setup(
       [login()],
       () => {
@@ -214,20 +215,74 @@ describe('Codex keep-fresh', () => {
         if (calls === 3) throw new Error(`no list ${ACCESS}`)
         return [codex()]
       },
-      () =>
-        Response.json(
+      () => {
+        patchedAt.push(calls)
+        return Response.json(
           { error: { code: 'internal', message: `failed ${ACCESS}` } },
           { status: 500 }
         )
+      }
     )
 
-    await waitFor(() => run.waits.length >= 4)
+    await waitFor(() => patchedAt.length >= 3)
     await run.stop()
     console.debug = debug
 
-    expect(run.waits.slice(0, 4)).toEqual([120_000, 240_000, 480_000, 960_000])
+    // The login waits 2, 4, then 8 polls; only the failed list stretches the poll itself.
+    expect(patchedAt.slice(0, 3)).toEqual([1, 4, 8])
+    expect(run.waits.slice(0, 4)).toEqual([60_000, 60_000, 120_000, 60_000])
     expect(JSON.stringify(logged)).not.toContain(KEY)
   })
+
+  test.each([
+    ['answers 500', () => Response.json({}, { status: 500 })],
+    [
+      'never answers',
+      () => {
+        throw new TypeError('fetch failed')
+      },
+    ],
+  ])(
+    'a login whose provider %s never holds back another login',
+    async (_, failing: () => Response) => {
+      const debug = console.debug
+      console.debug = () => {}
+      let polls = 0
+      let renewed = EXPIRES
+      const goodAt: number[] = []
+      const run = setup(
+        [
+          login({ provider: 'p-bad', credential: 'cred_bad' }),
+          login({ provider: 'p-good' }),
+        ],
+        () => {
+          polls++
+          return [
+            { ...codex({ access: `${KEY}-bad` }), id: 'cred_bad' },
+            codex({ access: `${KEY}-good-${renewed}`, expires: renewed }),
+          ]
+        },
+        (request) => {
+          if (request.url.endsWith('/p-bad')) return failing()
+          goodAt.push(polls)
+          return Response.json({ id: 'p-good' })
+        }
+      )
+      try {
+        await waitFor(() => goodAt.length >= 1)
+        const renewedAt = polls
+        renewed += 3_600_000
+        await waitFor(() => goodAt.length >= 2)
+
+        expect(goodAt[0]).toBe(1)
+        expect(goodAt[1]).toBeLessThanOrEqual(renewedAt + 1)
+        expect(run.waits.every((ms) => ms === 60_000)).toBe(true)
+      } finally {
+        await run.stop()
+        console.debug = debug
+      }
+    }
+  )
 
   test('stops on abort, and reads only the credential list from OpenCode', async () => {
     const run = setup([login()], () => [codex()])
