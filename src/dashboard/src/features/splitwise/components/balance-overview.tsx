@@ -178,8 +178,8 @@ export function BalanceOverview() {
         <p className='flex items-center gap-2 text-sm text-muted-foreground'>
           <CircleAlert className='size-4 shrink-0 text-warning' aria-hidden />
           {summary.unresolved_count === 1
-            ? '1 usage event is unresolved and not counted in these balances yet.'
-            : `${summary.unresolved_count} usage events are unresolved and not counted in these balances yet.`}
+            ? "1 usage event couldn't be priced, so these balances leave it out."
+            : `${summary.unresolved_count} usage events couldn't be priced, so these balances leave them out.`}
         </p>
       )}
 

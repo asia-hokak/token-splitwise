@@ -123,7 +123,18 @@ describe('Splitwise balances', () => {
       screen.getByText('You are owed').closest('[data-slot=card]')?.textContent
     ).toContain('$3.00')
     screen.getByText(
-      '2 usage events are unresolved and not counted in these balances yet.'
+      "2 usage events couldn't be priced, so these balances leave them out."
+    )
+  })
+
+  test('says one unpriced event is left out of the balances', async () => {
+    serve({
+      'GET /api/balances': () =>
+        Response.json({ ...BALANCES, unresolved_count: 1 }),
+    })
+    renderSplitwise()
+    await screen.findByText(
+      "1 usage event couldn't be priced, so these balances leave it out."
     )
   })
 
@@ -318,7 +329,7 @@ describe('Splitwise activity', () => {
 
     const table = await screen.findByRole('table', { name: 'Usage activity' })
     within(table).getByText('Unresolved')
-    within(table).getByText('No official price yet')
+    within(table).getByText('No official price')
     within(table).getByText('1,200')
     expect(table.textContent).not.toContain('$0')
   })

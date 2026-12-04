@@ -67,7 +67,7 @@ function Cost({ usage }: { usage: UsageEvent }) {
       </Badge>
       <span className='text-xs text-muted-foreground'>
         {usage.resolution === 'unresolved_pricing'
-          ? 'No official price yet'
+          ? 'No official price'
           : usage.resolution === 'unresolved_usage'
             ? 'Usage not reported'
             : 'Cost not available'}
