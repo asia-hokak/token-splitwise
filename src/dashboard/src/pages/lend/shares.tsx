@@ -196,7 +196,7 @@ export function SharesSection() {
           <Select<StatusFilter>
             aria-labelledby='share-status-filter'
             appearance='large'
-            class='w-44'
+            class='w-44!'
             options={filterOptions}
             current={status() ?? 'all'}
             label={(option) => statusLabels[option]}

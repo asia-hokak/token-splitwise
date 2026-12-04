@@ -107,7 +107,7 @@ function AddMemberForm(props: { groupId: string; memberIds: Set<string> }) {
             <Select
               aria-label='Friend to add'
               appearance='large'
-              class='w-full'
+              class='w-full!'
               placeholder={placeholder()}
               disabled={candidates().length === 0}
               invalid={!!error()}

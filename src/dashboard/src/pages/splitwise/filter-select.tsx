@@ -10,8 +10,10 @@ export function FilterSelect(props: {
   onValue: (value: string) => void
 }) {
   const labelId = createUniqueId()
+  // The select's width is relative to its wrapping root, which only a column
+  // stretches.
   return (
-    <div class='flex flex-wrap items-center gap-2'>
+    <div class='flex flex-col gap-2 sm:flex-row sm:items-center'>
       <span id={labelId} class='text-[13px] font-medium text-v2-text-text-base'>
         Show
       </span>
@@ -19,7 +21,7 @@ export function FilterSelect(props: {
         aria-labelledby={labelId}
         appearance='large'
         placement='bottom-start'
-        class='w-full sm:w-64'
+        class='w-full! sm:w-64!'
         options={props.options}
         current={props.options.find((option) => option.value === props.value)}
         value={(option) => option.value}
