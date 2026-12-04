@@ -1,3 +1,4 @@
+import { MutationObserver, onlineManager } from '@tanstack/react-query'
 import { ApiError } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
 import { fetchAllPages } from './fetch-all-pages'
@@ -92,5 +93,27 @@ describe('createQueryClient', () => {
 
     await expect(pending).rejects.toThrow('This list is longer than 20 pages.')
     expect(attempts).toBe(1)
+  })
+
+  test('an offline mutation fails at once instead of pausing', async () => {
+    onlineManager.setOnline(false)
+    try {
+      const mutation = new MutationObserver(createQueryClient(), {
+        mutationFn: async () => {
+          throw new TypeError('Failed to fetch')
+        },
+      })
+      const settled = mutation.mutate().then(
+        () => 'resolved',
+        (error: Error) => error.message
+      )
+      const stillPaused = new Promise((resolve) =>
+        setTimeout(() => resolve('paused'), 100)
+      )
+
+      expect(await Promise.race([settled, stillPaused])).toBe('Failed to fetch')
+    } finally {
+      onlineManager.setOnline(true)
+    }
   })
 })

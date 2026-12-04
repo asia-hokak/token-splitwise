@@ -34,6 +34,9 @@ export function createQueryClient() {
         retryDelay: queryRetryDelay,
         staleTime: 30_000,
       },
+      // A paused mutation never settles, and the dialogs that wait on one
+      // refuse to close, so an offline action fails instead.
+      mutations: { networkMode: 'always' },
     },
   })
 }
