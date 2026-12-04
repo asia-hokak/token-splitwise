@@ -3,25 +3,11 @@ import { Button } from '@/components/ui/button'
 import { DateOnly } from '@/components/date-time'
 import { dotted } from '@/components/dotted'
 import { ListRow, RowList } from '@/components/list-row'
-import { Money } from '@/components/money'
 import { StatusBadge, shareRequestStatuses } from '@/components/share-status'
-import { formatPeriod } from '@/components/share-terms'
+import { formatLimits, formatPeriod } from '@/components/share-terms'
 import { useBorrow } from './borrow-provider'
 
 type ShareRequest = components['schemas']['ShareRequest']
-type ShareTerms = components['schemas']['ShareTerms']
-
-function requestedLimits({ usd_limit, request_limit }: ShareTerms) {
-  if (!usd_limit && request_limit === undefined) return 'No cap'
-  return (
-    <>
-      Limit {usd_limit && <Money value={usd_limit} />}
-      {usd_limit && request_limit !== undefined && ', '}
-      {request_limit !== undefined &&
-        `${request_limit.toLocaleString()} requests`}
-    </>
-  )
-}
 
 function RequestRow({
   request,
@@ -47,7 +33,7 @@ function RequestRow({
           <DateOnly value={request.created_at} />
         </>,
         request.group && `for group ${request.group.name}`,
-        requestedLimits(request.terms),
+        formatLimits(request.terms),
         formatPeriod(request.terms),
       ])}
       status={<StatusBadge status={shareRequestStatuses[request.status]} />}
