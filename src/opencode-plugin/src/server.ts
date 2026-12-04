@@ -63,11 +63,7 @@ export default {
   setup: (ctx: PluginContext) => setupProvider(ctx, process.env, fetch),
 }
 
-/**
- * If GET /v1/models fails, the provider is still added, without models. The list is fetched
- * again every `refreshMs` and the provider reloaded when it changed; a failed fetch keeps the
- * current list. Returns the function that stops refreshing.
- */
+/** A failed GET /v1/models adds the provider without models; a failed refresh keeps the current list. */
 export async function setupProvider(
   ctx: PluginContext,
   env: Env,

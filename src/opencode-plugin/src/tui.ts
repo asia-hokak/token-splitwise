@@ -53,7 +53,6 @@ export interface Ui {
       readonly title?: string
       readonly message: string
       readonly variant?: 'info' | 'success' | 'warning' | 'error'
-      readonly duration?: number
       readonly sessionID?: string
     }): void
   }

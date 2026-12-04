@@ -3,11 +3,13 @@ import { PAGE_LIMIT, firstPage, forGroup, pickTerms } from './borrow'
 import {
   count,
   day,
+  info,
   label,
   modelSummary,
   plain,
   selectWide,
   shortName,
+  success,
   usd,
   width,
 } from './format'
@@ -415,12 +417,4 @@ function providerName(provider: Provider): string {
 function granteeName(grantee: Grantee): string {
   const name = label(grantee.display_name, grantee.id)
   return grantee.type === 'group' ? `group ${name}` : name
-}
-
-function info(ui: Ui, title: string, message: string): void {
-  ui.toast.show({ title, message, variant: 'info' })
-}
-
-function success(ui: Ui, title: string, message: string): void {
-  ui.toast.show({ title, message, variant: 'success' })
 }

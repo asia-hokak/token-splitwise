@@ -11,10 +11,12 @@ import { CommandError } from './errors'
 import {
   UNKNOWN_AMOUNT,
   day,
+  info,
   label,
   parseUsd,
   plain,
   selectWide,
+  success,
   usd,
 } from './format'
 import type { SelectOption, Ui } from './tui'
@@ -77,11 +79,7 @@ async function showExpenses(ui: Ui, client: ApiClient): Promise<void> {
     unwrap(client.GET('/usage', { params: { query: { limit: LIST_LIMIT } } })),
   ])
   if (page.items.length === 0) {
-    ui.toast.show({
-      title: 'Expenses',
-      message: 'No usage yet.',
-      variant: 'info',
-    })
+    info(ui, 'Expenses', 'No usage yet.')
     return
   }
   const details = await selectWide(
@@ -101,12 +99,11 @@ async function showExpenses(ui: Ui, client: ApiClient): Promise<void> {
 async function settleUp(ui: Ui, client: ApiClient): Promise<void> {
   const owing = debts(await unwrap(client.GET('/balances')))
   if (owing.length === 0) {
-    ui.toast.show({
-      title: 'Settle up',
-      message:
-        'You do not owe any friend. Settle group balances on the dashboard.',
-      variant: 'info',
-    })
+    info(
+      ui,
+      'Settle up',
+      'You do not owe any friend. Settle group balances on the dashboard.'
+    )
     return
   }
   const debt = await ui.dialog.select({
@@ -148,11 +145,11 @@ async function settleUp(ui: Ui, client: ApiClient): Promise<void> {
       )
     throw error
   })
-  ui.toast.show({
-    title: 'Payment recorded',
-    message: `Recorded ${usd(settlement.amount)} paid to ${debt.name}. Balances change once ${debt.name} confirms.`,
-    variant: 'success',
-  })
+  success(
+    ui,
+    'Payment recorded',
+    `Recorded ${usd(settlement.amount)} paid to ${debt.name}. Balances change once ${debt.name} confirms.`
+  )
 }
 
 async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
@@ -163,11 +160,7 @@ async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
     ),
   ])
   if (page.items.length === 0) {
-    ui.toast.show({
-      title: 'Settlements',
-      message: 'No settlements yet.',
-      variant: 'info',
-    })
+    info(ui, 'Settlements', 'No settlements yet.')
     return
   }
   const picked = await selectWide(
@@ -198,14 +191,13 @@ async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
       params: { path: { settlementId: picked.id, decision } },
     })
   )
-  ui.toast.show({
-    title: 'Settlements',
-    message:
-      decision === 'confirm'
-        ? `Confirmed: ${from} paid you ${amount}.`
-        : `Rejected ${from}'s payment of ${amount}.`,
-    variant: 'success',
-  })
+  success(
+    ui,
+    'Settlements',
+    decision === 'confirm'
+      ? `Confirmed: ${from} paid you ${amount}.`
+      : `Rejected ${from}'s payment of ${amount}.`
+  )
 }
 
 function listTitle(title: string, nextCursor: string | null | undefined) {

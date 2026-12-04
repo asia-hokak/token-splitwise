@@ -3,11 +3,13 @@ import { CommandError } from './errors'
 import {
   count,
   day,
+  info,
   label,
   modelSummary,
   parseUsd,
   plain,
   selectWide,
+  success,
   usd,
 } from './format'
 import { MODELS_REFRESH_MS, modelName } from './server'
@@ -38,12 +40,11 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
       : requests.get(item.pending_request_id)
   const groupOf = (item: Borrowable) => requestOf(item)?.group
   if (page.items.length === 0) {
-    ui.toast.show({
-      title: 'Shared with you',
-      message:
-        'Nothing is shared with you yet. Add friends or join a group on the dashboard.',
-      variant: 'info',
-    })
+    info(
+      ui,
+      'Shared with you',
+      'Nothing is shared with you yet. Add friends or join a group on the dashboard.'
+    )
     return
   }
   const item = await selectWide(
@@ -62,22 +63,21 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
   }
   if (item.pending_request_id !== undefined) {
     const group = forGroup(groupOf(item))
-    ui.toast.show({
-      title: providerName(item),
-      message:
-        requestOf(item)?.status === 'countered'
-          ? `${ownerName(item)} proposed different terms${group}. Accept or decline them in the dashboard.`
-          : `You already asked ${ownerName(item)}${group}. You will be notified of their decision.`,
-      variant: 'info',
-    })
+    info(
+      ui,
+      providerName(item),
+      requestOf(item)?.status === 'countered'
+        ? `${ownerName(item)} proposed different terms${group}. Accept or decline them in the dashboard.`
+        : `You already asked ${ownerName(item)}${group}. You will be notified of their decision.`
+    )
     return
   }
   if (item.share?.status === 'scheduled') {
-    ui.toast.show({
-      title: `${providerName(item)} starts ${startDay(item.share)}`,
-      message: 'It appears in /models when it starts.',
-      variant: 'info',
-    })
+    info(
+      ui,
+      `${providerName(item)} starts ${startDay(item.share)}`,
+      'It appears in /models when it starts.'
+    )
     return
   }
   await ask(ui, client, item)
@@ -285,11 +285,11 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
       },
     })
   )
-  ui.toast.show({
-    title: 'Request sent',
-    message: `Asked ${owner} for access to ${providerName(item)}. You will be notified of their decision.`,
-    variant: 'success',
-  })
+  success(
+    ui,
+    'Request sent',
+    `Asked ${owner} for access to ${providerName(item)}. You will be notified of their decision.`
+  )
 }
 
 function limits(item: Borrowable, share: Share): string[] {

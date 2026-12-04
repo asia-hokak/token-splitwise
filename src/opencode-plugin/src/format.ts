@@ -144,3 +144,11 @@ export function parseUsd(text: string): Money | undefined {
 export function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`
 }
+
+export function info(ui: Ui, title: string, message: string): void {
+  ui.toast.show({ title, message, variant: 'info' })
+}
+
+export function success(ui: Ui, title: string, message: string): void {
+  ui.toast.show({ title, message, variant: 'success' })
+}
