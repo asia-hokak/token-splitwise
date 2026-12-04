@@ -245,6 +245,16 @@ describe('preferencesFrom', () => {
     expect<unknown>(preferencesFrom(input)).toEqual(input)
   })
 
+  test.each([['My-Theme'], ['../x'], ['a'.repeat(33)], ['']])(
+    'keeps the mode and sends a theme name the API cannot carry (%j) as null, as the TUI does',
+    (theme) => {
+      expect(preferencesFrom({ theme, mode: 'dark' })).toEqual({
+        theme: null,
+        mode: 'dark',
+      })
+    }
+  )
+
   test.each([
     [null],
     ['nord'],
@@ -253,10 +263,8 @@ describe('preferencesFrom', () => {
     [{ theme: 'nord' }],
     [{ theme: 'nord', mode: 'dark', extra: 1 }],
     [{ theme: 'nord', extra: 'dark' }],
-    [{ theme: 'Nord', mode: 'dark' }],
-    [{ theme: '../x', mode: 'dark' }],
-    [{ theme: 'a'.repeat(33), mode: 'dark' }],
     [{ theme: 5, mode: 'dark' }],
+    [{ theme: { name: 'nord' }, mode: 'dark' }],
     [{ theme: 'nord', mode: 'system' }],
     [{ theme: 'nord', mode: undefined }],
   ])('drops %j', (input) => {
@@ -293,6 +301,32 @@ describe('themeReporter', () => {
     expect(requests[0]?.url).toBe('https://splitwise.test/api/me/preferences')
     expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
     expect(await requests[0]?.json()).toEqual(NORD)
+  })
+
+  test('makes no PUT for the 30 s resend of a value the server saved', async () => {
+    const { report, requests } = reporter(() => config)
+    await report(NORD)
+    await report(NORD)
+    await report(NORD)
+    expect(requests).toHaveLength(1)
+  })
+
+  test('delivers the 30 s resend after a PUT that got HTTP 503', async () => {
+    const debug = spyOn(console, 'debug').mockImplementation(() => {})
+    try {
+      let status = 503
+      const { report, requests } = reporter(
+        () => config,
+        () => Response.json({}, { status })
+      )
+      await report(NORD)
+      status = 200
+      await report(NORD)
+      await report(NORD)
+      expect(requests).toHaveLength(2)
+    } finally {
+      debug.mockRestore()
+    }
   })
 
   test('drops a report the API would not accept', async () => {

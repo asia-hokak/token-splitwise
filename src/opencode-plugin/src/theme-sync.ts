@@ -104,14 +104,13 @@ export function startThemeSync({
   }
 }
 
-/** The desktop app's report, kept only when it is exactly a body the API accepts. */
+/** The desktop app's report as a body the API accepts; a theme name it cannot carry is null, as in the TUI. */
 export function preferencesFrom(input: unknown): Preferences | undefined {
   if (!isRecord(input) || Object.keys(input).length !== 2) return undefined
   const { theme, mode } = input
-  if (theme !== null && !(typeof theme === 'string' && THEME_ID.test(theme)))
-    return undefined
+  if (theme !== null && typeof theme !== 'string') return undefined
   if (mode !== null && mode !== 'light' && mode !== 'dark') return undefined
-  return { theme, mode }
+  return { theme: theme !== null && THEME_ID.test(theme) ? theme : null, mode }
 }
 
 /**

@@ -35,6 +35,16 @@ function load({
 } = {}) {
   const module = { exports: {} as Plugin }
   const documentElement = { dataset: {} }
+  const interval: { tick?: () => void; ms?: number; cleared: boolean } = {
+    cleared: false,
+  }
+  const setInterval = (tick: () => void, ms: number) => {
+    Object.assign(interval, { tick, ms })
+    return 1
+  }
+  const clearInterval = (id: unknown) => {
+    if (id === 1) interval.cleared = true
+  }
   new Function(
     'require',
     'module',
@@ -42,6 +52,8 @@ function load({
     'document',
     'localStorage',
     'MutationObserver',
+    'setInterval',
+    'clearInterval',
     CODE
   )(
     () => {
@@ -51,9 +63,11 @@ function load({
     module.exports,
     { documentElement },
     localStorage,
-    observer
+    observer,
+    setInterval,
+    clearInterval
   )
-  return { plugin: module.exports, documentElement }
+  return { plugin: module.exports, documentElement, interval }
 }
 
 function fakeContext(answer: () => Promise<unknown> = async () => ({})) {
@@ -96,6 +110,39 @@ describe('gui.cjs', () => {
     })
     cleanup?.()
     expect(FakeObserver.last?.disconnected).toBe(true)
+  })
+
+  test('resends the same value every 30 s, so the server half can retry a failed PUT', () => {
+    const { plugin, interval } = load()
+    const { ctx, calls } = fakeContext()
+    const cleanup = plugin.setup(ctx)
+
+    expect(interval.ms).toBe(30_000)
+    interval.tick?.()
+    interval.tick?.()
+
+    expect(calls).toEqual([
+      { theme: 'oc-2', mode: 'dark' },
+      { theme: 'oc-2', mode: 'dark' },
+      { theme: 'oc-2', mode: 'dark' },
+    ])
+    cleanup?.()
+    expect(interval.cleared).toBe(true)
+  })
+
+  test('without a MutationObserver the resend still reports a change', () => {
+    const storage = new Map([['opencode-theme-id', 'nord']])
+    const { plugin, interval } = load({ storage, observer: undefined })
+    const { ctx, calls } = fakeContext()
+    plugin.setup(ctx)
+
+    storage.set('opencode-theme-id', 'dracula')
+    interval.tick?.()
+
+    expect(calls).toEqual([
+      { theme: 'nord', mode: 'dark' },
+      { theme: 'dracula', mode: 'dark' },
+    ])
   })
 
   test("reports OpenCode's default oc-2 while no theme is saved", () => {

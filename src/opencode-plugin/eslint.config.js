@@ -22,6 +22,8 @@ export default tseslint.config(
         document: 'readonly',
         localStorage: 'readonly',
         MutationObserver: 'readonly',
+        setInterval: 'readonly',
+        clearInterval: 'readonly',
       },
     },
   }
