@@ -152,3 +152,7 @@ export function info(ui: Ui, title: string, message: string): void {
 export function success(ui: Ui, title: string, message: string): void {
   ui.toast.show({ title, message, variant: 'success' })
 }
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}

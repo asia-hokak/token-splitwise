@@ -44,9 +44,13 @@ interface Shown {
  * Answers dialogs in order: a select picks the option with that title (undefined cancels),
  * a prompt returns the string, a confirm returns the boolean.
  */
-export function fakeContext(answers: (string | boolean | undefined)[] = []) {
+export function fakeContext(
+  answers: (string | boolean | undefined)[] = [],
+  rpcAnswer: () => Promise<unknown> = async () => ({})
+) {
   const shown: Shown[] = []
   const toasts: Toast[] = []
+  const stored = new Map<string, object>()
   const next = (kind: Shown['kind']) => {
     if (answers.length === 0) throw new Error(`unexpected ${kind} dialog`)
     return answers.shift()
@@ -97,14 +101,27 @@ export function fakeContext(answers: (string | boolean | undefined)[] = []) {
     options: {},
     ui,
     keymap: { layer: () => {} },
-    storage: { store: (_key, { initial }) => [initial, async () => {}] },
-    client: { config: { get: async () => [] } },
+    storage: {
+      store: <Value extends object>(
+        key: string,
+        { initial }: { readonly initial: Value }
+      ) => {
+        // Each key is stored with one Value type only.
+        const value = (stored.get(key) ?? structuredClone(initial)) as Value
+        stored.set(key, value)
+        return [value, async (mutate: (draft: Value) => void) => mutate(value)]
+      },
+    },
+    client: {
+      config: { get: async () => [] },
+      rpc: () => ({ reload: async () => rpcAnswer() }),
+    },
     data: {
       on: () => () => {},
       location: { agent: { list: () => [] }, model: { list: () => [] } },
     },
   }
-  return { ctx, shown, toasts }
+  return { ctx, shown, toasts, stored }
 }
 
 export function stubFetch(

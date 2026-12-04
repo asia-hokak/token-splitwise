@@ -12,6 +12,7 @@ import {
   writeSync,
 } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
+import { isRecord } from './format'
 
 export interface SavedSettings {
   readonly url?: string
@@ -135,10 +136,6 @@ function parseSettings(body: unknown): SavedSettings | string {
     settings.session = { handle: session.handle, expiresAt: session.expiresAt }
   }
   return settings
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function isErrno(error: unknown, code: string): boolean {

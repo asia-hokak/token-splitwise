@@ -14,10 +14,11 @@ import plugin, {
   type PluginContext,
   type ProviderEditor,
   type ProviderInfo,
+  SETTINGS_RPC,
   parseModelList,
   setupProvider,
 } from './server'
-import { saveSettings } from './settings-file'
+import { saveSettings, updateSettings } from './settings-file'
 import {
   KEY,
   SESSION,
@@ -35,23 +36,43 @@ interface Added {
   models: readonly ModelInfo[]
 }
 
+type Reload = () => Promise<unknown>
+
 /** `reload` reruns the registered transform, as OpenCode does, so each reload appends to `added`. */
 function fakeContext(options: Record<string, unknown> = {}) {
   const added: Added[] = []
-  const editor: ProviderEditor = { add: (input) => added.push(input) }
+  let latest: Added[] = []
+  const editor: ProviderEditor = {
+    add: (input) => {
+      added.push(input)
+      latest.push(input)
+    },
+  }
   const transforms: ((editor: ProviderEditor) => void)[] = []
+  const fold = () => {
+    latest = []
+    transforms.forEach((callback) => callback(editor))
+  }
+  const rpc: { definition?: unknown; reload?: Reload } = {}
   const ctx: PluginContext = {
     options,
     provider: {
       transform: async (callback) => {
         transforms.push(callback)
-        callback(editor)
+        fold()
         return { dispose: async () => {} }
       },
-      reload: async () => transforms.forEach((callback) => callback(editor)),
+      reload: async () => fold(),
+    },
+    rpc: {
+      register: async (definition, handlers) => {
+        rpc.definition = definition
+        rpc.reload = () => handlers.reload()
+        return { dispose: async () => {} }
+      },
     },
   }
-  return { ctx, added }
+  return { ctx, added, latest: () => latest, rpc }
 }
 
 const stops: (() => void)[] = []
@@ -446,6 +467,131 @@ describe('setupProvider', () => {
     expect(warnSpy.mock.calls[0]?.[0]).toBe(
       '[token-splitwise] The saved credentials were not used: they were saved for https://saved.test, and the server in effect is https://splitwise.test (from TOKEN_SPLITWISE_URL)'
     )
+  })
+
+  test('picks up a changed settings file at the next refresh', async () => {
+    const { ctx, latest } = fakeContext()
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://a.test', apiKey: KEY })
+    const { fetchImpl, requests } = stubFetch(() => modelList(['s1/model-a']))
+
+    await setup(ctx, env, fetchImpl, 1)
+    expect(latest()[0]?.info.settings.baseURL).toBe('https://a.test/v1')
+    updateSettings(env, { url: 'https://b.test' })
+    await waitFor(
+      () => latest()[0]?.info.settings.baseURL === 'https://b.test/v1'
+    )
+
+    expect(requests.at(-1)?.url).toBe('https://b.test/v1/models')
+    expect(requests.at(-1)?.headers.get('Authorization')).toBe(`Bearer ${KEY}`)
+    expect(latest()).toHaveLength(1)
+    expect(warnSpy).not.toHaveBeenCalled()
+  })
+
+  test('adds the provider once a key is saved, and removes it when the key is removed', async () => {
+    const { ctx, latest } = fakeContext()
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://saved.test' })
+    const { fetchImpl } = stubFetch(() => modelList(['s1/model-a']))
+
+    await setup(ctx, env, fetchImpl, 1)
+    expect(latest()).toEqual([])
+    updateSettings(env, { apiKey: KEY })
+    await waitFor(() => latest().length === 1)
+    expect(latest()[0]?.models.map((model) => model.id)).toEqual(['s1/model-a'])
+
+    updateSettings(env, { apiKey: undefined })
+    await waitFor(() => latest().length === 0)
+    expect(
+      warnSpy.mock.calls.filter(([line]) =>
+        String(line).includes('TOKEN_SPLITWISE_API_KEY is not set')
+      )
+    ).toHaveLength(2)
+  })
+
+  test('registers a reload RPC that takes no input', async () => {
+    const { ctx, rpc } = fakeContext()
+    const { fetchImpl } = stubFetch(() => modelList([]))
+
+    await setup(ctx, ENV, fetchImpl)
+
+    expect(rpc.definition).toBe(SETTINGS_RPC)
+    expect(SETTINGS_RPC.id).toBe('token-splitwise')
+    expect(SETTINGS_RPC.methods.reload.input).toEqual({
+      type: 'object',
+      additionalProperties: false,
+    })
+  })
+
+  test('the reload RPC re-reads the settings at once and answers without secrets', async () => {
+    const { ctx, latest, rpc } = fakeContext()
+    const { env } = tempDataHome()
+    const { fetchImpl } = stubFetch((request) =>
+      modelList(
+        request.url.startsWith('https://saved.test')
+          ? ['s1/model-a', 's2/model-b']
+          : []
+      )
+    )
+
+    await setup(ctx, env, fetchImpl, 60_000)
+    expect(await rpc.reload?.()).toEqual({
+      status: 'not_configured',
+      models: 0,
+      reason: 'TOKEN_SPLITWISE_URL is not set',
+    })
+
+    saveSettings(env, { url: 'https://saved.test' })
+    expect(await rpc.reload?.()).toEqual({
+      status: 'no_key',
+      models: 0,
+      reason:
+        'TOKEN_SPLITWISE_API_KEY is not set; the Token Splitwise provider was not added',
+    })
+
+    updateSettings(env, { apiKey: KEY, sessionToken: SESSION })
+    const ready = await rpc.reload?.()
+    expect(ready).toEqual({ status: 'ready', models: 2 })
+    expect(JSON.stringify(ready)).not.toContain(KEY)
+    expect(latest()[0]?.models).toHaveLength(2)
+  })
+
+  test('the reload RPC reports why the models could not be listed', async () => {
+    const { ctx, rpc } = fakeContext()
+    const { fetchImpl } = stubFetch(() =>
+      Response.json({ error: { message: `bad key ${KEY}` } }, { status: 401 })
+    )
+
+    await setup(ctx, ENV, fetchImpl, 60_000)
+
+    expect(await rpc.reload?.()).toEqual({
+      status: 'ready',
+      models: 0,
+      reason:
+        'GET /v1/models returned HTTP 401 (check TOKEN_SPLITWISE_API_KEY)',
+    })
+  })
+
+  test('still starts when the reload RPC cannot be registered', async () => {
+    const { ctx, added } = fakeContext()
+    const { fetchImpl } = stubFetch(() => modelList([]))
+    const broken: PluginContext = {
+      ...ctx,
+      rpc: {
+        register: async () => {
+          throw new Error('rpc unavailable')
+        },
+      },
+    }
+
+    await setup(broken, ENV, fetchImpl)
+
+    expect(added).toHaveLength(1)
+    expect(warnSpy.mock.calls).toEqual([
+      [
+        '[token-splitwise] could not register the settings reload; restart OpenCode after changing settings',
+      ],
+    ])
   })
 
   test('the default export is a plugin with id token-splitwise', () => {

@@ -1,5 +1,5 @@
 import { type Env, loadConfig } from './config'
-import { plain } from './format'
+import { isRecord, plain } from './format'
 import { readSettings } from './settings-file'
 
 export const PROVIDER_ID = 'token-splitwise'
@@ -44,6 +44,47 @@ export interface PluginContext {
     transform(callback: (editor: ProviderEditor) => void): Promise<unknown>
     reload(): Promise<void>
   }
+  readonly rpc: {
+    register(
+      definition: typeof SETTINGS_RPC,
+      handlers: { reload(): Promise<ReloadResult> }
+    ): Promise<unknown>
+  }
+}
+
+export interface ReloadResult {
+  readonly status: 'ready' | 'no_key' | 'not_configured'
+  readonly models: number
+  readonly reason?: string
+}
+
+// The TUI half runs in another process; it calls this after saving settings.
+export const SETTINGS_RPC = {
+  id: PROVIDER_ID,
+  methods: {
+    reload: {
+      input: { type: 'object', additionalProperties: false },
+      output: {
+        type: 'object',
+        properties: {
+          status: {
+            type: 'string',
+            enum: ['ready', 'no_key', 'not_configured'],
+          },
+          models: { type: 'integer', minimum: 0 },
+          reason: { type: 'string' },
+        },
+        required: ['status', 'models'],
+        additionalProperties: false,
+      },
+    },
+  },
+  events: {},
+} as const
+
+interface Target {
+  readonly proxyBaseUrl: string
+  readonly apiKey: string
 }
 
 interface ListedModel {
@@ -64,66 +105,121 @@ export default {
   setup: (ctx: PluginContext) => setupProvider(ctx, process.env, fetch),
 }
 
-/** A failed GET /v1/models adds the provider without models; a failed refresh keeps the current list. */
+const NO_KEY =
+  'TOKEN_SPLITWISE_API_KEY is not set; the Token Splitwise provider was not added'
+const RELOAD_FAILED =
+  'reloading the model list failed; retrying at the next refresh'
+
+/**
+ * Re-reads the settings at every refresh and on the reload RPC. A failed GET /v1/models adds a
+ * new key's provider without models; a failed refresh keeps the current list.
+ */
 export async function setupProvider(
   ctx: PluginContext,
   env: Env,
   fetchImpl: typeof fetch,
   refreshMs = MODELS_REFRESH_MS
-): Promise<(() => void) | undefined> {
-  const { settings, problem } = readSettings(env)
-  if (problem !== undefined) warn(problem)
-  const loaded = loadConfig(ctx.options, env, settings)
-  if (loaded.status === 'not_configured') {
-    warn(`not configured: ${loaded.reason}`)
-    return
-  }
-  if (loaded.notice !== undefined) warn(loaded.notice)
-  const { proxyBaseUrl, apiKey } = loaded.config
-  if (apiKey === undefined) {
-    warn(
-      'TOKEN_SPLITWISE_API_KEY is not set; the Token Splitwise provider was not added'
-    )
-    return
+): Promise<() => void> {
+  let target: Target | undefined
+  let current: readonly ListedModel[] = []
+  let registered = false
+  let stopped = false
+  let warned = new Set<string>()
+
+  const sync = async (): Promise<ReloadResult> => {
+    const { settings, problem } = readSettings(env)
+    const loaded = loadConfig(ctx.options, env, settings)
+    const notes = [problem]
+    let next: Target | undefined
+    let models: readonly ListedModel[] = []
+    let result: ReloadResult
+    if (loaded.status === 'not_configured') {
+      notes.push(`not configured: ${loaded.reason}`)
+      result = { status: 'not_configured', models: 0, reason: loaded.reason }
+    } else if (loaded.config.apiKey === undefined) {
+      notes.push(loaded.notice, NO_KEY)
+      result = { status: 'no_key', models: 0, reason: NO_KEY }
+    } else {
+      notes.push(loaded.notice)
+      const { proxyBaseUrl, apiKey } = loaded.config
+      next = { proxyBaseUrl, apiKey }
+      const isNew = !sameTarget(target, next)
+      const list = await fetchModelList(proxyBaseUrl, apiKey, fetchImpl)
+      if (list.ok) {
+        models = list.models
+        if (isNew && list.skipped > 0)
+          notes.push(
+            `ignored ${list.skipped} model entries from GET /v1/models (invalid id, duplicate or over ${MAX_MODELS})`
+          )
+      } else {
+        models = isNew ? [] : current
+        if (isNew)
+          notes.push(`${list.reason}; the provider was added without models`)
+      }
+      result = {
+        status: 'ready',
+        models: models.length,
+        ...(!list.ok && { reason: list.reason }),
+      }
+    }
+    if (stopped) return result
+    const shown = new Set(notes.filter((note) => note !== undefined))
+    for (const note of shown) if (!warned.has(note)) warn(note)
+    warned = shown
+    if (sameTarget(target, next) && sameModels(models, current)) return result
+    const [previousTarget, previousModels] = [target, current]
+    target = next
+    current = models
+    if (!registered) return result
+    try {
+      await ctx.provider.reload()
+    } catch {
+      target = previousTarget
+      current = previousModels
+      warn(RELOAD_FAILED)
+      return { ...result, reason: RELOAD_FAILED }
+    }
+    return result
   }
 
-  const models = await fetchModelList(proxyBaseUrl, apiKey, fetchImpl)
-  if (!models.ok) {
-    warn(`${models.reason}; the provider was added without models`)
-  } else if (models.skipped > 0) {
-    warn(
-      `ignored ${models.skipped} model entries from GET /v1/models (invalid id, duplicate or over ${MAX_MODELS})`
-    )
+  // The timer and the RPC must not interleave their reads and reloads.
+  let queue: Promise<unknown> = Promise.resolve()
+  const syncInTurn = () => {
+    const run = queue.then(sync, sync)
+    queue = run
+    return run
   }
-  let current = models.ok ? models.models : []
 
+  await syncInTurn()
   await ctx.provider.transform((editor) => {
+    if (target === undefined) return
     editor.add({
       info: {
         id: PROVIDER_ID,
         name: 'Token Splitwise',
         activation: 'enabled',
         package: '@opencode/ai/providers/openai-compatible',
-        settings: { baseURL: proxyBaseUrl, apiKey, provider: PROVIDER_ID },
+        settings: {
+          baseURL: target.proxyBaseUrl,
+          apiKey: target.apiKey,
+          provider: PROVIDER_ID,
+        },
       },
       models: current.map(toModelInfo),
     })
   })
+  registered = true
+  try {
+    await ctx.rpc.register(SETTINGS_RPC, { reload: syncInTurn })
+  } catch {
+    warn(
+      'could not register the settings reload; restart OpenCode after changing settings'
+    )
+  }
 
-  let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const refresh = async () => {
-    const next = await fetchModelList(proxyBaseUrl, apiKey, fetchImpl)
-    if (!stopped && next.ok && !sameModels(next.models, current)) {
-      const previous = current
-      current = next.models
-      try {
-        await ctx.provider.reload()
-      } catch {
-        current = previous
-        warn('reloading the model list failed; retrying at the next refresh')
-      }
-    }
+    await syncInTurn().catch(() => {})
     if (!stopped) timer = setTimeout(refresh, refreshMs)
   }
   timer = setTimeout(refresh, refreshMs)
@@ -131,6 +227,10 @@ export async function setupProvider(
     stopped = true
     clearTimeout(timer)
   }
+}
+
+function sameTarget(a: Target | undefined, b: Target | undefined): boolean {
+  return a?.proxyBaseUrl === b?.proxyBaseUrl && a?.apiKey === b?.apiKey
 }
 
 function sameModels(
@@ -239,10 +339,6 @@ function toModelInfo({ id, name }: ListedModel): ModelInfo {
     enabled: true,
     limit: { context: 200_000, output: 32_000 },
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function warn(message: string): void {

@@ -69,6 +69,7 @@ function watch({
     {
       ...ctx,
       client: {
+        ...ctx.client,
         config: {
           get: typeof config === 'function' ? config : async () => config,
         },

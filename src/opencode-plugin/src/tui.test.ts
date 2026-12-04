@@ -2,7 +2,7 @@ import { unwrap } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { chmodSync } from 'node:fs'
 import type { Config } from './config'
-import { saveSettings } from './settings-file'
+import { saveSettings, updateSettings } from './settings-file'
 import {
   ENV,
   KEY,
@@ -16,9 +16,11 @@ import {
 import plugin, {
   type Command,
   type SlashCommand,
+  applySettings,
   checkProxyKey,
   runCommand,
   setupCommands,
+  startBackground,
 } from './tui'
 
 const listBorrow: Command = async (_ui, client) => {
@@ -335,4 +337,250 @@ describe('setup', () => {
       })
     }
   })
+})
+
+const OTHER_SESSION = 'other-session-placeholder'
+
+function fakeServer() {
+  const { fetchImpl, requests } = stubFetch((request) => {
+    const path = new URL(request.url).pathname
+    if (path === '/api/notifications')
+      return Response.json({ items: [], next_cursor: null })
+    if (path === '/api/events')
+      return new Response(
+        new ReadableStream({ pull: () => new Promise<void>(() => {}) }),
+        { headers: { 'Content-Type': 'text/event-stream' } }
+      )
+    if (path === '/v1/models') return Response.json({}, { status: 401 })
+    throw new Error(`unexpected request ${path}`)
+  })
+  const streams = () =>
+    requests.filter((request) => request.url.endsWith('/api/events'))
+  return { fetchImpl, requests, streams }
+}
+
+describe('startBackground', () => {
+  test('restart stops the old notifier and starts one with the new settings', async () => {
+    const { ctx } = fakeContext()
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://a.test', sessionToken: SESSION })
+    const server = fakeServer()
+
+    const background = startBackground(ctx, env, server.fetchImpl)
+    await waitFor(() => server.streams().length === 1)
+    updateSettings(env, { url: 'https://b.test', sessionToken: OTHER_SESSION })
+    await background.restart()
+    await waitFor(() => server.streams().length === 2)
+    await background.stop()
+
+    const [first, second] = server.streams()
+    expect(first?.url).toBe('https://a.test/api/events')
+    expect(first?.signal.aborted).toBe(true)
+    expect(second?.url).toBe('https://b.test/api/events')
+    expect(second?.headers.get('Authorization')).toBe(`Bearer ${OTHER_SESSION}`)
+    expect(second?.signal.aborted).toBe(true)
+  })
+
+  test('starts the notifier on restart once settings are saved', async () => {
+    const { ctx } = fakeContext()
+    const { env } = tempDataHome()
+    const server = fakeServer()
+
+    const background = startBackground(ctx, env, server.fetchImpl)
+    await Bun.sleep(10)
+    expect(server.requests).toEqual([])
+    saveSettings(env, { url: 'https://a.test', sessionToken: SESSION })
+    await background.restart()
+    await waitFor(() => server.streams().length === 1)
+    await background.stop()
+  })
+
+  test('clears the saved stream position only when the session token changes', async () => {
+    const { ctx, stored } = fakeContext()
+    stored.set('notifier', { lastEventId: 'n5', seenIds: ['n4', 'n5'] })
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://a.test', sessionToken: SESSION })
+    const server = fakeServer()
+
+    const background = startBackground(ctx, env, server.fetchImpl)
+    await waitFor(() => server.streams().length === 1)
+    await background.restart()
+    await waitFor(() => server.streams().length === 2)
+    updateSettings(env, { sessionToken: OTHER_SESSION })
+    await background.restart()
+    await waitFor(() => server.streams().length === 3)
+    await background.stop()
+
+    expect(
+      server.streams().map((request) => request.headers.get('Last-Event-ID'))
+    ).toEqual(['n5', 'n5', null])
+    expect(stored.get('notifier')).toEqual({})
+    expect(
+      server.requests.filter((request) =>
+        request.url.includes('/api/notifications')
+      )
+    ).toHaveLength(1)
+  })
+
+  test('a failed restart does not block the next one', async () => {
+    const { ctx } = fakeContext()
+    let failSave = true
+    const failing = {
+      ...ctx,
+      storage: {
+        store: <Value extends object>(
+          key: string,
+          options: { readonly initial: Value }
+        ) => {
+          const [value, save] = ctx.storage.store(key, options)
+          return [
+            value,
+            async (mutate: (draft: Value) => void) => {
+              if (failSave) throw new Error('disk full')
+              await save(mutate)
+            },
+          ] as const
+        },
+      },
+    }
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://a.test', sessionToken: SESSION })
+    const server = fakeServer()
+
+    const background = startBackground(failing, env, server.fetchImpl)
+    await waitFor(() => server.streams().length === 1)
+    updateSettings(env, { sessionToken: OTHER_SESSION })
+    await expect(background.restart()).rejects.toThrow('disk full')
+    failSave = false
+    await background.restart()
+    await waitFor(() => server.streams().length === 2)
+    await background.stop()
+
+    expect(server.streams()[1]?.headers.get('Authorization')).toBe(
+      `Bearer ${OTHER_SESSION}`
+    )
+  })
+
+  test('re-runs the startup checks on restart', async () => {
+    const { ctx, toasts } = fakeContext()
+    const { env, path } = tempDataHome()
+    saveSettings(env, { url: 'https://a.test' })
+    const server = fakeServer()
+
+    const background = startBackground(ctx, env, server.fetchImpl)
+    await waitFor(() => toasts.length === 1)
+    chmodSync(path, 0o644)
+    await background.restart()
+    await waitFor(() => toasts.length === 2)
+    await background.stop()
+
+    expect(toasts.map(({ message, variant }) => [variant, message])).toEqual([
+      [
+        'warning',
+        'Token Splitwise notifications are off: set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md).',
+      ],
+      [
+        'warning',
+        `Ignored the settings file ${path}: other users can read or change it; run "chmod 600 ${path}".`,
+      ],
+    ])
+    expect(server.requests).toEqual([])
+  })
+
+  test('re-runs the key check with the settings in effect after a restart', async () => {
+    const { ctx, toasts } = fakeContext()
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://a.test', sessionToken: SESSION })
+    const server = fakeServer()
+
+    const background = startBackground(ctx, env, server.fetchImpl)
+    await waitFor(() => toasts.length === 1)
+    updateSettings(env, { apiKey: KEY })
+    await background.restart()
+    await waitFor(() => toasts.length === 2)
+    await background.stop()
+
+    expect(toasts.map(({ message, variant }) => [variant, message])).toEqual([
+      [
+        'info',
+        'To use models shared with you, set TOKEN_SPLITWISE_API_KEY (dashboard Settings → API keys) and restart OpenCode.',
+      ],
+      [
+        'warning',
+        "The server refused TOKEN_SPLITWISE_API_KEY (HTTP 401). Create a key in the dashboard's Settings → API keys, set it, then restart OpenCode.",
+      ],
+    ])
+    const models = server.requests.filter((request) =>
+      request.url.endsWith('/v1/models')
+    )
+    expect(models.map((request) => request.url)).toEqual([
+      'https://a.test/v1/models',
+    ])
+    expect(models[0]?.headers.get('Authorization')).toBe(`Bearer ${KEY}`)
+  })
+
+  // Bun's test runner fails the test on an unhandled rejection.
+  test('a first start that throws does not reject into OpenCode', async () => {
+    const { ctx } = fakeContext()
+    const { env, path } = tempDataHome()
+    saveSettings(env, { url: 'https://a.test', sessionToken: SESSION })
+    chmodSync(path, 0o644)
+    let attempts = 0
+    const throwing = {
+      ...ctx,
+      ui: {
+        ...ctx.ui,
+        toast: {
+          show: () => {
+            attempts++
+            throw new Error('toast failed')
+          },
+        },
+      },
+    }
+
+    const background = startBackground(throwing, env, fakeServer().fetchImpl)
+    await waitFor(() => attempts === 1)
+    await Bun.sleep(10)
+    await background.stop()
+  })
+})
+
+describe('applySettings', () => {
+  test('reloads the server half, then restarts the TUI side, and returns the server answer', async () => {
+    const order: string[] = []
+    const { ctx } = fakeContext([], async () => {
+      order.push('server')
+      return { status: 'ready', models: 2 }
+    })
+    const background = {
+      restart: async () => void order.push('tui'),
+      stop: async () => {},
+    }
+
+    expect(await applySettings(ctx, background)).toEqual({
+      status: 'ready',
+      models: 2,
+    })
+    expect(order).toEqual(['server', 'tui'])
+  })
+
+  test.each([
+    ['fails', () => Promise.reject(new Error('rpc.unavailable'))],
+    ['answers in an unexpected shape', async () => ({ status: 'odd' })],
+  ])(
+    'still restarts the TUI side when the server half %s',
+    async (_name, answer) => {
+      let restarted = false
+      const { ctx } = fakeContext([], answer)
+
+      const result = await applySettings(ctx, {
+        restart: async () => void (restarted = true),
+        stop: async () => {},
+      })
+
+      expect(result).toBeUndefined()
+      expect(restarted).toBe(true)
+    }
+  )
 })

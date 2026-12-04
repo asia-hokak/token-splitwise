@@ -9,10 +9,11 @@ import {
   loadConfig,
 } from './config'
 import { CommandError, failureMessage } from './errors'
+import { isRecord } from './format'
 import { lend } from './lend'
 import { warnOnModelFallback } from './model-fallback'
 import { startNotifier } from './notifier'
-import { PROVIDER_ID } from './server'
+import { PROVIDER_ID, type ReloadResult, SETTINGS_RPC } from './server'
 import { readSettings } from './settings-file'
 import { splitwise } from './splitwise'
 
@@ -117,6 +118,9 @@ export interface TuiContext {
   }
   readonly client: {
     readonly config: { get(): Promise<readonly ConfigEntry[]> }
+    rpc(definition: typeof SETTINGS_RPC): {
+      reload(input: Record<string, never>): Promise<unknown>
+    }
   }
   readonly data: {
     on<Type extends keyof TuiEvents>(
@@ -148,21 +152,51 @@ const KEY_REFUSED_MESSAGE =
 const MISSING_KEY_MESSAGE =
   'To use models shared with you, set TOKEN_SPLITWISE_API_KEY (dashboard Settings → API keys) and restart OpenCode.'
 
+export interface Background {
+  restart(): Promise<void>
+  stop(): Promise<void>
+}
+
 export default {
   id: PROVIDER_ID,
   setup(ctx: TuiContext) {
     setupCommands(ctx, process.env, fetch)
-    const { loaded, notes } = loadTuiConfig(ctx, process.env)
+    return startBackground(ctx, process.env, fetch).stop
+  },
+}
+
+/** The notifier and the model-fallback warning, restartable after the settings change. */
+export function startBackground(
+  ctx: TuiContext,
+  env: Env,
+  fetchImpl: typeof fetch
+): Background {
+  const [saved, save] = ctx.storage.store<Saved>('notifier', { initial: {} })
+  let stopRunning = async () => {}
+  let started: Config | undefined
+
+  const start = async () => {
+    const { loaded, notes } = loadTuiConfig(ctx, env)
     if (notes.length > 0) showWarning(ctx.ui, notes.join(' '))
     if (loaded.status === 'not_configured') return
-    const [saved, save] = ctx.storage.store<Saved>('notifier', { initial: {} })
     const { config } = loaded
-    checkProxyKey(ctx.ui, config, fetch).catch(() => {})
+    checkProxyKey(ctx.ui, config, fetchImpl).catch(() => {})
+    // A stream position belongs to one account on one server.
+    if (
+      started !== undefined &&
+      (started.sessionToken !== config.sessionToken ||
+        started.apiBaseUrl !== config.apiBaseUrl)
+    )
+      await save((draft) => {
+        delete draft.lastEventId
+        delete draft.seenIds
+      })
+    started = config
     const stopWarning = warnOnModelFallback(
       ctx,
       config.sessionToken === undefined
         ? undefined
-        : createApiClient(config, serverFetch(config.apiBaseUrl, fetch))
+        : createApiClient(config, serverFetch(config.apiBaseUrl, fetchImpl))
     )
     const controller = new AbortController()
     const stopped = startNotifier({
@@ -175,13 +209,58 @@ export default {
           draft.lastEventId = state.lastEventId
           draft.seenIds = state.seenIds
         }),
+      fetch: fetchImpl,
     })
-    return () => {
+    stopRunning = async () => {
       stopWarning()
       controller.abort()
-      return stopped
+      await stopped
     }
-  },
+  }
+  const stop = async () => {
+    const stopping = stopRunning
+    stopRunning = async () => {}
+    await stopping()
+  }
+
+  // One step at a time, so two notifiers never share the saved state; a failed step, already
+  // rejected to its own caller, must not block the next. The first start has no caller.
+  let turn = start().catch(() => {})
+  return {
+    restart: () => (turn = turn.then(stop, stop).then(start)),
+    stop: () => (turn = turn.then(stop, stop)),
+  }
+}
+
+/** For a command that changed the settings; undefined when the server half did not answer. */
+export async function applySettings(
+  ctx: TuiContext,
+  background: Background
+): Promise<ReloadResult | undefined> {
+  let answer: unknown
+  try {
+    answer = await ctx.client.rpc(SETTINGS_RPC).reload({})
+  } catch {
+    answer = undefined
+  }
+  await background.restart()
+  return parseReloadResult(answer)
+}
+
+function parseReloadResult(answer: unknown): ReloadResult | undefined {
+  if (!isRecord(answer)) return undefined
+  const { status, models, reason } = answer
+  if (
+    (status !== 'ready' &&
+      status !== 'no_key' &&
+      status !== 'not_configured') ||
+    typeof models !== 'number' ||
+    !Number.isInteger(models) ||
+    models < 0 ||
+    (reason !== undefined && typeof reason !== 'string')
+  )
+    return undefined
+  return { status, models, ...(reason !== undefined && { reason }) }
 }
 
 export function setupCommands(
