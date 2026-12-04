@@ -69,8 +69,18 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
   )
   if (item === undefined) return
   if (item.usable && item.share !== undefined) {
-    await ui.dialog.alert(readyNotice(item, item.share))
-    return
+    const next = await ui.dialog.select({
+      title: providerName(item),
+      options: [
+        { title: 'How to use it', value: 'use' },
+        { title: 'Ask for different terms', value: 'ask' },
+      ] as const,
+    })
+    if (next === undefined) return
+    if (next === 'use') {
+      await ui.dialog.alert(readyNotice(item, item.share))
+      return
+    }
   }
   const request = requestOf(item)
   if (request?.status === 'countered' && request.counter_terms) {
@@ -285,8 +295,10 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
       ? { id: item.via.id, name: label(item.via.display_name, item.via.id) }
       : undefined
   const shared =
-    item.share?.approval_mode === 'ask' || item.share?.status === 'paused'
-      ? item.share.terms
+    item.usable ||
+    item.share?.approval_mode === 'ask' ||
+    item.share?.status === 'paused'
+      ? item.share?.terms
       : undefined
   // The server refuses an output cap on a share of a chatgpt_codex provider.
   const capsOutput = item.provider.kind !== 'chatgpt_codex'
@@ -625,7 +637,10 @@ export function forGroup(name: string | undefined): string {
 }
 
 function accessLabel(item: Borrowable): string {
-  if (item.usable) return 'ready'
+  if (item.usable)
+    return item.pending_request_id === undefined
+      ? 'ready, Ask'
+      : 'ready, requested'
   if (item.pending_request_id !== undefined) return 'requested'
   if (item.share?.status === 'scheduled')
     return item.share.approval_mode === 'ask'

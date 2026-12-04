@@ -13,6 +13,8 @@ type ShareTerms = components['schemas']['ShareTerms']
 const NOW = Date.parse('2026-12-04T10:00:00Z')
 const DAY_MS = 86_400_000
 const ADVANCED = 'Advanced: start time, request limit, output cap'
+const USE = 'How to use it'
+const ASK_AGAIN = 'Ask for different terms'
 
 function utcMinute(ms: number): string {
   return new Date(ms).toISOString().slice(0, 16).replace('T', ' ')
@@ -200,9 +202,8 @@ describe('/borrow', () => {
     ).toEqual([
       {
         title: 'Bob Anthropic',
-        description:
-          'from Bob · $4.25 left · until 2026-12-31 00:00 UTC · Claude Sonnet 4.5, Claude Haiku 4.5',
-        footer: 'ready',
+        description: 'from Bob · $4.25 left · until 2026-12-31 00:00 UTC',
+        footer: 'ready, Ask',
         category: 'Friends',
       },
       {
@@ -235,18 +236,23 @@ describe('/borrow', () => {
     expect(option?.description).toBe(
       'from Bob · $4.25 left · until 2026-12-31 00:00 UTC'
     )
-    expect(option?.footer).toBe('ready')
+    expect(option?.footer).toBe('ready, Ask')
   })
 
-  test('names the model to pick for a usable share as /models shows it, without asking', async () => {
-    const { ctx, shown, toasts } = fakeContext(['Bob Anthropic'])
+  test('How to use it names the model to pick for a usable share as /models shows it, without asking', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Bob Anthropic', USE])
     const { fetchImpl, requests } = server([usable])
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
     expect(posts(requests)).toEqual([])
     expect(toasts).toEqual([])
-    expect(shown[1]).toEqual({
+    expect(shown[1]).toMatchObject({ kind: 'select', title: 'Bob Anthropic' })
+    expect(shown[1]?.options?.map((option) => option.title)).toEqual([
+      USE,
+      ASK_AGAIN,
+    ])
+    expect(shown[2]).toEqual({
       kind: 'alert',
       title: 'Bob Anthropic is ready to use',
       message: [
@@ -259,7 +265,7 @@ describe('/borrow', () => {
   })
 
   test('lists every shared model by its /models name', async () => {
-    const { ctx, shown } = fakeContext(['Bob Anthropic'])
+    const { ctx, shown } = fakeContext(['Bob Anthropic', USE])
     const terms = {
       ...share().terms,
       models: ['claude-sonnet-4-5', 'claude-haiku-4-5'],
@@ -268,7 +274,7 @@ describe('/borrow', () => {
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
-    expect(shown[1]?.message).toBe(
+    expect(shown[2]?.message).toBe(
       [
         'Shared by Bob: $4.25 left, until 2026-12-31 00:00 UTC.',
         'Pick one of these in /models:',
@@ -281,7 +287,7 @@ describe('/borrow', () => {
 
   test('shortens a long provider name in the model name as /models does', async () => {
     const long = 'P'.repeat(70)
-    const { ctx, shown } = fakeContext([long])
+    const { ctx, shown } = fakeContext([long, USE])
     const { fetchImpl } = server([
       {
         ...usable,
@@ -294,9 +300,168 @@ describe('/borrow', () => {
 
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
-    expect(shown[1]?.message?.split('\n')[2]).toBe(
+    expect(shown[2]?.message?.split('\n')[2]).toBe(
       `  claude-sonnet-4-5 · bob's ${'P'.repeat(63)}…`
     )
+  })
+
+  test('cancelling the choice on a usable share shows and sends nothing more', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Bob Anthropic', undefined])
+    const { fetchImpl, requests } = server([usable])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown).toHaveLength(2)
+    expect(toasts).toEqual([])
+    expect(posts(requests)).toEqual([])
+  })
+
+  test('Ask for different terms on a usable share starts from its terms and, without Advanced, asks for its limits', async () => {
+    const { ctx, shown, toasts } = fakeContext([
+      'Bob Anthropic',
+      ASK_AGAIN,
+      'Claude Sonnet 4.5',
+      '7 days',
+      '$10.00',
+      'Send request',
+      '',
+      true,
+    ])
+    const terms = {
+      ...share().terms,
+      ends_at: new Date(Date.now() + 6.6 * DAY_MS).toISOString(),
+      request_limit: 40,
+      max_output_tokens: 512,
+    }
+    const { fetchImpl, requests } = server([
+      { ...usable, share: share({ terms }) },
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(
+      shown
+        .slice(2, 5)
+        .map(({ kind, current, value }) => ({ kind, current, value }))
+    ).toEqual([
+      { kind: 'select', current: ['claude-sonnet-4-5'], value: undefined },
+      { kind: 'select', current: 7, value: undefined },
+      { kind: 'prompt', current: undefined, value: '$10.00' },
+    ])
+    expect((await posts(requests)[0]!.json()).terms).toEqual({
+      ends_at: expect.any(String),
+      models: ['claude-sonnet-4-5'],
+      usd_limit: { amount: '10', currency: 'USD' },
+      request_limit: 40,
+      max_output_tokens: 512,
+    })
+    expect(toasts.map((toast) => toast.title)).toEqual(['Request sent'])
+  })
+
+  test('Advanced on a usable share starts from its request limit and output cap, not its passed start', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      ASK_AGAIN,
+      'Claude Sonnet 4.5',
+      '7 days',
+      '$10.00',
+      ADVANCED,
+      '',
+      '40',
+      undefined,
+    ])
+    const terms = {
+      ...share().terms,
+      starts_at: '2026-01-01T00:00:00Z',
+      request_limit: 40,
+      max_output_tokens: 512,
+    }
+    const { fetchImpl } = server([{ ...usable, share: share({ terms }) }])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(
+      shown.slice(6, 9).map(({ title, value }) => ({ title, value }))
+    ).toEqual([
+      { title: 'Start time (optional)', value: undefined },
+      { title: 'Request limit (optional)', value: '40' },
+      { title: 'Output cap (optional)', value: '512' },
+    ])
+  })
+
+  test('Ask for different terms on a usable chatgpt_codex share neither offers nor sends an output cap', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      ASK_AGAIN,
+      'Claude Sonnet 4.5',
+      '7 days',
+      '$10.00',
+      'Send request',
+      '',
+      true,
+    ])
+    const terms = {
+      ...share().terms,
+      request_limit: 40,
+      max_output_tokens: 512,
+    }
+    const { fetchImpl, requests } = server([
+      {
+        ...usable,
+        provider: { ...usable.provider, kind: 'chatgpt_codex' },
+        share: share({ terms }),
+      },
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[5]?.options?.map((option) => option.title)).toEqual([
+      'Send request',
+      'Advanced: start time, request limit',
+    ])
+    expect((await posts(requests)[0]!.json()).terms).not.toHaveProperty(
+      'max_output_tokens'
+    )
+  })
+
+  test('a usable share you already asked about reads ready, requested and is not asked for again', async () => {
+    const { ctx, shown, toasts } = fakeContext(['Bob Anthropic', ASK_AGAIN])
+    const { fetchImpl, requests } = server([
+      { ...usable, pending_request_id: 'req_1' },
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[0]?.options?.[0]?.footer).toBe('ready, requested')
+    expect(posts(requests)).toEqual([])
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'You already asked Bob. You will be notified of their decision.',
+    ])
+  })
+
+  test('a counter-offer on a usable share is answered from Ask for different terms', async () => {
+    const { ctx, shown } = fakeContext(['Bob Anthropic', ASK_AGAIN, undefined])
+    const countered = {
+      ...outgoing(undefined, 'countered'),
+      provider_id: 'prov_1',
+      counter_terms: COUNTER_TERMS,
+    }
+    const { fetchImpl } = server(
+      [{ ...usable, pending_request_id: 'req_1' }],
+      undefined,
+      (request) =>
+        Response.json({
+          items:
+            new URL(request.url).searchParams.get('status') === 'countered'
+              ? [countered]
+              : [],
+          next_cursor: null,
+        })
+    )
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[2]?.title).toBe('Bob proposed different terms')
   })
 
   test('lists a scheduled share with its start date, kept when the row is cut', async () => {
@@ -690,7 +855,7 @@ describe('/borrow', () => {
     await runCommand(ctx, ENV, fetchImpl, borrow)
 
     expect(shown[0]?.options?.map((option) => option.footer)).toEqual([
-      'ready',
+      'ready, Ask',
       'requested',
     ])
     expect(toasts).toEqual([
