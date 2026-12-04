@@ -8,6 +8,7 @@ import {
   test,
 } from 'bun:test'
 import { chmodSync } from 'node:fs'
+import { type Feed, type GuiToast, createFeed } from './gui-feed'
 import plugin, {
   MAX_MODELS,
   type ModelInfo,
@@ -57,7 +58,9 @@ function fakeContext(options: Record<string, unknown> = {}) {
     definition?: unknown
     reload?: Reload
     theme?: (input: unknown) => Promise<unknown>
-  } = {}
+    toasts?: (input: unknown) => Promise<{ seq: number; toasts: GuiToast[] }>
+    emitted: [string, GuiToast][]
+  } = { emitted: [] }
   const ctx: PluginContext = {
     options,
     provider: {
@@ -73,7 +76,12 @@ function fakeContext(options: Record<string, unknown> = {}) {
         rpc.definition = definition
         rpc.reload = () => handlers.reload()
         rpc.theme = (input) => handlers.theme(input)
-        return { dispose: async () => {} }
+        rpc.toasts = (input) => handlers.toasts(input)
+        return {
+          events: {
+            emit: async (name, data) => void rpc.emitted.push([name, data]),
+          },
+        }
       },
     },
   }
@@ -86,9 +94,10 @@ async function setup(
   ctx: PluginContext,
   env: Record<string, string>,
   fetchImpl: typeof fetch,
-  refreshMs?: number
+  refreshMs?: number,
+  feed?: Feed
 ) {
-  const stop = await setupProvider(ctx, env, fetchImpl, refreshMs)
+  const stop = await setupProvider(ctx, env, fetchImpl, refreshMs, feed)
   if (stop) stops.push(stop)
   return stop
 }
@@ -606,6 +615,66 @@ describe('setupProvider', () => {
     expect(requests.filter((request) => request.method === 'PUT')).toHaveLength(
       0
     )
+  })
+
+  test('the toasts RPC gives a window the current config warnings, and emits a new one', async () => {
+    const { ctx, rpc } = fakeContext()
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://saved.test' })
+    const { fetchImpl } = stubFetch(() => modelList([]))
+    await setup(ctx, env, fetchImpl, 60_000)
+
+    const first = await rpc.toasts?.({})
+    expect(
+      first?.toasts.map(({ variant, message }) => [variant, message])
+    ).toEqual([
+      [
+        'warning',
+        'No API key is set (add one in /splitwise → Settings); the Token Splitwise provider was not added',
+      ],
+    ])
+    expect(rpc.emitted).toEqual([])
+
+    saveSettings(env, { url: 'https://other.test' })
+    await rpc.reload?.()
+    const [[name, emitted] = []] = rpc.emitted
+    expect(rpc.emitted).toHaveLength(1)
+    expect(name).toBe('toast')
+    expect(await rpc.toasts?.({ after: first?.seq })).toEqual({
+      seq: emitted?.seq ?? 0,
+      toasts: emitted ? [emitted] : [],
+    })
+  })
+
+  test('several setups in one process open one event stream, only once a window asks', async () => {
+    const { fetchImpl, requests } = stubFetch((request) => {
+      const path = new URL(request.url).pathname
+      if (path === '/api/notifications')
+        return Response.json({ items: [], next_cursor: null })
+      if (path === '/api/events')
+        return new Response(
+          new ReadableStream({ pull: () => new Promise(() => {}) }),
+          {
+            headers: { 'Content-Type': 'text/event-stream' },
+          }
+        )
+      return modelList([])
+    })
+    const feed = createFeed(fetchImpl)
+    const contexts = [fakeContext(), fakeContext(), fakeContext()]
+    for (const { ctx } of contexts)
+      await setup(ctx, ENV, fetchImpl, 60_000, feed)
+    const streams = () => requests.filter((r) => r.url.endsWith('/api/events'))
+    await Bun.sleep(20)
+    expect(streams()).toHaveLength(0)
+
+    for (const { rpc } of contexts) await rpc.toasts?.({})
+    await waitFor(() => streams().length === 1)
+    await Bun.sleep(20)
+    expect(streams()).toHaveLength(1)
+
+    stops.splice(0).forEach((stop) => stop())
+    expect(streams()[0]?.signal.aborted).toBe(true)
   })
 
   test('still starts when the reload RPC cannot be registered', async () => {

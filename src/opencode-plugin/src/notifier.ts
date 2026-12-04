@@ -24,7 +24,7 @@ export interface NotifierState {
 export interface NotifierOptions {
   readonly config: Config
   readonly signal: AbortSignal
-  readonly toast: (toast: Toast) => void
+  readonly toast: (toast: Toast, shown?: readonly Notification[]) => void
   /** As loaded from storage, so not yet validated. */
   readonly saved: unknown
   readonly save: (state: NotifierState) => Promise<void>
@@ -201,9 +201,9 @@ async function present(
     )
   const [first] = unread
   if (unread.length > 1) {
-    options.toast(burstToast(unread))
+    options.toast(burstToast(unread), unread)
   } else if (first) {
-    options.toast(notificationToast(first))
+    options.toast(notificationToast(first), unread)
   }
   // The last id received, not the highest: a lower id may still be on its way.
   const lastId = burst.at(-1)?.id

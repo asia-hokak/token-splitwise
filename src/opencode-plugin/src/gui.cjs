@@ -1,13 +1,78 @@
 'use strict'
 
 // Plain CommonJS: OpenCode 2.4 evaluates this file as is, with no build step. The session
-// token stays in the server half (theme-sync.ts).
-const RPC = { id: 'token-splitwise', methods: { theme: {} }, events: {} }
+// token stays in the server half (theme-sync.ts, gui-feed.ts).
+const RPC = {
+  id: 'token-splitwise',
+  methods: { theme: {}, toasts: {} },
+  events: {},
+}
+const TOAST_EVENT = 'rpc.token-splitwise.toast'
 // What OpenCode 2.4's desktop app shows while no theme is saved.
 const DEFAULT_THEME = 'oc-2'
 // The server half skips a body it already saved, so a resend costs no PUT; it retries a PUT that
 // failed and picks up a session token saved after the window opened.
 const RESEND_MS = 30_000
+const RETRY_MS = 5_000
+
+function show(ctx, toast) {
+  try {
+    ctx.toast.show({
+      title: toast.title,
+      description: toast.message,
+      ...(toast.variant === 'warning' && { icon: 'warning' }),
+    })
+    if (typeof toast.notify === 'string')
+      ctx.attention
+        .notify({
+          title: toast.title,
+          message: toast.message,
+          id: `token-splitwise.${toast.notify}`,
+        })
+        .catch(() => {})
+  } catch {
+    // A window without toasts or attention shows nothing.
+  }
+}
+
+const isToast = (value) =>
+  typeof value === 'object' &&
+  value !== null &&
+  Number.isSafeInteger(value.seq) &&
+  typeof value.title === 'string' &&
+  typeof value.message === 'string'
+
+// RPC events are not replayed, so every (re)connect first reads what the server half queued.
+async function followToasts(ctx, signal) {
+  let after
+  while (!signal.aborted) {
+    try {
+      const events = ctx.client.event.subscribe({
+        types: [TOAST_EVENT],
+        signal,
+      })
+      for await (const event of events) {
+        if (event.type === 'server.connected') {
+          const answer = await ctx.client
+            .rpc(RPC)
+            .toasts(after === undefined ? {} : { after })
+          answer.toasts.filter(isToast).forEach((toast) => show(ctx, toast))
+          if (Number.isSafeInteger(answer.seq)) after = answer.seq
+        } else if (
+          after !== undefined &&
+          isToast(event.data) &&
+          event.data.seq > after
+        ) {
+          after = event.data.seq
+          show(ctx, event.data)
+        }
+      }
+    } catch {
+      // The server restarted or is unreachable: subscribe again with its new client.
+    }
+    await new Promise((resolve) => setTimeout(resolve, RETRY_MS))
+  }
+}
 
 module.exports = {
   setup(ctx) {
@@ -43,7 +108,14 @@ module.exports = {
     } catch {
       // Without an observer the resend still reports a change, within RESEND_MS.
     }
+    const following = new AbortController()
+    if (
+      typeof ctx.client?.event?.subscribe === 'function' &&
+      typeof ctx.toast?.show === 'function'
+    )
+      followToasts(ctx, following.signal).catch(() => {})
     return () => {
+      following.abort()
       clearInterval(timer)
       if (observer) observer.disconnect()
     }

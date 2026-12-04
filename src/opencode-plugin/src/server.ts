@@ -1,5 +1,6 @@
 import { type Env, loadConfig } from './config'
 import { isRecord, plain } from './format'
+import { type Feed, type GuiToast, createFeed, sharedFeed } from './gui-feed'
 import { readSettings } from './settings-file'
 import { themeReporter } from './theme-sync'
 
@@ -51,8 +52,11 @@ export interface PluginContext {
       handlers: {
         reload(): Promise<ReloadResult>
         theme(input: unknown): Promise<Record<string, never>>
+        toasts(input: unknown): Promise<ReturnType<Feed['pull']>>
       }
-    ): Promise<unknown>
+    ): Promise<{
+      readonly events: { emit(name: 'toast', data: GuiToast): Promise<void> }
+    }>
   }
 }
 
@@ -63,7 +67,7 @@ export interface ReloadResult {
 }
 
 // The TUI half calls reload after saving settings. The desktop app's window (src/gui.cjs) calls
-// theme, so that only this process holds the session token.
+// theme and reads toasts, so that only this process holds the session token.
 export const SETTINGS_RPC = {
   id: PROVIDER_ID,
   methods: {
@@ -87,8 +91,16 @@ export const SETTINGS_RPC = {
       input: { type: 'object' },
       output: { type: 'object', additionalProperties: false },
     },
+    toasts: {
+      input: {
+        type: 'object',
+        properties: { after: { type: 'integer', minimum: 0 } },
+        additionalProperties: false,
+      },
+      output: { type: 'object' },
+    },
   },
-  events: {},
+  events: { toast: { schema: { type: 'object' } } },
 } as const
 
 interface Target {
@@ -111,7 +123,14 @@ type ModelList =
 
 export default {
   id: PROVIDER_ID,
-  setup: (ctx: PluginContext) => setupProvider(ctx, process.env, fetch),
+  setup: (ctx: PluginContext) =>
+    setupProvider(
+      ctx,
+      process.env,
+      fetch,
+      MODELS_REFRESH_MS,
+      sharedFeed(fetch)
+    ),
 }
 
 const NO_KEY =
@@ -127,7 +146,8 @@ export async function setupProvider(
   ctx: PluginContext,
   env: Env,
   fetchImpl: typeof fetch,
-  refreshMs = MODELS_REFRESH_MS
+  refreshMs = MODELS_REFRESH_MS,
+  feed: Feed = createFeed(fetchImpl)
 ): Promise<() => void> {
   let target: Target | undefined
   let current: readonly ListedModel[] = []
@@ -175,6 +195,9 @@ export async function setupProvider(
     const shown = new Set(notes.filter((note) => note !== undefined))
     for (const note of shown) if (!warned.has(note)) warn(note)
     warned = shown
+    feed.update(loaded.status === 'configured' ? loaded.config : undefined, [
+      ...shown,
+    ])
     if (sameTarget(target, next) && sameModels(models, current)) return result
     const [previousTarget, previousModels] = [target, current]
     target = next
@@ -218,14 +241,17 @@ export async function setupProvider(
     })
   })
   registered = true
+  let emit: ((toast: GuiToast) => Promise<void>) | undefined
   try {
-    await ctx.rpc.register(SETTINGS_RPC, {
+    const registration = await ctx.rpc.register(SETTINGS_RPC, {
       reload: syncInTurn,
       theme: themeReporter(() => {
         const loaded = loadConfig(ctx.options, env, readSettings(env).settings)
         return loaded.status === 'configured' ? loaded.config : undefined
       }, fetchImpl),
+      toasts: async (input) => feed.pull(input),
     })
+    emit = (toast) => registration.events.emit('toast', toast)
   } catch {
     warn(
       'could not register the settings reload; restart OpenCode after changing settings'
@@ -238,9 +264,11 @@ export async function setupProvider(
     if (!stopped) timer = setTimeout(refresh, refreshMs)
   }
   timer = setTimeout(refresh, refreshMs)
+  const detach = feed.attach(emit)
   return () => {
     stopped = true
     clearTimeout(timer)
+    detach()
   }
 }
 

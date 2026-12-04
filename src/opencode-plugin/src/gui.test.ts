@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { waitFor } from './test-support'
 
 const CODE = readFileSync(join(import.meta.dir, 'gui.cjs'), 'utf8')
 
@@ -54,6 +55,7 @@ function load({
     'MutationObserver',
     'setInterval',
     'clearInterval',
+    'setTimeout',
     CODE
   )(
     () => {
@@ -65,7 +67,8 @@ function load({
     localStorage,
     observer,
     setInterval,
-    clearInterval
+    clearInterval,
+    (retry: () => void) => setTimeout(retry, 1)
   )
   return { plugin: module.exports, documentElement, interval }
 }
@@ -229,5 +232,218 @@ describe('gui.cjs', () => {
       plugin.setup(ctx)
       FakeObserver.last?.fire()
     }).not.toThrow()
+  })
+})
+
+const CONNECTED = { type: 'server.connected', data: {} }
+const EVENT = 'rpc.token-splitwise.toast'
+
+interface Toast {
+  seq: number
+  title: string
+  message: string
+  variant: 'info' | 'warning'
+  notify?: string
+}
+
+const toast = (seq: number, extra: Partial<Toast> = {}): Toast => ({
+  seq,
+  title: `Title ${seq}`,
+  message: `Body ${seq}`,
+  variant: 'info',
+  ...extra,
+})
+
+/** An event stream per subscribe: `push` feeds the open one, `drop` fails it as a server restart does. */
+function fakeWindow(pull: (input: unknown) => Promise<unknown>) {
+  const shown: unknown[] = []
+  const notified: unknown[] = []
+  const pulls: unknown[] = []
+  const subscriptions: { types: unknown; signal: AbortSignal }[] = []
+  let push: (event: unknown) => void = () => {}
+  let drop: () => void = () => {}
+  const ctx = {
+    appearance: { mode: () => 'dark' },
+    toast: { show: (options: unknown) => void shown.push(options) },
+    attention: {
+      notify: async (options: unknown) => {
+        notified.push(options)
+        return { notification: true, sound: true }
+      },
+    },
+    client: {
+      rpc: () => ({
+        theme: async () => ({}),
+        toasts: (input: unknown) => {
+          pulls.push(input)
+          return pull(input)
+        },
+      }),
+      event: {
+        subscribe: (options: { types: unknown; signal: AbortSignal }) => {
+          subscriptions.push(options)
+          return (async function* () {
+            const queue: unknown[] = [CONNECTED]
+            let wake = () => {}
+            let failed = false
+            push = (event) => {
+              queue.push(event)
+              wake()
+            }
+            drop = () => {
+              failed = true
+              wake()
+            }
+            while (!options.signal.aborted) {
+              if (failed) throw new Error('stream closed')
+              const next = queue.shift()
+              if (next !== undefined) yield next
+              else await new Promise<void>((resolve) => (wake = resolve))
+            }
+          })()
+        },
+      },
+    },
+  }
+  return {
+    ctx,
+    shown,
+    notified,
+    pulls,
+    subscriptions,
+    push: (event: unknown) => push(event),
+    drop: () => drop(),
+  }
+}
+
+describe('gui.cjs toasts', () => {
+  test('shows what the first pull returns, then each new event once, with attention for a share request', async () => {
+    const win = fakeWindow(async () => ({
+      seq: 10,
+      toasts: [
+        toast(9, {
+          title: 'Token Splitwise',
+          message: 'No API key is set',
+          variant: 'warning',
+        }),
+      ],
+    }))
+    const cleanup = load().plugin.setup(win.ctx)
+    await waitFor(() => win.shown.length === 1)
+
+    win.push({ type: EVENT, data: toast(10) })
+    win.push({ type: EVENT, data: toast(11, { notify: 'n1' }) })
+    win.push({ type: EVENT, data: toast(11, { notify: 'n1' }) })
+    await waitFor(() => win.shown.length === 2)
+    await Bun.sleep(5)
+
+    expect(win.subscriptions[0]?.types).toEqual([EVENT])
+    expect(win.pulls).toEqual([{}])
+    expect(win.shown).toEqual([
+      {
+        title: 'Token Splitwise',
+        description: 'No API key is set',
+        icon: 'warning',
+      },
+      { title: 'Title 11', description: 'Body 11' },
+    ])
+    expect(win.notified).toEqual([
+      { title: 'Title 11', message: 'Body 11', id: 'token-splitwise.n1' },
+    ])
+    cleanup?.()
+    expect(win.subscriptions[0]?.signal.aborted).toBe(true)
+  })
+
+  test('after a dropped stream it subscribes again and reads only what it missed', async () => {
+    let seq = 5
+    const win = fakeWindow(async (input) => ({
+      seq,
+      toasts:
+        (input as { after?: number }).after === 5 ? [toast(6), toast(7)] : [],
+    }))
+    const cleanup = load().plugin.setup(win.ctx)
+    await waitFor(() => win.pulls.length === 1)
+
+    seq = 7
+    win.drop()
+    await waitFor(() => win.shown.length === 2)
+    win.push({ type: EVENT, data: toast(7) })
+    win.push({ type: EVENT, data: toast(8) })
+    await waitFor(() => win.shown.length === 3)
+
+    expect(win.pulls).toEqual([{}, { after: 5 }])
+    expect(
+      win.shown.map((shown) => (shown as { title: string }).title)
+    ).toEqual(['Title 6', 'Title 7', 'Title 8'])
+    cleanup?.()
+  })
+
+  test('ignores malformed toasts and keeps going', async () => {
+    const win = fakeWindow(async () => ({
+      seq: 1,
+      toasts: [null, { seq: 'x', title: 1 }, toast(1)],
+    }))
+    const cleanup = load().plugin.setup(win.ctx)
+    await waitFor(() => win.shown.length === 1)
+    win.push({ type: EVENT, data: { seq: 2 } })
+    win.push({ type: EVENT })
+    win.push({ type: EVENT, data: toast(3) })
+    await waitFor(() => win.shown.length === 2)
+    cleanup?.()
+  })
+
+  test.each([
+    [
+      'toast.show throws',
+      {
+        toast: {
+          show: () => {
+            throw new Error('x')
+          },
+        },
+      },
+    ],
+    ['attention is missing', { attention: undefined }],
+    [
+      'attention.notify rejects',
+      {
+        attention: {
+          notify: async () => {
+            throw new Error('x')
+          },
+        },
+      },
+    ],
+    ['the pull rejects', { pull: true }],
+  ])('never throws into the host when %s', async (_name, override) => {
+    const win = fakeWindow(async () => {
+      if ('pull' in override) throw new Error('rpc.unavailable')
+      return { seq: 1, toasts: [toast(1, { notify: 'n1' })] }
+    })
+    const ctx = { ...win.ctx, ...override }
+    const cleanup = load().plugin.setup(ctx)
+    await waitFor(
+      () =>
+        win.pulls.length >= 2 ||
+        win.notified.length === 1 ||
+        'toast' in override ||
+        'attention' in override
+    )
+    await Bun.sleep(5)
+    expect(() => cleanup?.()).not.toThrow()
+  })
+
+  test.each([
+    [
+      'no event subscription',
+      { client: { rpc: fakeContext().ctx.client.rpc } },
+    ],
+    ['no toasts', { toast: undefined }],
+  ])('does nothing with %s', async (_name, override) => {
+    const win = fakeWindow(async () => ({ seq: 1, toasts: [toast(1)] }))
+    load().plugin.setup({ ...win.ctx, ...override })
+    await Bun.sleep(5)
+    expect(win.pulls).toEqual([])
+    expect(win.subscriptions).toEqual([])
   })
 })

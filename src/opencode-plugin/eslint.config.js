@@ -24,6 +24,8 @@ export default tseslint.config(
         MutationObserver: 'readonly',
         setInterval: 'readonly',
         clearInterval: 'readonly',
+        setTimeout: 'readonly',
+        AbortController: 'readonly',
       },
     },
   }
