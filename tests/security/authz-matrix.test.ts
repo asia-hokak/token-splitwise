@@ -4,8 +4,10 @@ import {
   befriend,
   call,
   createApiKey,
+  createGroup,
   createProvider,
   createShare,
+  errorOf,
   expectNotFound,
   expectStatus,
   inOneDay,
@@ -64,10 +66,21 @@ describe.skipIf(!BASE)("object authorization between users", () => {
     return res.body.status;
   }
 
-  async function shareRequestStatus(): Promise<string> {
+  async function shareRequest(): Promise<Record<string, any>> {
     const item = (await listItems(A, "/share-requests?direction=incoming")).find((r) => r.id === shareRequestId);
     if (!item) throw new Error("A's incoming share requests lost the request");
-    return item.status;
+    return item;
+  }
+
+  async function shareRequestStatus(): Promise<string> {
+    return (await shareRequest()).status;
+  }
+
+  async function expectShareRequestUntouched(): Promise<void> {
+    const item = await shareRequest();
+    expect(item.status).toBe("pending");
+    expect(item.counter_terms ?? null).toBeNull();
+    expect(item.share_id ?? null).toBeNull();
   }
 
   async function settlementStatus(): Promise<string> {
@@ -136,13 +149,43 @@ describe.skipIf(!BASE)("object authorization between users", () => {
     expect(await shareRequestStatus()).toBe("pending");
   });
 
-  test("B cannot counter the share request between C and A (404) and it stays pending", async () => {
+  test("B cannot counter the share request between C and A (404) and it stays pending with no counter terms", async () => {
     const res = await call("POST", `/share-requests/${shareRequestId}/counter`, {
       token: B.token,
       body: { ends_at: inOneDay(), models: [MODEL] },
     });
     expectNotFound(res);
-    expect(await shareRequestStatus()).toBe("pending");
+    await expectShareRequestUntouched();
+  });
+
+  test("requester C cannot counter its own request (409 conflict), it stays pending, and C cannot accept it into a share", async () => {
+    const res = await call("POST", `/share-requests/${shareRequestId}/counter`, {
+      token: C.token,
+      body: { ends_at: inOneDay(), models: [MODEL] },
+    });
+    expectStatus(res, 409);
+    expect(errorOf(res).code).toBe("conflict");
+    await expectShareRequestUntouched();
+    expectStatus(await call("POST", `/share-requests/${shareRequestId}/accept`, { token: C.token }), 404, 409);
+    await expectShareRequestUntouched();
+  });
+
+  test("friend B cannot create a share on A's friends-visible provider (404) and no share on it exists", async () => {
+    expect((await listItems(B, "/borrow")).map((b) => b.provider.id)).toContain(targetProvider.id);
+    const res = await call("POST", "/shares", {
+      token: B.token,
+      body: {
+        provider_id: targetProvider.id,
+        grantee: { type: "group", id: await createGroup(B) },
+        approval_mode: "auto",
+        ends_at: inOneDay(),
+        models: [MODEL],
+      },
+    });
+    expectNotFound(res);
+    for (const user of [A, B]) {
+      expect((await listItems(user, "/shares")).map((s) => s.provider.id)).not.toContain(targetProvider.id);
+    }
   });
 
   test.each(["confirm", "reject"])("B cannot %s A's settlement to C (404) and it stays pending", async (decision) => {
@@ -182,6 +225,34 @@ describe.skipIf(!BASE)("object authorization between users", () => {
     const expense = (await listItems(A, "/expenses")).find((e) => e.settlement_id === confirmedSettlementId);
     if (!expense) throw new Error("control: A's /expenses has no expense for the confirmed settlement");
     expect(await listIds(B, "/expenses")).not.toContain(expense.id);
+  });
+});
+
+describe.skipIf(!BASE)("only the recipient answers a friend request", () => {
+  let sender: User, recipient: User, outsider: User;
+  let requestId: string;
+
+  beforeAll(async () => {
+    [sender, recipient, outsider] = [await registerUser(), await registerUser(), await registerUser()];
+    const sent = await call("POST", "/friend-requests", { token: sender.token, body: { handle: recipient.handle } });
+    expectStatus(sent, 201);
+    requestId = sent.body.id;
+  });
+
+  const friendIds = async (user: User) => (await listItems(user, "/friends")).map((f) => f.user.id);
+
+  const answerers: [string, () => User][] = [
+    ["the sender", () => sender],
+    ["a third user", () => outsider],
+  ];
+  test.each(answerers)("%s accepting gets 404 and no friendship forms", async (_, answerer) => {
+    expectNotFound(await call("POST", `/friend-requests/${requestId}/accept`, { token: answerer().token }));
+    for (const user of [sender, recipient, outsider]) expect(await friendIds(user)).toEqual([]);
+  });
+
+  test("the recipient can still accept it afterwards", async () => {
+    expectStatus(await call("POST", `/friend-requests/${requestId}/accept`, { token: recipient.token }), 200);
+    expect(await friendIds(sender)).toEqual([recipient.id]);
   });
 });
 

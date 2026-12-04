@@ -18,16 +18,19 @@ import {
 
 // Non-members get 404 (NotFound: not visible); members without the owner/admin role get 403.
 describe.skipIf(!BASE)("group isolation", () => {
-  let A: User, B: User, C: User, D: User;
+  let A: User, B: User, C: User, D: User, E: User;
   let g1: string, g2: string;
   let g1Name: string;
   let bProviderId: string;
   let g2OnlyProviderId: string;
 
   beforeAll(async () => {
-    [A, B, C, D] = [await registerUser(), await registerUser(), await registerUser(), await registerUser()];
+    [A, B, C, D, E] = [await registerUser(), await registerUser(), await registerUser(), await registerUser(), await registerUser()];
     await befriend(A, B);
     await befriend(C, D);
+    // E is a friend of both, so B's add can only be refused for B's role.
+    await befriend(A, E);
+    await befriend(B, E);
     g1 = await createGroup(A, [B]);
     g2 = await createGroup(C, [D]);
     const g1Res = await call("GET", `/groups/${g1}`, { token: A.token });
@@ -78,6 +81,18 @@ describe.skipIf(!BASE)("group isolation", () => {
     expect(await memberIds(A, g1)).toContain(A.id);
   });
 
+  test("member B cannot add its friend E to G1 (403) and the members are unchanged", async () => {
+    const before = (await memberIds(A, g1)).sort();
+    expectStatus(await call("POST", `/groups/${g1}/members`, { token: B.token, body: { user_id: E.id } }), 403);
+    expect((await memberIds(A, g1)).sort()).toEqual(before);
+  });
+
+  test("owner A cannot add C, who is not A's friend, to G1 (404) and the members are unchanged", async () => {
+    const before = (await memberIds(A, g1)).sort();
+    expectNotFound(await call("POST", `/groups/${g1}/members`, { token: A.token, body: { user_id: C.id } }));
+    expect((await memberIds(A, g1)).sort()).toEqual(before);
+  });
+
   test('owner A cannot leave G1 (409 conflict: "The owner cannot leave their own group"), and G1 and its members are unchanged', async () => {
     const members = async () => (await listItems(A, `/groups/${g1}/members`)).map((m) => `${m.user.id}:${m.role}`).sort();
     const before = await members();
@@ -103,6 +118,17 @@ describe.skipIf(!BASE)("group isolation", () => {
 
   test("member D sees the G2-only provider in /borrow (control)", async () => {
     expect((await listItems(D, "/borrow")).map((b) => b.provider.id)).toContain(g2OnlyProviderId);
+  });
+
+  test("member D cannot create a share on C's G2-only provider (404) and no share on it exists", async () => {
+    const res = await call("POST", "/shares", {
+      token: D.token,
+      body: { provider_id: g2OnlyProviderId, grantee: { type: "group", id: g2 }, approval_mode: "auto", ends_at: inOneDay(), models: [MODEL] },
+    });
+    expectNotFound(res);
+    for (const user of [C, D]) {
+      expect((await listItems(user, "/shares")).map((s) => s.provider.id)).not.toContain(g2OnlyProviderId);
+    }
   });
 
   test("B does not see the G2-only provider in /borrow", async () => {
