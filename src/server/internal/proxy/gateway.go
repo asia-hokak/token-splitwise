@@ -92,12 +92,20 @@ func (h *handler) runWatchdog(ctx context.Context) {
 }
 
 type modelEntry struct {
-	ID                  string `json:"id"`
-	Object              string `json:"object"`
-	Created             int64  `json:"created"`
-	OwnedBy             string `json:"owned_by"`
-	ProviderDisplayName string `json:"provider_display_name"`
-	Own                 bool   `json:"own"`
+	ID                  string             `json:"id"`
+	Object              string             `json:"object"`
+	Created             int64              `json:"created"`
+	OwnedBy             string             `json:"owned_by"`
+	ProviderDisplayName string             `json:"provider_display_name"`
+	Own                 bool               `json:"own"`
+	Capabilities        *modelCapabilities `json:"capabilities,omitempty"`
+}
+
+type modelCapabilities struct {
+	Tools           bool  `json:"tools"`
+	ImageInput      bool  `json:"image_input"`
+	ContextTokens   int64 `json:"context_tokens"`
+	MaxOutputTokens int64 `json:"max_output_tokens"`
 }
 
 func (h *handler) models(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +116,11 @@ func (h *handler) models(w http.ResponseWriter, r *http.Request) {
 	}
 	data := make([]modelEntry, 0, len(usable))
 	for _, m := range usable {
-		data = append(data, modelEntry{ID: m.ID, Object: "model", OwnedBy: m.OwnedBy, ProviderDisplayName: m.ProviderDisplayName, Own: m.Own})
+		e := modelEntry{ID: m.ID, Object: "model", OwnedBy: m.OwnedBy, ProviderDisplayName: m.ProviderDisplayName, Own: m.Own}
+		if c, ok := accounting.KnownCapabilities(m.ProviderKind, m.Model); ok {
+			e.Capabilities = (*modelCapabilities)(&c)
+		}
+		data = append(data, e)
 	}
 	api.WriteJSON(w, http.StatusOK, struct {
 		Object string       `json:"object"`

@@ -41,6 +41,7 @@ const (
 	modelSlowHeaders  = "gw-slow-headers"
 	modelSilentBody   = "gw-silent-body"
 	modelPing         = "gw-ping"
+	modelKnown        = "claude-opus-5-5"
 	upstreamSecret    = "upstream-internal-detail"
 )
 
@@ -305,10 +306,12 @@ func (f *fakeResources) UsableModels(_ context.Context, userID string) ([]resour
 	switch userID {
 	case f.g.borrower:
 		return []resource.UsableModel{{ID: f.g.shareID + "/" + modelPriced, ShareID: f.g.shareID, ProviderID: f.g.provider,
-			Model: modelPriced, OwnedBy: "lender", ProviderDisplayName: "p"}}, nil
+			ProviderKind: f.kind, Model: modelPriced, OwnedBy: "lender", ProviderDisplayName: "p"}}, nil
 	case f.g.lender:
-		return []resource.UsableModel{{ID: f.g.provider + "/" + modelPriced, ProviderID: f.g.provider,
-			Model: modelPriced, OwnedBy: "lender", ProviderDisplayName: "p", Own: true}}, nil
+		return []resource.UsableModel{{ID: f.g.provider + "/" + modelPriced, ProviderID: f.g.provider, ProviderKind: f.kind,
+			Model: modelPriced, OwnedBy: "lender", ProviderDisplayName: "p", Own: true},
+			{ID: f.g.provider + "/" + modelKnown, ProviderID: f.g.provider, ProviderKind: kindAnthropic,
+				Model: modelKnown, OwnedBy: "lender", ProviderDisplayName: "p", Own: true}}, nil
 	}
 	return nil, nil
 }
@@ -1201,10 +1204,13 @@ func TestGatewayAdapterValidationReleases(t *testing.T) {
 
 func TestGatewayModels(t *testing.T) {
 	g := newGateway(t)
-	entry := `{"object":"list","data":[{"id":"%s/%s","object":"model","created":0,"owned_by":"lender","provider_display_name":"p","own":%t}]}`
+	entry := `{"id":"%s/%s","object":"model","created":0,"owned_by":"lender","provider_display_name":"p","own":%t%s}`
+	list := `{"object":"list","data":[%s]}`
+	known := `,"capabilities":{"tools":true,"image_input":true,"context_tokens":1000000,"max_output_tokens":128000}`
 	for user, want := range map[string]string{
-		g.borrower: fmt.Sprintf(entry, g.shareID, modelPriced, false),
-		g.lender:   fmt.Sprintf(entry, g.provider, modelPriced, true),
+		g.borrower: fmt.Sprintf(list, fmt.Sprintf(entry, g.shareID, modelPriced, false, "")),
+		g.lender: fmt.Sprintf(list, fmt.Sprintf(entry, g.provider, modelPriced, true, "")+","+
+			fmt.Sprintf(entry, g.provider, modelKnown, true, known)),
 	} {
 		r := httptest.NewRequestWithContext(api.WithPrincipal(g.ctx, user, ""), http.MethodGet, "/v1/models", nil)
 		rec := httptest.NewRecorder()
