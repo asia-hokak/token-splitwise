@@ -12,12 +12,16 @@ import {
 export function RowList({
   label,
   children,
+  ref,
+  tabIndex,
 }: {
   label: string
   children: React.ReactNode
+  ref?: React.Ref<HTMLUListElement>
+  tabIndex?: number
 }) {
   return (
-    <ul aria-label={label} className='divide-y'>
+    <ul ref={ref} tabIndex={tabIndex} aria-label={label} className='divide-y'>
       {children}
     </ul>
   )
