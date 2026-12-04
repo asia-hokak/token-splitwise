@@ -68,18 +68,20 @@ func TestAnthropicRateCardsNotBeforeRetrieval(t *testing.T) {
 }
 
 // Rates as printed on the pricing page on 2026-12-04, per million tokens:
-// base input, 5m cache writes, 1h cache writes, cache hits, output.
+// base input, 5m cache writes, 1h cache writes, cache hits, output. A tiered model has one
+// row per tier, in tier order.
 func TestAnthropicRateCardsMatchPricingPage(t *testing.T) {
-	page := map[string][5]string{
-		"claude-fable-5-2":          {"8", "10", "16", "0.20", "40"},
-		"claude-opus-5-5":           {"4", "5", "8", "0.20", "20"},
-		"claude-sonnet-5-5":         {"2", "2.50", "4", "0.10", "10"},
-		"claude-sonnet-4-6":         {"3", "3.75", "6", "0.30", "15"},
-		"claude-haiku-4-5-20251001": {"1", "1.25", "2", "0.10", "5"},
+	page := map[string][][5]string{
+		"claude-fable-5-2":          {{"8", "10", "16", "0.20", "40"}},
+		"claude-opus-5-5":           {{"4", "5", "8", "0.20", "20"}},
+		"claude-sonnet-5-5":         {{"2", "2.50", "4", "0.10", "10"}},
+		"claude-sonnet-4-6":         {{"3", "3.75", "6", "0.30", "15"}},
+		"claude-haiku-4-5-20251001": {{"1", "1.25", "2", "0.10", "5"}},
+		"claude-haiku-5-5":          {{"0.10", "0.125", "0.20", "0.01", "0.50"}, {"0.50", "0.625", "1", "0.05", "2.50"}},
 	}
 	cards := AnthropicRateCards()
 	if len(cards) != len(page) {
-		t.Fatalf("%d cards, %d page rows", len(cards), len(page))
+		t.Fatalf("%d cards, %d page models", len(cards), len(page))
 	}
 	for _, c := range cards {
 		want, ok := page[c.Model]
@@ -87,19 +89,71 @@ func TestAnthropicRateCardsMatchPricingPage(t *testing.T) {
 			t.Errorf("card %s has no page row", c.Model)
 			continue
 		}
-		got := [5]int64{
-			c.RatesPerMillion[CategoryInput], c.RatesPerMillion[CategoryCacheWrite],
-			c.OtherRatesPerMillion[OtherCacheWrite1h], c.RatesPerMillion[CategoryCacheRead],
-			c.RatesPerMillion[CategoryOutput],
+		type rates struct {
+			flat  map[Category]int64
+			other map[string]int64
 		}
-		for i, dollars := range want {
-			m, err := ParseUSD(dollars)
-			if err != nil {
-				t.Fatal(err)
+		got := []rates{{c.RatesPerMillion, c.OtherRatesPerMillion}}
+		if len(c.Tiers) > 0 {
+			got = got[:0]
+			for _, tier := range c.Tiers {
+				got = append(got, rates{tier.RatesPerMillion, tier.OtherRatesPerMillion})
 			}
-			if got[i] != m.Nanos() {
-				t.Errorf("%s column %d: %s per M, page says %s", c.Model, i, FromNanos(got[i]), dollars)
+		}
+		if len(got) != len(want) {
+			t.Errorf("%s: %d tiers, page has %d rows", c.Model, len(got), len(want))
+			continue
+		}
+		for row, r := range got {
+			cols := [5]int64{
+				r.flat[CategoryInput], r.flat[CategoryCacheWrite], r.other[OtherCacheWrite1h],
+				r.flat[CategoryCacheRead], r.flat[CategoryOutput],
 			}
+			for i, dollars := range want[row] {
+				m, err := ParseUSD(dollars)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if cols[i] != m.Nanos() {
+					t.Errorf("%s row %d column %d: %s per M, page says %s", c.Model, row, i, FromNanos(cols[i]), dollars)
+				}
+			}
+		}
+	}
+}
+
+// The page: "Claude Haiku 5.5 (for prompts up to 100,000 tokens)" and "(for prompts over
+// 100,000 tokens)"; "A request’s prompt length counts all of its input tokens, including
+// cache reads and cache writes."
+func TestAnthropicHaiku55PromptTiers(t *testing.T) {
+	var card *RateCard
+	for _, c := range AnthropicRateCards() {
+		if c.Model == "claude-haiku-5-5" {
+			card = &c
+		}
+	}
+	if card == nil {
+		t.Fatal("no card for claude-haiku-5-5")
+	}
+	tests := []struct {
+		usage TokenUsage
+		want  string
+		tier  string
+	}{
+		// 100,000 × $0.10 / M + 1,000 × $0.50 / M
+		{TokenUsage{Input: 100_000, Output: 1_000}, "0.0105", "≤100000"},
+		// 100,001 × $0.50 / M + 1,000 × $2.50 / M
+		{TokenUsage{Input: 100_001, Output: 1_000}, "0.0525005", ">100000"},
+		// 1 input + 90,000 cache hits + 9,999 5m writes + 1 1h write is 100,001 prompt tokens:
+		// $0.0000005 + $0.0045 + $0.006249375 + $0.000001, plus 1,000 thinking tokens billed as
+		// output at $2.50 / M ($0.0025) and one web search ($0.01).
+		{TokenUsage{Input: 1, CacheRead: 90_000, CacheWrite: 9_999, Reasoning: 1_000,
+			Other: map[string]int64{OtherCacheWrite1h: 1, OtherWebSearchRequests: 1}}, "0.023250875", ">100000"},
+	}
+	for _, tt := range tests {
+		v := Price(&tt.usage, card)
+		if got := mustResolve(t, v); v.Cost.String() != tt.want || v.Tier != tt.tier {
+			t.Errorf("usage %+v: cost %s (%d nanos) at %q, want %s at %q", tt.usage, v.Cost, got, v.Tier, tt.want, tt.tier)
 		}
 	}
 }
