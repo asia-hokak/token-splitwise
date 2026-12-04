@@ -75,9 +75,10 @@ jobs:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
           restore-keys: ${{ runner.os }}-bun-
-      - name: Install, check generated SDK, lint, format check, typecheck, test, build
+      - name: Install, audit, check generated SDK, lint, format check, typecheck, test, build
         run: |
           bun install --frozen-lockfile
+          bun audit --audit-level=high
           bun run --cwd src/sdk check:generated
           bun run lint
           bun run format:check
