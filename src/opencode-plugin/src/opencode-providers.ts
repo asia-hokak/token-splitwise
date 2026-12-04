@@ -2,7 +2,7 @@ import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
 import { MAX_MODEL_ID_LENGTH } from './borrow'
 import { CommandError, failureMessage } from './errors'
 import { count, info, isRecord, plain, selectWide, success } from './format'
-import { rememberLogin } from './keep-fresh'
+import { type Login, rememberLogin } from './keep-fresh'
 import { PROVIDER_ID } from './server'
 import type { CommandContext, Ui } from './tui'
 
@@ -40,6 +40,8 @@ const KIND_NOTE: Partial<Record<ProviderKind, string>> = {
     'This shares your GitHub sign-in until you revoke it on GitHub.',
 }
 const LOGIN_NOT_SHARED = 'this login cannot be shared'
+const CODEX_REUSE_NOTE =
+  "This computer's ChatGPT sign-in will replace the one this provider has, and is kept fresh from here."
 const CONTINUE = Symbol('continue')
 const READY = 'Ready to share'
 const NOT_SHARED = 'Not shared from OpenCode'
@@ -71,13 +73,16 @@ export interface CodexSignIn {
   readonly accountId: string
 }
 
-/** Registers one of the user's OpenCode API keys, or picks its registered twin. */
+/**
+ * Registers one of the user's OpenCode API keys, or picks its registered twin. For a twin that
+ * takes this computer's Codex sign-in, `login` is for the caller to remember once it is shared.
+ */
 export async function fromOpenCode(
   ui: Ui,
   client: ApiClient,
   { origin, opencode, storage }: CommandContext,
   registered: readonly Provider[]
-): Promise<Provider | undefined> {
+): Promise<{ provider: Provider; login?: Login } | undefined> {
   let lists: [unknown, unknown, unknown]
   try {
     lists = await Promise.all([
@@ -111,18 +116,20 @@ export async function fromOpenCode(
     const where = [twin.kind, ...(twin.base_url ? [twin.base_url] : [])]
     const use = await ui.dialog.confirm({
       title: 'Already registered',
-      message: `${plain(twin.display_name)} (${plain(where.join(', '))}) is already on ${origin}. Use the existing one?`,
+      message: [
+        `${plain(twin.display_name)} (${plain(where.join(', '))}) is already on ${origin}. Use the existing one?`,
+        ...(picked.codex !== undefined ? [CODEX_REUSE_NOTE] : []),
+      ].join(' '),
       label: { confirm: 'Use existing' },
     })
     if (use !== true) return undefined
     // Its stored token may be stale or another login's; keep-fresh sends this one.
-    if (picked.codex !== undefined && picked.credentialId !== undefined)
-      await rememberLogin(storage, {
-        origin,
-        provider: twin.id,
-        credential: picked.credentialId,
-      })
-    return twin
+    return picked.codex !== undefined && picked.credentialId !== undefined
+      ? {
+          provider: twin,
+          login: { origin, provider: twin.id, credential: picked.credentialId },
+        }
+      : { provider: twin }
   }
   const created = await register(ui, client, origin, picked)
   if (
@@ -136,7 +143,7 @@ export async function fromOpenCode(
       credential: picked.credentialId,
       expires: picked.codex.expires,
     })
-  return created
+  return created === undefined ? undefined : { provider: created }
 }
 
 // OpenCode 2.4.4 hides a disabled option, so the rows that cannot be shared stay selectable

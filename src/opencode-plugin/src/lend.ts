@@ -23,6 +23,7 @@ import {
   userName,
   width,
 } from './format'
+import { rememberLogin } from './keep-fresh'
 import { fromOpenCode } from './opencode-providers'
 import type { CommandContext, SelectOption, Ui } from './tui'
 
@@ -115,8 +116,13 @@ export async function lend(
   })
   if (choice === 'share') await shareProvider(ui, client, providers)
   if (choice === 'opencode') {
-    const provider = await fromOpenCode(ui, client, context, providers.items)
-    if (provider !== undefined) await shareWith(ui, client, provider)
+    const picked = await fromOpenCode(ui, client, context, providers.items)
+    if (
+      picked !== undefined &&
+      (await shareWith(ui, client, picked.provider)) &&
+      picked.login !== undefined
+    )
+      await rememberLogin(context.storage, picked.login)
   }
   if (choice === 'shares')
     await manageShare(ui, client, { ...shares, items: live }, providers.items)
@@ -154,9 +160,9 @@ async function shareWith(
   ui: Ui,
   client: ApiClient,
   provider: Provider
-): Promise<void> {
+): Promise<boolean> {
   const recipient = await pickRecipient(ui, client, providerName(provider))
-  if (recipient === undefined) return
+  if (recipient === undefined) return false
   const group = recipient.grantee.type === 'group'
   const to = group ? `group ${recipient.name}` : recipient.name
   const terms = await pickTerms(
@@ -165,7 +171,7 @@ async function shareWith(
     `Share ${providerName(provider)} with ${to}`,
     LIMIT_HINT
   )
-  if (terms === undefined) return
+  if (terms === undefined) return false
   const approval = await ui.dialog.select<ApprovalMode>({
     title: 'How do they get access?',
     options: [
@@ -181,7 +187,7 @@ async function shareWith(
       },
     ],
   })
-  if (approval === undefined) return
+  if (approval === undefined) return false
   const confirmed = await ui.dialog.confirm({
     title: 'Share provider?',
     message: `Share ${providerName(provider)} with ${to}: ${termsSummary(terms)}, ${
@@ -193,7 +199,7 @@ async function shareWith(
     }`,
     label: { confirm: 'Share' },
   })
-  if (confirmed !== true) return
+  if (confirmed !== true) return false
   await unwrap(
     client.POST('/shares', {
       params: { header: { 'Idempotency-Key': crypto.randomUUID() } },
@@ -210,6 +216,7 @@ async function shareWith(
     'Shared',
     `${group ? `Group ${recipient.name}` : recipient.name} can ${approval === 'auto' ? 'now use' : 'now ask for'} ${providerName(provider)}.`
   )
+  return true
 }
 
 async function pickRecipient(
