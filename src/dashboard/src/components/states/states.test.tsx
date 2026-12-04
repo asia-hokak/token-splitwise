@@ -70,4 +70,23 @@ describe('ErrorState', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(onRetry).toHaveBeenCalledTimes(1)
   })
+
+  test('offers no Retry when there is nothing to retry', () => {
+    render(<ErrorState title='This group no longer exists.' />)
+    expect(screen.queryByRole('button') === null).toBe(true)
+  })
+
+  test('while retrying, Retry keeps focus and ignores another press', () => {
+    const onRetry = mock(() => {})
+    render(
+      <ErrorState title="Couldn't load loans." onRetry={onRetry} retrying />
+    )
+    const retry = screen.getByRole('button', { name: 'Try again' })
+    retry.focus()
+    fireEvent.click(retry)
+
+    expect(retry.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement === retry).toBe(true)
+    expect(onRetry).toHaveBeenCalledTimes(0)
+  })
 })
