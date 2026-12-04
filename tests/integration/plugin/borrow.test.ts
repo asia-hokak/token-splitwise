@@ -5,18 +5,37 @@ import {
   type Pair,
   PRICED_MODEL,
   TEST_TIMEOUT_MS,
+  UNPRICED_MODEL,
   call,
   createMockProvider,
   createShare,
   friendsPair,
+  getShare,
   lend,
   must,
   nano,
+  sendShareRequest,
+  usd,
 } from "../../e2e/helpers";
 import { modelRows, selectOptions, slash } from "./helpers";
 
 const ASK_MODEL = "plugin-borrow-ask";
 const DAY_MS = 86_400_000;
+
+async function countered(): Promise<{ own: Pair; provider: Json; request: Json; counter: Json }> {
+  const own = await friendsPair();
+  const { provider } = await createMockProvider(own.lender, [PRICED_MODEL, UNPRICED_MODEL]);
+  const asked = { models: [PRICED_MODEL, UNPRICED_MODEL], ends_at: new Date(Date.now() + 7 * DAY_MS).toISOString() };
+  const request = must(await sendShareRequest(own.borrower, provider.id, asked), 201, "ask");
+  const counter = { models: [PRICED_MODEL], ends_at: new Date(Date.now() + 3 * DAY_MS).toISOString(), usd_limit: usd(1_500_000_000n) };
+  must(await call("POST", `/share-requests/${request.id}/counter`, { session: own.lender.session, body: counter }), 200, "counter");
+  return { own, provider, request, counter };
+}
+
+async function outgoing(user: Pair["borrower"], id: string): Promise<Json> {
+  const items = must(await call("GET", "/share-requests?direction=outgoing", { session: user.session }), 200, "list outgoing requests").items;
+  return items.find((r: Json) => r.id === id);
+}
 
 describe.skipIf(!BASE)("/borrow against the server", () => {
   let pair: Pair;
@@ -48,7 +67,7 @@ describe.skipIf(!BASE)("/borrow against the server", () => {
     "Ask lists a model with no display name by its id alone, and with a USD limit creates a pending request the lender sees with the same terms",
     async () => {
       const asked = Date.now();
-      const tui = await slash(pair.borrower, "borrow", [unshared.display_name, "All models", "7 days", "2.50", true]);
+      const tui = await slash(pair.borrower, "borrow", [unshared.display_name, "All models", "7 days", "2.50", "", true]);
       expect(tui.toasts.map((t) => t.title)).toEqual(["Request sent"]);
       expect(modelRows(tui.shown)).toEqual([{ title: ASK_MODEL, description: undefined }]);
 
@@ -83,7 +102,7 @@ describe.skipIf(!BASE)("/borrow against the server", () => {
       const share = await createShare(own.lender, provider.id, own.borrower, terms, "ask");
       expect(share.status).toBe("scheduled");
 
-      const tui = await slash(own.borrower, "borrow", [provider.display_name, "All models", "7 days", "", true]);
+      const tui = await slash(own.borrower, "borrow", [provider.display_name, "All models", "7 days", "", "", true]);
       expect(selectOptions(tui.shown, "Shared with you").map((o) => o.footer)).toEqual(["scheduled, on request"]);
       expect(tui.toasts.map((t) => t.title)).toEqual(["Request sent"]);
 
@@ -95,6 +114,63 @@ describe.skipIf(!BASE)("/borrow against the server", () => {
       expect(outgoing).toHaveLength(1);
       expect(outgoing[0].provider_id).toBe(provider.id);
       expect(outgoing[0].terms.models).toEqual([PRICED_MODEL]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "Accept on a counter-offer creates an active share with the counter terms",
+    async () => {
+      const { own, provider, request, counter } = await countered();
+
+      const tui = await slash(own.borrower, "borrow", [provider.display_name, "Accept", true]);
+      expect(tui.shown.find((s) => s.kind === "confirm")?.title).toBe(`Accept E2E ${own.lender.handle}'s counter-offer for ${provider.display_name}?`);
+      expect(tui.toasts.map((t) => t.title)).toEqual(["Counter-offer accepted"]);
+      expect(tui.shown.at(-1)?.title).toBe(`${provider.display_name} is ready to use`);
+
+      const decided = await outgoing(own.borrower, request.id);
+      expect(decided.status).toBe("accepted");
+      const share = await getShare(own.borrower, decided.share_id);
+      expect(share.status).toBe("active");
+      expect(share.approval_mode).toBe("auto");
+      expect(share.terms.models).toEqual(counter.models);
+      expect(Date.parse(share.terms.ends_at)).toBe(Date.parse(counter.ends_at));
+      expect(nano(share.terms.usd_limit)).toBe(1_500_000_000n);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "Decline on a counter-offer closes the request without a share",
+    async () => {
+      const { own, provider, request } = await countered();
+
+      const tui = await slash(own.borrower, "borrow", [provider.display_name, "Decline", true]);
+      expect(tui.toasts.map((t) => t.title)).toEqual(["Counter-offer declined"]);
+
+      const decided = await outgoing(own.borrower, request.id);
+      expect(decided.status).toBe("declined");
+      expect(decided.share_id).toBeUndefined();
+      const again = await slash(own.borrower, "borrow", [undefined]);
+      expect(selectOptions(again.shown, "Shared with you").map((o) => o.footer)).toEqual(["Ask"]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "Ask with a message sends it to the lender",
+    async () => {
+      const own = await friendsPair();
+      const { provider } = await createMockProvider(own.lender, [PRICED_MODEL]);
+
+      await slash(own.borrower, "borrow", [provider.display_name, "All models", "1 day", "", "  For the Friday demo  ", true]);
+
+      const incoming = must(
+        await call("GET", "/share-requests?direction=incoming&status=pending", { session: own.lender.session }),
+        200,
+        "list incoming requests",
+      ).items;
+      expect(incoming.map((r: Json) => r.message)).toEqual(["For the Friday demo"]);
     },
     TEST_TIMEOUT_MS,
   );
