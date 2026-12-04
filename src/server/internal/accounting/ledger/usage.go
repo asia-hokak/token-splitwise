@@ -61,24 +61,27 @@ func (*Service) RecordUsage(ctx context.Context, tx pgx.Tx, in UsageInput) (even
 		}
 	}
 	var costNano *int64
-	var rateCardID any
+	var rateCardID, tier any
 	if v.Resolution == accounting.Resolved {
 		n := v.Cost.Nanos()
 		costNano, rateCardID = &n, cardID
+		if v.Tier != "" {
+			tier = v.Tier
+		}
 	}
 
 	err = tx.QueryRow(ctx, `INSERT INTO usage_events (request_id, occurred_at, share_id, provider_id, model,
 			borrower_id, lender_id, group_id, input_tokens, output_tokens, cache_read_tokens,
 			cache_write_tokens, reasoning_tokens, other_tokens, cost_nano, rate_card_id, resolution,
-			own_resource, subscription_equivalent, outcome)
+			own_resource, subscription_equivalent, outcome, rate_card_tier)
 		VALUES ($1, $2, NULLIF($3::text, '')::uuid, $4, $5, $6, $7, NULLIF($8::text, '')::uuid,
-			$9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+			$9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 		ON CONFLICT (request_id) DO NOTHING
 		RETURNING id`,
 		in.RequestID, in.OccurredAt, in.ShareID, in.ProviderID, in.Model,
 		in.BorrowerID, in.LenderID, in.GroupID, tokens[0], tokens[1], tokens[2],
 		tokens[3], tokens[4], other, costNano, rateCardID, string(v.Resolution),
-		own, in.SubscriptionEquivalent, in.Outcome).Scan(&eventID)
+		own, in.SubscriptionEquivalent, in.Outcome, tier).Scan(&eventID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var stored *int64
 		if err := tx.QueryRow(ctx, `SELECT id, cost_nano FROM usage_events WHERE request_id = $1`,
@@ -162,7 +165,7 @@ func (s *Service) Usage(ctx context.Context, userID string, f UsageFilter, p api
 	rows, err := s.pool.Query(ctx, `SELECT ue.id, ue.occurred_at, ue.share_id, ue.provider_id, ue.model,
 			b.id, b.handle, b.display_name, l.id, l.handle, l.display_name, ue.group_id,
 			ue.input_tokens, ue.output_tokens, ue.cache_read_tokens, ue.cache_write_tokens,
-			ue.reasoning_tokens, ue.other_tokens, ue.cost_nano, rc.source, rc.version,
+			ue.reasoning_tokens, ue.other_tokens, ue.cost_nano, rc.source, rc.version, ue.rate_card_tier,
 			ue.resolution, ue.own_resource, ue.subscription_equivalent, ue.outcome
 		FROM usage_events ue
 		JOIN users b ON b.id = ue.borrower_id
@@ -185,7 +188,7 @@ func (s *Service) Usage(ctx context.Context, userID string, f UsageFilter, p api
 	for rows.Next() {
 		var (
 			e                                                   UsageEvent
-			shareID, groupID, source, version                   *string
+			shareID, groupID, source, version, tier             *string
 			input, output, cacheRead, cacheWrite, reasn, costNs *int64
 			other                                               []byte
 			resolution                                          string
@@ -193,7 +196,7 @@ func (s *Service) Usage(ctx context.Context, userID string, f UsageFilter, p api
 		if err := rows.Scan(&e.ID, &e.OccurredAt, &shareID, &e.ProviderID, &e.Model,
 			&e.Borrower.ID, &e.Borrower.Handle, &e.Borrower.DisplayName,
 			&e.Lender.ID, &e.Lender.Handle, &e.Lender.DisplayName, &groupID,
-			&input, &output, &cacheRead, &cacheWrite, &reasn, &other, &costNs, &source, &version,
+			&input, &output, &cacheRead, &cacheWrite, &reasn, &other, &costNs, &source, &version, &tier,
 			&resolution, &e.OwnResource, &e.SubscriptionEquivalent, &e.Outcome); err != nil {
 			return nil, fmt.Errorf("ledger: scan usage: %w", err)
 		}
@@ -212,6 +215,9 @@ func (s *Service) Usage(ctx context.Context, userID string, f UsageFilter, p api
 		e.Cost = moneyOrNil(costNs)
 		if source != nil {
 			e.Pricing = &Pricing{Source: *source, Version: *version}
+			if tier != nil {
+				e.Pricing.Version += "; tier " + *tier
+			}
 		}
 		out = append(out, e)
 	}

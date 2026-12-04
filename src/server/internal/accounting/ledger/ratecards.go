@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -52,12 +53,12 @@ func LookupRateCard(ctx context.Context, q storage.Querier, kind, model string, 
 	// UNIQUE (provider_kind, model, effective_from) rules out a tie for the latest card.
 	err = q.QueryRow(ctx, `SELECT id, version, source, effective_from, input_nano_per_mtok,
 			output_nano_per_mtok, cache_read_nano_per_mtok, cache_write_nano_per_mtok,
-			reasoning_nano_per_mtok, other_nano_per_mtok
+			reasoning_nano_per_mtok, other_nano_per_mtok, prompt_tiers
 		FROM rate_cards
 		WHERE provider_kind = $1 AND model = $2 AND effective_from <= $3
 		ORDER BY effective_from DESC
 		LIMIT 1`, kind, model, at).Scan(&id, &version, &row.source, &row.effectiveFrom, &row.input,
-		&row.output, &row.cacheRead, &row.cacheWrite, &row.reasn, &row.other)
+		&row.output, &row.cacheRead, &row.cacheWrite, &row.reasn, &row.other, &row.tiers)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", nil
 	}
@@ -72,11 +73,13 @@ func checkLoadable(c *accounting.RateCard) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	if _, ok := c.RatesPerMillion[accounting.CategoryInput]; !ok {
-		return errors.New("input rate is required")
-	}
-	if _, ok := c.RatesPerMillion[accounting.CategoryOutput]; !ok {
-		return errors.New("output rate is required")
+	if len(c.Tiers) == 0 { // Validate requires both in every tier
+		if _, ok := c.RatesPerMillion[accounting.CategoryInput]; !ok {
+			return errors.New("input rate is required")
+		}
+		if _, ok := c.RatesPerMillion[accounting.CategoryOutput]; !ok {
+			return errors.New("output rate is required")
+		}
 	}
 	// timestamptz keeps microseconds; finer times would not match the stored card on reload.
 	if c.EffectiveFrom.Truncate(time.Microsecond) != c.EffectiveFrom {
@@ -85,85 +88,119 @@ func checkLoadable(c *accounting.RateCard) error {
 	return nil
 }
 
-// cardRow is the rate_cards form of a card; a nil rate is an unpriced category.
+// cardRow is the rate_cards form of a card; a nil rate is an unpriced category. A tiered
+// card has nil flat rates, empty other and non-nil tiers.
 type cardRow struct {
-	source                       string
-	effectiveFrom                time.Time
-	input, output                int64
-	cacheRead, cacheWrite, reasn *int64
-	other                        map[string]int64
+	source                                      string
+	effectiveFrom                               time.Time
+	input, output, cacheRead, cacheWrite, reasn *int64
+	other                                       map[string]int64
+	tiers                                       *tiersDoc
+}
+
+// tiersDoc is the prompt_tiers column; see migration 0012 for its shape.
+type tiersDoc struct {
+	PromptCounting accounting.PromptCounting `json:"prompt_counting"`
+	Tiers          []tierDoc                 `json:"tiers"`
+}
+
+type tierDoc struct {
+	MaxPromptTokens *int64                        `json:"max_prompt_tokens"` // null on the last tier
+	Rates           map[accounting.Category]int64 `json:"nano_per_mtok"`
+	Other           map[string]int64              `json:"other_nano_per_mtok"`
+}
+
+// storedRates stores the rate reasoning is billed at, so the row alone reproduces the price.
+func storedRates(rates map[accounting.Category]int64, other map[string]int64, reasoningAtOutputRate bool) (map[accounting.Category]int64, map[string]int64) {
+	rates = maps.Clone(rates)
+	if reasoningAtOutputRate {
+		rates[accounting.CategoryReasoning] = rates[accounting.CategoryOutput]
+	}
+	if other = maps.Clone(other); other == nil {
+		other = map[string]int64{}
+	}
+	return rates, other
 }
 
 func rowOf(c *accounting.RateCard) cardRow {
+	row := cardRow{source: c.Source, effectiveFrom: c.EffectiveFrom, other: map[string]int64{}}
+	if len(c.Tiers) > 0 {
+		row.tiers = &tiersDoc{PromptCounting: c.PromptCounting}
+		for _, t := range c.Tiers {
+			d := tierDoc{}
+			d.Rates, d.Other = storedRates(t.RatesPerMillion, t.OtherRatesPerMillion, t.ReasoningAtOutputRate)
+			if t.MaxPromptTokens != 0 {
+				d.MaxPromptTokens = &t.MaxPromptTokens
+			}
+			row.tiers.Tiers = append(row.tiers.Tiers, d)
+		}
+		return row
+	}
+	var rates map[accounting.Category]int64
+	rates, row.other = storedRates(c.RatesPerMillion, c.OtherRatesPerMillion, c.ReasoningAtOutputRate)
 	rate := func(cat accounting.Category) *int64 {
-		if r, ok := c.RatesPerMillion[cat]; ok {
+		if r, ok := rates[cat]; ok {
 			return &r
 		}
 		return nil
 	}
-	row := cardRow{
-		source:        c.Source,
-		effectiveFrom: c.EffectiveFrom,
-		input:         c.RatesPerMillion[accounting.CategoryInput],
-		output:        c.RatesPerMillion[accounting.CategoryOutput],
-		cacheRead:     rate(accounting.CategoryCacheRead),
-		cacheWrite:    rate(accounting.CategoryCacheWrite),
-		reasn:         rate(accounting.CategoryReasoning),
-		other:         maps.Clone(c.OtherRatesPerMillion),
-	}
-	// Store the rate reasoning is billed at, so the row alone reproduces the price.
-	if c.ReasoningAtOutputRate {
-		output := row.output
-		row.reasn = &output
-	}
-	if row.other == nil {
-		row.other = map[string]int64{}
-	}
+	row.input, row.output = rate(accounting.CategoryInput), rate(accounting.CategoryOutput)
+	row.cacheRead, row.cacheWrite = rate(accounting.CategoryCacheRead), rate(accounting.CategoryCacheWrite)
+	row.reasn = rate(accounting.CategoryReasoning)
 	return row
 }
 
 func (r cardRow) card(kind, model, version string) accounting.RateCard {
-	rates := map[accounting.Category]int64{
-		accounting.CategoryInput:  r.input,
-		accounting.CategoryOutput: r.output,
+	c := accounting.RateCard{
+		ProviderKind:  kind,
+		Model:         model,
+		Source:        r.source,
+		Version:       version,
+		EffectiveFrom: r.effectiveFrom,
 	}
+	if r.tiers != nil {
+		c.PromptCounting = r.tiers.PromptCounting
+		for _, d := range r.tiers.Tiers {
+			t := accounting.PromptTier{RatesPerMillion: d.Rates, OtherRatesPerMillion: d.Other}
+			if d.MaxPromptTokens != nil {
+				t.MaxPromptTokens = *d.MaxPromptTokens
+			}
+			c.Tiers = append(c.Tiers, t)
+		}
+		return c
+	}
+	c.RatesPerMillion, c.OtherRatesPerMillion = map[accounting.Category]int64{}, r.other
 	for cat, rate := range map[accounting.Category]*int64{
+		accounting.CategoryInput:      r.input,
+		accounting.CategoryOutput:     r.output,
 		accounting.CategoryCacheRead:  r.cacheRead,
 		accounting.CategoryCacheWrite: r.cacheWrite,
 		accounting.CategoryReasoning:  r.reasn,
 	} {
 		if rate != nil {
-			rates[cat] = *rate
+			c.RatesPerMillion[cat] = *rate
 		}
 	}
-	return accounting.RateCard{
-		ProviderKind:         kind,
-		Model:                model,
-		Source:               r.source,
-		Version:              version,
-		EffectiveFrom:        r.effectiveFrom,
-		RatesPerMillion:      rates,
-		OtherRatesPerMillion: r.other,
-	}
+	return c
 }
 
 func (r cardRow) equal(o cardRow) bool {
 	eq := func(x, y *int64) bool { return (x == nil && y == nil) || (x != nil && y != nil && *x == *y) }
 	return r.source == o.source && r.effectiveFrom.Equal(o.effectiveFrom) &&
-		r.input == o.input && r.output == o.output &&
+		eq(r.input, o.input) && eq(r.output, o.output) &&
 		eq(r.cacheRead, o.cacheRead) && eq(r.cacheWrite, o.cacheWrite) && eq(r.reasn, o.reasn) &&
-		maps.Equal(r.other, o.other)
+		maps.Equal(r.other, o.other) && reflect.DeepEqual(r.tiers, o.tiers)
 }
 
 func storeRateCard(ctx context.Context, tx pgx.Tx, c *accounting.RateCard) error {
 	want := rowOf(c)
 	tag, err := tx.Exec(ctx, `INSERT INTO rate_cards (provider_kind, model, version, source, effective_from,
 			input_nano_per_mtok, output_nano_per_mtok, cache_read_nano_per_mtok, cache_write_nano_per_mtok,
-			reasoning_nano_per_mtok, other_nano_per_mtok)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+			reasoning_nano_per_mtok, other_nano_per_mtok, prompt_tiers)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (provider_kind, model, version) DO NOTHING`,
 		c.ProviderKind, c.Model, c.Version, want.source, want.effectiveFrom,
-		want.input, want.output, want.cacheRead, want.cacheWrite, want.reasn, want.other)
+		want.input, want.output, want.cacheRead, want.cacheWrite, want.reasn, want.other, want.tiers)
 	if err != nil {
 		return fmt.Errorf("store: %w", err)
 	}
@@ -173,10 +210,11 @@ func storeRateCard(ctx context.Context, tx pgx.Tx, c *accounting.RateCard) error
 
 	var got cardRow
 	err = tx.QueryRow(ctx, `SELECT source, effective_from, input_nano_per_mtok, output_nano_per_mtok,
-			cache_read_nano_per_mtok, cache_write_nano_per_mtok, reasoning_nano_per_mtok, other_nano_per_mtok
+			cache_read_nano_per_mtok, cache_write_nano_per_mtok, reasoning_nano_per_mtok, other_nano_per_mtok,
+			prompt_tiers
 		FROM rate_cards WHERE provider_kind = $1 AND model = $2 AND version = $3`,
 		c.ProviderKind, c.Model, c.Version).Scan(&got.source, &got.effectiveFrom, &got.input, &got.output,
-		&got.cacheRead, &got.cacheWrite, &got.reasn, &got.other)
+		&got.cacheRead, &got.cacheWrite, &got.reasn, &got.other, &got.tiers)
 	if err != nil {
 		return fmt.Errorf("read stored card: %w", err)
 	}
