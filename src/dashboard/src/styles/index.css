@@ -18,6 +18,10 @@
   * {
     @apply border-border outline-ring;
   }
+  /* Firefox can draw a light scrollbar even under color-scheme: dark. */
+  html {
+    scrollbar-color: var(--border) transparent;
+  }
   body {
     @apply min-h-svh w-full bg-background text-sm text-foreground;
   }

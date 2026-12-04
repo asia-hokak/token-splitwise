@@ -17,3 +17,8 @@ test('a highlighted menu item shows a ring outline, not only a background', asyn
   )
   expect(/outline: 2px solid var\(--ring\);/.test(rule?.[1] ?? '')).toBe(true)
 })
+
+test('scrollbars take their colour from the theme, not the platform', async () => {
+  const css = await Bun.file(`${import.meta.dir}/index.css`).text()
+  expect(css).toContain('scrollbar-color: var(--border) transparent;')
+})
