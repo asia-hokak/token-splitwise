@@ -104,6 +104,19 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Contract:** `contracts/openapi.yaml` states who may act and the code otherwise: only a
+  provider's owner may share it (404 `not_found` otherwise), only the owner may counter a
+  share request (409 `conflict` for the requester, 404 for anyone else), only the recipient
+  may answer a friend request (404), a plain group member adding someone is 403 `forbidden`,
+  accepting out of turn is 409 `conflict`, editing a revoked or expired share is 409
+  `conflict`, and a group share of a group you left or were removed from is 404 `not_found`
+  on `/v1`. Black-box tests pin each, with unfriending, the per-user in-flight cap across
+  keys and settlement scope.
+- **CI:** the black-box job runs as three shards (`black-box-shard (1)` to `(3)`) behind one
+  `black-box` check that fails unless all pass. The `docker` job lints the workflows with
+  actionlint, pinned by digest and covered by `pinned-images`, and the `go` job's Postgres
+  service health check connects over TCP. Two workflow steps no longer let `export` hide a
+  failed command.
 - **Tests:** `tests/scripts/gate.sh` builds the server once per run instead of once per
   test file, and `GATE_SHARD=i/N` runs every Nth file of the same sorted list (`--list`
   prints it), for splitting the black-box suite across CI jobs.
@@ -196,6 +209,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Server:** a provider's `display_name` or a model id that is only whitespace is 400
+  `validation_failed`, like other names. Before, it was stored and showed blank in `/borrow`
+  and notices.
 - **Dashboard:** Settle up can pay a group member who is not your friend: choose the group
   first and "Paid to" lists its members; with no group it lists friends. A former friend you
   still owe is shown by name instead of a blank field, changing the group clears a payee
