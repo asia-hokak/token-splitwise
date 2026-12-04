@@ -1,7 +1,6 @@
 import { createColumnHelper, useTable } from '@tanstack/react-table'
 import { render, screen, within } from '@testing-library/react'
 import { describe, expect, test } from 'bun:test'
-import { EmptyState } from '@/components/states/empty-state'
 import { DataTable } from './data-table'
 import { type DataTableFeatures, dataTableFeatures } from './features'
 
@@ -28,13 +27,7 @@ function SharesTable({ data = SHARES }: { data?: Share[] }) {
     getRowId: (row) => row.id,
   })
 
-  return (
-    <DataTable
-      table={table}
-      caption='Shares'
-      empty={<EmptyState title='No shares yet' />}
-    />
-  )
+  return <DataTable table={table} caption='Shares' />
 }
 
 const bodyRows = () =>
@@ -51,9 +44,12 @@ describe('DataTable', () => {
     expect(bodyRows()).toEqual(['Charlieactive', 'alphapaused', 'Bravoactive'])
   })
 
-  test('an empty data set defers to the empty state across all columns', () => {
+  test('an empty data set renders one blank row across all columns', () => {
     render(<SharesTable data={NO_SHARES} />)
-    const cell = screen.getByText('No shares yet').closest('td')
-    expect(cell?.getAttribute('colspan')).toBe('2')
+    const [row] = within(screen.getByRole('table')).getAllByRole('row').slice(1)
+    const cells = row?.querySelectorAll('td')
+    expect(cells?.length).toBe(1)
+    expect(cells?.[0]?.getAttribute('colspan')).toBe('2')
+    expect(cells?.[0]?.textContent).toBe('')
   })
 })

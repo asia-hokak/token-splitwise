@@ -203,5 +203,5 @@ export function SharesTable({ data }: { data: Share[] }) {
     getRowId: (row) => row.id,
   })
 
-  return <DataTable table={table} caption='Your shares' empty={null} />
+  return <DataTable table={table} caption='Your shares' />
 }

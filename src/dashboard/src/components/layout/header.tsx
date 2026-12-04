@@ -3,11 +3,7 @@ import { cn } from '@/lib/utils'
 import { Separator } from '@/components/ui/separator'
 import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 
-export function Header({
-  className,
-  children,
-  ...props
-}: React.HTMLAttributes<HTMLElement>) {
+export function Header({ children }: { children: React.ReactNode }) {
   const [offset, setOffset] = useState(0)
 
   useEffect(() => {
@@ -32,10 +28,8 @@ export function Header({
     <header
       className={cn(
         'sticky top-0 z-50 h-16 w-[inherit]',
-        scrolled ? 'shadow' : 'shadow-none',
-        className
+        scrolled ? 'shadow' : 'shadow-none'
       )}
-      {...props}
     >
       <div
         className={cn(

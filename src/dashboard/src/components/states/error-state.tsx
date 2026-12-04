@@ -6,7 +6,6 @@ type ErrorStateProps = {
   title: string
   description?: React.ReactNode
   onRetry: () => void
-  retryLabel?: string
   className?: string
 }
 
@@ -14,7 +13,6 @@ export function ErrorState({
   title,
   description,
   onRetry,
-  retryLabel = 'Try again',
   className,
 }: ErrorStateProps) {
   return (
@@ -34,7 +32,7 @@ export function ErrorState({
       )}
       <Button variant='outline' className='mt-2' onClick={onRetry}>
         <RotateCw aria-hidden />
-        {retryLabel}
+        Try again
       </Button>
     </div>
   )

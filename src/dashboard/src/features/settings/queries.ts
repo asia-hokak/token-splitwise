@@ -6,7 +6,7 @@ import {
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
-import { cursorPages } from '@/lib/fetch-all-pages'
+import { PAGE_SIZE, cursorPages } from '@/lib/fetch-all-pages'
 
 export type ApiKey = components['schemas']['ApiKey']
 export type Friend = components['schemas']['Friend']
@@ -15,8 +15,6 @@ export type Group = components['schemas']['Group']
 export type GroupMember = components['schemas']['GroupMember']
 type GroupWrite = components['schemas']['GroupWrite']
 type RequestDirection = 'incoming' | 'outgoing'
-
-const PAGE_SIZE = 50
 
 // Other features cache non-paged lists under the bare ['friends'] and
 // ['groups'] keys; the sub-keys keep the infinite-query shape apart while a

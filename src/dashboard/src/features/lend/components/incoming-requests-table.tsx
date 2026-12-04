@@ -146,11 +146,5 @@ export function IncomingRequestsTable({
     getRowId: (row) => row.id,
   })
 
-  return (
-    <DataTable
-      table={table}
-      caption='Requests for your providers'
-      empty={null}
-    />
-  )
+  return <DataTable table={table} caption='Requests for your providers' />
 }

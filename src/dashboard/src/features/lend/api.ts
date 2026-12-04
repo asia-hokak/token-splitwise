@@ -7,7 +7,7 @@ import {
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
-import { cursorPages } from '@/lib/fetch-all-pages'
+import { PAGE_SIZE, cursorPages } from '@/lib/fetch-all-pages'
 
 type ProviderCreate = components['schemas']['ProviderCreate']
 type ProviderUpdate = components['schemas']['ProviderUpdate']
@@ -17,8 +17,6 @@ type ShareUpdate = components['schemas']['ShareUpdate']
 type ShareStatus = components['schemas']['ShareStatus']
 type ShareTerms = components['schemas']['ShareTerms']
 export type ShareAction = 'pause' | 'resume' | 'revoke'
-
-const PAGE_SIZE = 50
 
 const lendKeys = {
   providers: ['providers'] as const,

@@ -2,7 +2,8 @@ type Page<T> = { items: T[]; next_cursor?: string | null }
 
 const MAX_PAGES = 20
 
-// useInfiniteQuery options for the API's cursor pages.
+export const PAGE_SIZE = 50
+
 export const cursorPages = {
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (page: { next_cursor?: string | null }) =>

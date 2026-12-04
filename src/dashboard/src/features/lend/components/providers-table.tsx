@@ -126,5 +126,5 @@ export function ProvidersTable({ data }: { data: Provider[] }) {
     getRowId: (row) => row.id,
   })
 
-  return <DataTable table={table} caption='Your providers' empty={null} />
+  return <DataTable table={table} caption='Your providers' />
 }

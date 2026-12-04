@@ -1,10 +1,9 @@
 import { cn } from '@/lib/utils'
 
-type MainProps = React.HTMLAttributes<HTMLElement> & {
-  ref?: React.Ref<HTMLElement>
-}
-
-export function Main({ className, ...props }: MainProps) {
+export function Main({
+  className,
+  ...props
+}: React.HTMLAttributes<HTMLElement>) {
   return (
     <main
       id='content'

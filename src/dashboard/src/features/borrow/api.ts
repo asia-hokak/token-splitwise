@@ -6,11 +6,9 @@ import {
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
-import { cursorPages } from '@/lib/fetch-all-pages'
+import { PAGE_SIZE, cursorPages } from '@/lib/fetch-all-pages'
 
 type ShareRequestCreate = components['schemas']['ShareRequestCreate']
-
-const PAGE_SIZE = 50
 
 const borrowKeys = {
   all: ['borrow'] as const,

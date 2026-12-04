@@ -16,13 +16,11 @@ import type { DataTableFeatures } from './features'
 
 type DataTableProps<TData extends RowData> = {
   table: ReactTable<DataTableFeatures, TData>
-  empty: React.ReactNode
   caption: string
 }
 
 export function DataTable<TData extends RowData>({
   table,
-  empty,
   caption,
 }: DataTableProps<TData>) {
   const rows = table.getRowModel().rows
@@ -58,9 +56,7 @@ export function DataTable<TData extends RowData>({
               <TableCell
                 colSpan={table.getVisibleLeafColumns().length}
                 className='whitespace-normal'
-              >
-                {empty}
-              </TableCell>
+              />
             </TableRow>
           )}
         </TableBody>

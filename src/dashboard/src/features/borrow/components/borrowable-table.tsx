@@ -182,7 +182,5 @@ export function BorrowableTable({ data }: { data: Borrowable[] }) {
     getRowId: (row) => `${row.provider.id}:${row.via.type}:${row.via.id}`,
   })
 
-  return (
-    <DataTable table={table} caption='Providers shared with you' empty={null} />
-  )
+  return <DataTable table={table} caption='Providers shared with you' />
 }

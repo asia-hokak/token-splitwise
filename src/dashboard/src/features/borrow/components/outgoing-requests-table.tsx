@@ -121,5 +121,5 @@ export function OutgoingRequestsTable({
     getRowId: (row) => row.id,
   })
 
-  return <DataTable table={table} caption='Your access requests' empty={null} />
+  return <DataTable table={table} caption='Your access requests' />
 }

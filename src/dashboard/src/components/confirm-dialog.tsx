@@ -21,9 +21,7 @@ type ConfirmDialogProps = {
   description: React.ReactNode
   onConfirm: () => void | Promise<void>
   confirmLabel?: string
-  cancelLabel?: string
   destructive?: boolean
-  disabled?: boolean
   children?: React.ReactNode
 }
 
@@ -34,9 +32,7 @@ export function ConfirmDialog({
   description,
   onConfirm,
   confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
   destructive = false,
-  disabled = false,
   children,
 }: ConfirmDialogProps) {
   const returnFocus = useReturnFocus()
@@ -84,14 +80,12 @@ export function ConfirmDialog({
           </p>
         )}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>
-            {cancelLabel}
-          </AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
           <AlertDialogAction
             className={cn(
               destructive && buttonVariants({ variant: 'destructive' })
             )}
-            disabled={disabled || pending}
+            disabled={pending}
             aria-busy={pending}
             onClick={handleConfirm}
           >
