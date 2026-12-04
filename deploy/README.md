@@ -21,7 +21,8 @@ Before a release, `deploy/release-check.sh` runs on a clean checkout; its gates 
 tools it needs are listed in [docs/releasing.md](../docs/releasing.md#the-release-check).
 Its containers, volume and image are throwaway: `backup-restore` wipes and restores its own
 stack's volume, never the operator's. Only CI runs the secret scan (gitleaks), the
-dependency audits (`govulncheck`, `bun audit`) and the workflow lint (actionlint).
+dependency audits (`govulncheck`, `bun audit`) and the workflow and shell lint (actionlint,
+shellcheck).
 
 ## First run
 
@@ -231,7 +232,8 @@ that bumps the pin. To bump one, pull the new tag, read its digest with
 `docker buildx imagetools inspect <image:tag>`, and replace the `@sha256:` part everywhere
 it appears: `deploy/Dockerfile` (the `FROM` lines and the `# syntax=` line),
 `deploy/compose.yaml`, `deploy/release-check.sh`, `.github/workflows/ci.yml` (including
-`rhysd/actionlint` in the `docker` job and `gitleaks` in the `secret-scan` job), `PG_IMAGE`
+`rhysd/actionlint` and `koalaman/shellcheck` in the `docker` job and `gitleaks` in the
+`secret-scan` job), `PG_IMAGE`
 in `tests/scripts/e2e-env.sh`, and `docs/install.md`. The `pinned-images` gate fails on any
 of these left without a digest. Bumping `golang` also means setting the same x.y.z as
 `go-version` in both `setup-go` steps of `.github/workflows/ci.yml`. Bumping `oven/bun`
