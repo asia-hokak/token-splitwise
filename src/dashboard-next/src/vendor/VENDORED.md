@@ -44,6 +44,45 @@ imports (`popover.css`, `checkbox.css`, `tabs.css`).
   colour to show.
 - **Tests, labs and other locales:** all `*.test.ts`, `*.lab.tsx`, and every i18n locale but `en`.
 
+## How the dashboard uses them
+
+- **Import aliases.** The vendored files import each other through OpenCode's package names. Both
+  `tsconfig.json` (`paths`) and `vite.config.ts` (`resolve.alias`) map them, so no import is
+  rewritten:
+
+  | Specifier | File |
+  |---|---|
+  | `@opencode/ui/icon` | `opencode-ui/src/icons/icon/icon.tsx` |
+  | `@opencode/ui/icon-button` | `opencode-ui/src/actions/icon-button/icon-button.tsx` |
+  | `@opencode/ui/tooltip` | `opencode-ui/src/overlays/tooltip/tooltip.tsx` |
+  | `@opencode/util/uuid` | `opencode-util/src/uuid.ts` |
+
+- **Styles.** `src/styles/index.css` is adapted, not vendored: it keeps the layer order and imports
+  of `packages/ui/src/styles/index.css` for the vendored files only, copies lines 21-23 (the
+  motion variants) and 27-101 (the `@theme` block) of `styles/tailwind/index.css` verbatim, and
+  points `@source` at this package.
+- **Build-time patch, outside `vendor/`.** solid-sonner 0.3.1 (a dependency, not vendored) appends
+  a `<style>` when it loads, which the CSP blocks. `vite/solid-sonner.ts` turns that off and
+  throws if the patched text ever changes; the package's own `solid-sonner/styles.css` is imported
+  instead.
+- **Test preload.** `opencode-ui/test/solid-jsx.ts` is kept as the reference. Under Bun 1.4.5 its
+  transpiler drops the JSX runtime import, so `src/test/solid-jsx.ts` is the same file with
+  `autoImportJSX: true` added.
+- **Type checking.** The workspace uses packages/ui's compiler flags (`strict`, `noUnusedLocals`,
+  `isolatedModules`). The vendored code does not pass `noUncheckedIndexedAccess` or
+  `verbatimModuleSyntax`, so the dashboard does not use them either. `opencode-theme/` is left out
+  of type checking: it needs `@opentui/core` and `effect`, which this repository does not install.
+  It is the reviewed copy of the terminal resolver, which runs only from an OpenCode clone.
+
+## Deviations from OpenCode's package versions
+
+- **happy-dom and @happy-dom/global-registrator 21.0.4**, not OpenCode's 20.11.1 and 20.0.11. Those
+  fail `bun audit --audit-level=high`: GHSA-834v-8h66-3h79 and GHSA-c8p4-j97h-3vg8.
+- **OpenCode's dependency patches are not applied.** OpenCode patches solid-js 1.9.17 (re-entrant
+  `cleanNode`) and @kobalte/core 0.13.13 (submenu pointer grace) through `patchedDependencies`. The
+  dashboard uses no submenus. Revisit at the swap, or as soon as a test reproduces the solid-js
+  cleanup bug.
+
 ## Files
 
 | File (under `vendor/`) | Upstream path at v2.4.4 | sha256 |

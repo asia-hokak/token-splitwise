@@ -1,0 +1,44 @@
+import tailwindcss from '@tailwindcss/vite'
+import { URL, fileURLToPath } from 'node:url'
+import { defineConfig } from 'vite'
+import solid from 'vite-plugin-solid'
+import { solidSonnerWithoutStyleInjection } from './vite/solid-sonner.ts'
+
+const path = (relative: string) =>
+  fileURLToPath(new URL(relative, import.meta.url))
+const ui = './src/vendor/opencode-ui/src'
+
+export default defineConfig({
+  plugins: [solid(), tailwindcss(), solidSonnerWithoutStyleInjection()],
+  resolve: {
+    // The vendored files import each other through OpenCode's package names;
+    // tsconfig.json "paths" holds the same table.
+    alias: [
+      { find: /^@\//, replacement: `${path('./src')}/` },
+      {
+        find: /^@opencode\/ui\/icon$/,
+        replacement: path(`${ui}/icons/icon/icon.tsx`),
+      },
+      {
+        find: /^@opencode\/ui\/icon-button$/,
+        replacement: path(`${ui}/actions/icon-button/icon-button.tsx`),
+      },
+      {
+        find: /^@opencode\/ui\/tooltip$/,
+        replacement: path(`${ui}/overlays/tooltip/tooltip.tsx`),
+      },
+      {
+        find: /^@opencode\/util\/uuid$/,
+        replacement: path('./src/vendor/opencode-util/src/uuid.ts'),
+      },
+    ],
+  },
+  server: {
+    // Same origin in development keeps the SameSite=Strict session cookie
+    // working. The trailing slash leaves dashboard routes like /api-keys alone.
+    proxy: {
+      '/api/': 'http://localhost:8080',
+      '/v1/': 'http://localhost:8080',
+    },
+  },
+})

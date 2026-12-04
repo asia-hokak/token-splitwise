@@ -1,0 +1,35 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "preserve",
+    "jsxImportSource": "solid-js",
+    "types": ["bun", "vite/client"],
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "isolatedModules": true,
+    "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@/*": ["./src/*"],
+      "@opencode/ui/icon": ["./src/vendor/opencode-ui/src/icons/icon/icon.tsx"],
+      "@opencode/ui/icon-button": [
+        "./src/vendor/opencode-ui/src/actions/icon-button/icon-button.tsx"
+      ],
+      "@opencode/ui/tooltip": [
+        "./src/vendor/opencode-ui/src/overlays/tooltip/tooltip.tsx"
+      ],
+      "@opencode/util/uuid": ["./src/vendor/opencode-util/src/uuid.ts"]
+    }
+  },
+  "include": ["src", "vite", "vite.config.ts"],
+  "exclude": ["src/vendor/opencode-theme"]
+}
