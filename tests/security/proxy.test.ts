@@ -189,6 +189,19 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     expect(mockSaw(M_OK)).toBe(before + 2);
   });
 
+  test("plain member X cannot remove member Y (403 forbidden), and Y stays a member who still reaches the mock", async () => {
+    ready();
+    const members = async () => (await listItems(O, `/groups/${groupId}/members`)).map((m) => `${m.user.id}:${m.role}`).sort();
+    const before = await members();
+    const res = await call("DELETE", `/groups/${groupId}/members/${Y.id}`, { token: X.token });
+    expectStatus(res, 403);
+    expect(errorOf(res).code).toBe("forbidden");
+    expect(await members()).toEqual(before);
+    const calls = mockSaw(M_OK);
+    expectStatus(await chat(keyY, `${groupShareId}/${M_OK}`), 200);
+    expect(mockSaw(M_OK)).toBe(calls + 1);
+  });
+
   const exMembers: [string, () => User, () => User, () => string][] = [
     ["removed by the owner", () => X, () => O, () => keyX],
     ["who left", () => Y, () => Y, () => keyY],
