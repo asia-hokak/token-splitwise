@@ -1129,7 +1129,7 @@ export interface components {
             you_owe: components["schemas"]["Money"];
             you_are_owed: components["schemas"]["Money"];
             entries: components["schemas"]["BalanceEntry"][];
-            /** @description Usage events on resources you do not own that could not be valued; balances exclude them. */
+            /** @description Usage events that could not be valued where you are the borrower or the lender, not counting your own use of your own provider; balances exclude them. */
             unresolved_count: number;
         };
         Expense: {

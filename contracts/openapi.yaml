@@ -1708,7 +1708,7 @@ components:
         unresolved_count:
           type: integer
           minimum: 0
-          description: Usage events on resources you do not own that could not be valued; balances exclude them.
+          description: Usage events that could not be valued where you are the borrower or the lender, not counting your own use of your own provider; balances exclude them.
     Expense:
       type: object
       required: [id, kind, occurred_at, debtor, creditor, amount]
