@@ -1,0 +1,95 @@
+import { For } from 'solid-js'
+import { dotted } from '@/components/dotted'
+import { ListRow, RowList } from '@/components/list-row'
+import { Money } from '@/components/money'
+import { StatusBadge } from '@/components/share-status'
+import { formatCount, formatPeriod, providerKindLabels } from '@/lib/format'
+import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
+import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
+import { accessStatus } from './access'
+import { GroupMembers } from './group-members'
+import type { Borrowable } from './queries'
+import { UseDialog } from './use-dialog'
+
+const MODELS_SHOWN = 3
+
+function PrimaryAction(props: { borrowable: Borrowable }) {
+  const dialog = useDialog()
+  const { provider, share } = props.borrowable
+  if (props.borrowable.usable && share) {
+    return (
+      <Button
+        variant='outline'
+        aria-label={`Use ${provider.display_name}`}
+        onClick={() =>
+          void dialog.show(() => (
+            <UseDialog provider={provider} share={share} />
+          ))
+        }
+      >
+        Use
+      </Button>
+    )
+  }
+  return null
+}
+
+function Via(props: { via: Borrowable['via'] }) {
+  // A user via is always the owner, who is already named.
+  if (props.via.type === 'user') return 'via friend'
+  const name = props.via.display_name
+  return (
+    <>
+      {name ? `via group ${name}` : 'via a group'}{' '}
+      <GroupMembers groupId={props.via.id} name={name ?? 'A group'} />
+    </>
+  )
+}
+
+function models(list: Borrowable['provider']['models']) {
+  const hidden = list.length - MODELS_SHOWN
+  const shown = list
+    .slice(0, MODELS_SHOWN)
+    .map((model) => model.display_name ?? model.id)
+    .join(', ')
+  return hidden > 0 ? `${shown} +${hidden} more` : shown
+}
+
+function meta({ provider, owner, via, remaining, share }: Borrowable) {
+  const requestLimit = share?.terms.request_limit
+  return dotted([
+    providerKindLabels[provider.kind],
+    `${owner.display_name} @${owner.handle}`,
+    <Via via={via} />,
+    models(provider.models),
+    share &&
+      (remaining ? (
+        <>
+          <Money value={remaining} /> left
+        </>
+      ) : (
+        'No USD cap'
+      )),
+    share &&
+      requestLimit !== undefined &&
+      `${formatCount(share.requests_used)} of ${formatCount(requestLimit)} requests used`,
+    share && formatPeriod(share.terms),
+  ])
+}
+
+export function BorrowableList(props: { items: Borrowable[] }) {
+  return (
+    <RowList label='Providers shared with you'>
+      <For each={props.items}>
+        {(borrowable) => (
+          <ListRow
+            title={borrowable.provider.display_name}
+            meta={meta(borrowable)}
+            status={<StatusBadge display={accessStatus(borrowable)} />}
+            action={<PrimaryAction borrowable={borrowable} />}
+          />
+        )}
+      </For>
+    </RowList>
+  )
+}
