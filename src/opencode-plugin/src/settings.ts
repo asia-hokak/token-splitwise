@@ -5,7 +5,6 @@ import {
   type Env,
   type Labels,
   SESSION_TOKEN_SOURCE,
-  type Source,
   apiKeyProblem,
   createApiClient,
   loadConfig,
@@ -40,7 +39,7 @@ type Name = keyof typeof ENV_NAMES
 
 interface Field {
   readonly value: string
-  readonly source: Exclude<Source, 'unset'>
+  readonly source: 'env' | 'saved' | 'option'
 }
 
 interface Screen {

@@ -9,19 +9,10 @@ export interface Config {
   readonly apiKey: string | undefined
 }
 
-export type Source = 'env' | 'saved' | 'option' | 'unset'
-
-export interface Sources {
-  readonly url: Source
-  readonly apiKey: Source
-  readonly sessionToken: Source
-}
-
 export type ConfigResult =
   | {
       readonly status: 'configured'
       readonly config: Config
-      readonly sources: Sources
       /** Why saved credentials were not used, if any were dropped. */
       readonly notice?: string
     }
@@ -61,7 +52,7 @@ const REQUEST_TIMEOUT_MS = 10_000
  */
 export function loadConfig(
   options: Readonly<Record<string, unknown>>,
-  env: Env = process.env,
+  env: Env,
   saved: SavedSettings = {}
 ): ConfigResult {
   // opencode.json may be committed, so a secret there is refused, not used.
@@ -76,12 +67,12 @@ export function loadConfig(
 
   const envUrl = nonEmpty(env.TOKEN_SPLITWISE_URL)
   const savedUrl = nonEmpty(saved.url)
-  const [urlSource, urlLabel]: [Source, string] =
+  const urlLabel =
     envUrl !== undefined
-      ? ['env', ENV_LABELS.url]
+      ? ENV_LABELS.url
       : savedUrl !== undefined
-        ? ['saved', SAVED_LABELS.url]
-        : ['option', 'option serverUrl']
+        ? SAVED_LABELS.url
+        : 'option serverUrl'
   const server = envUrl ?? savedUrl ?? options.serverUrl
   if (server === undefined || server === '') {
     return notConfigured('no server URL is set')
@@ -123,11 +114,6 @@ export function loadConfig(
       proxyBaseUrl: `${origin.origin}/v1`,
       sessionToken: sessionToken.value,
       apiKey: apiKey.value,
-    },
-    sources: {
-      url: urlSource,
-      apiKey: apiKey.source,
-      sessionToken: sessionToken.source,
     },
     ...(dropped && {
       notice: `The saved credentials were not used: they were saved for ${savedFor}, and the server in effect is ${origin.origin} (from ${urlLabel})`,
@@ -204,26 +190,15 @@ function pick(
   envValue: string | undefined,
   savedValue: string | undefined,
   savedApplies: boolean
-): {
-  value: string | undefined
-  source: Source
-  labels: Labels
-  dropped: boolean
-} {
+): { value: string | undefined; labels: Labels; dropped: boolean } {
   const fromEnv = nonEmpty(envValue)
   if (fromEnv !== undefined)
-    return { value: fromEnv, source: 'env', labels: ENV_LABELS, dropped: false }
+    return { value: fromEnv, labels: ENV_LABELS, dropped: false }
   const fromSaved = nonEmpty(savedValue)
   if (fromSaved !== undefined && savedApplies)
-    return {
-      value: fromSaved,
-      source: 'saved',
-      labels: SAVED_LABELS,
-      dropped: false,
-    }
+    return { value: fromSaved, labels: SAVED_LABELS, dropped: false }
   return {
     value: undefined,
-    source: 'unset',
     labels: ENV_LABELS,
     dropped: fromSaved !== undefined,
   }
