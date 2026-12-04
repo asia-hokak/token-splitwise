@@ -10,6 +10,7 @@ const titleWidths = ['w-40', 'w-28', 'w-52']
 const metaWidths = ['w-24', 'w-32', 'w-20']
 
 // Same box model as ListRow, so the rows don't move when the data lands.
+// Below sm a ListRow stacks its status or action under the text; so does this.
 function ListRowSkeleton({ index }: { index: number }) {
   return (
     <div className='flex min-h-10 items-start py-1 sm:items-center'>
@@ -19,6 +20,9 @@ function ListRowSkeleton({ index }: { index: number }) {
         </span>
         <span className='flex h-4 items-center'>
           <Skeleton className={`h-2.5 ${metaWidths[index % 3]}`} />
+        </span>
+        <span className='mt-1 flex h-6 items-center sm:hidden'>
+          <Skeleton className='h-3 w-16' />
         </span>
       </div>
     </div>

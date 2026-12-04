@@ -18,7 +18,7 @@ describe('LoadingState', () => {
     const rows = container.querySelectorAll('[aria-hidden] > div')
     expect(rows.length).toBe(3)
     expect(rows[0]?.className).toContain('min-h-10')
-    expect(rows[0]?.querySelectorAll('[data-slot="skeleton"]').length).toBe(2)
+    expect(rows[0]?.querySelectorAll('[data-slot="skeleton"]').length).toBe(3)
   })
 
   test('the table layout draws bordered ledger rows', () => {
