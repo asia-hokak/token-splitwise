@@ -13,7 +13,7 @@ import {
   sessionTokenProblem,
 } from './config'
 import { CommandError, failureMessage } from './errors'
-import { count, day, plain, selectWide } from './format'
+import { type Variant, count, day, plain, selectWide, toast } from './format'
 import type { ReloadResult } from './server'
 import {
   type SavedSettings,
@@ -33,7 +33,6 @@ export const SETTINGS_OPTION: SelectOption<typeof SETTINGS> = {
 
 export type Apply = () => Promise<ReloadResult | undefined>
 
-type Variant = Parameters<Ui['toast']['show']>[0]['variant']
 type Action = () => Promise<void>
 type Name = keyof typeof ENV_NAMES
 
@@ -63,7 +62,6 @@ type Check =
   | { readonly status: 'refused' }
   | { readonly status: 'unverified'; readonly reason: string }
 
-const APP = 'Token Splitwise'
 const VISIBLE = 'Visible while you type.'
 const LABELS: Labels = {
   url: 'Server URL',
@@ -618,8 +616,4 @@ function envAlert(ui: Ui, title: string, name: Name): Promise<void> {
     title,
     message: `${ENV_NAMES[name]} is set in the environment and wins over a saved value. Change it there and restart OpenCode.`,
   })
-}
-
-function toast(ui: Ui, message: string, variant: Variant): void {
-  ui.toast.show({ title: APP, message, variant })
 }

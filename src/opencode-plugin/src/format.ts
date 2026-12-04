@@ -9,6 +9,7 @@ import type { SelectOption, Ui } from './tui'
 
 type Model = components['schemas']['Model']
 type UserRef = components['schemas']['UserRef']
+export type Variant = Parameters<Ui['toast']['show']>[0]['variant']
 
 const MODELS_SHOWN = 3
 // OpenCode 2.4.1 cuts a select row (title, description, footer) at the dialog's width, mid-word
@@ -163,6 +164,10 @@ export function firstPage(
 
 export function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`
+}
+
+export function toast(ui: Ui, message: string, variant: Variant): void {
+  ui.toast.show({ title: 'Token Splitwise', message, variant })
 }
 
 export function info(ui: Ui, title: string, message: string): void {

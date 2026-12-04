@@ -9,7 +9,7 @@ import {
   serverFetch,
 } from './config'
 import { failureMessage } from './errors'
-import { isRecord } from './format'
+import { isRecord, toast } from './format'
 import { friends } from './friends'
 import { lend } from './lend'
 import { warnOnModelFallback } from './model-fallback'
@@ -185,7 +185,7 @@ export function startBackground(
 
   const start = async () => {
     const { loaded, notes } = loadTuiConfig(ctx, env)
-    if (notes.length > 0) showWarning(ctx.ui, notes.join(' '))
+    if (notes.length > 0) toast(ctx.ui, notes.join(' '), 'warning')
     if (loaded.status === 'not_configured') return
     const { config } = loaded
     checkProxyKey(ctx.ui, config, fetchImpl).catch(() => {})
@@ -334,7 +334,7 @@ export async function runCommand(
       })
     return await command(ctx.ui, connected)
   } catch (error) {
-    showError(ctx.ui, failureMessage(error))
+    toast(ctx.ui, failureMessage(error), 'error')
   }
 }
 
@@ -353,7 +353,7 @@ export async function openSplitwise(
       return await offerSettings(ctx.ui, `Splitwise · ${problem}`)
     return await splitwise(ctx.ui, connected)
   } catch (error) {
-    showError(ctx.ui, failureMessage(error))
+    toast(ctx.ui, failureMessage(error), 'error')
     return undefined
   }
 }
@@ -365,7 +365,7 @@ function connect(
   fetchImpl: typeof fetch
 ): ApiClient | string {
   const { loaded, notes } = loadTuiConfig(ctx, env)
-  if (notes.length > 0) showWarning(ctx.ui, notes.join(' '))
+  if (notes.length > 0) toast(ctx.ui, notes.join(' '), 'warning')
   if (loaded.status === 'not_configured')
     return `Token Splitwise is not set up: ${loaded.reason}.`
   const { config } = loaded
@@ -415,12 +415,7 @@ export async function checkProxyKey(
 ): Promise<void> {
   if (apiKey === undefined) {
     // Info, not a warning: a lender who never borrows needs no key.
-    if (sessionToken !== undefined)
-      ui.toast.show({
-        title: 'Token Splitwise',
-        message: MISSING_KEY_MESSAGE,
-        variant: 'info',
-      })
+    if (sessionToken !== undefined) toast(ui, MISSING_KEY_MESSAGE, 'info')
     return
   }
   let message: string | undefined
@@ -433,14 +428,5 @@ export async function checkProxyKey(
   } catch {
     message = `Token Splitwise couldn't reach ${new URL(proxyBaseUrl).origin}. Check the server in /splitwise → Settings and that it is running.`
   }
-  if (message !== undefined)
-    ui.toast.show({ title: 'Token Splitwise', message, variant: 'warning' })
-}
-
-function showError(ui: Ui, message: string): void {
-  ui.toast.show({ title: 'Token Splitwise', message, variant: 'error' })
-}
-
-function showWarning(ui: Ui, message: string): void {
-  ui.toast.show({ title: 'Token Splitwise', message, variant: 'warning' })
+  if (message !== undefined) toast(ui, message, 'warning')
 }
