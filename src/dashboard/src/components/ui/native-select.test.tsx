@@ -18,4 +18,12 @@ describe('NativeSelect', () => {
       select.parentElement?.querySelector('svg')?.getAttribute('aria-hidden')
     ).toBe('true')
   })
+
+  test('is a 32px control with no resting shadow', () => {
+    render(<NativeSelect aria-label='Group' />)
+
+    const classes = screen.getByRole('combobox').className.split(' ')
+    expect(classes).toContain('h-8')
+    expect(classes.filter((c) => c.startsWith('shadow'))).toEqual([])
+  })
 })
