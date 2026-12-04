@@ -226,7 +226,7 @@ if gate bun-install 600 bun install --frozen-lockfile; then
   gate bun-build 600 bun run build
   gate bun-format-check 600 bun run format:check
   gate sdk-check-generated 600 bun run --cwd src/sdk check:generated
-  gate black-box 1500 env GATE_RUN_TIMEOUT=600 tests/scripts/gate.sh "$PWD"
+  gate black-box 1500 env GATE_JOBS=1 GATE_RUN_TIMEOUT=600 tests/scripts/gate.sh "$PWD"
 else
   skip bun-lint bun-typecheck bun-test bun-build bun-format-check sdk-check-generated black-box
 fi
