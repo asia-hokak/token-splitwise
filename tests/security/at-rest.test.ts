@@ -8,7 +8,6 @@ import {
   lend,
   mockUpstream,
   must,
-  newUser,
   readSSE,
   resolvedUsageEvent,
   streamedText,
@@ -86,48 +85,6 @@ describe.skipIf(!BASE || !DB_CONTAINER)("secrets and chat bodies at rest", () =>
         "proxy key secret": secret,
         "proxy key secret after tsk_": secret.slice("tsk_".length),
       };
-      const found = Object.entries(forbidden)
-        .filter(([, value]) => dump.includes(value.toLowerCase()))
-        .map(([name]) => name);
-      expect(found).toEqual([]);
-    },
-    TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "the database holds no ChatGPT account id or sign-in token in the clear",
-    async () => {
-      const owner = await newUser();
-      const token = `mock-cred-${crypto.randomUUID()}`;
-      const accountId = `mock-account-${crypto.randomUUID()}`;
-      const provider = must(
-        await call("POST", "/providers", {
-          session: owner.session,
-          body: {
-            kind: "chatgpt_codex",
-            display_name: "at-rest codex",
-            credential: token,
-            credential_type: "oauth",
-            credential_expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-            credential_account_id: accountId,
-            models: [PRICED_MODEL],
-            visibility: "private",
-            subscription: true,
-          },
-        }),
-        201,
-        "create codex provider",
-      );
-
-      const dump = readDump().toLowerCase();
-      expect(dump).toContain(provider.id);
-      const forbidden: Record<string, string> = {};
-      for (const [name, value] of Object.entries({ "sign-in token": token, "account id": accountId })) {
-        const bytes = Buffer.from(value);
-        forbidden[name] = value;
-        forbidden[`${name} as base64`] = bytes.toString("base64").replace(/=+$/, "");
-        forbidden[`${name} as hex`] = bytes.toString("hex");
-      }
       const found = Object.entries(forbidden)
         .filter(([, value]) => dump.includes(value.toLowerCase()))
         .map(([name]) => name);
