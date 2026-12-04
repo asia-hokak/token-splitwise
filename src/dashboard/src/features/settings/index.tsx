@@ -2,7 +2,6 @@ import { getRouteApi } from '@tanstack/react-router'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ThemeSwitch } from '@/components/theme-switch'
 import { ApiKeysSection } from './components/api-keys-section'
 import { AppearanceSection } from './components/appearance-section'
 import { ConnectOpenCodeCard } from './components/connect-opencode-card'
@@ -22,17 +21,9 @@ export function SettingsPage() {
 export function Settings({ tab = 'profile' }: { tab?: SettingsTab }) {
   return (
     <>
-      <Header>
-        <ThemeSwitch className='ms-auto' />
-      </Header>
+      <Header title='Settings' />
 
       <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
-        <div>
-          <h1 className='text-2xl font-bold tracking-tight'>Settings</h1>
-          <p className='text-muted-foreground'>
-            Your profile, security, API keys, friends, groups and appearance.
-          </p>
-        </div>
         <Tabs key={tab} defaultValue={tab} className='gap-4'>
           <TabsList>
             {settingsTabs.map(({ tab: value, label }) => (

@@ -1,3 +1,4 @@
+import { describedText } from '@/test/aria'
 import { mockFetch, serveRoutes } from '@/test/fetch-mock'
 import { renderApp, testUser } from '@/test/render-app'
 import {
@@ -25,7 +26,7 @@ import {
   ThemeProvider,
   palettes,
 } from '@/components/theme-provider'
-import { ThemeSwitch } from '@/components/theme-switch'
+import { AppearanceSection } from '@/features/settings/components/appearance-section'
 import { preferencesQueryOptions, useOpenCodeTheme } from './use-opencode-theme'
 
 type Preferences = components['schemas']['Preferences']
@@ -72,7 +73,7 @@ function renderFollowing() {
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <FollowOpenCode />
-        <ThemeSwitch />
+        <AppearanceSection />
         <Toaster />
       </ThemeProvider>
     </QueryClientProvider>
@@ -95,35 +96,27 @@ async function refocusWindow() {
   })
 }
 
-async function openMenu() {
-  await act(async () => {
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Change theme' }), {
-      key: 'Enter',
+const OFF_DESCRIPTION = 'Use the theme and mode your OpenCode reports.'
+
+const chooseMode = (name: string) =>
+  act(async () => {
+    fireEvent.click(screen.getByRole('radio', { name }))
+  })
+
+const chooseTheme = (value: string) =>
+  act(async () => {
+    fireEvent.change(screen.getByRole('combobox', { name: 'Theme' }), {
+      target: { value },
     })
   })
-  await screen.findByRole('menu')
-}
-
-async function selectInMenu(item: () => HTMLElement) {
-  await openMenu()
-  await act(async () => {
-    fireEvent.click(item())
-  })
-  const trigger = screen.getByRole('button', { name: 'Change theme' })
-  await waitFor(() => expect(document.activeElement === trigger).toBe(true))
-}
-
-const choose = (name: string) =>
-  selectInMenu(() => screen.getByRole('menuitemradio', { name }))
 
 function matchItem() {
-  return screen.getByRole('menuitemcheckbox', { name: 'Match OpenCode' })
+  return screen.getByRole<HTMLInputElement>('checkbox', {
+    name: 'Match OpenCode',
+  })
 }
 
-function matchStatus() {
-  const id = matchItem().getAttribute('aria-describedby')
-  return id ? document.getElementById(id)?.textContent : undefined
-}
+const matchStatus = () => describedText(matchItem())
 
 const html = () => {
   const root = document.documentElement
@@ -246,8 +239,7 @@ describe('the Match OpenCode setting', () => {
       expect(html()).toEqual({ dataTheme: 'oc-2', dark: true })
     )
 
-    await openMenu()
-    expect(matchItem().getAttribute('aria-checked')).toBe('true')
+    expect(matchItem().checked).toBe(true)
     expect(matchStatus()).toBe(`Following OpenCode: ${label('oc-2')}, dark`)
   })
 
@@ -257,9 +249,8 @@ describe('the Match OpenCode setting', () => {
     const queryClient = renderFollowing()
     await settled(queryClient)
 
-    await openMenu()
-    expect(matchItem().getAttribute('aria-checked')).toBe('false')
-    expect(matchItem().hasAttribute('aria-describedby')).toBe(false)
+    expect(matchItem().checked).toBe(false)
+    expect(matchStatus()).toBe(OFF_DESCRIPTION)
   })
 
   test('a manual palette pick turns it off and keeps the mode on screen', async () => {
@@ -270,12 +261,11 @@ describe('the Match OpenCode setting', () => {
       expect(html()).toEqual({ dataTheme: 'catppuccin', dark: true })
     )
 
-    await choose('Mono')
+    await chooseTheme('mono')
     expect(html()).toEqual({ dataTheme: null, dark: true })
     expect(localStorage.getItem(MATCH_OPENCODE_STORAGE_KEY)).toBe('off')
     expect(localStorage.getItem(PALETTE_STORAGE_KEY)).toBe('mono')
-    await openMenu()
-    expect(matchItem().getAttribute('aria-checked')).toBe('false')
+    expect(matchItem().checked).toBe(false)
   })
 
   test('a manual mode pick turns it off and keeps the palette on screen', async () => {
@@ -286,13 +276,13 @@ describe('the Match OpenCode setting', () => {
       expect(html()).toEqual({ dataTheme: 'catppuccin', dark: true })
     )
 
-    await choose('Light')
+    await chooseMode('Light')
     expect(html()).toEqual({ dataTheme: 'catppuccin', dark: false })
     expect(localStorage.getItem(MATCH_OPENCODE_STORAGE_KEY)).toBe('off')
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
   })
 
-  test('turning it back on from the keyboard reapplies what OpenCode reported', async () => {
+  test('turning it back on reapplies what OpenCode reported', async () => {
     localStorage.setItem(MATCH_OPENCODE_STORAGE_KEY, 'off')
     localStorage.setItem(PALETTE_STORAGE_KEY, 'nord')
     preferences = reported('catppuccin', 'light')
@@ -301,9 +291,8 @@ describe('the Match OpenCode setting', () => {
     await settled(queryClient)
     expect(html()).toEqual({ dataTheme: 'nord', dark: false })
 
-    await openMenu()
     await act(async () => {
-      fireEvent.keyDown(matchItem(), { key: 'Enter' })
+      fireEvent.click(matchItem())
     })
     expect(html()).toEqual({ dataTheme: 'catppuccin', dark: false })
     expect(localStorage.getItem(MATCH_OPENCODE_STORAGE_KEY)).toBe('on')
@@ -315,9 +304,10 @@ describe('the Match OpenCode setting', () => {
     const queryClient = renderFollowing()
     await settled(queryClient)
 
-    await selectInMenu(matchItem)
-    await openMenu()
-    expect(matchItem().getAttribute('aria-checked')).toBe('true')
+    await act(async () => {
+      fireEvent.click(matchItem())
+    })
+    expect(matchItem().checked).toBe(true)
     expect(matchStatus()).toBe('Waiting for OpenCode to report a theme')
   })
 
@@ -354,7 +344,6 @@ describe('a theme OpenCode reports that we have no palette for', () => {
       )
       expect(localStorage.getItem(OPENCODE_PALETTE_STORAGE_KEY)).toBe('oc-2')
       expect(localStorage.getItem(OPENCODE_MODE_STORAGE_KEY)).toBe('light')
-      await openMenu()
       expect(matchStatus()).toBe(
         "Following OpenCode's mode: light (theme not available here)"
       )
@@ -380,8 +369,7 @@ describe('when OpenCode has reported nothing', () => {
     )
     expect(localStorage.getItem(OPENCODE_PALETTE_STORAGE_KEY)).toBe(null)
     expect(localStorage.getItem(OPENCODE_MODE_STORAGE_KEY)).toBe(null)
-    await openMenu()
-    expect(matchItem().getAttribute('aria-checked')).toBe('false')
+    expect(matchItem().checked).toBe(false)
 
     document.documentElement.className = 'dark'
     new Function(initScript)()
@@ -403,8 +391,7 @@ describe('when OpenCode has reported nothing', () => {
       expect(html()).toEqual({ dataTheme: 'nord', dark: false })
     )
     expect(localStorage.getItem(OPENCODE_PALETTE_STORAGE_KEY)).toBe(null)
-    await openMenu()
-    expect(matchItem().getAttribute('aria-checked')).toBe('false')
+    expect(matchItem().checked).toBe(false)
   })
 
   test('with Match stored as on, it waits and shows the local choice', async () => {
@@ -418,8 +405,7 @@ describe('when OpenCode has reported nothing', () => {
     await waitFor(() =>
       expect(html()).toEqual({ dataTheme: null, dark: false })
     )
-    await openMenu()
-    expect(matchItem().getAttribute('aria-checked')).toBe('true')
+    expect(matchItem().checked).toBe(true)
     expect(matchStatus()).toBe('Waiting for OpenCode to report a theme')
   })
 
@@ -437,7 +423,6 @@ describe('when OpenCode has reported nothing', () => {
     await waitFor(() =>
       expect(html()).toEqual({ dataTheme: 'nord', dark: false })
     )
-    await openMenu()
     expect(matchStatus()).toBe('Following OpenCode: light')
   })
 })

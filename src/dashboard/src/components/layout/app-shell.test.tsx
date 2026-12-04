@@ -27,12 +27,21 @@ class FakeEventSource {
   }
 }
 
+const zero = { amount: '0', currency: 'USD' }
+const noBalances = {
+  total: zero,
+  you_owe: zero,
+  you_are_owed: zero,
+  entries: [],
+}
+
 function renderAt(path: string) {
-  mockFetch((request) =>
-    new URL(request.url).pathname === '/api/me'
-      ? Response.json(testUser)
-      : Response.json({ items: [], next_cursor: null })
-  )
+  mockFetch((request) => {
+    const { pathname } = new URL(request.url)
+    if (pathname === '/api/me') return Response.json(testUser)
+    if (pathname === '/api/balances') return Response.json(noBalances)
+    return Response.json({ items: [], next_cursor: null })
+  })
   return renderApp(path).router
 }
 
@@ -194,6 +203,24 @@ describe('app shell', () => {
       }
     }
   )
+
+  test.each([
+    ['/borrow', 'Borrow'],
+    ['/lend', 'Lend'],
+    ['/splitwise', 'Splitwise'],
+    ['/notifications', 'Notifications'],
+    ['/settings', 'Settings'],
+  ])('%s titles its header with the only h1', async (path, title) => {
+    renderAt(path)
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: title,
+    })
+    const banner = screen.getByRole('banner')
+    expect(banner.contains(heading)).toBe(true)
+    expect(screen.getAllByRole('heading', { level: 1 }).length).toBe(1)
+    within(banner).getByRole('button', { name: /^Search/ })
+  })
 
   test('an unknown route renders the 404 page inside the shell', async () => {
     renderAt('/does-not-exist')

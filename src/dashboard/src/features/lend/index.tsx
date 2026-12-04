@@ -9,7 +9,6 @@ import { Main } from '@/components/layout/main'
 import { PagedSection } from '@/components/paged-section'
 import { shareStatuses } from '@/components/share-status'
 import { EmptyState } from '@/components/states/empty-state'
-import { ThemeSwitch } from '@/components/theme-switch'
 import {
   useIncomingRequests,
   useProviderIndex,
@@ -156,17 +155,9 @@ function IncomingRequestsSection() {
 export function Lend() {
   return (
     <LendProvider>
-      <Header>
-        <ThemeSwitch className='ms-auto' />
-      </Header>
+      <Header title='Lend' />
 
       <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
-        <div>
-          <h1 className='text-2xl font-bold tracking-tight'>Lend</h1>
-          <p className='text-muted-foreground'>
-            Share your providers with friends and groups.
-          </p>
-        </div>
         <ProvidersSection />
         <SharesSection />
         <IncomingRequestsSection />

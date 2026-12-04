@@ -7,7 +7,6 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
-import { ThemeSwitch } from '@/components/theme-switch'
 import { useBorrowable, useOutgoingRequests } from './api'
 import { BorrowDialogs } from './components/borrow-dialogs'
 import { BorrowProvider } from './components/borrow-provider'
@@ -50,28 +49,19 @@ export function Borrow() {
 
   return (
     <BorrowProvider>
-      <Header>
-        <ThemeSwitch className='ms-auto' />
-      </Header>
+      <Header title='Borrow' />
 
       <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
-        <div className='flex flex-wrap items-end justify-between gap-4'>
-          <div>
-            <h1 className='text-2xl font-bold tracking-tight'>Borrow</h1>
-            <p className='text-muted-foreground'>
-              Providers and models shared with you.
-            </p>
-          </div>
-          <GroupFilter value={groupId} onChange={setGroupId} />
-        </div>
-
         <section
           aria-labelledby='borrowable-heading'
           className='flex flex-col gap-3'
         >
-          <h2 id='borrowable-heading' className='text-lg font-semibold'>
-            Shared with you
-          </h2>
+          <div className='flex flex-wrap items-end justify-between gap-2'>
+            <h2 id='borrowable-heading' className='text-lg font-semibold'>
+              Shared with you
+            </h2>
+            <GroupFilter value={groupId} onChange={setGroupId} />
+          </div>
           <PagedSection
             query={borrowable}
             loadingLabel='Loading shared providers…'

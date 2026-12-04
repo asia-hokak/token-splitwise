@@ -29,7 +29,7 @@ export function PageError({ reset }: ErrorComponentProps) {
 
   const content = (
     <>
-      <h1 className='text-2xl font-bold tracking-tight'>
+      <h1 className='text-base font-semibold'>
         Something went wrong on this page
       </h1>
       <p className='text-muted-foreground'>

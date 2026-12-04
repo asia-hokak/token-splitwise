@@ -113,7 +113,6 @@ describe('Settings page', () => {
 
     await screen.findByText('@me')
     screen.getByText('Mia')
-    screen.getByRole('button', { name: 'Change theme' })
 
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'API keys' }), {
       button: 0,

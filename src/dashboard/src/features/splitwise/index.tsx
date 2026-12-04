@@ -3,7 +3,6 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ThemeSwitch } from '@/components/theme-switch'
 import { BalanceOverview } from './components/balance-overview'
 import { ExpensesTable } from './components/expenses-table'
 import { SettlementsTable } from './components/settlements-table'
@@ -17,9 +16,12 @@ import { UsageTable } from './components/usage-table'
 function SettleUpButton() {
   const { setDialog } = useSplitwise()
   return (
-    <Button onClick={() => setDialog({ type: 'settle-up', defaults: {} })}>
+    <Button
+      size='sm'
+      onClick={() => setDialog({ type: 'settle-up', defaults: {} })}
+    >
       <HandCoins aria-hidden />
-      Settle up
+      <span className='max-sm:sr-only'>Settle up</span>
     </Button>
   )
 }
@@ -27,21 +29,11 @@ function SettleUpButton() {
 export function Splitwise() {
   return (
     <SplitwiseProvider>
-      <Header>
-        <ThemeSwitch className='ms-auto' />
+      <Header title='Splitwise'>
+        <SettleUpButton />
       </Header>
 
       <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
-        <div className='flex flex-wrap items-end justify-between gap-2'>
-          <div>
-            <h1 className='text-2xl font-bold tracking-tight'>Splitwise</h1>
-            <p className='text-muted-foreground'>
-              Expenses, balances and settlements.
-            </p>
-          </div>
-          <SettleUpButton />
-        </div>
-
         <BalanceOverview />
 
         <Tabs defaultValue='expenses' className='gap-4'>
