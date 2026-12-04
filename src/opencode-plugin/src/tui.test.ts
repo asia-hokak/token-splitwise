@@ -3,7 +3,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { chmodSync } from 'node:fs'
 import type { Config } from './config'
 import { SETTINGS } from './settings'
-import { saveSettings, updateSettings } from './settings-file'
+import { saveSettings } from './settings-file'
 import {
   ENV,
   KEY,
@@ -377,7 +377,7 @@ describe('startBackground', () => {
 
     const background = startBackground(ctx, env, server.fetchImpl)
     await waitFor(() => server.streams().length === 1)
-    updateSettings(env, { url: 'https://b.test', sessionToken: OTHER_SESSION })
+    saveSettings(env, { url: 'https://b.test', sessionToken: OTHER_SESSION })
     await background.restart()
     await waitFor(() => server.streams().length === 2)
     await background.stop()
@@ -415,7 +415,7 @@ describe('startBackground', () => {
     await waitFor(() => server.streams().length === 1)
     await background.restart()
     await waitFor(() => server.streams().length === 2)
-    updateSettings(env, { sessionToken: OTHER_SESSION })
+    saveSettings(env, { url: 'https://a.test', sessionToken: OTHER_SESSION })
     await background.restart()
     await waitFor(() => server.streams().length === 3)
     await background.stop()
@@ -458,7 +458,7 @@ describe('startBackground', () => {
 
     const background = startBackground(failing, env, server.fetchImpl)
     await waitFor(() => server.streams().length === 1)
-    updateSettings(env, { sessionToken: OTHER_SESSION })
+    saveSettings(env, { url: 'https://a.test', sessionToken: OTHER_SESSION })
     await expect(background.restart()).rejects.toThrow('disk full')
     failSave = false
     await background.restart()
@@ -504,7 +504,11 @@ describe('startBackground', () => {
 
     const background = startBackground(ctx, env, server.fetchImpl)
     await waitFor(() => toasts.length === 1)
-    updateSettings(env, { apiKey: KEY })
+    saveSettings(env, {
+      url: 'https://a.test',
+      sessionToken: SESSION,
+      apiKey: KEY,
+    })
     await background.restart()
     await waitFor(() => toasts.length === 2)
     await background.stop()
@@ -541,7 +545,7 @@ describe('startBackground', () => {
     const background = startBackground(ctx, env, server.fetchImpl)
     await Bun.sleep(10)
     expect(preferences()).toEqual([])
-    updateSettings(env, { sessionToken: SESSION })
+    saveSettings(env, { url: 'https://a.test', sessionToken: SESSION })
     await background.restart()
     await waitFor(() => preferences().length === 1)
     await background.stop()

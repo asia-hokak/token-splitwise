@@ -49,7 +49,7 @@ type Preferences = components['schemas']['PreferencesUpdate']
  * Sends one call at a time and never rejects. Skips a body that was accepted or refused last time;
  * a PUT that got no answer, a 5xx or a 429 is sent again on the next call.
  */
-export function preferencesSender(
+function preferencesSender(
   client: ApiClient
 ): (body: Preferences) => Promise<void> {
   let sent: string | undefined

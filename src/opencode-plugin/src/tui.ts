@@ -159,7 +159,7 @@ const KEY_REFUSED_MESSAGE =
 const MISSING_KEY_MESSAGE =
   'To use models shared with you, add an API key in /splitwise → Settings.'
 
-export interface Background {
+interface Background {
   restart(): Promise<void>
   stop(): Promise<void>
 }

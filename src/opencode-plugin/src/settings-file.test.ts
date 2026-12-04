@@ -14,7 +14,6 @@ import {
   readSettings,
   saveSettings,
   settingsPath,
-  updateSettings,
 } from './settings-file'
 import { KEY, SESSION, removeDataHomes, tempDataHome } from './test-support'
 
@@ -185,26 +184,7 @@ describe('saveSettings', () => {
   })
 })
 
-describe('updateSettings and deleteSettings', () => {
-  test('merges into the saved settings, and an undefined value removes a field', () => {
-    const { env } = tempDataHome()
-    saveSettings(env, { url: 'https://splitwise.test', apiKey: KEY })
-    updateSettings(env, { sessionToken: SESSION, apiKey: undefined })
-    expect(readSettings(env).settings).toEqual({
-      url: 'https://splitwise.test',
-      sessionToken: SESSION,
-    })
-  })
-
-  test('starts from empty when the current file was refused', () => {
-    const { env, path } = tempDataHome()
-    writeRaw(path, JSON.stringify({ version: 1, apiKey: KEY }), 0o666)
-    updateSettings(env, { url: 'https://splitwise.test' })
-    expect(readSettings(env)).toEqual({
-      settings: { url: 'https://splitwise.test' },
-    })
-  })
-
+describe('deleteSettings', () => {
   test('deletes the file, and deleting a missing file is fine', () => {
     const { env, path } = tempDataHome()
     saveSettings(env, { url: 'https://splitwise.test' })

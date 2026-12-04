@@ -18,7 +18,7 @@ import plugin, {
   parseModelList,
   setupProvider,
 } from './server'
-import { saveSettings, updateSettings } from './settings-file'
+import { saveSettings } from './settings-file'
 import {
   KEY,
   SESSION,
@@ -480,7 +480,7 @@ describe('setupProvider', () => {
 
     await setup(ctx, env, fetchImpl, 1)
     expect(latest()[0]?.info.settings.baseURL).toBe('https://a.test/v1')
-    updateSettings(env, { url: 'https://b.test' })
+    saveSettings(env, { url: 'https://b.test', apiKey: KEY })
     await waitFor(
       () => latest()[0]?.info.settings.baseURL === 'https://b.test/v1'
     )
@@ -499,11 +499,11 @@ describe('setupProvider', () => {
 
     await setup(ctx, env, fetchImpl, 1)
     expect(latest()).toEqual([])
-    updateSettings(env, { apiKey: KEY })
+    saveSettings(env, { url: 'https://saved.test', apiKey: KEY })
     await waitFor(() => latest().length === 1)
     expect(latest()[0]?.models.map((model) => model.id)).toEqual(['s1/model-a'])
 
-    updateSettings(env, { apiKey: undefined })
+    saveSettings(env, { url: 'https://saved.test' })
     await waitFor(() => latest().length === 0)
     expect(
       warnSpy.mock.calls.filter(([line]) =>
@@ -552,7 +552,11 @@ describe('setupProvider', () => {
         'no API key is set (add one in /splitwise → Settings); the Token Splitwise provider was not added',
     })
 
-    updateSettings(env, { apiKey: KEY, sessionToken: SESSION })
+    saveSettings(env, {
+      url: 'https://saved.test',
+      apiKey: KEY,
+      sessionToken: SESSION,
+    })
     const ready = await rpc.reload?.()
     expect(ready).toEqual({ status: 'ready', models: 2 })
     expect(JSON.stringify(ready)).not.toContain(KEY)

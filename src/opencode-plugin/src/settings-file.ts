@@ -24,7 +24,7 @@ export interface SavedSettings {
   readonly createdKeyId?: string
 }
 
-export interface SettingsRead {
+interface SettingsRead {
   readonly settings: SavedSettings
   readonly problem?: string
 }
@@ -104,11 +104,6 @@ export function saveSettings(env: Env, settings: SavedSettings): void {
     rmSync(temp, { force: true })
     throw error
   }
-}
-
-/** A field set to undefined is removed. A refused file is replaced, not merged. */
-export function updateSettings(env: Env, changes: SavedSettings): void {
-  saveSettings(env, { ...readSettings(env).settings, ...changes })
 }
 
 export function deleteSettings(env: Env): void {
