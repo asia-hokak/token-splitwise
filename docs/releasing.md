@@ -51,7 +51,10 @@ automatically; each push is a deliberate, manual step.
 
 2. Push the branch: `git push origin release/v0.1`.
 3. Wait for CI on that push to pass on GitHub.
-4. Tag the commit CI passed: `git tag -a v0.1.0 -m "v0.1.0" release/v0.1`.
+4. Tag the exact commit that CI run checked, not the branch, which may have moved since:
+   `git tag -a v0.1.0 -m "v0.1.0" <sha>`. The sha is on the green run's page in GitHub Actions,
+   or in `gh run list --branch release/v0.1 --json headSha,conclusion`. If
+   `git rev-parse release/v0.1` no longer prints that sha, start again from step 1.
 5. Push the tag: `git push origin v0.1.0`.
 
 ### The release check
