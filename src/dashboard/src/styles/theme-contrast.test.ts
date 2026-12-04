@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-
-type Tokens = Map<string, string>
-
-const TEXT = 4.5
-const GRAPHIC = 3
-const STATUS = ['success', 'warning', 'info', 'destructive']
-const CHARTS = ['chart-1', 'chart-2', 'chart-3', 'chart-4', 'chart-5']
-const FOCUS_SURFACES = ['background', 'card', 'popover']
+import {
+  FOCUS_SURFACES,
+  GRAPHIC,
+  TEXT,
+  type Tokens,
+  contrast,
+  over,
+  pairs,
+} from './contrast'
 
 function parseVariants(css: string) {
   const variants = new Map<string, Tokens>()
@@ -27,62 +28,6 @@ function parseVariants(css: string) {
     variants.set(name, tokens)
   }
   return variants
-}
-
-function rgb(value: string) {
-  const hex = /^#([0-9a-f]{6})$/i.exec(value)?.[1]
-  if (!hex) throw new Error(`unsupported colour ${value}`)
-  return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-}
-
-function luminance(value: string) {
-  const [r = 0, g = 0, b = 0] = rgb(value).map((c) =>
-    c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-  )
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-
-function over(ink: string, alpha: number, surface: string) {
-  const [i, s] = [rgb(ink), rgb(surface)]
-  const channel = (k: number) =>
-    Math.round((i[k]! * alpha + s[k]! * (1 - alpha)) * 255)
-      .toString(16)
-      .padStart(2, '0')
-  return `#${[0, 1, 2].map(channel).join('')}`
-}
-
-function contrast(a: string, b: string) {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
-  return (hi! + 0.05) / (lo! + 0.05)
-}
-
-function pairs(tokens: Tokens) {
-  const list = new Map<string, number>()
-  for (const key of tokens.keys()) {
-    const base = key.replace(/-foreground$/, '')
-    if (base !== key && tokens.has(base)) list.set(`${key} on ${base}`, TEXT)
-  }
-  for (const ink of ['foreground', 'muted-foreground']) {
-    for (const surface of [
-      'background',
-      'card',
-      'popover',
-      'muted',
-      'accent',
-    ]) {
-      list.set(`${ink} on ${surface}`, TEXT)
-    }
-  }
-  list.set('muted-foreground on sidebar', TEXT)
-  list.set('background on foreground', TEXT)
-  for (const surface of FOCUS_SURFACES) {
-    for (const ink of STATUS) list.set(`${ink} on ${surface}`, TEXT)
-    list.set(`ring on ${surface}`, GRAPHIC)
-  }
-  list.set('sidebar-ring on sidebar', GRAPHIC)
-  list.set('ring on accent', GRAPHIC)
-  for (const ink of CHARTS) list.set(`${ink} on background`, GRAPHIC)
-  return list
 }
 
 const css = await Bun.file(new URL('./theme.css', import.meta.url)).text()
@@ -133,6 +78,45 @@ async function focusIndicators(tokens: Tokens) {
   }
   return rings
 }
+// OpenCode v2.4.1's GUI themes, in its own (alphabetical) order.
+const OPENCODE_THEMES = [
+  'amoled',
+  'aura',
+  'ayu',
+  'carbonfox',
+  'catppuccin',
+  'catppuccin-frappe',
+  'catppuccin-macchiato',
+  'cobalt2',
+  'cursor',
+  'dracula',
+  'everforest',
+  'flexoki',
+  'github',
+  'gruvbox',
+  'kanagawa',
+  'lucent-orng',
+  'material',
+  'matrix',
+  'mercury',
+  'monokai',
+  'nightowl',
+  'nord',
+  'oc-2',
+  'one-dark',
+  'onedarkpro',
+  'orng',
+  'osaka-jade',
+  'palenight',
+  'rosepine',
+  'shadesofpurple',
+  'solarized',
+  'synthwave84',
+  'tokyonight',
+  'vercel',
+  'vesper',
+  'zenburn',
+]
 const variants = parseVariants(css)
 const colourKeys = [...variants.get(':root')!.keys()].filter(
   (key) => key !== 'radius'
@@ -142,32 +126,20 @@ describe('theme token contrast', () => {
   test('the parser and formula match known WCAG values', () => {
     expect(contrast('#ffffff', '#000000')).toBeCloseTo(21, 5)
     expect(contrast('#767676', '#ffffff')).toBeCloseTo(4.54, 2)
-    expect(variants.size).toBe(10)
+    expect([TEXT, GRAPHIC]).toEqual([4.5, 3])
+    expect(variants.size).toBe(2 + 2 * OPENCODE_THEMES.length)
   })
 
-  // Order matters: [data-theme='catppuccin'] and :root tie on specificity, so
-  // Latte has to come after :root to win.
-  test('every theme block keeps its exact selector list and order', () => {
-    const selectorLists = [...variants.keys()].map((name) =>
-      name.split(',').map((selector) => selector.trim())
-    )
-    expect(selectorLists).toEqual([
-      [':root'],
-      ['.dark'],
-      ["[data-theme='catppuccin']"],
-      ["[data-theme='catppuccin'].dark"],
-      [
-        "[data-theme='catppuccin-frappe']",
-        "[data-theme='catppuccin-frappe'].dark",
-      ],
-      [
-        "[data-theme='catppuccin-macchiato']",
-        "[data-theme='catppuccin-macchiato'].dark",
-      ],
-      ["[data-theme='one-dark']", "[data-theme='one-dark'].dark"],
-      ["[data-theme='nord']", "[data-theme='nord'].dark"],
-      ["[data-theme='dracula']", "[data-theme='dracula'].dark"],
-      ["[data-theme='tokyo-night']", "[data-theme='tokyo-night'].dark"],
+  // Order matters: a light [data-theme] block and :root tie on specificity, so
+  // every theme has to come after :root to win.
+  test('Mono comes first, then each OpenCode theme as light and dark', () => {
+    expect([...variants.keys()]).toEqual([
+      ':root',
+      '.dark',
+      ...OPENCODE_THEMES.flatMap((id) => [
+        `[data-theme='${id}']`,
+        `[data-theme='${id}'].dark`,
+      ]),
     ])
   })
 
