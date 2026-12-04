@@ -10,7 +10,23 @@ import {
   type Ui,
   setupCommands,
 } from "../../../src/opencode-plugin/src/tui";
-import { BASE, type User, within } from "../../e2e/helpers";
+
+// No import from tests/e2e/helpers.ts, which sends chat: lend-subscription.test.ts creates
+// subscription providers with these helpers (tests/guards/no-real-upstream.test.ts).
+const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "");
+type User = { session: { bearer: string } };
+
+async function within<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} did not happen within ${ms} ms`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export type Answer = string | boolean | undefined;
 export type Toast = Parameters<Ui["toast"]["show"]>[0];
