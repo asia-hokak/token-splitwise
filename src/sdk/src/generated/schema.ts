@@ -770,12 +770,12 @@ export interface paths {
          *     retry a stop that a retry cannot fix: `permission_denied` for `share_revoked` and
          *     `share_expired`, `insufficient_quota` for `limit_exhausted`, and the code itself
          *     otherwise (`upstream_error`).
-         *     Errors that a retry cannot fix (400, 402, 403, 404, and 502 `credential_unavailable` or
-         *     `upstream_blocked`)
+         *     Errors that a retry cannot fix (400, 402, 403, 404, and 502 `credential_unavailable`,
+         *     `credential_rejected` or `upstream_blocked`)
          *     carry `x-should-retry: false`. So does `upstream_error` once the upstream may have
          *     accepted the request (a timeout, reset or broken response after it was sent, or the
-         *     maximum duration), because a retry could be billed twice. `upstream_error` for an
-         *     upstream error status, or before the request was sent, `upstream_rate_limited` and
+         *     maximum duration), because a retry could be billed twice. `upstream_error` for any
+         *     other upstream error status, or before the request was sent, `upstream_rate_limited` and
          *     `rate_limited` do not.
          *     The server sends each request to the upstream at most once: it never retries an upstream
          *     5xx, timeout or connection failure.
@@ -1413,6 +1413,10 @@ export interface components {
          *     server's current key; nothing was sent, no usage event is recorded and the reservation
          *     is released. Its owner must
          *     re-enter the credential.
+         *     `credential_rejected`: the provider answered 401 or 403, so the stored credential is
+         *     invalid, expired or lacks access. Like any provider rejection it costs nothing and
+         *     releases its reservation. A retry cannot fix it; the provider's owner must re-enter or
+         *     reconnect the credential.
          */
         UpstreamError: {
             headers: {
