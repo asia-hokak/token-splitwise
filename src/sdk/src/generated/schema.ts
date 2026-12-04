@@ -215,6 +215,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Only the user the request was sent to may answer it; for anyone else it is 404 `not_found`. */
         post: operations["respondFriendRequest"];
         delete?: never;
         options?: never;
@@ -339,6 +340,7 @@ export interface paths {
         /** @description Shares you have granted (lend side). */
         get: operations["listShares"];
         put?: never;
+        /** @description `provider_id` must be a provider you own; another user's provider is 404 `not_found`, whatever its visibility. */
         post: operations["createShare"];
         delete?: never;
         options?: never;
@@ -484,7 +486,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Owner proposes different terms; the requester must accept them. The requester is notified with `share_request_decided`. */
+        /** @description Owner proposes different terms; the requester must accept them. Only the provider's owner may counter; the requester gets 409 `conflict`. The requester is notified with `share_request_decided`. */
         post: operations["counterShareRequest"];
         delete?: never;
         options?: never;

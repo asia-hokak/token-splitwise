@@ -299,6 +299,7 @@ paths:
     post:
       tags: [friends]
       operationId: respondFriendRequest
+      description: Only the user the request was sent to may answer it; for anyone else it is 404 `not_found`.
       parameters:
         - $ref: "#/components/parameters/RequestId"
         - name: decision
@@ -564,6 +565,7 @@ paths:
     post:
       tags: [shares]
       operationId: createShare
+      description: "`provider_id` must be a provider you own; another user's provider is 404 `not_found`, whatever its visibility."
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       requestBody:
         required: true
@@ -768,7 +770,7 @@ paths:
     post:
       tags: [share-requests]
       operationId: counterShareRequest
-      description: Owner proposes different terms; the requester must accept them. The requester is notified with `share_request_decided`.
+      description: Owner proposes different terms; the requester must accept them. Only the provider's owner may counter; the requester gets 409 `conflict`. The requester is notified with `share_request_decided`.
       parameters: [{ $ref: "#/components/parameters/RequestId" }]
       requestBody:
         required: true
