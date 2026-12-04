@@ -5,6 +5,7 @@ import {
   type Json,
   expectNotCountedAsZero,
   PRICED_MODEL,
+  QUIET_MS,
   RATE_CARD,
   TEST_TIMEOUT_MS,
   type User,
@@ -467,6 +468,23 @@ describe.skipIf(!BASE)("accounting", () => {
       expect(ev.borrower.id).toBe(owner.id);
       expect(ev.lender.id).toBe(owner.id);
       expect(moneyView(await balances(owner))).toEqual(moneyView(before));
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "own-provider usage that cannot be valued is not in the owner's unresolved_count",
+    async () => {
+      const owner = await newUser();
+      const { provider } = await createMockProvider(owner, [UNPRICED_MODEL]);
+      const before = await balances(owner);
+      const seen = await usageIds(owner);
+      must(await chat(owner.key, `${provider.id}/${UNPRICED_MODEL}`), 200, "chat via own provider");
+
+      const ev = await newUsageEvent(owner, seen);
+      expect(ev).toMatchObject({ own_resource: true, resolution: "unresolved_pricing" });
+      await Bun.sleep(QUIET_MS);
+      expect((await balances(owner)).unresolved_count).toBe(before.unresolved_count);
     },
     TEST_TIMEOUT_MS,
   );
