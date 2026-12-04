@@ -608,6 +608,24 @@ describe.skipIf(!BASE)("share enforcement", () => {
     TEST_TIMEOUT_MS,
   );
 
+  test.each([
+    ["to", 1],
+    ["below", 2],
+  ] as const)(
+    "lowering request_limit %s requests_used makes the next request 402 limit_exhausted before upstream",
+    async (_, used) => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const model = "e2e-enforce-request-limit-lowered";
+      const lent = await lend(p, [model], { models: [model], request_limit: 10 });
+      for (let i = 0; i < used; i++) must(await chat(p.borrower.key, `${lent.share.id}/${model}`), 200, "request before the update");
+      await updateShare(p, lent.share.id, { request_limit: 1 });
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 402, "limit_exhausted");
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(used);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   test(
     "raising usd_limit above the spend makes an exhausted share active: the next request reaches upstream and is billed",
     async () => {
