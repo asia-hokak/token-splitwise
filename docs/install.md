@@ -111,7 +111,7 @@ It reads its settings when OpenCode starts, so restart OpenCode after changing o
 |---|---|---|
 | `TOKEN_SPLITWISE_URL` | everything | The server's origin, as in `TS_PUBLIC_URL`: https, or http on `localhost`, `127.x.x.x` or `[::1]`; no path, query, fragment or credentials |
 | `TOKEN_SPLITWISE_API_KEY` | the provider | A `tsk_…` proxy key from the dashboard's Settings → API keys |
-| `TOKEN_SPLITWISE_SESSION_TOKEN` | commands and notifications | A session token from the dashboard's Settings → API keys → Connect OpenCode, or the `token` that `POST /api/auth/login` returns for `handle`, `password` and `"session_mode": "bearer"`; it lasts 14 days |
+| `TOKEN_SPLITWISE_SESSION_TOKEN` | commands and notifications | A session token from the dashboard's Settings → API keys → Connect OpenCode, or the `token` that `POST /api/auth/login` returns for `handle`, `password` and `"session_mode": "bearer"`; it lasts 60 days |
 
 A user keeps at most 50 sessions; a sign-in beyond that ends the oldest, which can sign the
 plugin out. Then get a new token and restart OpenCode.
