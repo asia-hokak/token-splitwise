@@ -2,8 +2,8 @@ import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
 import { pageResponse } from '@/test/page'
 import { renderPage } from '@/test/render'
-import { cell, wrapsText } from '@/test/wrap'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { wrapsText } from '@/test/wrap'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { components } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
 import { Lend } from './index'
@@ -125,9 +125,21 @@ function serve(api: Api) {
   return { gets, mutations, countGets }
 }
 
-const table = (name: string) => screen.findByRole('table', { name })
+const list = (name: string) => screen.findByRole('list', { name })
 const rowsOf = (element: HTMLElement) =>
-  within(element).getAllByRole('row').slice(1)
+  within(element).getAllByRole('listitem')
+
+async function chooseRowAction(subject: string, action: string) {
+  const trigger = await screen.findByRole('button', {
+    name: `More actions for ${subject}`,
+  })
+  fireEvent.keyDown(trigger, { key: 'Enter' })
+  const item = await screen.findByRole('menuitem', { name: action })
+  await act(async () => {
+    fireEvent.click(item)
+  })
+  return trigger
+}
 
 // A failing matcher on a happy-dom node makes bun:test serialise the whole
 // DOM graph (over 1 GB), so DOM assertions compare booleans and counts.
@@ -155,17 +167,17 @@ describe('Lend lists', () => {
     await screen.findByText('Loading your providers…')
     release(pageResponse([claude]))
 
-    const [provider] = rowsOf(await table('Your providers'))
+    const [provider] = rowsOf(await list('Your providers'))
     expect(provider?.textContent).toContain('Claude Team')
     expect(provider?.textContent).toContain('Anthropic')
-    expect(provider?.textContent).toContain('Stored')
+    expect(provider?.textContent).toContain('API key stored')
 
-    const [share] = rowsOf(await table('Your shares'))
+    const [share] = rowsOf(await list('Your shares'))
     expect(share?.textContent).toContain('Bob')
     expect(share?.textContent).toContain('Active')
     expect(share?.textContent).toContain('$7.50 of $20.00')
 
-    const [request] = rowsOf(await table('Requests for your providers'))
+    const [request] = rowsOf(await list('Requests for your providers'))
     expect(request?.textContent).toContain('Claude Team')
     expect(request?.textContent).toContain('$50.00')
     expect(request?.textContent).toContain('For the hackathon')
@@ -208,7 +220,7 @@ describe('Lend lists', () => {
 
     fail = false
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
-    await table('Your providers')
+    await list('Your providers')
   })
 
   test('filters shares by status', async () => {
@@ -240,7 +252,7 @@ describe('Providers', () => {
     serve({ providers: () => pageResponse([claude, broken]) })
     renderPage(<Lend />)
 
-    const [ok, missing] = rowsOf(await table('Your providers'))
+    const [ok, missing] = rowsOf(await list('Your providers'))
     const flag = /^Credential missing or unreadable/
     expect(within(ok!).queryByRole('button', { name: flag }) === null).toBe(
       true
@@ -289,7 +301,7 @@ describe('Providers', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your providers')
+    await list('Your providers')
     fireEvent.click(screen.getByRole('button', { name: 'Add provider' }))
     const dialog = await screen.findByRole('dialog')
     const key = within(dialog).getByLabelText('API key') as HTMLInputElement
@@ -323,11 +335,11 @@ describe('Providers', () => {
     await screen.findByText('OpenAI Pro added.')
     await waitFor(() =>
       expect(
-        rowsOf(screen.getByRole('table', { name: 'Your providers' })).length
+        rowsOf(screen.getByRole('list', { name: 'Your providers' })).length
       ).toBe(2)
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit OpenAI Pro' }))
+    await chooseRowAction('OpenAI Pro', 'Edit')
     const edit = await screen.findByRole('dialog')
     expect(
       (within(edit).getByLabelText('API key') as HTMLInputElement).value
@@ -346,7 +358,7 @@ describe('Providers', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your providers')
+    await list('Your providers')
     fireEvent.click(screen.getByRole('button', { name: 'Add provider' }))
     const dialog = await screen.findByRole('dialog')
     change(dialog, 'Provider type', 'openai_compatible')
@@ -384,7 +396,7 @@ describe('Providers', () => {
     serve({ groups: () => new Response(null, { status: 500 }) })
     renderPage(<Lend />)
 
-    await table('Your providers')
+    await list('Your providers')
     fireEvent.click(screen.getByRole('button', { name: 'Add provider' }))
     const dialog = await screen.findByRole('dialog')
     change(dialog, 'Visible to', 'groups')
@@ -411,7 +423,7 @@ describe('Providers', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your providers')
+    await list('Your providers')
     fireEvent.click(screen.getByRole('button', { name: 'Add provider' }))
     const dialog = await screen.findByRole('dialog')
     change(dialog, 'Provider type', 'openai_compatible')
@@ -442,7 +454,7 @@ describe('Providers', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your providers')
+    await list('Your providers')
     fireEvent.click(screen.getByRole('button', { name: 'Add provider' }))
     const dialog = await screen.findByRole('dialog')
     change(dialog, 'Name', 'Claude Two')
@@ -456,7 +468,7 @@ describe('Providers', () => {
     expect(alert.textContent).toBe('Too many requests. Try again in 1 minute.')
   })
 
-  test('a subscription plan is sent as such and badged in the table', async () => {
+  test('a subscription plan is sent as such and badged in the list', async () => {
     let providers = [claude]
     const plan: Provider = {
       id: 'p_max',
@@ -477,7 +489,7 @@ describe('Providers', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your providers')
+    await list('Your providers')
     fireEvent.click(screen.getByRole('button', { name: 'Add provider' }))
     const dialog = await screen.findByRole('dialog')
     const checkbox = within(dialog).getByLabelText(
@@ -505,11 +517,11 @@ describe('Providers', () => {
     expect(api.mutations[0]?.body).toMatchObject({ subscription: true })
     await waitFor(() =>
       expect(
-        rowsOf(screen.getByRole('table', { name: 'Your providers' })).length
+        rowsOf(screen.getByRole('list', { name: 'Your providers' })).length
       ).toBe(2)
     )
     const [team, max] = rowsOf(
-      screen.getByRole('table', { name: 'Your providers' })
+      screen.getByRole('list', { name: 'Your providers' })
     )
     expect(within(max!).queryByText('Subscription') !== null).toBe(true)
     expect(within(team!).queryByText('Subscription') === null).toBe(true)
@@ -523,8 +535,8 @@ describe('Providers', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your providers')
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Claude Team' }))
+    await list('Your providers')
+    await chooseRowAction('Claude Team', 'Edit')
     const dialog = await screen.findByRole('dialog')
     const checkbox = within(dialog).getByLabelText(
       'Subscription plan'
@@ -544,8 +556,8 @@ describe('Providers', () => {
     const api = serve({ mutate: () => Response.json(claude) })
     renderPage(<Lend />)
 
-    await table('Your providers')
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Claude Team' }))
+    await list('Your providers')
+    await chooseRowAction('Claude Team', 'Edit')
     const dialog = await screen.findByRole('dialog')
     change(dialog, 'Name', 'Claude Max')
     fireEvent.click(
@@ -569,8 +581,8 @@ describe('Providers', () => {
     const api = serve({ mutate: () => new Response(null, { status: 204 }) })
     renderPage(<Lend />)
 
-    await table('Your providers')
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Claude Team' }))
+    await list('Your providers')
+    await chooseRowAction('Claude Team', 'Delete')
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog.textContent).toContain('Delete Claude Team?')
     expect(api.mutations).toHaveLength(0)
@@ -597,8 +609,8 @@ describe('Providers', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your providers')
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Claude Team' }))
+    await list('Your providers')
+    await chooseRowAction('Claude Team', 'Delete')
     const dialog = await screen.findByRole('alertdialog')
     const shareGets = api.countGets('/shares')
     fireEvent.click(
@@ -621,10 +633,8 @@ describe('Providers', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your providers')
-    const opener = screen.getByRole('button', { name: 'Delete Claude Team' })
-    opener.focus()
-    fireEvent.click(opener)
+    await list('Your providers')
+    const opener = await chooseRowAction('Claude Team', 'Delete')
     const dialog = await screen.findByRole('alertdialog')
     fireEvent.click(
       within(dialog).getByRole('button', { name: 'Delete provider' })
@@ -652,8 +662,8 @@ describe('Providers', () => {
     })
     renderPage(<Lend />)
 
-    const requests = await table('Requests for your providers')
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Claude Team' }))
+    const requests = await list('Requests for your providers')
+    await chooseRowAction('Claude Team', 'Delete')
     const dialog = await screen.findByRole('alertdialog')
     fireEvent.click(
       within(dialog).getByRole('button', { name: 'Delete provider' })
@@ -676,7 +686,7 @@ describe('Shares', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your providers')
+    await list('Your providers')
     fireEvent.click(screen.getByRole('button', { name: 'Share a provider' }))
     const dialog = await screen.findByRole('dialog')
     change(dialog, 'Provider', 'p_claude')
@@ -721,7 +731,7 @@ describe('Shares', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your providers')
+    await list('Your providers')
     fireEvent.click(screen.getByRole('button', { name: 'Share a provider' }))
     const dialog = await screen.findByRole('dialog')
     change(dialog, 'Share with', 'group')
@@ -743,7 +753,7 @@ describe('Shares', () => {
     serve({ groups: () => new Response(null, { status: 500 }) })
     renderPage(<Lend />)
 
-    await table('Your providers')
+    await list('Your providers')
     fireEvent.click(screen.getByRole('button', { name: 'Share a provider' }))
     const dialog = await screen.findByRole('dialog')
     change(dialog, 'Share with', 'group')
@@ -761,12 +771,8 @@ describe('Shares', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your shares')
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Edit share of Claude Team for Bob',
-      })
-    )
+    await list('Your shares')
+    await chooseRowAction('Claude Team for Bob', 'Edit')
     const dialog = await screen.findByRole('dialog')
     change(dialog, 'USD limit', '')
     change(dialog, 'Output tokens per request', '4096')
@@ -801,12 +807,8 @@ describe('Shares', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your shares')
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Edit share of Claude Team for Bob',
-      })
-    )
+    await list('Your shares')
+    await chooseRowAction('Claude Team for Bob', 'Edit')
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).queryByLabelText('Starts on') === null).toBe(true)
     const save = within(dialog).getByRole('button', { name: 'Save changes' })
@@ -835,7 +837,7 @@ describe('Shares', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your shares')
+    await list('Your shares')
     const shareGets = api.countGets('/shares')
     fireEvent.click(
       screen.getByRole('button', { name: 'Pause Claude Team for Bob' })
@@ -846,18 +848,15 @@ describe('Shares', () => {
     ])
     await waitFor(() => expect(api.countGets('/shares')).toBe(shareGets + 1))
 
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Revoke Claude Team for Bob' })
-    )
+    const trigger = await chooseRowAction('Claude Team for Bob', 'Revoke')
     let dialog = await screen.findByRole('alertdialog')
     expect(dialog.textContent).toContain("Revoke Bob's access to Claude Team?")
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     await closed('alertdialog')
     expect(api.mutations).toHaveLength(1)
+    await waitFor(() => expect(document.activeElement === trigger).toBe(true))
 
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Revoke Claude Team for Bob' })
-    )
+    await chooseRowAction('Claude Team for Bob', 'Revoke')
     dialog = await screen.findByRole('alertdialog')
     fireEvent.click(
       within(dialog).getByRole('button', { name: 'Revoke share' })
@@ -880,7 +879,7 @@ describe('Shares', () => {
     })
     renderPage(<Lend />)
 
-    await table('Your shares')
+    await list('Your shares')
     expect(
       screen.queryByRole('button', { name: 'Pause Claude Team for Bob' }) ===
         null
@@ -897,7 +896,7 @@ describe('Shares', () => {
     })
     renderPage(<Lend />)
 
-    const [row] = rowsOf(await table('Your shares'))
+    const [row] = rowsOf(await list('Your shares'))
     expect(row?.textContent).toContain('Revoked')
     expect(within(row as HTMLElement).queryAllByRole('button').length).toBe(0)
   })
@@ -905,7 +904,7 @@ describe('Shares', () => {
 
 describe('Incoming share requests', () => {
   const requestRow = async () => {
-    const [row] = rowsOf(await table('Requests for your providers'))
+    const [row] = rowsOf(await list('Requests for your providers'))
     return row as HTMLElement
   }
 
@@ -920,8 +919,9 @@ describe('Incoming share requests', () => {
     })
     renderPage(<Lend />)
 
-    const requests = await table('Requests for your providers')
-    expect(cell(requests, 'Provider').textContent).toBe('Name unavailable')
+    const requests = await list('Requests for your providers')
+    within(requests).getByText('Name unavailable')
+    expect(requests.textContent).not.toContain('p_claude')
     within(requests).getByRole('button', {
       name: 'Accept request from Bob for your provider',
     })
@@ -998,7 +998,7 @@ describe('Incoming share requests', () => {
     )
     await within(dialog).findByRole('alert')
 
-    const requests = screen.getByRole('table', {
+    const requests = screen.getByRole('list', {
       name: 'Requests for your providers',
       hidden: true,
     })
@@ -1035,11 +1035,7 @@ describe('Incoming share requests', () => {
     fireEvent.click(within(accept).getByRole('button', { name: 'Cancel' }))
     await closed('alertdialog')
 
-    fireEvent.click(
-      within(row).getByRole('button', {
-        name: 'Counter request from Bob for Claude Team',
-      })
-    )
+    await chooseRowAction('request from Bob for Claude Team', 'Counter')
     const counter = await screen.findByRole('dialog')
     expect(counter.textContent).toContain(
       'The share then goes to the whole group Lab, and every member can use it.'
@@ -1053,11 +1049,8 @@ describe('Incoming share requests', () => {
     })
     renderPage(<Lend />)
 
-    fireEvent.click(
-      within(await requestRow()).getByRole('button', {
-        name: 'Decline request from Bob for Claude Team',
-      })
-    )
+    await requestRow()
+    await chooseRowAction('request from Bob for Claude Team', 'Decline')
     const dialog = await screen.findByRole('alertdialog')
     fireEvent.click(
       within(dialog).getByRole('button', { name: 'Decline request' })
@@ -1081,11 +1074,8 @@ describe('Incoming share requests', () => {
     })
     renderPage(<Lend />)
 
-    fireEvent.click(
-      within(await requestRow()).getByRole('button', {
-        name: 'Counter request from Bob for Claude Team',
-      })
-    )
+    await requestRow()
+    await chooseRowAction('request from Bob for Claude Team', 'Counter')
     const dialog = await screen.findByRole('dialog')
     expect(
       (within(dialog).getByLabelText('USD limit') as HTMLInputElement).value
@@ -1123,47 +1113,42 @@ describe('Incoming share requests', () => {
     expect(within(row).queryAllByRole('button').length).toBe(0)
   })
 
-  // happy-dom has no layout. At 1280 px the three actions fit on one line only
-  // beside a short limits header; the browser run checks the line itself.
-  test('the request actions share one row beside a short Limits header', async () => {
+  test('a pending request shows only Accept and keeps Counter and Decline in its menu', async () => {
     serve({ incoming: () => pageResponse([pendingRequest]) })
     renderPage(<Lend />)
 
-    const requests = await table('Requests for your providers')
-    const headers = [...requests.querySelectorAll('thead th')].map(
-      (th) => th.textContent
-    )
-    expect(headers).toEqual([
-      'From',
-      'Provider',
-      'Limits',
-      'Period',
-      'Message',
-      'Status',
-      'Received',
-      'Actions',
+    const row = await requestRow()
+    expect(
+      within(row)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label'))
+    ).toEqual([
+      'Accept request from Bob for Claude Team',
+      'More actions for request from Bob for Claude Team',
     ])
-    const [row] = rowsOf(requests)
-    const buttons = ['Accept', 'Counter', 'Decline'].map((label) =>
-      within(row as HTMLElement).getByRole('button', {
-        name: new RegExp(`^${label} `),
-      })
+    fireEvent.keyDown(
+      within(row).getByRole('button', { name: /^More actions/ }),
+      { key: 'Enter' }
     )
-    const box = buttons[0]?.parentElement
-    expect(buttons.every((button) => button.parentElement === box)).toBe(true)
+    const menu = await screen.findByRole('menu')
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent)
+    ).toEqual(['Counter', 'Decline'])
   })
 })
 
 describe('long names wrap instead of being cut', () => {
   test.each([
-    ['Your providers', 'Provider', 'Claude Team'],
-    ['Your providers', 'Models', 'claude-sonnet'],
-    ['Your shares', 'Provider', 'Claude Team'],
-    ['Your shares', 'Shared with', 'Bob'],
-    ['Requests for your providers', 'From', 'Bob'],
-    ['Requests for your providers', 'From', 'Lab'],
-    ['Requests for your providers', 'Provider', 'Claude Team'],
-  ])('%s › %s: %s', async (caption, column, text) => {
+    ['Your providers', 'Claude Team'],
+    ['Your providers', 'claude-sonnet'],
+    ['Your shares', 'Claude Team'],
+    ['Your shares', 'Bob'],
+    ['Requests for your providers', 'Bob'],
+    ['Requests for your providers', 'Lab'],
+    ['Requests for your providers', 'Claude Team'],
+  ])('%s: %s', async (name, text) => {
     serve({
       shares: () => pageResponse([activeShare]),
       incoming: () =>
@@ -1173,7 +1158,7 @@ describe('long names wrap instead of being cut', () => {
     })
     renderPage(<Lend />)
 
-    const found = await table(caption)
-    await waitFor(() => expect(wrapsText(cell(found, column), text)).toBe(true))
+    const found = await list(name)
+    await waitFor(() => expect(wrapsText(found, text)).toBe(true))
   })
 })

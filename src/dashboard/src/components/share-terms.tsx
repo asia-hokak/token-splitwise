@@ -11,19 +11,18 @@ export function formatPeriod(terms: Pick<ShareTerms, 'starts_at' | 'ends_at'>) {
     : `Until ${end}`
 }
 
-export function ShareLimits({ terms }: { terms: ShareTerms }) {
-  const capped =
-    terms.usd_limit !== undefined || terms.request_limit !== undefined
-  if (!capped) return <span className='text-muted-foreground'>No cap</span>
+export function formatLimits({
+  usd_limit,
+  request_limit,
+}: Pick<ShareTerms, 'usd_limit' | 'request_limit'>) {
+  if (!usd_limit && request_limit === undefined) return 'No cap'
   return (
-    <span className='flex flex-col'>
-      {terms.usd_limit && <Money value={terms.usd_limit} />}
-      {terms.request_limit !== undefined && (
-        <span className='text-xs text-muted-foreground'>
-          {terms.request_limit.toLocaleString()} requests
-        </span>
-      )}
-    </span>
+    <>
+      Limit {usd_limit && <Money value={usd_limit} />}
+      {usd_limit && request_limit !== undefined && ', '}
+      {request_limit !== undefined &&
+        `${request_limit.toLocaleString()} requests`}
+    </>
   )
 }
 

@@ -15,11 +15,11 @@ import {
   useProviders,
   useShares,
 } from './api'
-import { IncomingRequestsTable } from './components/incoming-requests-table'
+import { IncomingRequestsList } from './components/incoming-requests-list'
 import { LendDialogs } from './components/lend-dialogs'
 import { LendProvider, useLend } from './components/lend-provider'
-import { ProvidersTable } from './components/providers-table'
-import { SharesTable } from './components/shares-table'
+import { ProvidersList } from './components/providers-list'
+import { SharesList } from './components/shares-list'
 import { shareStatusOptions } from './data/data'
 
 type ShareStatus = components['schemas']['ShareStatus']
@@ -54,7 +54,7 @@ function ProvidersSection() {
           />
         }
       >
-        {(items) => <ProvidersTable data={items} />}
+        {(items) => <ProvidersList data={items} />}
       </PagedSection>
     </section>
   )
@@ -117,7 +117,7 @@ function SharesSection() {
           />
         }
       >
-        {(items) => <SharesTable data={items} />}
+        {(items) => <SharesList data={items} />}
       </PagedSection>
     </section>
   )
@@ -144,9 +144,7 @@ function IncomingRequestsSection() {
           />
         }
       >
-        {(items) => (
-          <IncomingRequestsTable data={items} providers={providers} />
-        )}
+        {(items) => <IncomingRequestsList data={items} providers={providers} />}
       </PagedSection>
     </section>
   )
