@@ -5,6 +5,7 @@ import {
   call,
   createShare,
   expectStatus,
+  inOneDay,
   MODEL,
   rand,
   registerUser,
@@ -108,5 +109,43 @@ describe.skipIf(!BASE)("provider credentials are never disclosed", () => {
     });
     expectStatus(res, 400);
     expectNoCredential(res);
+  });
+});
+
+describe.skipIf(!BASE)("a ChatGPT account id is never disclosed", () => {
+  test("create, get, list and a renewing PATCH omit the account id", async () => {
+    const owner = await registerUser();
+    const accountIds = [syntheticCredential(), syntheticCredential()];
+    const created = await call("POST", "/providers", {
+      token: owner.token,
+      body: {
+        kind: "chatgpt_codex",
+        display_name: `sec ${rand()}`,
+        credential: syntheticCredential(),
+        credential_type: "oauth",
+        credential_expires_at: inOneDay(),
+        credential_account_id: accountIds[0],
+        models: [MODEL],
+        visibility: "private",
+        subscription: true,
+      },
+    });
+    expectStatus(created, 201);
+    const id = created.body.id;
+    const responses = [
+      created,
+      await call("GET", `/providers/${id}`, { token: owner.token }),
+      await call("GET", "/providers?limit=100", { token: owner.token }),
+      await call("PATCH", `/providers/${id}`, {
+        token: owner.token,
+        body: { credential: syntheticCredential(), credential_expires_at: inOneDay(), credential_account_id: accountIds[1] },
+      }),
+    ];
+    for (const res of responses) {
+      expectStatus(res, 200, 201);
+      const all = wholeResponse(res);
+      for (const accountId of accountIds) expect(all).not.toContain(accountId);
+      expect(all).not.toContain("credential_account_id");
+    }
   });
 });
