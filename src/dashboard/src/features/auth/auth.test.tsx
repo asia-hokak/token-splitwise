@@ -513,6 +513,81 @@ describe('insecure origin', () => {
     }
   )
 
+  const originNotAllowed =
+    "This server doesn't accept sign-ins from this address. Open Token Splitwise at its configured address."
+  const forbidden = () =>
+    Response.json(
+      {
+        error: { code: 'forbidden', message: 'request origin is not allowed' },
+      },
+      { status: 403 }
+    )
+  const submitPages: [string, string, string, () => void][] = [
+    [
+      '/sign-in',
+      'Sign in',
+      'POST /api/auth/login',
+      () => fillSignIn('alice', 'secret-password'),
+    ],
+    ['/sign-up', 'Create an account', 'POST /api/auth/register', fillSignUp],
+  ]
+
+  test.each(submitPages)(
+    '%s shows only the 403 line when the server refuses this address',
+    async (path, title, submit, fill) => {
+      setSecureContext(false)
+      routes({ 'GET /api/me': unauthorized, [submit]: forbidden })
+      renderApp(path)
+      await screen.findByRole('heading', { level: 1, name: title })
+      screen.getByText(insecureOrigin)
+
+      fill()
+
+      await screen.findByText(originNotAllowed)
+      expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual([
+        originNotAllowed,
+      ])
+    }
+  )
+
+  test.each(submitPages)(
+    '%s on a secure origin still shows the 403 line alone',
+    async (path, title, submit, fill) => {
+      setSecureContext(true)
+      routes({ 'GET /api/me': unauthorized, [submit]: forbidden })
+      renderApp(path)
+      await screen.findByRole('heading', { level: 1, name: title })
+
+      fill()
+
+      await screen.findByText(originNotAllowed)
+      expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual([
+        originNotAllowed,
+      ])
+    }
+  )
+
+  test('the notice returns when the next submit clears the 403', async () => {
+    setSecureContext(false)
+    let attempts = 0
+    routes({
+      'GET /api/me': unauthorized,
+      'POST /api/auth/login': () =>
+        ++attempts === 1 ? forbidden() : unauthorized(),
+    })
+    await signInPage()
+
+    fillSignIn('alice', 'secret-password')
+    await screen.findByText(originNotAllowed)
+    fillSignIn('alice', 'secret-password')
+
+    await screen.findByText('Handle or password is incorrect.')
+    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual([
+      insecureOrigin,
+      'Handle or password is incorrect.',
+    ])
+  })
+
   test('a 401 during an action never says the session expired', async () => {
     setSecureContext(false)
     notificationsThenUnauthorized()

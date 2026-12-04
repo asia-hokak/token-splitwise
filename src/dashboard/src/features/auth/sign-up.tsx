@@ -86,7 +86,10 @@ export function SignUp() {
           'password',
         ])
       ) {
-        form.setError('root', { message: authErrorMessage(error) })
+        form.setError('root', {
+          type: isStatus(error, 403) ? 'origin' : 'server',
+          message: authErrorMessage(error),
+        })
       }
     }
   }
@@ -104,7 +107,10 @@ export function SignUp() {
             Pick a handle your friends can find you by.
           </p>
         </div>
-        <InsecureOriginNotice />
+        {/* https on this address would still get the 403, so it shows alone. */}
+        {form.formState.errors.root?.type !== 'origin' && (
+          <InsecureOriginNotice />
+        )}
         <Form {...form}>
           <form
             noValidate
