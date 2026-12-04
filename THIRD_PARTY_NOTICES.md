@@ -1144,8 +1144,40 @@ SOFTWARE.
 
 - `react-remove-scroll-bar` 2.3.8 (MIT)
 
-Its `package.json` and README declare MIT, author Anton Korzunov; the
-package ships no licence file, so there is no text to reproduce here.
+Its `package.json` and README declare MIT, author Anton Korzunov, but the
+package ships no licence file, and upstream has none for this version: the
+repository (https://github.com/theKashey/react-remove-scroll-bar) has no
+`v2.3.8` or `2.3.8` tag, the commit npm records for 2.3.8 (`gitHead`
+b3b1287aad81def2e2ae707274b74531b61ddbaf) is not in it, and its `v2.3.7` tag
+(29e9fcd1eecf7d3b77a767941c4a57fe461fc1e4) has no `LICENSE`. A standard MIT
+`LICENSE` naming the author arrived later, in pull request #76, which the
+author merged as 8ca9ba5ea52de03308fe8ced94f7b159a44d28ff. It is reproduced as
+fetched from
+https://raw.githubusercontent.com/theKashey/react-remove-scroll-bar/8ca9ba5ea52de03308fe8ced94f7b159a44d28ff/LICENSE:
+
+```text
+MIT License
+
+Copyright (c) 2025 Anton Korzunov <thekashey@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Upstream palettes
 
