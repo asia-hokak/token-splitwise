@@ -33,6 +33,7 @@ const TERMS_DAYS = [1, 7, 30] as const
 const DAY_MS = 86_400_000
 const MAX_TERMS_MODELS = 100
 export const MAX_MODEL_ID_LENGTH = 128
+const MAX_MESSAGE_LENGTH = 500
 // The statuses that set Borrowable.pending_request_id.
 const OPEN_REQUEST_STATUSES = ['pending', 'countered'] as const
 
@@ -290,6 +291,16 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
       : undefined
   )
   if (terms === undefined) return
+  const typed = await ui.dialog.prompt({
+    title: 'Message (optional)',
+    description: `Sent to ${owner} with your request. Up to ${MAX_MESSAGE_LENGTH} characters.`,
+  })
+  if (typed === undefined) return
+  const message = typed.trim()
+  if ([...message].length > MAX_MESSAGE_LENGTH)
+    throw new CommandError(
+      `Message must be ${MAX_MESSAGE_LENGTH} characters or fewer.`
+    )
   const confirmed = await ui.dialog.confirm({
     title: 'Send request?',
     message: `Ask ${owner}${forGroup(group?.name)} for ${termsText(terms)}?`,
@@ -303,6 +314,7 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
         provider_id: item.provider.id,
         ...(group && { group_id: group.id }),
         terms,
+        ...(message && { message }),
       },
     })
   )

@@ -329,6 +329,7 @@ describe('/borrow', () => {
       'Claude Sonnet 4.5',
       '7 days',
       '$10.00',
+      '',
       true,
     ])
     const { fetchImpl, requests } = server([
@@ -654,6 +655,7 @@ describe('/borrow', () => {
       'Claude Haiku 4.5',
       '7 days',
       '$5',
+      '',
       true,
     ])
     const { fetchImpl, requests } = server([item()])
@@ -693,6 +695,7 @@ describe('/borrow', () => {
       'Claude Haiku 4.5',
       '7 days',
       '$10.00',
+      '',
       true,
     ])
     const terms = {
@@ -743,6 +746,7 @@ describe('/borrow', () => {
       'Shared models',
       '30 days',
       '',
+      '',
       true,
     ])
     const terms = {
@@ -779,6 +783,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      '',
       false,
     ])
     const { fetchImpl } = server([item()])
@@ -800,6 +805,7 @@ describe('/borrow', () => {
       'Claude Haiku 4.5',
       '7 days',
       '$10.00',
+      '',
       undefined,
     ])
     const terms = {
@@ -909,6 +915,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      '',
       true,
     ])
     const { fetchImpl, requests } = server([
@@ -936,6 +943,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      '',
       true,
     ])
     const { fetchImpl, requests } = server([
@@ -959,6 +967,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '',
+      '',
       true,
     ])
     const { fetchImpl, requests } = server([item()])
@@ -974,6 +983,7 @@ describe('/borrow', () => {
       'All models',
       '1 day',
       '  ',
+      '',
       true,
     ])
     const { fetchImpl, requests } = server([item()])
@@ -985,11 +995,103 @@ describe('/borrow', () => {
     expect(terms).not.toHaveProperty('usd_limit')
   })
 
+  test('Ask sends the optional message, trimmed', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '',
+      '  For the Friday demo  ',
+      true,
+    ])
+    const { fetchImpl, requests } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[4]).toEqual({
+      kind: 'prompt',
+      title: 'Message (optional)',
+      description: 'Sent to Bob with your request. Up to 500 characters.',
+    })
+    expect((await posts(requests)[0]!.json()).message).toBe(
+      'For the Friday demo'
+    )
+  })
+
+  test('Ask with a blank message sends no message field', async () => {
+    const { ctx } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '',
+      '   ',
+      true,
+    ])
+    const { fetchImpl, requests } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(await posts(requests)[0]!.json()).not.toHaveProperty('message')
+  })
+
+  test('a message over 500 characters is reported before anything is sent', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '',
+      'x'.repeat(501),
+    ])
+    const { fetchImpl, requests } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(posts(requests)).toEqual([])
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'Message must be 500 characters or fewer.',
+    ])
+  })
+
+  test('a message counts characters, not UTF-16 units, as the contract does', async () => {
+    const { ctx } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '',
+      '\u{1f600}'.repeat(500),
+      true,
+    ])
+    const { fetchImpl, requests } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect((await posts(requests)[0]!.json()).message).toBe(
+      '\u{1f600}'.repeat(500)
+    )
+  })
+
+  test('cancelling the message prompt sends nothing', async () => {
+    const { ctx, toasts } = fakeContext([
+      'Bob Anthropic',
+      'All models',
+      '1 day',
+      '',
+      undefined,
+    ])
+    const { fetchImpl, requests } = server([item()])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(posts(requests)).toEqual([])
+    expect(toasts).toEqual([])
+  })
+
   test('cancelling the confirmation sends nothing', async () => {
     const { ctx, toasts } = fakeContext([
       'Bob Anthropic',
       'All models',
       '1 day',
+      '',
       '',
       false,
     ])
@@ -1023,6 +1125,7 @@ describe('/borrow', () => {
       'Bob Anthropic',
       'All models',
       '1 day',
+      '',
       '',
       true,
     ])
