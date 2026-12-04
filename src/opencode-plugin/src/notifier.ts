@@ -98,24 +98,23 @@ async function summariseUnread(
   signal: AbortSignal,
   seen: Set<string>
 ): Promise<string | undefined> {
-  let page: { items?: unknown; next_cursor?: string | null }
-  try {
-    page = await unwrap(
-      createApiClient(options.config, options.fetch).GET('/notifications', {
-        params: { query: { unread: true, limit: UNREAD_LIMIT } },
-        signal: AbortSignal.any([
-          signal,
-          AbortSignal.timeout(SUMMARY_TIMEOUT_MS),
-        ]),
-      })
-    )
-  } catch {
-    // Only a convenience: the stream reports a bad token or URL itself.
+  const page = await listNotifications(options, signal, {
+    unread: true,
+    limit: UNREAD_LIMIT,
+  })
+  const items = page?.items
+  if (page === undefined || !Array.isArray(items) || signal.aborted)
     return undefined
+  if (items.length === 0) {
+    // So the next start replays what arrives while OpenCode is closed.
+    const newest = await listNotifications(options, signal, { limit: 1 })
+    const anchor = Array.isArray(newest?.items)
+      ? idOf(newest.items[0])
+      : undefined
+    if (anchor !== undefined && !signal.aborted)
+      await save(options, anchor, seen)
+    return anchor
   }
-  const { items } = page
-  if (!Array.isArray(items) || items.length === 0 || signal.aborted)
-    return undefined
   const count = `${items.length}${page.next_cursor ? '+' : ''}`
   options.toast({
     title: APP,
@@ -128,6 +127,27 @@ async function summariseUnread(
   for (const id of ids.reverse()) if (id !== undefined) remember(seen, id)
   if (anchor !== undefined) await save(options, anchor, seen)
   return anchor
+}
+
+async function listNotifications(
+  options: NotifierOptions,
+  signal: AbortSignal,
+  query: { readonly unread?: boolean; readonly limit: number }
+): Promise<{ items?: unknown; next_cursor?: string | null } | undefined> {
+  try {
+    return await unwrap(
+      createApiClient(options.config, options.fetch).GET('/notifications', {
+        params: { query },
+        signal: AbortSignal.any([
+          signal,
+          AbortSignal.timeout(SUMMARY_TIMEOUT_MS),
+        ]),
+      })
+    )
+  } catch {
+    // Only a convenience: the stream reports a bad token or URL itself.
+    return undefined
+  }
 }
 
 async function deliver(

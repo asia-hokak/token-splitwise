@@ -70,7 +70,10 @@ function abortable(ms: number) {
 }
 
 function start(
-  routes: { events: Array<() => Response>; notifications?: () => Response },
+  routes: {
+    events: Array<() => Response>
+    notifications?: (request: Request) => Response
+  },
   overrides: Partial<NotifierOptions> = {}
 ) {
   const toasts: Toast[] = []
@@ -81,7 +84,7 @@ function start(
   const { fetchImpl, requests } = stubFetch((request) => {
     const path = new URL(request.url).pathname
     if (path === '/api/notifications')
-      return (routes.notifications ?? (() => unreadPage([])))()
+      return (routes.notifications ?? (() => unreadPage([])))(request)
     const next = events.shift()
     if (path !== '/api/events' || !next)
       throw new Error(`unexpected request ${path}`)
@@ -142,11 +145,29 @@ test('first run summarises unread notifications and resumes after the newest', a
   await run.done
 })
 
-test('first run with nothing unread streams live events without a toast', async () => {
+test('first run with no notifications at all streams live events without a toast', async () => {
   const run = start({ events: [() => openStream()] })
   await waitFor(() => run.eventRequests().length === 1)
   expect(run.eventRequests()[0]?.headers.get('Last-Event-ID')).toBeNull()
   expect(run.toasts).toEqual([])
+  run.controller.abort()
+  await run.done
+})
+
+test('first run with nothing unread saves the newest notification, so the next start replays', async () => {
+  const run = start({
+    notifications: (request) =>
+      new URL(request.url).searchParams.has('unread')
+        ? unreadPage([])
+        : unreadPage(['n4'], 'cursor'),
+    events: [() => openStream()],
+  })
+  await waitFor(() => run.eventRequests().length === 1)
+  const newest = new URL(run.requests[1]?.url ?? '')
+  expect(newest.searchParams.get('limit')).toBe('1')
+  expect(run.toasts).toEqual([])
+  expect(run.saved).toEqual(['n4'])
+  expect(run.eventRequests()[0]?.headers.get('Last-Event-ID')).toBe('n4')
   run.controller.abort()
   await run.done
 })
