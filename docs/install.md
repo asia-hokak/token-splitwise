@@ -161,7 +161,8 @@ OpenCode restarts.
 ## Environment variables
 
 Names and safe placeholders are in `.env.example`. Copy it to `.env` (git-ignored) only for
-Docker Compose. In the Required column, "yes" means the server refuses to start without the
+Docker Compose, then `chmod 600 .env`: it holds the database password and the credential
+encryption key. In the Required column, "yes" means the server refuses to start without the
 value, and so does `deploy/compose.yaml`; "Compose" means only `deploy/compose.yaml` does.
 
 | Variable | Required | Read today | Purpose |

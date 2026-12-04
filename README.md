@@ -33,6 +33,7 @@ Go 1.27+, Bun 1.4+, Docker with Compose v2+ (for PostgreSQL). No global installs
 
 ```sh
 cp .env.example .env     # then fill in the empty secrets
+chmod 600 .env
 bun install              # installs every workspace
 (cd src/server && go build -o /dev/null ./...)
 ```
