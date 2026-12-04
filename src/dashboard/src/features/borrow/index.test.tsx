@@ -3,8 +3,8 @@ import { mockFetch } from '@/test/fetch-mock'
 import { pageResponse } from '@/test/page'
 import { renderPage } from '@/test/render'
 import { renderApp, testUser } from '@/test/render-app'
-import { cell, wrapsText } from '@/test/wrap'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { wrapsText } from '@/test/wrap'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { components } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, mock, test } from 'bun:test'
 import { Borrow } from './index'
@@ -121,8 +121,23 @@ function serve(api: Api) {
   return { calls, gets }
 }
 
-const sharedTable = () =>
-  screen.findByRole('table', { name: 'Providers shared with you' })
+const sharedList = () =>
+  screen.findByRole('list', { name: 'Providers shared with you' })
+const requestList = () =>
+  screen.findByRole('list', { name: 'Your access requests' })
+const rowsOf = (list: HTMLElement) => within(list).getAllByRole('listitem')
+
+async function chooseRowAction(row: string, action: string) {
+  const trigger = await screen.findByRole('button', {
+    name: `More actions for ${row}`,
+  })
+  fireEvent.keyDown(trigger, { key: 'Enter' })
+  const item = await screen.findByRole('menuitem', { name: action })
+  await act(async () => {
+    fireEvent.click(item)
+  })
+  return trigger
+}
 
 describe('Borrow page', () => {
   test('shows a skeleton while loading, then the shared providers', async () => {
@@ -138,8 +153,7 @@ describe('Borrow page', () => {
     await screen.findByText('Loading shared providers…')
     release(pageResponse([usable, askable]))
 
-    const table = await sharedTable()
-    const rows = within(table).getAllByRole('row').slice(1)
+    const rows = rowsOf(await sharedList())
     expect(rows.length).toBe(2)
     expect(rows[0]?.textContent).toContain('Claude Team')
     expect(rows[0]?.textContent).toContain('Usable')
@@ -179,9 +193,7 @@ describe('Borrow page', () => {
     serve({ borrow: () => pageResponse([onRequest, usable]) })
     renderPage(<Borrow />)
 
-    const rows = within(await sharedTable())
-      .getAllByRole('row')
-      .slice(1)
+    const rows = rowsOf(await sharedList())
     expect(rows).toHaveLength(2)
     const [askRow, autoRow] = rows as [HTMLElement, HTMLElement]
     expect(askRow.textContent).toContain('On request')
@@ -206,7 +218,7 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    await sharedTable()
+    await sharedList()
     const filter = screen.getByLabelText('Shared through')
     await waitFor(() => expect(filter.hasAttribute('disabled')).toBe(false))
     fireEvent.change(filter, { target: { value: 'g_lab' } })
@@ -241,7 +253,7 @@ describe('Borrow page', () => {
 
     fail = false
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
-    await sharedTable()
+    await sharedList()
   })
 
   test('Ask through a group posts its group_id and terms with an Idempotency-Key, then refetches', async () => {
@@ -258,7 +270,7 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    await sharedTable()
+    await sharedList()
     fireEvent.click(
       screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
     )
@@ -315,7 +327,7 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    await sharedTable()
+    await sharedList()
     fireEvent.click(
       screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
     )
@@ -346,7 +358,7 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    await sharedTable()
+    await sharedList()
     fireEvent.click(
       screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
     )
@@ -380,7 +392,7 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    await sharedTable()
+    await sharedList()
     fireEvent.click(
       screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
     )
@@ -405,7 +417,7 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    await sharedTable()
+    await sharedList()
     fireEvent.click(
       screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
     )
@@ -423,7 +435,7 @@ describe('Borrow page', () => {
     const api = serve({ borrow: () => pageResponse([askable]) })
     renderPage(<Borrow />)
 
-    await sharedTable()
+    await sharedList()
     fireEvent.click(
       screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
     )
@@ -452,12 +464,13 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    const requests = await screen.findByRole('table', {
-      name: 'Your access requests',
-    })
-    expect(cell(requests, 'Provider').textContent).toBe('Name unavailable')
+    const [row] = rowsOf(await requestList())
+    if (!row) throw new Error('the countered request is listed')
+    within(row).getByText("Ana's provider")
+    expect(row.textContent).toContain('Name unavailable')
+    expect(row.textContent).toContain('Asked Ana')
     fireEvent.click(
-      within(requests).getByRole('button', {
+      within(row).getByRole('button', {
         name: "Review counter-offer for Ana's provider",
       })
     )
@@ -477,9 +490,7 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    const requests = await screen.findByRole('table', {
-      name: 'Your access requests',
-    })
+    const requests = await requestList()
     expect(requests.textContent).toContain('OpenAI Pro')
     expect(requests.textContent).toContain('Counter-offer')
     expect(requests.textContent).not.toContain('for group')
@@ -515,9 +526,7 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    const requests = await screen.findByRole('table', {
-      name: 'Your access requests',
-    })
+    const requests = await requestList()
     expect(requests.textContent).toContain('for group Lab')
     fireEvent.click(
       within(requests).getByRole('button', {
@@ -543,18 +552,32 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Decline counter-offer for OpenAI Pro',
-      })
-    )
-    const dialog = await screen.findByRole('alertdialog')
+    await chooseRowAction('OpenAI Pro', 'Decline counter-offer')
+    const dialog = await screen.findByRole('alertdialog', {
+      name: "Decline Ana's counter-offer for OpenAI Pro?",
+    })
     fireEvent.click(
       within(dialog).getByRole('button', { name: 'Decline counter-offer' })
     )
 
     await screen.findByText("Declined Ana's counter-offer.")
     expect(posted).toEqual(['/api/share-requests/r_1/decline'])
+  })
+
+  test('cancelling a decline returns focus to the row menu', async () => {
+    serve({
+      borrow: () => pageResponse([askable]),
+      outgoing: () => pageResponse([countered]),
+    })
+    renderPage(<Borrow />)
+
+    const trigger = await chooseRowAction('OpenAI Pro', 'Decline counter-offer')
+    const dialog = await screen.findByRole('alertdialog')
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    })
+
+    await waitFor(() => expect(document.activeElement === trigger).toBe(true))
   })
 
   test('a failed counter-offer response keeps the dialog open with the reason', async () => {
@@ -623,7 +646,7 @@ describe('Borrow page', () => {
     )
     await within(dialog).findByRole('alert')
 
-    const requests = screen.getByRole('table', {
+    const requests = screen.getByRole('list', {
       name: 'Your access requests',
       hidden: true,
     })
@@ -658,7 +681,7 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    await sharedTable()
+    await sharedList()
     fireEvent.click(
       screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
     )
@@ -668,11 +691,11 @@ describe('Borrow page', () => {
     )
     await within(dialog).findByRole('alert')
 
-    const table = screen.getByRole('table', {
+    const list = screen.getByRole('list', {
       name: 'Providers shared with you',
       hidden: true,
     })
-    await waitFor(() => expect(table.textContent).toContain('Requested'))
+    await waitFor(() => expect(list.textContent).toContain('Requested'))
   })
 
   test('the group filter lists groups from every page', async () => {
@@ -720,7 +743,7 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    await sharedTable()
+    await sharedList()
     const filter = screen.getByLabelText('Shared through')
     await waitFor(() => expect(filter.hasAttribute('disabled')).toBe(false))
     fireEvent.change(filter, { target: { value: 'g_lab' } })
@@ -741,7 +764,7 @@ describe('Borrow page', () => {
     })
     const { queryClient } = renderPage(<Borrow />)
 
-    await sharedTable()
+    await sharedList()
     const filter = screen.getByLabelText('Shared through') as HTMLSelectElement
     await waitFor(() => expect(filter.hasAttribute('disabled')).toBe(false))
     fireEvent.change(filter, { target: { value: 'g_lab' } })
@@ -771,7 +794,7 @@ describe('Borrow page', () => {
     })
     renderPage(<Borrow />)
 
-    await sharedTable()
+    await sharedList()
     const filter = screen.getByLabelText('Shared through') as HTMLSelectElement
     await waitFor(() => expect(filter.hasAttribute('disabled')).toBe(false))
     const groupsBefore = api.gets('/groups')
@@ -815,10 +838,10 @@ describe('using a provider shared with you', () => {
     serve({ borrow: () => pageResponse([usable, askable]) })
     renderPage(<Borrow />)
 
-    const table = await sharedTable()
-    within(table).getByRole('button', { name: 'Use Claude Team' })
+    const list = await sharedList()
+    within(list).getByRole('button', { name: 'Use Claude Team' })
     expect(
-      within(table).queryByRole('button', { name: 'Use OpenAI Pro' }) === null
+      within(list).queryByRole('button', { name: 'Use OpenAI Pro' }) === null
     ).toBe(true)
   })
 
@@ -832,7 +855,7 @@ describe('using a provider shared with you', () => {
     const { router } = renderApp('/borrow')
 
     fireEvent.click(
-      within(await sharedTable()).getByRole('button', {
+      within(await sharedList()).getByRole('button', {
         name: 'Use Claude Team',
       })
     )
@@ -881,11 +904,11 @@ describe('group members on Borrow', () => {
     })
     renderPage(<Borrow />)
 
-    const table = await sharedTable()
+    const list = await sharedList()
     expect(
-      within(table).queryAllByRole('button', { name: /^Members of/ }).length
+      within(list).queryAllByRole('button', { name: /^Members of/ }).length
     ).toBe(1)
-    const trigger = within(table).getByRole('button', {
+    const trigger = within(list).getByRole('button', {
       name: 'Members of Lab',
     })
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
@@ -923,7 +946,7 @@ describe('group members on Borrow', () => {
     renderPage(<Borrow />)
 
     fireEvent.click(
-      within(await sharedTable()).getByRole('button', {
+      within(await sharedList()).getByRole('button', {
         name: 'Members of Lab',
       })
     )
@@ -936,14 +959,14 @@ describe('group members on Borrow', () => {
 
 describe('long names wrap instead of being cut', () => {
   test.each([
-    ['Providers shared with you', 'Provider', 0, 'Claude Team'],
-    ['Providers shared with you', 'Owner', 0, 'Ana'],
-    ['Providers shared with you', 'Shared through', 1, 'Lab'],
-    ['Providers shared with you', 'Models', 0, 'claude-sonnet'],
-    ['Your access requests', 'Provider', 0, 'OpenAI Pro'],
-    ['Your access requests', 'Provider', 0, 'Lab'],
-    ['Your access requests', 'Owner', 0, 'Ana'],
-  ])('%s › %s, row %i: %s', async (caption, column, row, text) => {
+    ['Providers shared with you', 'provider', 0, 'Claude Team'],
+    ['Providers shared with you', 'owner', 0, 'Ana'],
+    ['Providers shared with you', 'shared through', 1, 'Lab'],
+    ['Providers shared with you', 'models', 0, 'claude-sonnet'],
+    ['Your access requests', 'provider', 0, 'OpenAI Pro'],
+    ['Your access requests', 'group', 0, 'Lab'],
+    ['Your access requests', 'owner', 0, 'Ana'],
+  ])('%s › %s, row %i: %s', async (label, _field, row, text) => {
     serve({
       borrow: () => pageResponse([usable, askable]),
       outgoing: () =>
@@ -951,9 +974,9 @@ describe('long names wrap instead of being cut', () => {
     })
     renderPage(<Borrow />)
 
-    const table = await screen.findByRole('table', { name: caption })
+    const list = await screen.findByRole('list', { name: label })
     await waitFor(() =>
-      expect(wrapsText(cell(table, column, row), text)).toBe(true)
+      expect(wrapsText(rowsOf(list)[row] as HTMLElement, text)).toBe(true)
     )
   })
 })

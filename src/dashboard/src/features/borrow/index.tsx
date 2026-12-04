@@ -11,9 +11,9 @@ import { ThemeSwitch } from '@/components/theme-switch'
 import { useBorrowable, useOutgoingRequests } from './api'
 import { BorrowDialogs } from './components/borrow-dialogs'
 import { BorrowProvider } from './components/borrow-provider'
-import { BorrowableTable } from './components/borrowable-table'
+import { BorrowableList } from './components/borrowable-list'
 import { GroupFilter } from './components/group-filter'
-import { OutgoingRequestsTable } from './components/outgoing-requests-table'
+import { OutgoingRequestsList } from './components/outgoing-requests-list'
 
 export function Borrow() {
   const [chosenGroupId, setGroupId] = useState<string | null>(null)
@@ -92,7 +92,7 @@ export function Borrow() {
               )
             }
           >
-            {(items) => <BorrowableTable data={items} />}
+            {(items) => <BorrowableList data={items} />}
           </PagedSection>
         </section>
 
@@ -116,7 +116,7 @@ export function Borrow() {
             }
           >
             {(items) => (
-              <OutgoingRequestsTable
+              <OutgoingRequestsList
                 data={items}
                 providerNames={providerNames}
               />
