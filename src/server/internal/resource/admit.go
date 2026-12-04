@@ -68,6 +68,9 @@ func (s *Service) Admit(ctx context.Context, userID, id, model string, req Admit
 		}
 		err = ErrShareExpired
 	}
+	if errors.Is(err, ErrCredentialExpired) {
+		return Admission{ProviderID: a.ProviderID}, err // for CredentialProblem
+	}
 	if err != nil {
 		return Admission{}, err
 	}
@@ -165,7 +168,7 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 	case requestLimit != nil && requestsUsed >= *requestLimit:
 		return Admission{}, ErrLimitExhausted
 	case expired(credentialExpiresAt, now):
-		return Admission{}, ErrCredentialExpired
+		return Admission{ProviderID: providerID}, ErrCredentialExpired
 	}
 
 	a := Admission{ShareID: id, ProviderID: providerID, ProviderKind: kind, BaseURL: baseURL,
@@ -250,7 +253,7 @@ func (s *Service) admitOwn(ctx context.Context, tx pgx.Tx, userID, id, model str
 		return Admission{}, ErrModelNotAllowed
 	}
 	if expired(expiresAt, s.clock()) {
-		return Admission{}, ErrCredentialExpired
+		return Admission{ProviderID: id}, ErrCredentialExpired
 	}
 	if a.Credential, a.AccountID, err = s.openCredential(ctx, id, cred); err != nil {
 		return Admission{}, err

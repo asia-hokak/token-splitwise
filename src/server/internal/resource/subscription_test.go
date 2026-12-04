@@ -33,8 +33,11 @@ func TestAdmitRefusesAnExpiredCredential(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a, err := f.s.Admit(f.ctx, tc.user, tc.id, "model-a", priced(1000))
 			wantErr(t, err, ErrCredentialExpired)
-			if a.Credential != nil || a.AccountID != nil {
-				t.Fatal("secrets returned with a refusal")
+			if a.Credential != nil || a.AccountID != nil || a.ReservedNano != 0 {
+				t.Fatal("secrets or a reservation returned with a refusal")
+			}
+			if a.ProviderID != p.ID {
+				t.Fatalf("ProviderID = %q, want %q", a.ProviderID, p.ID)
 			}
 		})
 	}
