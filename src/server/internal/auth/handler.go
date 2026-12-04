@@ -300,8 +300,9 @@ func (h *handler) getPreferences(w http.ResponseWriter, r *http.Request) {
 func (h *handler) putPreferences(w http.ResponseWriter, r *http.Request) {
 	// RawMessage tells an absent field (nil) from an explicit null ("null").
 	var b struct {
-		Theme json.RawMessage `json:"theme"`
-		Mode  json.RawMessage `json:"mode"`
+		Theme  json.RawMessage `json:"theme"`
+		Mode   json.RawMessage `json:"mode"`
+		Source json.RawMessage `json:"source"`
 	}
 	if !api.Decode(w, r, &b) {
 		return
@@ -311,11 +312,16 @@ func (h *handler) putPreferences(w http.ResponseWriter, r *http.Request) {
 		"must be 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit")
 	mode := nullableString(fields, "mode", b.Mode, func(s string) bool { return s == "light" || s == "dark" },
 		"must be light, dark or null")
+	var source *string
+	if b.Source != nil {
+		source = nullableString(fields, "source", b.Source, func(s string) bool { return s == "tui" || s == "gui" },
+			"must be tui, gui or null")
+	}
 	if len(fields) > 0 {
 		api.Validation(w, fields)
 		return
 	}
-	p, err := h.svc.putPreferences(r.Context(), api.UserID(r.Context()), theme, mode)
+	p, err := h.svc.putPreferences(r.Context(), api.UserID(r.Context()), theme, mode, source)
 	if err != nil {
 		writeError(w, r, err)
 		return

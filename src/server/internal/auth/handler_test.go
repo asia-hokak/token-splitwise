@@ -329,7 +329,7 @@ func TestLogoutAndMeHTTP(t *testing.T) {
 func TestPreferencesHTTP(t *testing.T) {
 	h := newHTTPFixture(t)
 	alice, bob := h.signUp("alice"), h.signUp("bob")
-	const unset = `{"theme":null,"mode":null,"updated_at":null}`
+	const unset = `{"theme":null,"mode":null,"source":null,"updated_at":null}`
 	body := func(rec *httptest.ResponseRecorder) string { return strings.TrimSpace(rec.Body.String()) }
 	put := func(b string) (string, time.Time) {
 		t.Helper()
@@ -356,12 +356,21 @@ func TestPreferencesHTTP(t *testing.T) {
 	}
 
 	first, firstAt := put(`{"theme":"catppuccin","mode":"dark"}`)
-	if !strings.HasPrefix(first, `{"theme":"catppuccin","mode":"dark",`) {
+	if !strings.HasPrefix(first, `{"theme":"catppuccin","mode":"dark","source":null,`) {
 		t.Fatalf("PUT = %s", first)
 	}
+	for _, source := range []string{`"tui"`, `"gui"`, `null`, `"tui"`} {
+		b := `{"theme":"nord","mode":"dark","source":` + source + `}`
+		if got, _ := put(b); !strings.HasPrefix(got, strings.TrimSuffix(b, "}")+",") {
+			t.Errorf("PUT %s = %s", b, got)
+		}
+	}
 	second, secondAt := put(`{"theme":null,"mode":"light"}`)
-	if !strings.HasPrefix(second, `{"theme":null,"mode":"light",`) || !secondAt.After(firstAt) {
+	if !strings.HasPrefix(second, `{"theme":null,"mode":"light","source":null,`) || !secondAt.After(firstAt) {
 		t.Fatalf("second PUT = %s, after %v", second, firstAt)
+	}
+	if _, err := h.pool.Exec(h.ctx, `UPDATE user_preferences SET source = 'web' WHERE user_id = $1`, alice.userID); err == nil {
+		t.Fatal("the database stored source web")
 	}
 	var rows int
 	if err := h.pool.QueryRow(h.ctx, `SELECT count(*) FROM user_preferences WHERE user_id = $1`, alice.userID).Scan(&rows); err != nil || rows != 1 {
@@ -377,6 +386,11 @@ func TestPreferencesHTTP(t *testing.T) {
 		`{"theme":"` + strings.Repeat("a", 33) + `","mode":"dark"}`: "theme",
 		`{"theme":123,"mode":"dark"}`:                               "theme",
 		`{"theme":"x","mode":"system"}`:                             "mode",
+		`{"theme":"x","mode":"dark","source":"web"}`:                "source",
+		`{"theme":"x","mode":"dark","source":"TUI"}`:                "source",
+		`{"theme":"x","mode":"dark","source":""}`:                   "source",
+		`{"theme":"x","mode":"dark","source":1}`:                    "source",
+		`{"theme":"x","mode":"dark","source":["tui"]}`:              "source",
 	} {
 		if fields := wantError(t, h.do(alice, "PUT", "/me/preferences", b), http.StatusBadRequest, "validation_failed"); fields[field] == "" {
 			t.Errorf("PUT %s fields = %v, want %s", b, fields, field)
