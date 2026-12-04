@@ -60,6 +60,9 @@ export type OpenCodeTheme = {
   palette: Palette | null
   mode: ResolvedTheme | null
 }
+// palette is the last one OpenCode reported that we have, kept while it
+// reports an id we have no palette for; themeAvailable says which is the case.
+export type FollowedOpenCode = OpenCodeTheme & { themeAvailable: boolean }
 
 export const THEME_STORAGE_KEY = 'token-splitwise-theme'
 export const PALETTE_STORAGE_KEY = 'token-splitwise-palette'
@@ -76,7 +79,7 @@ type ThemeContextValue = {
   setPalette: (palette: Palette) => void
   matchOpenCode: boolean
   setMatchOpenCode: (on: boolean) => void
-  openCode: OpenCodeTheme
+  openCode: FollowedOpenCode
   setOpenCode: (reported: OpenCodeTheme) => void
 }
 
@@ -106,14 +109,16 @@ function readStoredPalette(): Palette {
   return palettes.find((p) => p.value === id)?.value ?? 'mono'
 }
 
-// OpenCode's last reported theme, kept so theme-init.js can apply it before
-// the server answers. Read with the same checks as the user's own choice.
-function readCachedOpenCode(): OpenCodeTheme {
-  const palette = storage()?.getItem(OPENCODE_PALETTE_STORAGE_KEY)
+// The theme last followed from OpenCode, kept so theme-init.js can apply it
+// before the server answers. Read with the same checks as the user's choice.
+function readCachedOpenCode(): FollowedOpenCode {
+  const stored = storage()?.getItem(OPENCODE_PALETTE_STORAGE_KEY)
   const mode = storage()?.getItem(OPENCODE_MODE_STORAGE_KEY)
+  const palette = palettes.find((p) => p.value === stored)?.value ?? null
   return {
-    palette: palettes.find((p) => p.value === palette)?.value ?? null,
+    palette,
     mode: mode === 'light' || mode === 'dark' ? mode : null,
+    themeAvailable: palette !== null,
   }
 }
 
@@ -190,13 +195,21 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }
 
   const setOpenCode = useCallback((reported: OpenCodeTheme) => {
-    storeOrRemove(OPENCODE_PALETTE_STORAGE_KEY, reported.palette)
+    if (reported.palette !== null)
+      storage()?.setItem(OPENCODE_PALETTE_STORAGE_KEY, reported.palette)
     storeOrRemove(OPENCODE_MODE_STORAGE_KEY, reported.mode)
-    setOpenCodeState((current) =>
-      current.palette === reported.palette && current.mode === reported.mode
+    setOpenCodeState((current) => {
+      const next = {
+        palette: reported.palette ?? current.palette,
+        mode: reported.mode,
+        themeAvailable: reported.palette !== null,
+      }
+      return next.palette === current.palette &&
+        next.mode === current.mode &&
+        next.themeAvailable === current.themeAvailable
         ? current
-        : reported
-    )
+        : next
+    })
   }, [])
 
   return (

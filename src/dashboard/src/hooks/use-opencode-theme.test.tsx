@@ -5,7 +5,14 @@ import {
   QueryClientProvider,
   focusManager,
 } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import type { components } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { Toaster } from '@/components/ui/sonner'
@@ -22,6 +29,10 @@ import { ThemeSwitch } from '@/components/theme-switch'
 import { preferencesQueryOptions, useOpenCodeTheme } from './use-opencode-theme'
 
 type Preferences = components['schemas']['Preferences']
+
+const initScript = await Bun.file(
+  new URL('../../public/theme-init.js', import.meta.url)
+).text()
 
 const label = (id: string) => palettes.find((p) => p.value === id)?.label
 
@@ -324,5 +335,139 @@ describe('the Match OpenCode setting', () => {
     await waitFor(() => expect(requests).toBe(2))
     await settled(queryClient)
     expect(html()).toEqual({ dataTheme: 'nord', dark: false })
+  })
+})
+
+describe('a theme OpenCode reports that we have no palette for', () => {
+  for (const theme of ['opencode-classic', 'system', 'no-such-theme', null])
+    test(`${theme} keeps the palette followed so far and applies the mode`, async () => {
+      preferences = reported('opencode', 'dark')
+      servePreferences()
+      renderFollowing()
+      await waitFor(() =>
+        expect(html()).toEqual({ dataTheme: 'oc-2', dark: true })
+      )
+
+      preferences = reported(theme, 'light')
+      await refocusWindow()
+      await waitFor(() =>
+        expect(html()).toEqual({ dataTheme: 'oc-2', dark: false })
+      )
+      expect(localStorage.getItem(OPENCODE_PALETTE_STORAGE_KEY)).toBe('oc-2')
+      expect(localStorage.getItem(OPENCODE_MODE_STORAGE_KEY)).toBe('light')
+      await openMenu()
+      expect(matchStatus()).toBe(
+        "Following OpenCode's mode: light (theme not available here)"
+      )
+
+      document.documentElement.removeAttribute('data-theme')
+      document.documentElement.className = ''
+      new Function(initScript)()
+      expect(html()).toEqual({ dataTheme: 'oc-2', dark: false })
+    })
+})
+
+describe('refetching when the window gets focus', () => {
+  test('a window focus event alone refetches once and applies the result', async () => {
+    preferences = reported('catppuccin', 'dark')
+    servePreferences()
+    const queryClient = renderFollowing()
+    await settled(queryClient)
+
+    preferences = reported('mono', 'light')
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    await waitFor(() =>
+      expect(html()).toEqual({ dataTheme: null, dark: false })
+    )
+    await settled(queryClient)
+    expect(requests).toBe(2)
+  })
+
+  for (const [first, second] of [
+    ['focus', 'visibilitychange'],
+    ['visibilitychange', 'focus'],
+  ] as const)
+    test(`${first} then ${second} while the request is in flight make one request`, async () => {
+      preferences = reported('catppuccin', 'dark')
+      requests = 0
+      let hold = false
+      let release = () => {}
+      serveRoutes(
+        {
+          'GET /api/me/preferences': () =>
+            hold
+              ? new Promise<Response>((resolve) => {
+                  release = () => resolve(Response.json(preferences))
+                })
+              : Response.json(preferences),
+        },
+        () => {
+          requests += 1
+        }
+      )
+      const queryClient = renderFollowing()
+      await settled(queryClient)
+
+      hold = true
+      await act(async () => {
+        window.dispatchEvent(new Event(first))
+      })
+      await waitFor(() => expect(requests).toBe(2))
+      await act(async () => {
+        window.dispatchEvent(new Event(second))
+      })
+      await act(async () => {
+        release()
+      })
+      await settled(queryClient)
+      expect(requests).toBe(2)
+    })
+
+  test('visibilitychange on its own still refetches', async () => {
+    preferences = reported('catppuccin', 'dark')
+    servePreferences()
+    const queryClient = renderFollowing()
+    await settled(queryClient)
+
+    await act(async () => {
+      window.dispatchEvent(new Event('visibilitychange'))
+    })
+    await settled(queryClient)
+    expect(requests).toBe(2)
+  })
+
+  test('no focus listener is left after unmount', async () => {
+    const listening = new Set<unknown>()
+    const realAdd = window.addEventListener
+    const realRemove = window.removeEventListener
+    window.addEventListener = function (
+      this: Window,
+      ...args: Parameters<Window['addEventListener']>
+    ) {
+      if (args[0] === 'focus') listening.add(args[1])
+      return realAdd.apply(this, args)
+    } as Window['addEventListener']
+    window.removeEventListener = function (
+      this: Window,
+      ...args: Parameters<Window['removeEventListener']>
+    ) {
+      if (args[0] === 'focus') listening.delete(args[1])
+      return realRemove.apply(this, args)
+    } as Window['removeEventListener']
+    try {
+      preferences = reported('catppuccin', 'dark')
+      servePreferences()
+      const queryClient = renderFollowing()
+      await settled(queryClient)
+      expect(listening.size).toBe(1)
+
+      cleanup()
+      expect(listening.size).toBe(0)
+    } finally {
+      window.addEventListener = realAdd
+      window.removeEventListener = realRemove
+    }
   })
 })
