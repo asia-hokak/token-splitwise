@@ -80,9 +80,11 @@ jobs:
         # steps, whose logs print it, so the secret ones are masked.
         run: |
           export POSTGRES_USER=ci POSTGRES_DB=ci TS_PUBLIC_URL=http://127.0.0.1:8080
-          export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+          POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+          export POSTGRES_PASSWORD
           export TS_DATABASE_URL="postgres://ci:${POSTGRES_PASSWORD}@db:5432/ci?sslmode=disable"
-          export TS_CREDENTIAL_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+          TS_CREDENTIAL_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+          export TS_CREDENTIAL_ENCRYPTION_KEY
           for name in POSTGRES_PASSWORD TS_CREDENTIAL_ENCRYPTION_KEY; do
             echo "::add-mask::${!name}"
           done
