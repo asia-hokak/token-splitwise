@@ -815,6 +815,7 @@ func TestPasswordRoutesAllowOneKDFPerClientIP(t *testing.T) {
 	}
 	waiting := make(chan *httptest.ResponseRecorder, 1)
 	go func() { waiting <- call("192.0.2.1", principal{}, "/auth/login", loginBody) }()
+	waitKDFRefs(t, h.svc, "192.0.2.1", 2)
 	want(t, call("192.0.2.2", principal{}, "/auth/login", loginBody), http.StatusOK)
 	select {
 	case rec := <-waiting:

@@ -60,6 +60,26 @@ func kdfService(slots int) *Service {
 	return &Service{kdfSlots: make(chan struct{}, slots), kdfByIP: map[string]*kdfIP{}}
 }
 
+func waitKDFRefs(t *testing.T, s *Service, clientIP string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s.kdfMu.Lock()
+		got := 0
+		if ip := s.kdfByIP[clientIP]; ip != nil {
+			got = ip.refs
+		}
+		s.kdfMu.Unlock()
+		if got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s has %d KDF holders and waiters, want %d", clientIP, got, want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestKDFWaitIsBounded(t *testing.T) {
 	setKDFWait(t, 50*time.Millisecond)
 	s := kdfService(1)
@@ -88,6 +108,7 @@ func TestKDFOneSlotPerClientIP(t *testing.T) {
 	}
 	second := make(chan error, 1)
 	go func() { second <- s.acquireKDF(ctx, "192.0.2.1") }()
+	waitKDFRefs(t, s, "192.0.2.1", 2)
 	select {
 	case err := <-second:
 		t.Fatalf("second acquire from the same IP returned %v while the first held its slot", err)
