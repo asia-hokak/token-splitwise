@@ -222,6 +222,8 @@ export function usePalette(actions: { toggleSidebar?: () => void } = {}) {
   return open
 }
 
+// Painted as OpenCode's text field (text-input.css), so it shows on bg-deep in
+// both modes.
 export function PaletteButton(props: {
   onOpen: () => void
   keys: string[]
@@ -236,7 +238,7 @@ export function PaletteButton(props: {
         .replace('Command', 'Meta')
         .replace(' ', '+')}
       onClick={props.onOpen}
-      class='flex h-8 items-center gap-2 rounded-[6px] bg-v2-background-bg-layer-01 px-3 text-[13px] text-v2-text-text-muted hover:bg-v2-background-bg-layer-02 sm:w-full sm:max-w-80'
+      class='flex h-8 items-center gap-2 rounded-[6px] bg-v2-background-bg-base px-3 text-[13px] text-v2-text-text-muted shadow-[var(--v2-elevation-input)] hover:shadow-[inset_0_0_0_100vmax_var(--v2-overlay-simple-overlay-hover),var(--v2-elevation-input)] sm:w-full sm:max-w-80'
     >
       <Icon name='magnifying-glass' />
       <span class='flex-1 text-start max-sm:sr-only'>Search</span>
