@@ -145,6 +145,31 @@ describe.skipIf(!BASE)("what friends and fellow group members see", () => {
     TEST_TIMEOUT_MS,
   );
 
+  const foreignGroup = async () => must(await call("POST", "/groups", { session: friend.session, body: { name: "e2e foreign" } }), 201, "create group").id;
+  const formerGroup = async (remover: User) => {
+    const id = must(await call("POST", "/groups", { session: host.session, body: { name: "e2e former" } }), 201, "create group").id;
+    must(await call("POST", `/groups/${id}/members`, { session: host.session, body: { user_id: owner.id } }), 201, "add owner");
+    must(await call("DELETE", `/groups/${id}/members/${owner.id}`, { session: remover.session }), 204, "take owner out");
+    return id;
+  };
+
+  test.each([
+    ["a group the owner was never in", async () => [await foreignGroup()]],
+    ["a group the owner left", async () => [await formerGroup(owner)]],
+    ["a group the owner was removed from", async () => [await formerGroup(host)]],
+    ["a foreign group next to the owner's own", async () => [groupId, await foreignGroup()]],
+  ])(
+    "a PATCH whose visible_group_ids names %s is 400 validation_failed and leaves visibility and visible_group_ids unchanged",
+    async (_, groupIds) => {
+      const id = await provider({ visibility: "groups", visible_group_ids: [groupId] });
+      const res = await call("PATCH", `/providers/${id}`, { session: owner.session, body: { visible_group_ids: await groupIds() } });
+      expectRejected(res, 400, "validation_failed");
+      const after = must(await call("GET", `/providers/${id}`, { session: owner.session }), 200, "get provider");
+      expect({ visibility: after.visibility, visible_group_ids: after.visible_group_ids }).toEqual({ visibility: "groups", visible_group_ids: [groupId] });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   const viaOf = async (viewer: User, providerId: string, path = "/borrow") =>
     (await seenBy(viewer, providerId, path)).map((b: Json) => ({ type: b.via?.type, id: b.via?.id }));
   const theOwner = () => [{ type: "user", id: owner.id }];
