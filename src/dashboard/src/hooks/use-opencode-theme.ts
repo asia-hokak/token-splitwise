@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { unwrap } from '@token-splitwise/sdk'
 import { api } from '@/lib/api'
@@ -36,4 +36,15 @@ export function useOpenCodeTheme() {
   useEffect(() => {
     if (data) setOpenCode(openCodeTheme(data))
   }, [data, setOpenCode])
+}
+
+// For the sign-in and sign-up pages, which every route to another account
+// passes through: whoever signs in next may not be whoever OpenCode reported
+// for. A layout effect, so the page never paints in the old theme.
+export function useForgetOpenCodeTheme() {
+  const { setOpenCode } = useTheme()
+  useLayoutEffect(
+    () => setOpenCode(openCodeTheme({ theme: null, mode: null })),
+    [setOpenCode]
+  )
 }

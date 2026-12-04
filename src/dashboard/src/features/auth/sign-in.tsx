@@ -6,6 +6,7 @@ import { Loader2 } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { api, isStatus, isUnauthorized } from '@/lib/api'
 import { z } from '@/lib/zod'
+import { useForgetOpenCodeTheme } from '@/hooks/use-opencode-theme'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -43,6 +44,7 @@ type SignInForm = z.infer<typeof formSchema>
 
 export function SignIn() {
   const { redirect } = route.useSearch()
+  useForgetOpenCodeTheme()
   const finishSignIn = useFinishSignIn()
   const form = useForm<SignInForm>({
     resolver: zodResolver(formSchema),

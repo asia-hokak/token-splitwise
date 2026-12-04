@@ -6,6 +6,7 @@ import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 import { api, isInsecureOrigin, isStatus } from '@/lib/api'
 import { z } from '@/lib/zod'
+import { useForgetOpenCodeTheme } from '@/hooks/use-opencode-theme'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -54,6 +55,7 @@ type SignUpForm = z.infer<typeof formSchema>
 
 export function SignUp() {
   const { redirect } = route.useSearch()
+  useForgetOpenCodeTheme()
   const finishSignIn = useFinishSignIn()
   const form = useForm<SignUpForm>({
     resolver: zodResolver(formSchema),

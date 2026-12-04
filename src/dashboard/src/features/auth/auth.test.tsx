@@ -2,12 +2,16 @@ import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
 import { renderApp, testUser } from '@/test/render-app'
 import { setSecureContext } from '@/test/secure-context'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { ApiError } from '@token-splitwise/sdk'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { ApiError, type components } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { toast } from 'sonner'
 import { NetworkError } from '@/lib/api'
 import { safeRedirect } from '@/lib/session'
+import {
+  OPENCODE_MODE_STORAGE_KEY,
+  OPENCODE_PALETTE_STORAGE_KEY,
+} from '@/components/theme-provider'
 import { authErrorMessage } from './auth-form'
 
 type Route = (request: Request) => Response | Promise<Response>
@@ -785,5 +789,132 @@ describe('sign out', () => {
     screen.getByText(reason)
     expect(router.state.location.pathname).toBe('/lend')
     expect(queryClient.getQueryData(['me'])).toEqual(testUser)
+  })
+})
+
+describe('the theme followed from OpenCode', () => {
+  const bob = { ...testUser, id: 'u_2', handle: 'bob', display_name: 'Bob' }
+  const dracula = () =>
+    Response.json({
+      theme: 'dracula',
+      mode: 'dark',
+      updated_at: '2026-12-04T10:00:00Z',
+    })
+  const nothingReported = () =>
+    Response.json({ theme: null, mode: null, updated_at: null })
+
+  const followed = () => [
+    document.documentElement.getAttribute('data-theme'),
+    localStorage.getItem(OPENCODE_PALETTE_STORAGE_KEY),
+    localStorage.getItem(OPENCODE_MODE_STORAGE_KEY),
+  ]
+  const followingDracula = () =>
+    waitFor(() => expect(followed()).toEqual(['dracula', 'dracula', 'dark']))
+
+  test('signing out forgets it, so the next account never sees it', async () => {
+    let user: components['schemas']['User'] | null = testUser
+    let releaseBob = () => {}
+    routes({
+      'GET /api/me': () => (user ? Response.json(user) : unauthorized()),
+      'GET /api/me/preferences': () =>
+        user === testUser
+          ? dracula()
+          : new Promise<Response>((resolve) => {
+              releaseBob = () => resolve(nothingReported())
+            }),
+      'POST /api/auth/logout': () => {
+        user = null
+        return new Response(null, { status: 204 })
+      },
+      'POST /api/auth/login': () => {
+        user = bob
+        return Response.json({ expires_at: '2026-12-31T00:00:00Z', user })
+      },
+    })
+    renderApp('/lend')
+    await followingDracula()
+    const seen: (string | null)[] = []
+    const observer = new MutationObserver(() =>
+      seen.push(document.documentElement.getAttribute('data-theme'))
+    )
+    observer.observe(document.documentElement, {
+      attributeFilter: ['data-theme'],
+    })
+
+    fireEvent.keyDown(screen.getByRole('button', { name: /Alice/ }), {
+      key: 'Enter',
+    })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
+    await screen.findByRole('heading', { level: 1, name: 'Sign in' })
+    expect(followed()).toEqual([null, null, null])
+
+    fillSignIn('bob', 'secret-password')
+    await screen.findByText('@bob')
+    expect(followed()).toEqual([null, null, null])
+    await act(async () => releaseBob())
+    await waitFor(() => expect(seen.length).toBeGreaterThan(0))
+    observer.disconnect()
+    expect(seen).not.toContain('dracula')
+    expect(followed()).toEqual([null, null, null])
+  })
+
+  test.each([
+    ['/lend', 'Sign in'],
+    ['/sign-in', 'Sign in'],
+    ['/sign-up', 'Create an account'],
+  ])(
+    'a session that ended elsewhere is forgotten on reaching %s',
+    async (path, heading) => {
+      localStorage.setItem(OPENCODE_PALETTE_STORAGE_KEY, 'dracula')
+      localStorage.setItem(OPENCODE_MODE_STORAGE_KEY, 'dark')
+      routes({ 'GET /api/me': unauthorized })
+      renderApp(path)
+
+      await screen.findByRole('heading', { level: 1, name: heading })
+      expect(followed()).toEqual([null, null, null])
+    }
+  )
+
+  test('an expired session forgets it', async () => {
+    routes({
+      'GET /api/me': () => Response.json(testUser),
+      'GET /api/me/preferences': dracula,
+    })
+    const { queryClient } = renderApp('/lend')
+    await followingDracula()
+    routes({ 'GET /api/me': unauthorized })
+
+    await act(async () => {
+      await queryClient
+        .fetchQuery({
+          queryKey: ['a'],
+          queryFn: () =>
+            Promise.reject(new ApiError(401, 'unauthenticated', 'Expired.')),
+        })
+        .catch(() => {})
+    })
+
+    await screen.findByRole('heading', { level: 1, name: 'Sign in' })
+    expect(followed()).toEqual([null, null, null])
+  })
+
+  test('logging out other sessions keeps it', async () => {
+    routes({
+      'GET /api/me': () => Response.json(testUser),
+      'GET /api/me/preferences': dracula,
+      'POST /api/auth/logout-all': () => new Response(null, { status: 204 }),
+    })
+    renderApp('/settings')
+    await followingDracula()
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Log out other sessions' })
+    )
+    const confirm = await screen.findByRole('alertdialog')
+    fireEvent.click(
+      within(confirm).getByRole('button', { name: 'Log out others' })
+    )
+    await screen.findByText('Signed out of every other session.')
+    expect(followed()).toEqual(['dracula', 'dracula', 'dark'])
   })
 })
