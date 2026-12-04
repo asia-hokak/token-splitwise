@@ -640,9 +640,9 @@ func (s *Service) CredentialProblem(ctx context.Context, providerID string, expi
 		if expired {
 			body = name + "'s sign-in expired. Open OpenCode to renew it."
 		}
-		// No subject: the contract's notification subjects do not include providers.
 		return storage.InsertNotification(ctx, tx, storage.Notification{
 			UserID: ownerID, Kind: "provider_credential_problem", Title: "Provider needs attention", Body: body,
+			SubjectType: "provider", SubjectID: providerID,
 		})
 	})
 }

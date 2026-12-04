@@ -366,6 +366,10 @@ func TestCredentialProblemNotifiesTheOwnerOnce(t *testing.T) {
 	if got := notices(); got != refused {
 		t.Fatalf("after two problems: %q", got)
 	}
+	var subjectType string
+	if err := f.pool.QueryRow(f.ctx, `SELECT subject_type FROM notifications WHERE subject_id = $1`, p.ID).Scan(&subjectType); err != nil || subjectType != "provider" {
+		t.Fatalf("subject_type = %q, %v", subjectType, err)
+	}
 
 	name := "Claude"
 	if _, err := f.s.updateProvider(f.ctx, alice, p.ID, providerUpdate{DisplayName: &name}); err != nil {
