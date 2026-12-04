@@ -18,7 +18,8 @@ readonly DEFAULT_MAX_DURATION=15m
 
 usage() {
   cat <<EOF
-Usage: tests/scripts/e2e-env.sh [--with-rate-limit] [--no-dashboard | --dns-stub] [--restart-with-new-key]
+Usage: tests/scripts/e2e-env.sh [--with-rate-limit] [--no-dashboard | --dashboard-dir <dir> | --dns-stub]
+                               [--restart-with-new-key]
                                [--https-public-url | --tls] [--trusted-proxies <list>]
                                <server-worktree> -- <command...>
 
@@ -43,6 +44,10 @@ Command and working directory:
                         tests/scripts/e2e-env.sh <wt> -- env TS_E2E_RATE_LIMIT=1 ${RATE_LIMIT_CMD[*]}
   --no-dashboard      start the server with TS_DASHBOARD_DIR empty (API only): no synthetic
                       dashboard, TS_E2E_DASHBOARD_MARKER unset, TS_E2E_NO_DASHBOARD=1 exported
+  --dashboard-dir <dir>
+                      serve <dir> as the dashboard (TS_DASHBOARD_DIR=<dir>) instead of the
+                      synthetic one, e.g. a real build in src/dashboard/dist; it must hold an
+                      index.html. TS_E2E_DASHBOARD_MARKER and TS_E2E_NO_DASHBOARD are unset
   --dns-stub          DNS-rebinding mode, implies --no-dashboard. Builds both binaries with
                       CGO_ENABLED=0 and runs them in $PG_IMAGE containers on a fresh
                       --internal Docker network (no route out): ts-test-dns-<id> runs
@@ -84,7 +89,8 @@ Exported to the command:
   TS_E2E_DASHBOARD_MARKER random hex in the synthetic dashboard the server serves
                           (TS_DASHBOARD_DIR=<runtime>/dashboard, a single index.html with
                           <meta name="ts-e2e-dashboard" content="<marker>">), so a test can
-                          tell the SPA fallback from a JSON 404. Unset with --no-dashboard.
+                          tell the SPA fallback from a JSON 404. Unset with --no-dashboard or
+                          --dashboard-dir.
   TS_E2E_NO_DASHBOARD     1 with --no-dashboard or --dns-stub, else unset
   TS_E2E_DNS_STUB_URL     with --dns-stub, http://<ip>:8053 of the stub's stats endpoint
   TS_E2E_UPSTREAM_HEADER_TIMEOUT_S, TS_E2E_UPSTREAM_IDLE_TIMEOUT_S, TS_E2E_UPSTREAM_MAX_DURATION_S
@@ -101,8 +107,8 @@ Exported to the command:
 
 Server environment: only PATH, HOME, the TS_* settings generated here (a fresh random
 credential key, loopback ports, debug logging, no TLS unless --tls, the synthetic dashboard unless
---no-dashboard, the mock upstream allowed over plain http unless --dns-stub, upstream limits
-TS_UPSTREAM_HEADER_TIMEOUT=$DEFAULT_HEADER_TIMEOUT, TS_UPSTREAM_IDLE_TIMEOUT=$DEFAULT_IDLE_TIMEOUT and
+--no-dashboard or --dashboard-dir, the mock upstream allowed over plain http unless --dns-stub,
+upstream limits TS_UPSTREAM_HEADER_TIMEOUT=$DEFAULT_HEADER_TIMEOUT, TS_UPSTREAM_IDLE_TIMEOUT=$DEFAULT_IDLE_TIMEOUT and
 TS_UPSTREAM_MAX_DURATION=$DEFAULT_MAX_DURATION unless set in your environment) and any other
 TS_* variable already in your environment that this script does not set itself, so a
 test-only server flag can be added without editing this script.
@@ -113,8 +119,9 @@ The key and the database password are never printed or written to disk.
 
 Environment knobs:
   TS_E2E_ALLOW_MULTI_FILE=1
-                          skip the one-file check, for a deliberate multi-file run that
-                          stays under the registration limit
+                          skip the one-file check, for a deliberate run that stays under
+                          the registration limit: several files, or a command that runs
+                          no test file
   TS_E2E_SKIP_FIXTURES=1  do not apply $FIXTURE (for a server that does not
                           create the schema on start)
   TS_UPSTREAM_HEADER_TIMEOUT, TS_UPSTREAM_IDLE_TIMEOUT, TS_UPSTREAM_MAX_DURATION
@@ -152,6 +159,7 @@ new_key=0
 https_public_url=0
 tls=0
 trusted_proxies=""
+dashboard_dir=""
 worktree=""
 cmd=()
 while (($#)); do
@@ -167,6 +175,12 @@ while (($#)); do
     --no-dashboard)
       no_dashboard=1
       shift
+      ;;
+    --dashboard-dir)
+      (($# >= 2)) || usage_error "--dashboard-dir needs a <dir>"
+      [[ -f $2/index.html ]] || usage_error "--dashboard-dir has no index.html: $2"
+      dashboard_dir=$(cd -- "$2" && pwd -P)
+      shift 2
       ;;
     --dns-stub)
       dns_stub=1
@@ -205,6 +219,7 @@ while (($#)); do
   esac
 done
 [[ -n $worktree ]] || usage_error "missing <server-worktree>"
+[[ -z $dashboard_dir ]] || ((!no_dashboard)) || usage_error "--dashboard-dir cannot be combined with --no-dashboard or --dns-stub"
 ((!(new_key && dns_stub))) || usage_error "--restart-with-new-key cannot be combined with --dns-stub"
 ((!(tls && dns_stub))) || usage_error "--tls cannot be combined with --dns-stub: the certificate is for 127.0.0.1"
 ((!(tls && https_public_url))) || usage_error "--tls cannot be combined with --https-public-url: each tests one HSTS trigger alone"
@@ -410,9 +425,8 @@ if ((tls)); then
   curl_tls=(--cacert "$tls_cert")
 fi
 
-dashboard_dir=""
 dashboard_marker=""
-if ((!no_dashboard)); then
+if ((!no_dashboard)) && [[ -z $dashboard_dir ]]; then
   dashboard_marker=$(rand_hex 16)
   dashboard_dir=$RUNTIME_DIR/dashboard
   mkdir -- "$dashboard_dir"
@@ -508,7 +522,7 @@ if ((https_public_url)); then export TS_E2E_HTTPS_PUBLIC_URL=1; else unset TS_E2
 if ((tls)); then export TS_E2E_TLS_CA=$tls_cert; else unset TS_E2E_TLS_CA; fi
 if ((no_dashboard)); then
   export TS_E2E_NO_DASHBOARD=1
-else
+elif [[ -n $dashboard_marker ]]; then
   export TS_E2E_DASHBOARD_MARKER=$dashboard_marker
 fi
 cd -- "$ROOT"
