@@ -473,6 +473,19 @@ describe.skipIf(!BASE)("accounting", () => {
   );
 
   test(
+    "a borrowed request that cannot be valued is in the lender's unresolved_count and never counted as zero for them",
+    async () => {
+      const { lender } = await pair();
+      const before = await balances(lender);
+      const { borrower, seen } = await borrowOnce(UNPRICED_MODEL, MIXED_USAGE);
+      const ev = await newUsageEvent(borrower, seen);
+      expect(ev.resolution).toBe("unresolved_pricing");
+      await expectNotCountedAsZero(lender, ev, before);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "own-provider usage that cannot be valued is not in the owner's unresolved_count",
     async () => {
       const owner = await newUser();
