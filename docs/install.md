@@ -187,6 +187,10 @@ With a session token set, the dashboard follows the theme and light or dark mode
 by the TUI (its `/theme` choice) or the desktop app (its saved theme); it does not follow the web
 UI's.
 
+The desktop app's command palette (Ctrl+K or Ctrl+Shift+P; ⌘ on macOS) has **Open Token
+Splitwise dashboard**, which opens the server's dashboard in your browser. It has no shortcut;
+give it one in Settings › Shortcuts.
+
 To give the OpenCode service the environment variables, run
 `opencode service set env <name> <value>` for each, or set them in the environment the service
 starts with, then run `opencode service restart`. `XDG_DATA_HOME` must be the same for the TUI
