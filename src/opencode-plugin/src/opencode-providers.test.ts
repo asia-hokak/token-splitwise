@@ -893,21 +893,52 @@ describe('lend: share a provider from OpenCode', () => {
     }
   )
 
-  test('reusing a registered Codex provider remembers it, so keep-fresh sends the current sign-in', async () => {
-    const existing = registered({
+  const CODEX_TWIN = {
+    ...registered({
       kind: 'chatgpt_codex',
       display_name: 'OpenAI',
       models: ['gpt-a'],
       visibility: 'private',
       subscription: true,
       credential_type: 'oauth',
+    }),
+    id: 'p-old',
+  }
+
+  test('reusing a registered Codex provider says this sign-in will replace its own', async () => {
+    const result = await run(
+      ['Share a provider from OpenCode', 'OpenAI', undefined],
+      server([CODEX_TWIN])
+    )
+
+    expect(
+      result.shown.find((shown) => shown.title === 'Already registered')
+    ).toMatchObject({
+      message: `OpenAI (chatgpt_codex) is already on ${ORIGIN}. Use the existing one? This computer's ChatGPT sign-in will replace the one this provider has, and is kept fresh from here.`,
     })
+  })
+
+  test('reusing a registered Codex provider and then cancelling leaves its sign-in alone', async () => {
     const result = await run(
       ['Share a provider from OpenCode', 'OpenAI', true, undefined],
-      server([{ ...existing, id: 'p-old' }])
+      server([CODEX_TWIN])
     )
 
     expect(result.creates).toEqual([])
+    expect(result.stored.get('keep-fresh')).toBeUndefined()
+  })
+
+  test('reusing a registered Codex provider remembers it once shared, so keep-fresh sends the current sign-in', async () => {
+    const result = await run(
+      ['Share a provider from OpenCode', 'OpenAI', true, ...SHARE_FLOW],
+      server([CODEX_TWIN])
+    )
+
+    expect(result.creates).toEqual([])
+    const share = posts(result.requests).find((request) =>
+      request.url.endsWith('/shares')
+    )
+    expect((await body(share)).provider_id).toBe('p-old')
     expect(result.stored.get('keep-fresh')).toEqual({
       logins: [
         { origin: ORIGIN, provider: 'p-old', credential: 'cred_openai' },
