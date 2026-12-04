@@ -74,7 +74,10 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
     )
     return
   }
-  if (item.share?.status === 'scheduled') {
+  if (
+    item.share?.status === 'scheduled' &&
+    item.share.approval_mode === 'auto'
+  ) {
     info(
       ui,
       `${providerName(item)} starts ${startDay(item.share)}`,
@@ -348,7 +351,10 @@ export function forGroup(name: string | undefined): string {
 function accessLabel(item: Borrowable): string {
   if (item.usable) return 'ready'
   if (item.pending_request_id !== undefined) return 'requested'
-  if (item.share?.status === 'scheduled') return 'scheduled'
+  if (item.share?.status === 'scheduled')
+    return item.share.approval_mode === 'ask'
+      ? 'scheduled, on request'
+      : 'scheduled'
   if (item.share && item.share.status !== 'active')
     return `${item.share.status}, Ask`
   if (item.share?.approval_mode === 'ask') return 'on request'

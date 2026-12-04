@@ -74,6 +74,7 @@ const pending = item({
 const scheduled = item({
   share: share({
     status: 'scheduled',
+    approval_mode: 'auto',
     terms: { ...share().terms, starts_at: '2026-12-20T09:30:00Z' },
   }),
   remaining: { amount: '10', currency: 'USD' },
@@ -257,7 +258,7 @@ describe('/borrow', () => {
     expect(option?.footer).toBe('scheduled')
   })
 
-  test('says when a scheduled share starts instead of asking for it again', async () => {
+  test('says when a scheduled auto share starts instead of offering Ask', async () => {
     const { ctx, shown, toasts } = fakeContext(['Bob Anthropic'])
     const { fetchImpl, requests } = server([scheduled])
 
@@ -272,6 +273,36 @@ describe('/borrow', () => {
         variant: 'info',
       },
     ])
+  })
+
+  test('offers Ask on a scheduled ask share, starting from its terms', async () => {
+    const { ctx, shown, toasts } = fakeContext([
+      'Bob Anthropic',
+      'Claude Sonnet 4.5',
+      '7 days',
+      '$10.00',
+      true,
+    ])
+    const { fetchImpl, requests } = server([
+      { ...scheduled, share: { ...scheduled.share!, approval_mode: 'ask' } },
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    const [option] = shown[0]?.options ?? []
+    expect(option?.description).toStartWith(
+      'from Bob · starts 2026-12-20 09:30 UTC ·'
+    )
+    expect(option?.footer).toBe('scheduled, on request')
+    expect(shown[1]?.current).toEqual(['claude-sonnet-4-5'])
+    expect(await posts(requests)[0]!.json()).toMatchObject({
+      provider_id: 'prov_1',
+      terms: {
+        models: ['claude-sonnet-4-5'],
+        usd_limit: { amount: '10', currency: 'USD' },
+      },
+    })
+    expect(toasts.map((toast) => toast.title)).toEqual(['Request sent'])
   })
 
   test('does not ask again while a request is pending', async () => {
