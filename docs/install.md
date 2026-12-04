@@ -158,11 +158,20 @@ warning, if it is a symlink, is owned by another user, can be read or changed by
 
 ### Desktop app and web UI
 
-The OpenCode desktop app and web UI load only the provider: the shared models work there, but
-`/borrow`, `/lend`, `/splitwise`, `/friends`, toasts and notifications are TUI-only. Set the plugin up in
-the TUI, or with the environment variables or the settings file. The provider rereads the
-settings every 30 seconds, so a saved change reaches the GUI within about 30 s without a
-restart.
+The OpenCode web UI loads only the provider: the shared models work there. The desktop app also
+shows notifications and configuration warnings as toasts. `/borrow`, `/lend`, `/splitwise` and
+`/friends` are TUI-only in both. Set the plugin up in the TUI, or with the environment variables
+or the settings file. The provider rereads the settings every 30 seconds, so a saved change
+reaches the GUI within about 30 s without a restart.
+
+In the desktop app, notifications need a session token. When the window opens, a toast counts
+the unread ones, if any; then they arrive as toasts, several within half a second as one, as in
+the TUI. A share request also plays the app's notification sound, and raises a system
+notification while no app window has focus, as the app's notification settings allow. Those that
+arrived while the app was closed are counted, not shown one by one. Nothing is marked read. An
+expired session token stops notifications with one warning toast until a new one is saved. A
+configuration problem, such as no API key, an invalid setting, a refused key or an unreachable
+server, shows once as a warning toast, and again when the settings change.
 
 With a session token set, the dashboard follows the desktop app's saved theme and light or dark
 mode; it does not follow the web UI's.
@@ -180,7 +189,8 @@ added. In the TUI, `/borrow`, `/lend` and `/friends` then show "Token Splitwise 
 and the reason, and with a session token but no API key a toast says "To use models shared with
 you, add an API key in /splitwise → Settings." when the TUI starts and after each change in
 Settings; that check also warns if the server refuses the key or can't be reached. The desktop
-app and web UI show no message: the shared models are just missing.
+app shows the reason as a warning toast. The web UI shows no message: the shared models are just
+missing.
 
 | Command | Does |
 |---|---|
