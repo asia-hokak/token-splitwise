@@ -1,12 +1,16 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import {
   BASE,
+  INPUT_TOKEN_NANO,
   type Json,
+  PRICED_MODEL,
   type Pair,
   TEST_TIMEOUT_MS,
+  borrowPriced,
   call,
   chat,
   createMockProvider,
+  createShare,
   expectRejected,
   friendsPair,
   getShare,
@@ -14,8 +18,10 @@ import {
   mockUpstream,
   must,
   nano,
+  poll,
   sendShareRequest,
   upstreamCalls,
+  usd,
 } from "../../e2e/helpers";
 import { modelRows, slash } from "./helpers";
 
@@ -170,6 +176,32 @@ describe.skipIf(!BASE)("/lend against the server", () => {
       expect(share.terms.models).toEqual([COUNTER_MODEL]);
       expect(nano(share.terms.usd_limit)).toBe(1_250_000_000n);
       expect(Date.parse(share.terms.ends_at)).toBe(ends);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "Modify raises the USD limit of an exhausted share: it is active again, keeps its other terms, and serves requests",
+    async () => {
+      const { provider } = await createMockProvider(pair.lender, [PRICED_MODEL]);
+      const endsAt = new Date(Date.now() + 2 * DAY_MS).toISOString();
+      const limit = 1_000_000_000n;
+      const terms = { models: [PRICED_MODEL], ends_at: endsAt, usd_limit: usd(limit), request_limit: 100, max_output_tokens: 16 };
+      const share = await createShare(pair.lender, provider.id, pair.borrower, terms);
+      await borrowPriced(pair.borrower, share.id, { prompt_tokens: Number(limit / INPUT_TOKEN_NANO), completion_tokens: 0 });
+      await poll("share exhausted", () => shareStatus(share.id), (status) => status === "exhausted");
+
+      const row = `${provider.display_name} → ${borrowerName}`;
+      const modified = await slash(pair.lender, "lend", ["Your shares", row, "Modify", "All models", "Keep current end", "20", true]);
+      expect(modified.toasts.map((t) => t.title)).toEqual(["Share updated"]);
+      expect(modified.toasts[0]?.message).toStartWith(`${row} is now active: `);
+
+      const after = await getShare(pair.lender, share.id);
+      expect(after.status).toBe("active");
+      expect(nano(after.terms.usd_limit)).toBe(20_000_000_000n);
+      expect(Date.parse(after.terms.ends_at)).toBe(Date.parse(endsAt));
+      expect(after.terms).toMatchObject({ models: [PRICED_MODEL], request_limit: 100, max_output_tokens: 16 });
+      must(await chat(pair.borrower.key, `${share.id}/${PRICED_MODEL}`), 200, "chat after Modify");
     },
     TEST_TIMEOUT_MS,
   );
