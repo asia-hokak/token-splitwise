@@ -1330,7 +1330,9 @@ components:
             message: { type: string, description: Human-readable. Never contains secrets or internals. }
             fields:
               type: object
-              description: Per-field validation messages.
+              description: |
+                Per-field validation messages, keyed by the rejected request field's name, a dotted
+                path for a nested field (`grantee.id`), or the query parameter's name.
               additionalProperties: { type: string }
 
     Page:

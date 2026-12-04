@@ -807,7 +807,10 @@ export interface components {
                 code: string;
                 /** @description Human-readable. Never contains secrets or internals. */
                 message: string;
-                /** @description Per-field validation messages. */
+                /**
+                 * @description Per-field validation messages, keyed by the rejected request field's name, a dotted
+                 *     path for a nested field (`grantee.id`), or the query parameter's name.
+                 */
                 fields?: {
                     [key: string]: string;
                 };
