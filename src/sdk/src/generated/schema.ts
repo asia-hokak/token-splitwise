@@ -704,7 +704,10 @@ export interface paths {
          *     nothing and releases its reservation.
          *     Each user may have at most 16 requests in flight, and the server 512 in total; past
          *     either cap the answer is 429 `rate_limited` with Retry-After.
-         *     The body is forwarded to the upstream adapter; `stream: true` returns SSE. The server
+         *     The body is forwarded to the upstream adapter, except that the request's own
+         *     `max_tokens` and `max_completion_tokens` are replaced by its output cap (see
+         *     ShareTerms.max_output_tokens; with no share cap it is still the smaller of the two, or
+         *     4096); `stream: true` returns SSE. The server
          *     checks the share is active, the model is allowed and the remaining limit covers the
          *     reservation before forwarding, and cancels the upstream request on revoke, expiry or
          *     exhaustion. Removing a member from a group, or the member leaving, cancels that
@@ -956,7 +959,7 @@ export interface components {
             /** @description Absent means no USD cap. */
             usd_limit?: components["schemas"]["PositiveMoney"];
             request_limit?: number;
-            /** @description Per-request output cap; reduces limit overshoot. Each /v1 request's output cap is the smaller of its `max_tokens` and `max_completion_tokens` (4096 when it sends neither), lowered to this value; the upstream receives it as `max_completion_tokens` for `openai` and `max_tokens` otherwise. */
+            /** @description Per-request output cap; reduces limit overshoot. Each /v1 request's output cap is the smaller of its `max_tokens` and `max_completion_tokens` (4096 when it sends neither), lowered to this value; the upstream receives only the cap, as `max_completion_tokens` for `openai` and `max_tokens` otherwise; the request's own `max_tokens` and `max_completion_tokens` are not passed through. */
             max_output_tokens?: number;
             /** @description Must be models the provider lists; any other model is 400 `validation_failed`. */
             models: string[];
