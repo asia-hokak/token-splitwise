@@ -29,6 +29,7 @@ FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c86
 
 COPY --from=server /out/server /app/server
 COPY --from=dashboard /build/src/dashboard/dist /app/dashboard
+COPY --chmod=a=rX LICENSE THIRD_PARTY_NOTICES.md /app/licenses/
 
 ENV TS_DASHBOARD_DIR=/app/dashboard
 # All interfaces inside the container; host exposure is decided by the published port.
