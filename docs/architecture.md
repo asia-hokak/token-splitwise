@@ -16,7 +16,7 @@ store.
 |---|---|---|
 | Server | `src/server/` | main: `cmd/server` opens the database, applies migrations and serves every route below on one listener. `server healthcheck` probes `/healthz` and exits 0 or 1 |
 | Dashboard | `src/dashboard/` | main: sign-in, sign-up, Borrow, Lend, Splitwise, Notifications and Settings pages on a cookie session. [`deploy/Dockerfile`](../deploy/Dockerfile) builds it into `/app/dashboard` |
-| OpenCode plugin | `src/opencode-plugin/` | main: OpenCode provider `token-splitwise` pointed at `/v1`, its models read from `GET /v1/models` with a `tsk_` key; the server URL must be https unless loopback. TUI commands `/borrow`, `/lend` and `/splitwise`, and notification toasts from `/api/events`, use a session token |
+| OpenCode plugin | `src/opencode-plugin/` | main: OpenCode provider `token-splitwise` pointed at `/v1`, its models read from `GET /v1/models` with a `tsk_` key; the server URL must be https unless loopback. TUI commands `/borrow`, `/lend`, `/splitwise` and `/friends`, notification toasts from `/api/events` (also in the desktop app) and the theme report to `PUT /api/me/preferences` use a session token |
 | Shared SDK | `src/sdk/` | main: typed client generated from the contract, bigint money helpers, and an `/api/events` reader that resumes with `Last-Event-ID` |
 | Schema | `src/server/migrations/` | main: `0001` to `0007` |
 

@@ -119,9 +119,10 @@ In the OpenCode TUI, run `/splitwise` and choose Settings:
    is saved without being shown. The provider uses the API key.
 
 A pasted token or key is checked with the server before it is saved. Changes apply without
-restarting OpenCode; a toast says so if they could not. Forget saved settings revokes the API
-key this computer created (not a pasted one), signs the session out and deletes the settings
-file.
+restarting OpenCode: a toast gives the provider's model count, or says why it has no models. If
+the provider could not be reloaded, the toast says so and it retries within about 30 s; if the
+server half did not answer, restart OpenCode. Forget saved settings revokes the API key this
+computer created (not a pasted one), signs the session out and deletes the settings file.
 
 OpenCode returns provider settings, including the API key, to any client authenticated to the
 OpenCode server.
@@ -152,9 +153,12 @@ server URL in effect is the one it was saved with. Secrets are never read from
 
 Settings saves to `$XDG_DATA_HOME/token-splitwise/plugin.json`, or to
 `~/.local/share/token-splitwise/plugin.json` when `XDG_DATA_HOME` is unset or not an absolute
-path. The file is written with mode 0600 in a 0700 directory. The plugin ignores it, with a
-warning, if it is a symlink, is owned by another user, can be read or changed by other users
-(`chmod 600` fixes that), or is larger than 16 KiB.
+path. The file is written with mode 0600 in a 0700 directory. The plugin ignores it if it is not
+a regular file (a symlink, for example), is owned by another user, can be read or changed by
+other users (`chmod 600` fixes that), is larger than 16 KiB, cannot be read, is not valid JSON,
+or has an unsupported version or a field of the wrong type. A warning toast names the file and
+the reason: in the TUI when it starts, on each command and when Settings opens; in the desktop
+app once, as a configuration warning. The web UI shows none.
 
 ### Desktop app and web UI
 
@@ -168,13 +172,15 @@ In the desktop app, notifications need a session token. When the window opens, a
 the unread ones, if any; then they arrive as toasts, several within half a second as one, as in
 the TUI. A share request also plays the app's notification sound, and raises a system
 notification while no app window has focus, as the app's notification settings allow. Those that
-arrived while the app was closed are counted, not shown one by one. Nothing is marked read. An
-expired session token stops notifications with one warning toast until a new one is saved. A
-configuration problem, such as no API key, an invalid setting, a refused key or an unreachable
-server, shows once as a warning toast, and again when the settings change.
+arrived while the app was closed are counted, not shown one by one. Nothing is marked read.
+Notifications stop for the same reasons as in the TUI, with one warning toast, until another
+session token or server is saved. A configuration problem, such as no API key, an invalid
+setting, a refused key or an unreachable server, shows once as a warning toast, and again when
+the settings change.
 
-With a session token set, the dashboard follows the desktop app's saved theme and light or dark
-mode; it does not follow the web UI's.
+With a session token set, the dashboard follows the theme and light or dark mode last reported
+by the TUI (its `/theme` choice) or the desktop app (its saved theme); it does not follow the web
+UI's.
 
 To give the OpenCode service the environment variables, run
 `opencode service set env <name> <value>` for each, or set them in the environment the service
@@ -185,12 +191,14 @@ and the service, or they use different settings files.
 
 The provider `token-splitwise` offers the models `GET /v1/models` returns, a borrowed one as
 `token-splitwise/<share_id>/<model>`. Without the API key or with an invalid setting it is not
-added. In the TUI, `/borrow`, `/lend` and `/friends` then show "Token Splitwise is not set up:"
-and the reason, and with a session token but no API key a toast says "To use models shared with
-you, add an API key in /splitwise → Settings." when the TUI starts and after each change in
-Settings; that check also warns if the server refuses the key or can't be reached. The desktop
-app shows the reason as a warning toast. The web UI shows no message: the shared models are just
-missing.
+added. With a session token but no API key, the TUI shows the toast "To use models shared with
+you, add an API key in /splitwise → Settings." when it starts and after each change in Settings;
+that check also warns if the server refuses the key or can't be reached. The desktop app shows
+the reason as a warning toast. The web UI shows no message: the shared models are just missing.
+
+If the model set for the agent or in `opencode.json` is a `token-splitwise` model missing from
+the list, OpenCode uses another model without saying so; the TUI then shows a warning toast,
+once per session, naming both.
 
 | Command | Does |
 |---|---|
@@ -199,11 +207,20 @@ missing.
 | `/splitwise` | Shows balances, recent expenses and Activity (your recent notifications, without marking them read), records a payment to a friend or to a member of a group you owe, and confirms or rejects one to you. Settings is here too |
 | `/friends` | Accepts or declines a friend request, sends one by handle and removes a friend. Lists your groups and their members, adds a friend to a group, removes a member or leaves, and creates a group |
 
-A command that fails shows one error toast saying why. Notifications arrive as toasts, several
-within half a second as one. The first start toasts the number of unread ones; later starts
-toast those that arrived while OpenCode was closed. Nothing is marked read. A dropped stream
-reconnects; an expired session token stops notifications with one warning toast until a new
-token is saved in Settings or OpenCode restarts.
+Without a server or a session token, or with an invalid setting, `/borrow`, `/lend` and
+`/friends` show no error: they open a menu titled with what is missing ("Token Splitwise is not
+set up:" and the reason, or "Token Splitwise has no session token yet.") whose one item opens
+Settings. `/splitwise` always opens; until the server accepts the session token, its only item
+is Settings. Any other failure of a command shows one error toast saying why.
+
+Notifications need a session token: with a server set but no token, a warning toast says
+"Token Splitwise notifications are off" when the TUI starts and after each change in Settings.
+They arrive as toasts, several within half a second as one. The first start toasts the number
+of unread ones; later starts toast those that arrived while OpenCode was closed. Nothing is
+marked read. A dropped stream, a server error, a 408 or a 429 reconnects with backoff. Any other
+4xx stops notifications with one warning toast saying why: the session token expired or was
+revoked (401, 403), the server has no event stream (404, 405), or another HTTP status. They
+start again after any change in Settings, or when OpenCode restarts.
 
 ## Environment variables
 
