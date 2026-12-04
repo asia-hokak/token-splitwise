@@ -4,6 +4,7 @@ import {
   PRICED_MODEL,
   TEST_TIMEOUT_MS,
   balances,
+  borrowPriced,
   call,
   chat,
   expectFinal,
@@ -16,10 +17,8 @@ import {
   netWith,
   once,
   poll,
-  resolvedUsageEvent,
   upstreamCalls,
   usageEvents,
-  usageIds,
   type Json,
   type Pair,
   type ShareTerms,
@@ -48,11 +47,8 @@ async function ledger(p: Pair, eventId: string) {
 // A fresh pair, so the one priced request is the whole debt between them.
 async function incurThenStop(terms: Partial<ShareTerms>, stop: (p: Pair, lent: Json) => Promise<void>) {
   const p = await friendsPair();
-  (await mockUpstream()).setScenario(PRICED_MODEL, { usage: USAGE });
   const lent = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL], ...terms });
-  const seen = await usageIds(p.borrower);
-  must(await chat(p.borrower.key, `${lent.share.id}/${PRICED_MODEL}`), 200, "priced request");
-  const ev = await resolvedUsageEvent(p.borrower, seen, PRICED_MODEL);
+  const ev = await borrowPriced(p.borrower, lent.share.id, USAGE);
   const before = await poll("the usage to reach both balances", () => ledger(p, ev.id), (l) => l.borrowerNet !== 0n && l.lenderNet !== 0n);
   await stop(p, lent);
   return { p, lent, ev, before, after: await ledger(p, ev.id) };

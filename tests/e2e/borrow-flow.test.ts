@@ -2,10 +2,13 @@ import { describe, expect, test } from "bun:test";
 import {
   BASE,
   INPUT_TOKEN_NANO,
+  PRICED_COST,
   PRICED_MODEL,
+  PRICED_USAGE,
   PROBE_TERMS,
   TEST_TIMEOUT_MS,
   befriend,
+  borrowPriced,
   borrowRows,
   borrowableRemaining,
   call,
@@ -33,22 +36,12 @@ import {
   usageIds,
   usd,
   within,
-  type Pair,
 } from "./helpers";
 
 const CHAT_MODEL = "e2e-borrow-chat";
 const STREAM_MODEL = "e2e-borrow-stream";
 const UNSHARED_MODEL = "e2e-borrow-unshared";
 const LIMIT = 1_000_000_000n;
-const PRICED_INPUT_TOKENS = 10;
-const PRICED_COST = BigInt(PRICED_INPUT_TOKENS) * INPUT_TOKEN_NANO;
-
-async function pricedChat(p: Pair, shareId: string, promptTokens = PRICED_INPUT_TOKENS): Promise<void> {
-  (await mockUpstream()).setScenario(PRICED_MODEL, { usage: { prompt_tokens: promptTokens, completion_tokens: 0 } });
-  const seen = await usageIds(p.borrower);
-  must(await chat(p.borrower.key, `${shareId}/${PRICED_MODEL}`), 200, "priced request");
-  await resolvedUsageEvent(p.borrower, seen, PRICED_MODEL);
-}
 
 describe.skipIf(!BASE)("borrow flow", () => {
   const lender = once(newUser);
@@ -293,7 +286,7 @@ describe.skipIf(!BASE)("borrow flow", () => {
     async () => {
       const p = await friendsPair();
       const { share } = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL], usd_limit: usd(LIMIT) });
-      await pricedChat(p, share.id);
+      await borrowPriced(p.borrower, share.id, PRICED_USAGE);
       expect(await spentOf(p.lender, share.id)).toBe(PRICED_COST);
       expect(await borrowableRemaining(p.borrower, share.id)).toEqual(usd(LIMIT - PRICED_COST));
     },
@@ -308,7 +301,7 @@ describe.skipIf(!BASE)("borrow flow", () => {
       const { spent: reservation } = await probeReservation(p);
       const limit = 2n * reservation;
       const lent = await lend(p, [PRICED_MODEL], { ...PROBE_TERMS, usd_limit: usd(limit) });
-      mock.setScenario(PRICED_MODEL, { headerDelayMs: 3_000, usage: { prompt_tokens: PRICED_INPUT_TOKENS, completion_tokens: 0 } });
+      mock.setScenario(PRICED_MODEL, { headerDelayMs: 3_000, usage: PRICED_USAGE });
       const seen = await usageIds(p.borrower);
       const pending = openProbeStream(p.borrower.key, lent.share.id, AbortSignal.timeout(15_000));
       await poll("the stream reaching the upstream", async () => upstreamCalls(mock, lent.credential), (calls) => calls.length > 0);
@@ -329,7 +322,7 @@ describe.skipIf(!BASE)("borrow flow", () => {
     async () => {
       const p = await friendsPair();
       const { share } = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL], usd_limit: usd(LIMIT) });
-      await pricedChat(p, share.id, Number(LIMIT / INPUT_TOKEN_NANO) + 1);
+      await borrowPriced(p.borrower, share.id, { prompt_tokens: Number(LIMIT / INPUT_TOKEN_NANO) + 1, completion_tokens: 0 });
       expect(await spentOf(p.lender, share.id)).toBeGreaterThan(LIMIT);
       expect(await borrowableRemaining(p.borrower, share.id)).toEqual({ amount: "0", currency: "USD" });
     },

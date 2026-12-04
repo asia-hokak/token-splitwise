@@ -3,6 +3,7 @@ import type { MockUsage } from "../mocks/upstream";
 import {
   BASE,
   INPUT_TOKEN_NANO,
+  borrowPriced,
   type Json,
   OUTPUT_TOKEN_NANO,
   type Pair,
@@ -11,19 +12,15 @@ import {
   type User,
   balances,
   call,
-  chat,
   createMockProvider,
   createShare,
   friendsPair,
   listed,
-  mockUpstream,
   must,
   nano,
   netWith,
   newUser,
-  resolvedUsageEvent,
   usageEvents,
-  usageIds,
 } from "./helpers";
 
 const USAGE: MockUsage = { prompt_tokens: 300, completion_tokens: 40 };
@@ -46,13 +43,6 @@ describe.skipIf(!BASE)("provider subscription", () => {
     const { provider } = await createMockProvider(p.lender, [PRICED_MODEL], fields);
     const share = await createShare(p.lender, provider.id, p.borrower, { models: [PRICED_MODEL] });
     return { provider, share };
-  }
-
-  async function borrowPriced(p: Pair, shareId: string): Promise<Json> {
-    (await mockUpstream()).setScenario(PRICED_MODEL, { usage: USAGE });
-    const seen = await usageIds(p.borrower);
-    must(await chat(p.borrower.key, `${shareId}/${PRICED_MODEL}`), 200, `chat via ${shareId}`);
-    return resolvedUsageEvent(p.borrower, seen, PRICED_MODEL);
   }
 
   async function subscriptionNow(user: User, ids: string[]): Promise<unknown[]> {
@@ -105,11 +95,11 @@ describe.skipIf(!BASE)("provider subscription", () => {
     async (first, second) => {
       const p = await friendsPair();
       const { provider, share } = await lendWith(p, { subscription: first });
-      const before = await borrowPriced(p, share.id);
+      const before = await borrowPriced(p.borrower, share.id, USAGE);
       expect(before.subscription_equivalent).toBe(first);
 
       expect((await patchProvider(p.lender, provider.id, { subscription: second })).subscription).toBe(second);
-      const after = await borrowPriced(p, share.id);
+      const after = await borrowPriced(p.borrower, share.id, USAGE);
       expect(after.subscription_equivalent).toBe(second);
 
       expect(await subscriptionNow(p.borrower, [before.id, after.id])).toEqual([first, second]);
@@ -124,13 +114,13 @@ describe.skipIf(!BASE)("provider subscription", () => {
       const subscribed = await lendWith(p, { subscription: true });
       const ordinary = await lendWith(p, {});
 
-      const viaSubscription = await borrowPriced(p, subscribed.share.id);
+      const viaSubscription = await borrowPriced(p.borrower, subscribed.share.id, USAGE);
       expect(viaSubscription.subscription_equivalent).toBe(true);
       expect(nano(viaSubscription.cost)).toBe(COST);
       expect(netWith(await balances(p.borrower), p.lender.id)).toBe(-COST);
       expect(netWith(await balances(p.lender), p.borrower.id)).toBe(COST);
 
-      const viaOrdinary = await borrowPriced(p, ordinary.share.id);
+      const viaOrdinary = await borrowPriced(p.borrower, ordinary.share.id, USAGE);
       expect(viaOrdinary.subscription_equivalent).toBe(false);
       expect(nano(viaOrdinary.cost)).toBe(COST);
       expect(netWith(await balances(p.borrower), p.lender.id)).toBe(-2n * COST);

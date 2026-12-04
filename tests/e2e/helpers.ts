@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { type MockUpstream, sharedMockUpstream } from "../mocks/upstream";
+import { type MockUpstream, type MockUsage, sharedMockUpstream } from "../mocks/upstream";
 
 export const BASE = process.env.TS_E2E_BASE_URL?.replace(/\/+$/, "");
 export const ORIGIN = process.env.TS_E2E_ALLOWED_ORIGIN ?? "http://localhost:5173";
@@ -27,6 +27,8 @@ export const UNPRICED_MODEL = "ts-mock-unpriced";
 export const RATE_CARD = { source: "synthetic-test-fixture", version: "synthetic-v1" } as const;
 export const INPUT_TOKEN_NANO = 1_000n;
 export const OUTPUT_TOKEN_NANO = 2_000n;
+export const PRICED_USAGE: MockUsage = { prompt_tokens: 10, completion_tokens: 0 };
+export const PRICED_COST = BigInt(PRICED_USAGE.prompt_tokens) * INPUT_TOKEN_NANO;
 
 // Untyped JSON: each test asserts the fields it relies on.
 export type Json = any;
@@ -445,6 +447,13 @@ export async function newUsageEvent(user: User, seen: Set<string>, ready: (ev: J
     throw new Error(`one proxied request must record exactly one usage event, got ${fresh.length}: ${JSON.stringify(fresh)}`);
   }
   return fresh[0];
+}
+
+export async function borrowPriced(borrower: User, shareId: string, usage: MockUsage, model = PRICED_MODEL): Promise<Json> {
+  (await mockUpstream()).setScenario(model, { usage });
+  const seen = await usageIds(borrower);
+  must(await chat(borrower.key, `${shareId}/${model}`), 200, `chat via ${shareId}`);
+  return resolvedUsageEvent(borrower, seen, model);
 }
 
 export async function resolvedUsageEvent(user: User, seen: Set<string>, model: string): Promise<Json> {

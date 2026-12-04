@@ -11,6 +11,7 @@ import {
   type User,
   balances,
   befriend,
+  borrowPriced,
   call,
   chat,
   createGroup,
@@ -78,11 +79,8 @@ describe.skipIf(!BASE)("accounting", () => {
     return { ...p, lent, seen, forwarded: upstreamCalls(mock, lent.credential) };
   }
 
-  async function borrowPriced(borrower: User, shareId: string, usage: MockUsage): Promise<bigint> {
-    (await mockUpstream()).setScenario(PRICED_MODEL, { usage });
-    const seen = await usageIds(borrower);
-    must(await chat(borrower.key, `${shareId}/${PRICED_MODEL}`), 200, `chat via ${shareId}`);
-    return nano((await resolvedUsageEvent(borrower, seen, PRICED_MODEL)).cost);
+  async function borrowCost(borrower: User, shareId: string, usage: MockUsage): Promise<bigint> {
+    return nano((await borrowPriced(borrower, shareId, usage)).cost);
   }
 
   async function settle(from: User, to: User, body: Json): Promise<void> {
@@ -208,8 +206,8 @@ describe.skipIf(!BASE)("accounting", () => {
       const { lender: a, borrower: b } = await friendsPair();
       const fromA = await lend({ lender: a, borrower: b }, [PRICED_MODEL], { models: [PRICED_MODEL] });
       const fromB = await lend({ lender: b, borrower: a }, [PRICED_MODEL], { models: [PRICED_MODEL] });
-      const aOwes = await borrowPriced(a, fromB.share.id, SMALL_USAGE);
-      const bOwes = await borrowPriced(b, fromA.share.id, MIXED_USAGE);
+      const aOwes = await borrowCost(a, fromB.share.id, SMALL_USAGE);
+      const bOwes = await borrowCost(b, fromA.share.id, MIXED_USAGE);
       expect([aOwes, bOwes]).toEqual([380_000n, 1_900_000n]);
       const net = bOwes - aOwes;
 
@@ -239,8 +237,8 @@ describe.skipIf(!BASE)("accounting", () => {
     const { provider } = await createMockProvider(owner, [PRICED_MODEL]);
     const direct = await createShare(owner, provider.id, member, { models: [PRICED_MODEL] });
     const viaG1 = await createShare(owner, provider.id, { groupId: g1 }, { models: [PRICED_MODEL] });
-    const directCost = await borrowPriced(member, direct.id, SMALL_USAGE);
-    const groupCost = await borrowPriced(member, viaG1.id, MIXED_USAGE);
+    const directCost = await borrowCost(member, direct.id, SMALL_USAGE);
+    const groupCost = await borrowCost(member, viaG1.id, MIXED_USAGE);
     expect([directCost, groupCost]).toEqual([380_000n, 1_900_000n]);
     return { owner, member, g1, g2, direct, viaG1, directCost, groupCost };
   }
@@ -297,7 +295,7 @@ describe.skipIf(!BASE)("accounting", () => {
     async () => {
       const { owner, member, g1, directCost, groupCost } = await directAndGroupDebt();
       const { share } = await lend({ lender: member, borrower: owner }, [PRICED_MODEL], { models: [PRICED_MODEL] });
-      const credit = (await borrowPriced(owner, share.id, MIXED_USAGE)) - directCost;
+      const credit = (await borrowCost(owner, share.id, MIXED_USAGE)) - directCost;
       expect(credit).toBe(1_520_000n);
 
       expect(moneyView(await balances(member))).toEqual({
@@ -325,7 +323,7 @@ describe.skipIf(!BASE)("accounting", () => {
       const group = await createGroup(owner, [member, bystander], "e2e g3");
       const { provider } = await createMockProvider(owner, [PRICED_MODEL]);
       const share = await createShare(owner, provider.id, { groupId: group.id }, { models: [PRICED_MODEL] });
-      const cost = await borrowPriced(member, share.id, MIXED_USAGE);
+      const cost = await borrowCost(member, share.id, MIXED_USAGE);
 
       expect(moneyView(await balances(member))).toEqual(debtorView(cost, [`group:${group.id}=${-cost}`]));
       expect(moneyView(await balances(owner))).toEqual(creditorView(cost, [`group:${group.id}=${cost}`]));
@@ -354,7 +352,7 @@ describe.skipIf(!BASE)("accounting", () => {
     async () => {
       const { lender, borrower } = await friendsPair();
       const { share } = await lend({ lender, borrower }, [PRICED_MODEL], { models: [PRICED_MODEL] });
-      const cost = await borrowPriced(borrower, share.id, SMALL_USAGE);
+      const cost = await borrowCost(borrower, share.id, SMALL_USAGE);
       must(await call("DELETE", `/friends/${lender.id}`, { session: borrower.session }), 204, "unfriend");
 
       await settle(borrower, lender, { amount: usd(cost) });
@@ -390,7 +388,7 @@ describe.skipIf(!BASE)("accounting", () => {
       const group = await createGroup(host, [owner, member], "e2e scope");
       const { provider } = await createMockProvider(owner, [PRICED_MODEL]);
       const share = await createShare(owner, provider.id, { groupId: group.id }, { models: [PRICED_MODEL] });
-      const cost = await borrowPriced(member, share.id, SMALL_USAGE);
+      const cost = await borrowCost(member, share.id, SMALL_USAGE);
       const settlementIds = async () => Promise.all([member, owner].map(async (u) => (await listed(u, "/settlements")).map((s) => s.id).sort()));
       const before = await settlementIds();
 

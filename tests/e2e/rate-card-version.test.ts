@@ -1,22 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import {
   BASE,
+  borrowPriced,
   type Json,
   type User,
   TEST_TIMEOUT_MS,
   balances,
   call,
-  chat,
   friendsPair,
   lend,
-  mockUpstream,
   must,
   nano,
   netWith,
   randomHex,
-  resolvedUsageEvent,
   usageEvents,
-  usageIds,
 } from "./helpers";
 
 const DB_CONTAINER = process.env.TS_E2E_DB_CONTAINER;
@@ -72,12 +69,6 @@ function loadRateCard(card: Card): void {
   if (out.exitCode !== 0) throw new Error(`psql exited ${out.exitCode}: ${out.stderr.toString().slice(0, 500)}`);
 }
 
-async function borrow(borrower: User, shareId: string): Promise<Json> {
-  const seen = await usageIds(borrower);
-  must(await chat(borrower.key, `${shareId}/${MODEL}`), 200, `chat via ${shareId}`);
-  return resolvedUsageEvent(borrower, seen, MODEL);
-}
-
 async function expenseFor(user: User, eventId: string): Promise<Json[]> {
   const items = must(await call("GET", "/expenses?limit=100", { session: user.session }), 200, "list expenses").items;
   return items.filter((e: Json) => e.usage_event_id === eventId);
@@ -89,10 +80,9 @@ describe.skipIf(!BASE || !DB_CONTAINER)("a new rate card version", () => {
     async () => {
       loadRateCard(V1);
       const { lender, borrower } = await friendsPair();
-      (await mockUpstream()).setScenario(MODEL, { usage: USAGE });
       const { share } = await lend({ lender, borrower }, [MODEL], { models: [MODEL] });
 
-      const first = await borrow(borrower, share.id);
+      const first = await borrowPriced(borrower, share.id, USAGE, MODEL);
       expect(nano(first.cost)).toBe(cost(V1));
       expect(first.pricing).toMatchObject(pricing(V1));
 
@@ -104,7 +94,7 @@ describe.skipIf(!BASE || !DB_CONTAINER)("a new rate card version", () => {
       expect((await expenseFor(borrower, first.id)).map((e) => nano(e.amount))).toEqual([cost(V1)]);
       expect(netWith(await balances(borrower), lender.id)).toBe(-cost(V1));
 
-      const second = await borrow(borrower, share.id);
+      const second = await borrowPriced(borrower, share.id, USAGE, MODEL);
       expect(nano(second.cost)).toBe(cost(V2));
       expect(second.pricing).toMatchObject(pricing(V2));
 

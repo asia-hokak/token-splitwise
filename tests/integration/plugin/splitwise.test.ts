@@ -1,22 +1,19 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import {
   BASE,
+  borrowPriced,
   type Json,
   type Pair,
   PRICED_MODEL,
   TEST_TIMEOUT_MS,
   balances,
   call,
-  chat,
   friendsPair,
   lend,
-  mockUpstream,
   moneyView,
   must,
   nano,
   netWith,
-  resolvedUsageEvent,
-  usageIds,
 } from "../../e2e/helpers";
 import { slash } from "./helpers";
 
@@ -33,15 +30,11 @@ describe.skipIf(!BASE)("/splitwise against the server", () => {
   let settlement: Json;
 
   beforeAll(async () => {
-    const mock = await mockUpstream();
-    mock.setScenario(PRICED_MODEL, { usage: USAGE });
     pair = await friendsPair();
     lenderName = `E2E ${pair.lender.handle}`;
     borrowerName = `E2E ${pair.borrower.handle}`;
     const { share } = await lend(pair, [PRICED_MODEL], { models: [PRICED_MODEL] });
-    const seen = await usageIds(pair.borrower);
-    must(await chat(pair.borrower.key, `${share.id}/${PRICED_MODEL}`), 200, "chat through the share");
-    expect(nano((await resolvedUsageEvent(pair.borrower, seen, PRICED_MODEL)).cost)).toBe(COST_NANO);
+    expect(nano((await borrowPriced(pair.borrower, share.id, USAGE)).cost)).toBe(COST_NANO);
   });
 
   test(

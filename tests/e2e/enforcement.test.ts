@@ -2,11 +2,14 @@ import { describe, expect, test } from "bun:test";
 import {
   BASE,
   INPUT_TOKEN_NANO,
+  PRICED_COST,
   PRICED_MODEL,
+  PRICED_USAGE,
   PROBE_TERMS,
   TEST_TIMEOUT_MS,
   balances,
   befriend,
+  borrowPriced,
   borrowRows,
   call,
   chat,
@@ -30,7 +33,6 @@ import {
   poll,
   probeReservation,
   readSSE,
-  resolvedUsageEvent,
   stalledStream,
   upstreamCalls,
   usageIds,
@@ -46,8 +48,6 @@ import {
 const STOP_WITHIN_MS = 10_000;
 const HOUR_MS = 3_600_000;
 const STARTS_WITHIN_MS = 5_000;
-const PRICED_INPUT_TOKENS = 10;
-const PRICED_COST = BigInt(PRICED_INPUT_TOKENS) * INPUT_TOKEN_NANO;
 const OUTPUT_CAP = 100;
 const CAP_MODEL = "e2e-enforce-output-cap";
 
@@ -70,14 +70,6 @@ async function updateShare(p: Pair, shareId: string, body: Json): Promise<Json> 
 async function sharedModelIds(p: Pair, shareId: string): Promise<string[]> {
   const models = must(await call("GET", "/v1/models", { key: p.borrower.key }), 200, "list models").data;
   return models.map((m: Json) => m.id).filter((id: string) => id.startsWith(`${shareId}/`));
-}
-
-async function pricedChat(p: Pair, shareId: string): Promise<Json> {
-  const mock = await mockUpstream();
-  mock.setScenario(PRICED_MODEL, { usage: { prompt_tokens: PRICED_INPUT_TOKENS, completion_tokens: 0 } });
-  const seen = await usageIds(p.borrower);
-  must(await chat(p.borrower.key, `${shareId}/${PRICED_MODEL}`), 200, "priced request");
-  return resolvedUsageEvent(p.borrower, seen, PRICED_MODEL);
 }
 
 async function stopMidStream(p: Pair, model: string, terms: Partial<ShareTerms>, stop: (lent: Lent & { share: Json }) => Promise<unknown>) {
@@ -402,7 +394,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       must(await changeState(p, lent.share.id, "pause"), 200, "pause");
       expectFinal(await chat(p.borrower.key, `${lent.share.id}/${PRICED_MODEL}`), 403, "share_paused");
       expect(must(await changeState(p, lent.share.id, "resume"), 200, "resume").status).toBe("active");
-      const ev = await pricedChat(p, lent.share.id);
+      const ev = await borrowPriced(p.borrower, lent.share.id, PRICED_USAGE);
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
       expect(ev.share_id).toBe(lent.share.id);
       expect(nano(ev.cost)).toBe(PRICED_COST);
@@ -456,13 +448,13 @@ describe.skipIf(!BASE)("share enforcement", () => {
     ["revoked", "revoked", () => ({}), (p, id) => changeState(p, id, "revoke")],
     ["switched to ask", "active", () => ({}), (p, id) => updateShare(p, id, { approval_mode: "ask" })],
     ["expired", "expired", () => ({ ends_at: new Date(Date.now() + 3_000).toISOString() }), async () => undefined],
-    ["exhausted by request_limit", "exhausted", () => ({ request_limit: 1 }), (p, id) => pricedChat(p, id)],
+    ["exhausted by request_limit", "exhausted", () => ({ request_limit: 1 }), (p, id) => borrowPriced(p.borrower, id, PRICED_USAGE)],
     [
       "exhausted by usd_limit",
       "exhausted",
       () => ({ usd_limit: usd(1_000_000_000n) }),
       async (p, id) => {
-        await pricedChat(p, id);
+        await borrowPriced(p.borrower, id, PRICED_USAGE);
         await updateShare(p, id, { usd_limit: usd(PRICED_COST) });
       },
     ],
@@ -654,7 +646,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const p = await pair();
       const mock = await mockUpstream();
       const lent = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL], usd_limit: usd(1_000_000_000n) });
-      expect(nano((await pricedChat(p, lent.share.id)).cost)).toBe(PRICED_COST);
+      expect(nano((await borrowPriced(p.borrower, lent.share.id, PRICED_USAGE)).cost)).toBe(PRICED_COST);
       await updateShare(p, lent.share.id, { usd_limit: usd(PRICED_COST) });
       expectFinal(await chat(p.borrower.key, `${lent.share.id}/${PRICED_MODEL}`), 402, "limit_exhausted");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
@@ -686,11 +678,11 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const p = await pair();
       const mock = await mockUpstream();
       const lent = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL], usd_limit: usd(1_000_000_000n) });
-      await pricedChat(p, lent.share.id);
+      await borrowPriced(p.borrower, lent.share.id, PRICED_USAGE);
       expect((await updateShare(p, lent.share.id, { usd_limit: usd(PRICED_COST) })).status).toBe("exhausted");
       expectFinal(await chat(p.borrower.key, `${lent.share.id}/${PRICED_MODEL}`), 402, "limit_exhausted");
       expect((await updateShare(p, lent.share.id, { usd_limit: usd(1_000_000_000n) })).status).toBe("active");
-      expect(nano((await pricedChat(p, lent.share.id)).cost)).toBe(PRICED_COST);
+      expect(nano((await borrowPriced(p.borrower, lent.share.id, PRICED_USAGE)).cost)).toBe(PRICED_COST);
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(2);
     },
     TEST_TIMEOUT_MS,
