@@ -4,6 +4,7 @@ import {
   PRICED_MODEL,
   QUIET_MS,
   TEST_TIMEOUT_MS,
+  borrowRows,
   call,
   chat,
   createMockProvider,
@@ -109,11 +110,6 @@ async function getShare(user: User, id: string): Promise<Json> {
   return must(await call("GET", `/shares/${id}`, { session: user.session }), 200, "get share");
 }
 
-async function usableOn(user: User, providerId: string): Promise<boolean[]> {
-  const items = must(await call("GET", "/borrow?limit=100", { session: user.session }), 200, "list borrowable").items;
-  return items.filter((b: Json) => b.provider.id === providerId).map((b: Json) => b.usable);
-}
-
 async function expectNoAccess(asked: Asked): Promise<void> {
   const { p, lent } = asked;
   const mock = await mockUpstream();
@@ -199,7 +195,7 @@ describe.skipIf(!BASE)("share requests", () => {
       const share = await createShare(p.lender, lent.provider.id, p.borrower, { models: [ASKED_MODEL] }, "ask");
       const mock = await mockUpstream();
 
-      expect(await usableOn(p.borrower, lent.provider.id)).toEqual([false]);
+      expect(await borrowRows(p.borrower, lent.provider.id)).toEqual([{ usable: false, shareId: share.id }]);
       expect(await modelIds(p.borrower)).toEqual([]);
       expectRejected(await chat(p.borrower.key, `${share.id}/${ASKED_MODEL}`), 403, "share_requires_approval");
       expect(upstreamCalls(mock, lent.credential)).toEqual([]);
@@ -217,7 +213,7 @@ describe.skipIf(!BASE)("share requests", () => {
       expect(Date.parse(granted.terms.starts_at)).toBeLessThanOrEqual(acceptTo + 1_000);
       expect(await getShare(p.borrower, share.id)).toEqual(askBefore);
 
-      expect(await usableOn(p.borrower, lent.provider.id)).toEqual([true]);
+      expect(await borrowRows(p.borrower, lent.provider.id)).toEqual([{ usable: true, shareId: accepted.share_id }]);
       expect(await modelIds(p.borrower)).toEqual([`${accepted.share_id}/${ASKED_MODEL}`]);
       expectRejected(await chat(p.borrower.key, `${share.id}/${ASKED_MODEL}`), 403, "share_requires_approval");
       must(await chat(p.borrower.key, `${accepted.share_id}/${ASKED_MODEL}`), 200, "chat once accepted");

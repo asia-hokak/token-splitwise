@@ -4,6 +4,7 @@ import {
   PRICED_MODEL,
   TEST_TIMEOUT_MS,
   befriend,
+  borrowRows,
   call,
   chat,
   createMockProvider,
@@ -207,6 +208,45 @@ describe.skipIf(!BASE)("borrow flow", () => {
       expect(entry?.share.terms.request_limit).toBe(5);
       expect(nano(entry?.share.terms.usd_limit)).toBe(1_000_000_000n);
       expect(entry?.share.requests_used).toBe(2);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/borrow lists a visible provider you hold no share on without a share",
+    async () => {
+      const p = await friendsPair();
+      const { provider } = await createMockProvider(p.lender, [CHAT_MODEL]);
+      const entries = (await listed(p.borrower, "/borrow")).filter((b) => b.provider.id === provider.id);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).not.toHaveProperty("share");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/borrow carries the newest of two usable shares, and the older once the newest is revoked",
+    async () => {
+      const p = await friendsPair();
+      const { provider } = await createMockProvider(p.lender, [CHAT_MODEL]);
+      const older = await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL] });
+      const newer = await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL] });
+      expect(await borrowRows(p.borrower, provider.id)).toEqual([{ usable: true, shareId: newer.id }]);
+
+      must(await call("POST", `/shares/${newer.id}/revoke`, { session: p.lender.session }), 200, "revoke the newer share");
+      expect(await borrowRows(p.borrower, provider.id)).toEqual([{ usable: true, shareId: older.id }]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/borrow carries an older usable share over a newer ask share",
+    async () => {
+      const p = await friendsPair();
+      const { provider } = await createMockProvider(p.lender, [CHAT_MODEL]);
+      const usable = await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL] });
+      await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL] }, "ask");
+      expect(await borrowRows(p.borrower, provider.id)).toEqual([{ usable: true, shareId: usable.id }]);
     },
     TEST_TIMEOUT_MS,
   );

@@ -312,6 +312,10 @@ export async function spentOf(lender: User, shareId: string): Promise<bigint> {
   return nano(must(await call("GET", `/shares/${shareId}`, { session: lender.session }), 200, "get share").spent);
 }
 
+export async function borrowRows(user: User, providerId: string): Promise<{ usable: boolean; shareId?: string }[]> {
+  return (await listed(user, "/borrow")).filter((b) => b.provider.id === providerId).map((b) => ({ usable: b.usable, shareId: b.share?.id }));
+}
+
 export async function borrowableRemaining(borrower: User, shareId: string): Promise<Json> {
   const items = must(await call("GET", "/borrow?limit=100", { session: borrower.session }), 200, "list borrowable").items;
   const entry = items.find((b: Json) => b.share?.id === shareId);
