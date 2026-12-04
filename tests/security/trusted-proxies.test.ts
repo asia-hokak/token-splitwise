@@ -16,7 +16,7 @@ function failedLogin(handle: string, forwardedFor?: string): Promise<Res> {
 function expectRateLimited(res: Res): void {
   expectStatus(res, 429);
   expect(res.body?.error?.code).toBe("rate_limited");
-  expect(res.headers.get("retry-after") ?? "").toMatch(/^[0-9]+$/);
+  expect(res.headers.get("retry-after") ?? "").toMatch(/^[1-9][0-9]*$/);
 }
 
 async function exhaustLogin(handle: string, forwardedFor: (attempt: number) => string): Promise<void> {
