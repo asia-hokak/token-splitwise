@@ -836,6 +836,11 @@ describe('toOption', () => {
     expect(option.description).toStartWith('from Eve ]0;pwned ·')
   })
 
+  test('names an owner without a display name by handle', () => {
+    const option = toOption(item({ owner: { ...bob, display_name: '' } }))
+    expect(option.description).toStartWith('from bob ·')
+  })
+
   test('marks a paused share as needing a new Ask', () => {
     expect(toOption(item({ share: share({ status: 'paused' }) })).footer).toBe(
       'paused, Ask'
