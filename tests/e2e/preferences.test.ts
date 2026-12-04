@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { BASE, TEST_TIMEOUT_MS, type Json, type User, call, expectRejected, must, newUser, once } from "./helpers";
 
-const NONE = { theme: null, mode: null, updated_at: null };
+const NONE = { theme: null, mode: null, source: null, updated_at: null };
 
 const getPrefs = async (user: User) => must(await call("GET", "/me/preferences", { session: user.session }), 200, "get preferences");
 const putPrefs = (user: User, body: Json) => call("PUT", "/me/preferences", { session: user.session, body });
 
 describe.skipIf(!BASE)("GET and PUT /me/preferences", () => {
   test(
-    "a user who never saved preferences gets theme, mode and updated_at null",
+    "a user who never saved preferences gets theme, mode, source and updated_at null",
     async () => {
       expect(await getPrefs(await newUser())).toEqual(NONE);
     },
@@ -20,7 +20,7 @@ describe.skipIf(!BASE)("GET and PUT /me/preferences", () => {
     async () => {
       const user = await newUser();
       const saved = must(await putPrefs(user, { theme: "catppuccin", mode: "dark" }), 200, "save preferences");
-      expect(saved).toMatchObject({ theme: "catppuccin", mode: "dark" });
+      expect(saved).toMatchObject({ theme: "catppuccin", mode: "dark", source: null });
       expect(Number.isNaN(Date.parse(saved.updated_at))).toBe(false);
       expect(await getPrefs(user)).toEqual(saved);
 
@@ -28,6 +28,24 @@ describe.skipIf(!BASE)("GET and PUT /me/preferences", () => {
       expect(cleared).toMatchObject({ theme: null, mode: null });
       expect(cleared.updated_at).not.toBeNull();
       expect(await getPrefs(user)).toEqual(cleared);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a source of tui or gui is read back as saved; a later PUT with source null or absent stores null",
+    async () => {
+      const user = await newUser();
+      for (const [body, source] of [
+        [{ theme: "nord", mode: "dark", source: "tui" }, "tui"],
+        [{ theme: "nord", mode: "dark", source: "gui" }, "gui"],
+        [{ theme: "nord", mode: "dark", source: null }, null],
+        [{ theme: "nord", mode: "dark", source: "tui" }, "tui"],
+        [{ theme: "nord", mode: "dark" }, null],
+      ] as const) {
+        expect(must(await putPrefs(user, body), 200, "save preferences")).toMatchObject({ source });
+        expect((await getPrefs(user)).source).toBe(source);
+      }
     },
     TEST_TIMEOUT_MS,
   );
@@ -50,6 +68,9 @@ describe.skipIf(!BASE)("GET and PUT /me/preferences", () => {
     ["mode system", { theme: "catppuccin", mode: "system" }, "mode"],
     ["no theme", { mode: "dark" }, "theme"],
     ["no mode", { theme: "catppuccin" }, "mode"],
+    ["source web", { theme: "catppuccin", mode: "dark", source: "web" }, "source"],
+    ["an uppercase source", { theme: "catppuccin", mode: "dark", source: "TUI" }, "source"],
+    ["a numeric source", { theme: "catppuccin", mode: "dark", source: 1 }, "source"],
     ["an unknown property", { theme: "catppuccin", mode: "dark", font: "mono" }, undefined],
   ];
 
