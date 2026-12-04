@@ -31,7 +31,7 @@ type Share = NonNullable<Borrowable['share']>
 
 // A usable share has started, so its start is not asked again. Only models
 // the provider still lists can be ticked.
-function valuesFromShare(
+export function valuesFromShare(
   share: Share,
   models: Borrowable['provider']['models']
 ) {
