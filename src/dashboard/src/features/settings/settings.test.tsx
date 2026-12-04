@@ -960,6 +960,51 @@ describe('Groups', () => {
     })
   })
 
+  function serveRoles(
+    myRole: Schemas['Group']['my_role'],
+    members: Schemas['GroupMember'][]
+  ) {
+    serveGroup(
+      { ...GROUP, my_role: myRole },
+      { 'GET /api/groups/g_1/members': () => Response.json(page(members)) }
+    )
+  }
+  const member = (
+    user: typeof ANA,
+    role: Schemas['GroupMember']['role']
+  ): Schemas['GroupMember'] => ({ user, role, joined_at: GROUP.created_at })
+  const CAT = { id: 'u_cat', handle: 'cat', display_name: 'Cat' }
+
+  test('an admin may remove a plain member but not another admin or the owner', async () => {
+    serveRoles('admin', [
+      member(BOB, 'owner'),
+      member(ME_REF, 'admin'),
+      member(ANA, 'admin'),
+      member(CAT, 'member'),
+    ])
+    renderPage(<GroupsSection />)
+    await openGroup('GPU pool')
+
+    await screen.findByRole('button', { name: 'More actions for Cat' })
+    for (const name of ['Ana', 'Bob']) {
+      expect(
+        screen.queryByRole('button', { name: `More actions for ${name}` }) ===
+          null
+      ).toBe(true)
+    }
+    await chooseRowAction('Cat', 'Remove')
+    await screen.findByRole('alertdialog', { name: 'Remove Cat?' })
+  })
+
+  test('the owner may remove an admin', async () => {
+    serveRoles('owner', [member(ME_REF, 'owner'), member(ANA, 'admin')])
+    renderPage(<GroupsSection />)
+    await openGroup('GPU pool')
+
+    await chooseRowAction('Ana', 'Remove')
+    await screen.findByRole('alertdialog', { name: 'Remove Ana?' })
+  })
+
   test('a plain member can only leave, which returns to the list', async () => {
     serveGroup(
       { ...GROUP, my_role: 'member' },

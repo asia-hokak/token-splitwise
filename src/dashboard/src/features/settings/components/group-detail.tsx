@@ -38,12 +38,12 @@ type GroupDialog =
 const canManage = (group: Group) =>
   group.my_role === 'owner' || group.my_role === 'admin'
 
-// The contract lets owners and admins remove members and other members leave.
-// The owner cannot leave their own group (409 conflict) and ownership cannot
-// be transferred, so the UI never offers leaving or removing an owner.
+// Offer only what the server allows: the owner may remove anyone else, an
+// admin only a plain member (otherwise 403), and the owner cannot leave (409).
 function memberAction(group: Group, member: GroupMember, meId: string) {
   if (member.user.id === meId) return group.my_role === 'owner' ? null : 'leave'
-  if (canManage(group) && member.role !== 'owner') return 'remove'
+  if (group.my_role === 'owner') return 'remove'
+  if (group.my_role === 'admin' && member.role === 'member') return 'remove'
   return null
 }
 
