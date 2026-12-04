@@ -32,14 +32,15 @@ Go 1.27+, Bun 1.4+, Docker with Compose v2+ (for PostgreSQL). No global installs
 ## Getting started
 
 ```sh
-cp .env.example .env     # then fill in the empty secrets
-chmod 600 .env
 bun install              # installs every workspace
 (cd src/server && go build -o /dev/null ./...)
+cp .env.example .env     # for Docker Compose only; then fill in the empty secrets
+chmod 600 .env
 ```
 
-Generate `TS_CREDENTIAL_ENCRYPTION_KEY` with `openssl rand -base64 32`. `.env` is git-ignored;
-it must never be committed.
+Only Docker Compose reads `.env`; see [deploy/README.md](deploy/README.md). The server reads
+only its process environment, and Vite reads only `src/dashboard/.env`. `.env` is
+git-ignored; it must never be committed.
 
 - [docs/install.md](docs/install.md): local development, tests against a throwaway
   PostgreSQL, the OpenCode plugin, environment variables
@@ -66,7 +67,7 @@ src/                     all application source code
 contracts/openapi.yaml   API contract (leads the SDK)
 tests/                   e2e, integration, security, performance, mocks, fixtures, scripts
 deploy/                  Dockerfile, compose.yaml and the deployment guide
-docs/                    product, architecture, API and deployment docs
+docs/                    architecture, local development and release docs
 tmp/                     scratch space — git-ignored, never committed
 ```
 
@@ -91,10 +92,10 @@ tmp/                     scratch space — git-ignored, never committed
 | `contracts/openapi.yaml` v0 | in use; the SDK is generated from it |
 | SDK (`src/sdk`) | typed client, event stream reader, money helpers, with tests |
 | Deployment (`deploy/`) | done; `compose.yaml` health-checks the server with `/app/server healthcheck` and caps its memory and pids; `deploy/compose.tls.yaml` adds optional server-side TLS |
-| CI (`.github/workflows/ci.yml`) | Go, Bun, workflow lint, image build, Compose smoke test and secret scan |
+| CI (`.github/workflows/ci.yml`) | Go (gofmt, vet, govulncheck, race tests, build); Bun (install, audit, generated SDK check, lint, format, typecheck, test, build); workflow lint; image build and Compose smoke test; black-box suites in 3 shards; secret scan |
 | Server (`src/server`) | proxy (`/v1`), management API and event stream (`/api`), auth, resources, accounting. Applies migrations and loads rate cards on startup, serves the dashboard from `TS_DASHBOARD_DIR`, and serves HTTPS when `TS_TLS_CERT_FILE` and `TS_TLS_KEY_FILE` are set |
 | Dashboard (`src/dashboard`) | sign-in, sign-up, Borrow, Lend, Splitwise, Notifications and Settings pages, with tests |
-| `tests/` | black-box e2e, integration, security and performance suites. `tests/scripts/gate.sh <server-worktree>` runs every test file, each live one against a fresh server; it needs Docker, Go, Bun, `curl` and `timeout`. `tests/scripts/e2e-env.sh` runs one command against a single server |
+| `tests/` | black-box e2e, integration, security and performance suites. `tests/scripts/gate.sh <server-worktree>` runs every test file, each live one against a fresh server; it needs Docker, Go, Bun, `curl`, `openssl` and `timeout`. `tests/scripts/e2e-env.sh` runs one command against a single server |
 | OpenCode plugin (`src/opencode-plugin`) | provider for the proxy's `/v1` models, `/borrow`, `/lend` and `/splitwise` commands, and notification toasts from `/api/events`, with tests |
 
 ## Security

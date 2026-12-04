@@ -41,19 +41,15 @@ dependency audits (`govulncheck`, `bun audit`) and the workflow lint (actionlint
    | `TS_CREDENTIAL_ENCRYPTION_KEY` | `openssl rand -base64 32`. **Back it up separately from the database** (see [The encryption key](#the-encryption-key)). |
    | `TS_PUBLIC_URL` | The URL users type, e.g. `https://splitwise.example.org`. |
    | `TS_PUBLISH_ADDR` | Optional. Defaults to `127.0.0.1:8080`. Do not set a non-loopback address without TLS (see below). |
-   | `TS_ALLOWED_ORIGINS` | Optional. More exact origins (`scheme://host[:port]`, no path or wildcard), comma-separated, for CORS and the cookie `Origin` check. The origin of `TS_PUBLIC_URL` is always allowed. |
-   | `TS_LOG_LEVEL` | Optional. `debug`, `info`, `warn` or `error`; defaults to `info`. |
-   | `TS_PERSIST_REQUEST_BODIES` | Optional. Leave it `false`: body persistence is not implemented, and the server refuses to start with `true`. |
-   | `TS_UPSTREAM_HEADER_TIMEOUT` | Optional. Go duration within which an upstream must send response headers; defaults to `300s`. |
-   | `TS_UPSTREAM_IDLE_TIMEOUT` | Optional. Go duration after which a silent upstream response is cut off; defaults to `120s`. |
-   | `TS_UPSTREAM_MAX_DURATION` | Optional. Go duration that caps how long one proxied request may run, whatever the upstream sends; defaults to `60m`. |
-   | `TS_TRUSTED_PROXIES` | Optional; leave it empty unless a reverse proxy fronts the server. Comma-separated IPs or CIDRs whose `X-Forwarded-For` the server believes. Which address to set is under [Trusted proxies](#trusted-proxies). |
 
-   `TS_HTTP_ADDR` in `.env` is for running the server outside Docker. Compose ignores it and
-   sets `0.0.0.0:8080` inside the container. Only the variables listed in
-   `deploy/compose.yaml` reach a container, so the server never sees `POSTGRES_PASSWORD`
-   directly. `TS_DASHBOARD_DIR` in `.env` has no effect either: the image sets
-   `/app/dashboard`.
+   The optional variables and their defaults are in
+   [docs/install.md](../docs/install.md#environment-variables). Leave `TS_TRUSTED_PROXIES`
+   empty unless a reverse proxy fronts the server; see [Trusted proxies](#trusted-proxies).
+
+   Compose ignores `TS_HTTP_ADDR` and sets `0.0.0.0:8080` inside the container. Only the
+   variables listed in `deploy/compose.yaml` reach a container, so the server never sees
+   `POSTGRES_PASSWORD` directly. `TS_DASHBOARD_DIR` in `.env` has no effect either: the
+   image sets `/app/dashboard`.
 
 3. Build and start, waiting for the database and server health checks:
 
