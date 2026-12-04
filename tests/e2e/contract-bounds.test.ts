@@ -520,6 +520,10 @@ const BLANK_FIELDS: [string, (v: string) => Promise<HttpResult>][] = [
   ["updateProvider body:models[]", async (v) => patch(`/providers/${await patchedProvider()}`, { models: [v] })],
 ];
 const BLANKS = ["   ", "\t\n"];
+const GROUP_DESCRIPTIONS: [string, number, (v: string) => Promise<HttpResult>][] = [
+  ["createGroup body:description", 201, (v) => post("/groups", { name: "bnd", description: v })],
+  ["updateGroup body:description", 200, async (v) => patch(`/groups/${await sharedGroup()}`, { name: "bnd", description: v })],
+];
 
 const CASES = [
   ...UPPER_CASES,
@@ -611,6 +615,27 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
       }, TEST_TIMEOUT_MS);
     }
   }
+
+  for (const [key, ok, send] of GROUP_DESCRIPTIONS) {
+    test(`${key}: "" is ${ok} ("May be empty, but not only whitespace.")`, async () => {
+      must(await send(""), ok, key);
+    }, TEST_TIMEOUT_MS);
+    for (const blank of BLANKS) {
+      test(`${key}: ${JSON.stringify(blank)} is 400 validation_failed on description ("May be empty, but not only whitespace.")`, async () => {
+        const res = await send(blank);
+        expectRejected(res, 400, "validation_failed");
+        expect(res.body.error.fields?.description).toBeString();
+      }, TEST_TIMEOUT_MS);
+    }
+  }
+
+  test("updateGroup body:description: a rejected blank leaves the description unchanged", async () => {
+    const id = await sharedGroup();
+    const kept = `bnd ${hex(6)}`;
+    must(await patch(`/groups/${id}`, { name: "bnd", description: kept }), 200, "set the description");
+    for (const blank of BLANKS) expectRejected(await patch(`/groups/${id}`, { name: "bnd", description: blank }), 400, "validation_failed");
+    expect(must(await call("GET", `/groups/${id}`, { session: A.session }), 200, "get group").description).toBe(kept);
+  }, TEST_TIMEOUT_MS);
 
   test(`${HANDLE_KEYS.join(", ")}: a handle at the limit registers, logs in and is befriended, echoed unchanged`, async () => {
     const [handle] = HANDLE.at;
