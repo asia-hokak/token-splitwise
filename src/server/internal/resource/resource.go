@@ -26,6 +26,7 @@ var (
 	ErrShareRequiresApproval = errors.New("resource: share requires an approved request")
 	ErrModelNotAllowed       = errors.New("resource: model is not allowed")
 	ErrLimitExhausted        = errors.New("resource: share limit exhausted")
+	ErrLimitCannotCover      = fmt.Errorf("%w: cannot cover this request", ErrLimitExhausted)
 	ErrPricingUnavailable    = errors.New("resource: no price for this model on a USD-capped share")
 	ErrCredentialUnavailable = errors.New("resource: the provider's credential cannot be decrypted")
 )

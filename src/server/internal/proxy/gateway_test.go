@@ -771,6 +771,7 @@ func TestGatewayRejections(t *testing.T) {
 		{resource.ErrShareRequiresApproval, 403, "share_requires_approval"},
 		{resource.ErrModelNotAllowed, 403, "model_not_allowed"},
 		{resource.ErrLimitExhausted, 402, "limit_exhausted"},
+		{resource.ErrLimitCannotCover, 402, "limit_exhausted"},
 		{resource.ErrPricingUnavailable, 403, "pricing_unavailable"},
 	} {
 		g.mu.Lock()
@@ -804,6 +805,28 @@ func TestGatewayScheduledAndAskMessages(t *testing.T) {
 		e, _ := decode(t, rec.Body.String())["error"].(map[string]any)
 		if rec.Code != http.StatusForbidden || decodeErrorCode(t, rec) != tc.code || e["message"] != tc.want {
 			t.Errorf("%v: got %d %s, want 403 %s %q", tc.err, rec.Code, rec.Body.String(), tc.code, tc.want)
+		}
+	}
+}
+
+const msgCannotCover = "This share has less left than this request could cost; ask the lender to raise the limit, or set a lower max_tokens."
+
+func TestGatewayLimitMessages(t *testing.T) {
+	g := newGateway(t)
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{resource.ErrLimitExhausted, "This share's limit is used up."},
+		{resource.ErrLimitCannotCover, msgCannotCover},
+	} {
+		g.mu.Lock()
+		g.admitErr = tc.err
+		g.mu.Unlock()
+		rec := g.chat(g.shareID, modelPriced, false)
+		e, _ := decode(t, rec.Body.String())["error"].(map[string]any)
+		if rec.Code != http.StatusPaymentRequired || decodeErrorCode(t, rec) != "limit_exhausted" || e["message"] != tc.want {
+			t.Errorf("%v: got %d %s, want 402 limit_exhausted %q", tc.err, rec.Code, rec.Body.String(), tc.want)
 		}
 	}
 }
@@ -1312,7 +1335,7 @@ func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 		"limit_exhausted":        "This share's limit is used up.",
 		"credential_unavailable": "The lender's credential for this provider can't be used; ask them to re-enter it in the dashboard.",
 		"internal":               "The server hit an unexpected error; try again.",
-	}[code]; pinned && msg != want && msg != stopMessages[code] {
+	}[code]; pinned && msg != want && msg != stopMessages[code] && (code != "limit_exhausted" || msg != msgCannotCover) {
 		t.Errorf("%s message = %q, want %q", code, msg, want)
 	}
 	final, known := map[string]bool{

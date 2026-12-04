@@ -94,7 +94,7 @@ func TestAdmitRejections(t *testing.T) {
 		{"ask mode", bob, ask.ID, "model-a", priced(1), ErrShareRequiresApproval},
 		{"model not in share", bob, newShare(nil).ID, "model-b", priced(1), ErrModelNotAllowed},
 		{"no rate card on a USD cap", bob, usdCapped.ID, "model-a", AdmitRequest{}, ErrPricingUnavailable},
-		{"reservation over the USD cap", bob, usdCapped.ID, "model-a", priced(1_000_000_001), ErrLimitExhausted},
+		{"reservation over the USD cap", bob, usdCapped.ID, "model-a", priced(1_000_000_001), ErrLimitCannotCover},
 		{"request limit used", bob, requestCapped.ID, "model-a", priced(1), ErrLimitExhausted},
 		{"own provider, unknown model", alice, p.ID, "model-z", AdmitRequest{}, ErrModelNotAllowed},
 	}
@@ -102,6 +102,9 @@ func TestAdmitRejections(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			a, err := f.s.Admit(f.ctx, tt.user, tt.id, tt.model, tt.req)
 			wantErr(t, err, tt.want)
+			if tt.want == ErrLimitExhausted && errors.Is(err, ErrLimitCannotCover) {
+				t.Fatalf("err = %v, want plain %v", err, ErrLimitExhausted)
+			}
 			if a.Credential != nil {
 				t.Fatal("credential returned with a rejection")
 			}
@@ -205,6 +208,37 @@ func TestAdmitReservesAndSettles(t *testing.T) {
 	if reserved, _, _ := f.reservation(sh.ID); reserved != 0 {
 		t.Fatalf("reserved after reset = %d", reserved)
 	}
+}
+
+func TestAdmitUSDCapCannotCoverOrUsedUp(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.provider(alice, visibilityFriends)
+	terms := f.terms()
+	terms.USDLimit = usd("1")
+	sh := f.share(alice, p.ID, toUser(bob), approvalAuto, terms)
+	f.exec(`UPDATE shares SET spent_nano = 400000000 WHERE id = $1`, sh.ID)
+	usedUp := func(err error) {
+		t.Helper()
+		if !errors.Is(err, ErrLimitExhausted) || errors.Is(err, ErrLimitCannotCover) {
+			t.Fatalf("err = %v, want plain %v", err, ErrLimitExhausted)
+		}
+	}
+
+	_, err := f.s.Admit(f.ctx, bob, sh.ID, "model-a", priced(600_000_001))
+	wantErr(t, err, ErrLimitCannotCover)
+	wantErr(t, err, ErrLimitExhausted)
+
+	if _, err := f.s.Admit(f.ctx, bob, sh.ID, "model-a", priced(600_000_000)); err != nil {
+		t.Fatalf("exact fit: %v", err)
+	}
+	_, err = f.s.Admit(f.ctx, bob, sh.ID, "model-a", priced(1))
+	usedUp(err)
+
+	f.exec(`UPDATE shares SET spent_nano = 1000000000, reserved_nano = 0 WHERE id = $1`, sh.ID)
+	_, err = f.s.Admit(f.ctx, bob, sh.ID, "model-a", priced(1))
+	usedUp(err)
 }
 
 func TestAdmitRequestLimitAndDefaults(t *testing.T) {

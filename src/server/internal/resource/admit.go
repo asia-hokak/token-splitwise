@@ -174,9 +174,11 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 		if err != nil {
 			return Admission{}, ErrLimitExhausted
 		}
-		total, err := committed.Add(accounting.FromNanos(a.ReservedNano))
-		if err != nil || total.Nanos() > *usdLimit {
-			return Admission{}, ErrLimitExhausted
+		if total, err := committed.Add(accounting.FromNanos(a.ReservedNano)); err != nil || total.Nanos() > *usdLimit {
+			if committed.Nanos() >= *usdLimit {
+				return Admission{}, ErrLimitExhausted
+			}
+			return Admission{}, ErrLimitCannotCover
 		}
 	}
 
