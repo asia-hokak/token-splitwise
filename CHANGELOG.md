@@ -104,6 +104,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Tests:** `tests/scripts/gate.sh` builds the server once per run instead of once per
+  test file, and `GATE_SHARD=i/N` runs every Nth file of the same sorted list (`--list`
+  prints it), for splitting the black-box suite across CI jobs.
 - **Server, notifications:** "New share" says when a scheduled share starts
   (`…, starting YYYY-MM-DD HH:MM UTC.`), or, for a share that needs approval, to ask for
   access with `/borrow` or on the Borrow page; the approval wording wins when both apply. A
@@ -193,6 +196,14 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Dashboard:** Settle up can pay a group member who is not your friend: choose the group
+  first and "Paid to" lists its members; with no group it lists friends. A former friend you
+  still owe is shown by name instead of a blank field, changing the group clears a payee
+  outside it, and a payee you may not pay in that scope gets a plain message instead of "not
+  found". Group balance rows you owe on get a Settle up button. A former friend's balance
+  row reads "Former friend", and a share change refreshes the friends list.
+- **Dashboard:** unpriced usage reads "couldn't be priced, so these balances leave it out"
+  and "No official price", since such events are never repriced.
 - **Deploy:** the database healthcheck connects over TCP. Postgres's first-start setup
   server listens only on its socket, so the old check could pass before the real server
   was up, and the server could start against a database about to restart.
