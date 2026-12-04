@@ -2,11 +2,13 @@ import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
 import { MAX_MODEL_ID_LENGTH } from './borrow'
 import { CommandError, failureMessage } from './errors'
 import { count, info, isRecord, plain, selectWide, success } from './format'
+import { rememberLogin } from './keep-fresh'
 import { PROVIDER_ID } from './server'
 import type { CommandContext, Ui } from './tui'
 
 type Provider = components['schemas']['Provider']
 type ProviderKind = components['schemas']['ProviderKind']
+type WireApi = components['schemas']['WireApi']
 
 const MAX_MODELS = 100
 const MAX_NAME_CHARS = 64
@@ -16,6 +18,28 @@ const OFFICIAL_BASE_URL: Partial<Record<ProviderKind, string>> = {
   anthropic: 'https://api.anthropic.com/v1',
   openai: 'https://api.openai.com/v1',
 }
+const COPILOT_BASE_URL = 'https://api.githubcopilot.com'
+const CODEX_METHODS = new Set(['chatgpt-browser', 'chatgpt-headless'])
+const MAX_ACCOUNT_ID_CHARS = 256
+// The package OpenCode serves a Go or Copilot model through names its API; Google's has no
+// wire API on the server.
+const WIRE_APIS = new Map<unknown, WireApi>([
+  [COMPATIBLE_PACKAGE, 'chat_completions'],
+  ['@opencode/ai/providers/openai/responses', 'responses'],
+  ['@opencode/ai/providers/openai-compatible-responses', 'responses'],
+  ['@opencode/ai/providers/anthropic', 'anthropic_messages'],
+])
+const SUBSCRIPTION_NOTE = [
+  'Your subscription login will be shared.',
+  "Your provider's terms may not allow sharing an account.",
+]
+const KIND_NOTE: Partial<Record<ProviderKind, string>> = {
+  chatgpt_codex:
+    'Borrowers can use it only while your OpenCode keeps the login fresh.',
+  github_copilot:
+    'This shares your GitHub sign-in until you revoke it on GitHub.',
+}
+const LOGIN_NOT_SHARED = 'this login cannot be shared'
 const CONTINUE = Symbol('continue')
 const READY = 'Ready to share'
 const NOT_SHARED = 'Not shared from OpenCode'
@@ -28,20 +52,30 @@ interface Candidate {
   readonly baseUrl?: string
   readonly models: readonly string[]
   readonly offered: number
-  readonly key?: string
+  /** The API key, or a sign-in's access token; never its refresh token. */
+  readonly secret?: string
+  readonly credentialId?: string
+  readonly codex?: CodexSignIn
+  readonly wireApis?: Readonly<Record<string, WireApi | undefined>>
   readonly reason?: string
 }
 
 interface Stored {
-  readonly type: string
-  readonly key?: string
+  readonly id: string
+  readonly value: Record<string, unknown>
+}
+
+export interface CodexSignIn {
+  readonly access: string
+  readonly expires: number
+  readonly accountId: string
 }
 
 /** Registers one of the user's OpenCode API keys, or picks its registered twin. */
 export async function fromOpenCode(
   ui: Ui,
   client: ApiClient,
-  { origin, opencode }: CommandContext,
+  { origin, opencode, storage }: CommandContext,
   registered: readonly Provider[]
 ): Promise<Provider | undefined> {
   let lists: [unknown, unknown, unknown]
@@ -61,7 +95,7 @@ export async function fromOpenCode(
     info(
       ui,
       'Nothing to share from OpenCode',
-      `OpenCode has no API key the server can use. Subscription logins are not shared yet; env var keys: ${ENV_NOTE}.`
+      `OpenCode has no API key or sign-in the server can use. Env var keys: ${ENV_NOTE}.`
     )
     return undefined
   }
@@ -80,9 +114,29 @@ export async function fromOpenCode(
       message: `${plain(twin.display_name)} (${plain(where.join(', '))}) is already on ${origin}. Use the existing one?`,
       label: { confirm: 'Use existing' },
     })
-    return use === true ? twin : undefined
+    if (use !== true) return undefined
+    // Its stored token may be stale or another login's; keep-fresh sends this one.
+    if (picked.codex !== undefined && picked.credentialId !== undefined)
+      await rememberLogin(storage, {
+        origin,
+        provider: twin.id,
+        credential: picked.credentialId,
+      })
+    return twin
   }
-  return register(ui, client, origin, picked)
+  const created = await register(ui, client, origin, picked)
+  if (
+    created !== undefined &&
+    picked.codex !== undefined &&
+    picked.credentialId !== undefined
+  )
+    await rememberLogin(storage, {
+      origin,
+      provider: created.id,
+      credential: picked.credentialId,
+      expires: picked.codex.expires,
+    })
+  return created
 }
 
 // OpenCode 2.4.4 hides a disabled option, so the rows that cannot be shared stay selectable
@@ -136,14 +190,20 @@ async function register(
       `${name} · ${row.kind} · ${count(models.length, 'model')}`,
       `Base URL: ${plain(row.baseUrl, 'the official API')}`,
       'Visibility: private',
-      `Your API key will be stored encrypted on ${origin}.`,
+      ...(isSubscription(row.kind)
+        ? [
+            ...SUBSCRIPTION_NOTE,
+            ...(KIND_NOTE[row.kind] === undefined ? [] : [KIND_NOTE[row.kind]]),
+          ]
+        : [`Your API key will be stored encrypted on ${origin}.`]),
     ].join('\n'),
     label: { confirm: 'Register' },
   })
   // Opens synchronously, as in selectWide; the default width breaks a URL mid-line.
   ui.dialog.set({ size: 'large' })
   const confirmed = await confirming
-  if (confirmed !== true || row.key === undefined) return undefined
+  if (confirmed !== true || row.secret === undefined) return undefined
+  const { codex, wireApis } = row
   let created: Provider
   try {
     created = await unwrap(
@@ -152,15 +212,31 @@ async function register(
           kind: row.kind,
           display_name: row.name,
           ...(row.baseUrl !== undefined && { base_url: row.baseUrl }),
-          credential: row.key,
+          credential: row.secret,
+          ...(credentialType(row.kind) === 'oauth' && {
+            credential_type: 'oauth' as const,
+          }),
+          ...(codex !== undefined && {
+            credential_expires_at: new Date(codex.expires).toISOString(),
+            credential_account_id: codex.accountId,
+          }),
+          ...(isSubscription(row.kind) && { subscription: true }),
           models,
+          ...(wireApis !== undefined && {
+            wire_apis: Object.fromEntries(
+              models.flatMap((id) => {
+                const wire = wireApis[id]
+                return wire === undefined ? [] : [[id, wire]]
+              })
+            ),
+          }),
           visibility: 'private',
         },
       })
     )
   } catch (error) {
     throw new CommandError(
-      failureMessage(error).replaceAll(row.key, '[your API key]')
+      scrub(failureMessage(error), [row.secret, codex?.accountId])
     )
   }
   success(
@@ -213,51 +289,26 @@ function candidates(
   const stored = new Map<string, Stored>()
   for (const credential of records(credentials)) {
     const integration = text(credential.integrationID)
-    const value = isRecord(credential.value) ? credential.value : {}
-    const type = text(value.type)
-    if (integration === undefined || credential.active !== true) continue
-    if (type !== undefined)
-      stored.set(integration, { type, key: text(value.key) })
+    const id = text(credential.id)
+    if (
+      integration === undefined ||
+      id === undefined ||
+      credential.active !== true ||
+      !isRecord(credential.value) ||
+      text(credential.value.type) === undefined
+    )
+      continue
+    stored.set(integration, { id, value: credential.value })
   }
   const modelList = records(models)
   const rows = records(providers).flatMap((provider) => {
     const id = text(provider.id)
-    const kind = kindOf(provider)
-    if (id === undefined || id === PROVIDER_ID || kind === undefined) return []
-    const settings = isRecord(provider.settings) ? provider.settings : {}
-    const baseUrl = text(settings.baseURL)
+    if (id === undefined || id === PROVIDER_ID) return []
     const credential = stored.get(text(provider.integrationID) ?? id)
-    const key = credential
-      ? credential.type === 'key'
-        ? credential.key
-        : undefined
-      : text(settings.apiKey)
-    const ids = chatModels(modelList, id)
-    const row = {
-      name: Array.from(plain(provider.name, id))
-        .slice(0, MAX_NAME_CHARS)
-        .join(''),
-      kind,
-      ...(kind === 'openai_compatible' && baseUrl !== undefined && { baseUrl }),
-      models: ids.slice(0, MAX_MODELS),
-      offered: ids.length,
-      ...(key !== undefined && { key }),
-    }
-    const reason =
-      credential !== undefined && credential.type !== 'key'
-        ? 'subscription login: not shared yet'
-        : kind === 'openai_compatible' && !isHttps(baseUrl)
-          ? 'needs an https base URL'
-          : kind !== 'openai_compatible' &&
-              baseUrl !== undefined &&
-              trimSlash(baseUrl) !== OFFICIAL_BASE_URL[kind]
-            ? 'uses a custom base URL'
-            : key === undefined
-              ? 'no API key found'
-              : ids.length === 0
-                ? 'no chat models'
-                : undefined
-    return [{ ...row, ...(reason !== undefined && { reason }) }]
+    const kind = kindOf(provider, credential?.value)
+    return kind === undefined
+      ? []
+      : [candidate(provider, id, kind, credential, modelList)]
   })
   return [
     ...rows.filter((row) => row.reason === undefined),
@@ -265,37 +316,210 @@ function candidates(
   ]
 }
 
-function kindOf(provider: Record<string, unknown>): ProviderKind | undefined {
+function candidate(
+  provider: Record<string, unknown>,
+  id: string,
+  kind: ProviderKind,
+  credential: Stored | undefined,
+  modelList: readonly Record<string, unknown>[]
+): Candidate {
+  const settings = isRecord(provider.settings) ? provider.settings : {}
+  const value = credential?.value
+  const wanted = credentialType(kind) === 'oauth' ? 'oauth' : 'key'
+  const secret =
+    value === undefined
+      ? isSubscription(kind)
+        ? undefined
+        : text(settings.apiKey)
+      : value.type === wanted
+        ? text(wanted === 'oauth' ? value.access : value.key)
+        : undefined
+  const codex = kind === 'chatgpt_codex' ? codexSignIn(value) : undefined
+  const listed = chatModels(modelList, id)
+  const routed = kind === 'opencode_go' || kind === 'github_copilot'
+  const usable = routed
+    ? listed.filter((model) => WIRE_APIS.has(model.package))
+    : listed
+  const ids = usable.map((model) => model.id)
+  const base = baseUrlFor(kind, text(settings.baseURL))
+  const row = {
+    name: Array.from(plain(provider.name, id))
+      .slice(0, MAX_NAME_CHARS)
+      .join(''),
+    kind,
+    ...(base.baseUrl !== undefined && { baseUrl: base.baseUrl }),
+    models: ids.slice(0, MAX_MODELS),
+    offered: ids.length,
+    ...(secret !== undefined && { secret }),
+    ...(credential !== undefined && { credentialId: credential.id }),
+    ...(typeof codex === 'object' && { codex }),
+    ...(routed && {
+      wireApis: Object.fromEntries(
+        usable.map((model) => [model.id, WIRE_APIS.get(model.package)])
+      ),
+    }),
+  }
+  const reason =
+    value !== undefined && value.type !== wanted
+      ? wrongLogin(kind, value)
+      : typeof codex === 'string'
+        ? codex
+        : (base.reason ??
+          (secret === undefined
+            ? wanted === 'oauth'
+              ? 'no sign-in found'
+              : 'no API key found'
+            : ids.length === 0
+              ? 'no chat models'
+              : undefined))
+  return { ...row, ...(reason !== undefined && { reason }) }
+}
+
+function kindOf(
+  provider: Record<string, unknown>,
+  credential: Record<string, unknown> | undefined
+): ProviderKind | undefined {
   const integration = text(provider.integrationID)
-  if (integration === 'anthropic' && provider.id === 'anthropic')
-    return 'anthropic'
-  if (integration === 'openai' && provider.id === 'openai') return 'openai'
+  const { id } = provider
+  if (integration === 'anthropic' && id === 'anthropic') return 'anthropic'
+  if (integration === 'openai' && id === 'openai')
+    return credential?.type === 'oauth' &&
+      CODEX_METHODS.has(String(credential.methodID))
+      ? 'chatgpt_codex'
+      : 'openai'
+  if (integration === 'github-copilot' && id === 'github-copilot')
+    return 'github_copilot'
+  if (id === 'opencode-go') return 'opencode_go'
+  // OpenCode's own provider is listed only to say why its account sign-in is not shared.
+  if (id === 'opencode' && integration === 'opencode')
+    return credential?.type === 'oauth' ? 'opencode_go' : undefined
   // A provider from the user's own config has no integration.
   if (integration === undefined && provider.package === COMPATIBLE_PACKAGE)
     return 'openai_compatible'
   return undefined
 }
 
+function wrongLogin(
+  kind: ProviderKind,
+  credential: Record<string, unknown>
+): string {
+  if (kind === 'opencode_go' && credential.type === 'oauth')
+    return 'account sign-in: add a Go key instead'
+  if (credential.methodID === 'chatgpt-token-sharing')
+    return 'ChatGPT token sharing cannot be passed on'
+  return LOGIN_NOT_SHARED
+}
+
+// The server allows a Copilot sign-in only on its own hosts, so one OpenCode sends elsewhere
+// stays out.
+function baseUrlFor(
+  kind: ProviderKind,
+  baseUrl: string | undefined
+): { readonly baseUrl?: string; readonly reason?: string } {
+  const official = OFFICIAL_BASE_URL[kind]
+  if (kind === 'openai_compatible')
+    return isHttps(baseUrl)
+      ? { baseUrl }
+      : { reason: 'needs an https base URL' }
+  if (official !== undefined)
+    return baseUrl === undefined || trimSlash(baseUrl) === official
+      ? {}
+      : { reason: 'uses a custom base URL' }
+  if (kind !== 'github_copilot' || baseUrl === undefined) return {}
+  const url = trimSlash(baseUrl)
+  if (url === COPILOT_BASE_URL) return {}
+  const host = isHttps(url) ? new URL(url).hostname : ''
+  return host.endsWith('.githubcopilot.com')
+    ? { baseUrl: url }
+    : { reason: 'Copilot endpoint not allowed' }
+}
+
+/** OpenCode's ChatGPT (Codex) sign-in as the server takes it, or why it cannot be shared. */
+export function codexSignIn(value: unknown): CodexSignIn | string {
+  const access = isRecord(value) ? text(value.access) : undefined
+  if (!isRecord(value) || access === undefined) return 'no sign-in found'
+  const { expires } = value
+  if (
+    typeof expires !== 'number' ||
+    expires <= 0 ||
+    !Number.isFinite(new Date(expires).getTime())
+  )
+    return 'sign-in has no expiry'
+  const metadata = isRecord(value.metadata) ? value.metadata : {}
+  const accountId = text(metadata.accountID) ?? accountClaim(access)
+  if (accountId === undefined || [...accountId].length > MAX_ACCOUNT_ID_CHARS)
+    return 'no ChatGPT account id'
+  return { access, expires, accountId }
+}
+
+// The claims OpenCode's openai plugin reads, in its order, when the login stored no account.
+function accountClaim(token: string): string | undefined {
+  let claims: unknown
+  try {
+    claims = JSON.parse(
+      Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()
+    )
+  } catch {
+    return undefined
+  }
+  if (!isRecord(claims)) return undefined
+  const auth = claims['https://api.openai.com/auth']
+  const [organization]: unknown[] = Array.isArray(claims.organizations)
+    ? claims.organizations
+    : []
+  return (
+    text(claims.chatgpt_account_id) ??
+    (isRecord(auth) ? text(auth.chatgpt_account_id) : undefined) ??
+    (isRecord(organization) ? text(organization.id) : undefined)
+  )
+}
+
+function isSubscription(kind: ProviderKind): boolean {
+  return (
+    kind === 'github_copilot' ||
+    kind === 'chatgpt_codex' ||
+    kind === 'opencode_go'
+  )
+}
+
+function credentialType(kind: ProviderKind): 'oauth' | 'api_key' {
+  return kind === 'github_copilot' || kind === 'chatgpt_codex'
+    ? 'oauth'
+    : 'api_key'
+}
+
+export function scrub(
+  message: string,
+  secrets: readonly (string | undefined)[]
+): string {
+  return secrets.reduce<string>(
+    (shown, secret) =>
+      secret === undefined ? shown : shown.replaceAll(secret, '[hidden]'),
+    message
+  )
+}
+
 // The API model id, not OpenCode's alias, since the server sends it upstream.
 function chatModels(
   models: readonly Record<string, unknown>[],
   providerID: string
-): string[] {
-  const ids = models
-    .filter(
-      (model) =>
-        model.providerID === providerID &&
-        model.enabled !== false &&
-        (model.type ?? 'chat') === 'chat'
+): { readonly id: string; readonly package: unknown }[] {
+  const seen = new Set<string>()
+  return models.flatMap((model) => {
+    const id = text(model.modelID) ?? text(model.id)
+    if (
+      model.providerID !== providerID ||
+      model.enabled === false ||
+      (model.type ?? 'chat') !== 'chat' ||
+      id === undefined ||
+      id.trim() === '' ||
+      [...id].length > MAX_MODEL_ID_LENGTH ||
+      seen.has(id)
     )
-    .map((model) => text(model.modelID) ?? text(model.id))
-    .filter(
-      (id): id is string =>
-        id !== undefined &&
-        id.trim() !== '' &&
-        [...id].length <= MAX_MODEL_ID_LENGTH
-    )
-  return [...new Set(ids)]
+      return []
+    seen.add(id)
+    return [{ id, package: model.package }]
+  })
 }
 
 function summary(row: Candidate): string {
@@ -304,7 +528,7 @@ function summary(row: Candidate): string {
   return [row.kind, ...host, count(row.models.length, 'model')].join(' · ')
 }
 
-function records(answer: unknown): Record<string, unknown>[] {
+export function records(answer: unknown): Record<string, unknown>[] {
   const list = isRecord(answer) ? answer.data : answer
   return Array.isArray(list) ? list.filter(isRecord) : []
 }

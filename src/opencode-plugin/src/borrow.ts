@@ -288,6 +288,8 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
     item.share?.approval_mode === 'ask' || item.share?.status === 'paused'
       ? item.share.terms
       : undefined
+  // The server refuses an output cap on a share of a chatgpt_codex provider.
+  const capsOutput = item.provider.kind !== 'chatgpt_codex'
   const terms = await pickTerms(
     ui,
     item.provider.models,
@@ -300,20 +302,24 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
     title: 'More terms?',
     options: [
       { title: 'Send request', value: false },
-      { title: 'Advanced: start time, request limit, output cap', value: true },
+      {
+        title: `Advanced: start time, request limit${capsOutput ? ', output cap' : ''}`,
+        value: true,
+      },
     ],
   })
   if (more === undefined) return
   const asked = more
-    ? await advancedTerms(ui, terms, shared)
+    ? await advancedTerms(ui, terms, shared, capsOutput)
     : {
         ...terms,
         ...(shared?.request_limit !== undefined && {
           request_limit: shared.request_limit,
         }),
-        ...(shared?.max_output_tokens !== undefined && {
-          max_output_tokens: shared.max_output_tokens,
-        }),
+        ...(capsOutput &&
+          shared?.max_output_tokens !== undefined && {
+            max_output_tokens: shared.max_output_tokens,
+          }),
       }
   if (asked === undefined) return
   const typed = await ui.dialog.prompt({
@@ -353,7 +359,8 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
 async function advancedTerms(
   ui: Ui,
   terms: ShareTerms,
-  shared: ShareTerms | undefined
+  shared: ShareTerms | undefined,
+  capsOutput: boolean
 ): Promise<ShareTerms | undefined> {
   const sharedStart = Date.parse(shared?.starts_at ?? '')
   const start = await promptValid(
@@ -386,18 +393,21 @@ async function advancedTerms(
     (text) => parseWhole(text, MAX_REQUEST_LIMIT)
   )
   if (requests === undefined) return undefined
-  const output = await promptValid(
-    ui,
-    {
-      title: 'Output cap (optional)',
-      description: 'Most output tokens per request. Leave blank for no cap.',
-      placeholder: '4096',
-      ...(shared?.max_output_tokens !== undefined && {
-        value: String(shared.max_output_tokens),
-      }),
-    },
-    (text) => parseWhole(text, MAX_OUTPUT_TOKENS)
-  )
+  const output = !capsOutput
+    ? null
+    : await promptValid(
+        ui,
+        {
+          title: 'Output cap (optional)',
+          description:
+            'Most output tokens per request. Leave blank for no cap.',
+          placeholder: '4096',
+          ...(shared?.max_output_tokens !== undefined && {
+            value: String(shared.max_output_tokens),
+          }),
+        },
+        (text) => parseWhole(text, MAX_OUTPUT_TOKENS)
+      )
   if (output === undefined) return undefined
   // pickTerms counted the chosen period from now; the server needs ends_at after starts_at.
   const period = nearestDays(terms.ends_at) * DAY_MS

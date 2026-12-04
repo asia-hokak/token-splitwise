@@ -12,6 +12,7 @@ import {
 import { failureMessage } from './errors'
 import { followTerminalWidth, isRecord, toast } from './format'
 import { friends } from './friends'
+import { startKeepFresh } from './keep-fresh'
 import { lend } from './lend'
 import { warnOnModelFallback } from './model-fallback'
 import { startNotifier } from './notifier'
@@ -159,6 +160,7 @@ export interface CommandContext {
   /** The Token Splitwise server's origin, as the user configured it. */
   readonly origin: string
   readonly opencode: TuiContext['client']
+  readonly storage: TuiContext['storage']
 }
 
 /** Resolves to SETTINGS when the user asked for the Settings screen. */
@@ -229,7 +231,19 @@ export function startBackground(
         delete draft.lastEventId
         delete draft.seenIds
       })
-    stopped = startNotifier({
+    // Here, not in the server half: only the TUI client lists OpenCode's stored credentials
+    // without refreshing them, and only the TUI has storage to remember which ones to send.
+    const keptFresh =
+      client === undefined
+        ? undefined
+        : startKeepFresh({
+            client,
+            origin: new URL(config.apiBaseUrl).origin,
+            opencode: ctx.client,
+            storage: ctx.storage,
+            signal: controller.signal,
+          })
+    const notified = startNotifier({
       config,
       signal: controller.signal,
       toast: (toast) => ctx.ui.toast.show(toast),
@@ -241,6 +255,7 @@ export function startBackground(
         }),
       fetch: fetchImpl,
     })
+    stopped = Promise.all([notified, keptFresh]).then(() => {})
   }
   const stop = async () => {
     const stopping = stopRunning
@@ -359,6 +374,7 @@ export async function runCommand(
     return await command(ctx.ui, connected.client, {
       origin: connected.origin,
       opencode: ctx.client,
+      storage: ctx.storage,
     })
   } catch (error) {
     toast(ctx.ui, failureMessage(error), 'error')

@@ -99,7 +99,7 @@ export async function lend(
       {
         title: 'Share a provider from OpenCode',
         value: 'opencode' as const,
-        description: 'Register an API key',
+        description: 'API key or sign-in',
       },
       {
         title: 'Your shares',

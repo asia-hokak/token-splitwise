@@ -1265,6 +1265,71 @@ describe('/borrow', () => {
     )
   })
 
+  test('Ask on a chatgpt_codex share neither offers nor sends an output cap', async () => {
+    const terms = {
+      ...share().terms,
+      request_limit: 100,
+      max_output_tokens: 2000,
+    }
+    const shared = share({ approval_mode: 'ask', terms })
+    const codexItem = item({
+      provider: { ...item().provider, kind: 'chatgpt_codex' },
+      share: {
+        ...shared,
+        provider: { ...shared.provider, kind: 'chatgpt_codex' },
+      },
+    })
+
+    const skipped = fakeContext([
+      'Bob Anthropic',
+      'Claude Sonnet 4.5',
+      '7 days',
+      '$10.00',
+      'Send request',
+      '',
+      true,
+    ])
+    const plain = server([codexItem])
+    await runCommand(skipped.ctx, ENV, plain.fetchImpl, borrow)
+    expect(skipped.shown[4]?.options?.map((option) => option.title)).toEqual([
+      'Send request',
+      'Advanced: start time, request limit',
+    ])
+    expect((await posts(plain.requests)[0]!.json()).terms).toEqual({
+      ends_at: expect.any(String),
+      models: ['claude-sonnet-4-5'],
+      usd_limit: { amount: '10', currency: 'USD' },
+      request_limit: 100,
+    })
+
+    const advanced = fakeContext([
+      'Bob Anthropic',
+      'Claude Sonnet 4.5',
+      '7 days',
+      '$10.00',
+      'Advanced: start time, request limit',
+      '',
+      '100',
+      '',
+      true,
+    ])
+    const asked = server([codexItem])
+    await runCommand(advanced.ctx, ENV, asked.fetchImpl, borrow)
+    expect(
+      advanced.shown
+        .filter((dialog) => dialog.kind === 'prompt')
+        .map((dialog) => dialog.title)
+    ).toEqual([
+      'USD limit',
+      'Start time (optional)',
+      'Request limit (optional)',
+      'Message (optional)',
+    ])
+    expect((await posts(asked.requests)[0]!.json()).terms).not.toHaveProperty(
+      'max_output_tokens'
+    )
+  })
+
   test('Ask on an ask share without request or output limits sends the same body as before', async () => {
     const { ctx } = fakeContext([
       'Bob Anthropic',

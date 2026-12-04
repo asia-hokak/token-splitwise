@@ -550,3 +550,24 @@ test('abort during reconnect backoff stops without another request', async () =>
   expect(run.eventRequests()).toHaveLength(1)
   expect(run.toasts).toEqual([])
 })
+
+test("shows a provider_credential_problem notice with the server's title and body", async () => {
+  const problem = notification('n9', {
+    kind: 'provider_credential_problem',
+    title: 'Provider needs attention',
+    body: "OpenAI's sign-in expired. Open OpenCode to renew it.",
+    subject: { type: 'provider', id: 'p-codex' },
+  })
+  const run = start({ events: [() => openStream(problem)] })
+  await waitFor(() => run.toasts.length === 1)
+  run.controller.abort()
+  await run.done
+
+  expect(run.toasts).toEqual([
+    {
+      title: 'Provider needs attention',
+      message: "OpenAI's sign-in expired. Open OpenCode to renew it.",
+      variant: 'info',
+    },
+  ])
+})

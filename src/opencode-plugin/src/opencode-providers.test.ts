@@ -13,7 +13,21 @@ import { runCommand } from './tui'
 const ANTHROPIC_KEY = `${KEY}-anthropic`
 const LITERAL_KEY = `${KEY}-literal`
 const STORED_KEY = `${KEY}-stored`
-const ACCESS = `${KEY}-access`
+const COPILOT_ACCESS = `${KEY}-copilot`
+const GO_KEY = `${KEY}-go`
+const REFRESH = `${KEY}-refresh`
+const ACCOUNT = `${KEY}-account`
+const EMAIL = 'bob@example.test'
+const EXPIRES = Date.parse('2026-12-05T00:00:00Z')
+// A JWT shaped like OpenAI's (alg none): only its claims matter to the plugin.
+const jwt = (claims: object) =>
+  [{ alg: 'none' }, claims]
+    .map((part) => Buffer.from(JSON.stringify(part)).toString('base64url'))
+    .concat(KEY)
+    .join('.')
+const CODEX_ACCESS = jwt({
+  'https://api.openai.com/auth': { chatgpt_account_id: `${KEY}-claim` },
+})
 const COMPATIBLE = '@opencode/ai/providers/openai-compatible'
 const ORIGIN = 'https://splitwise.test'
 
@@ -30,16 +44,25 @@ const CREDENTIALS = [
   credential('openai', {
     type: 'oauth',
     methodID: 'chatgpt-browser',
-    access: ACCESS,
-    refresh: ACCESS,
-    expires: 0,
+    access: CODEX_ACCESS,
+    refresh: REFRESH,
+    expires: EXPIRES,
+    metadata: { accountID: ACCOUNT, email: EMAIL },
   }),
   credential('github-copilot', {
     type: 'oauth',
     methodID: 'device',
-    access: ACCESS,
-    refresh: ACCESS,
+    access: COPILOT_ACCESS,
+    refresh: COPILOT_ACCESS,
     expires: 0,
+  }),
+  credential('opencode-go', { type: 'key', key: GO_KEY }),
+  credential('opencode', {
+    type: 'oauth',
+    methodID: 'device',
+    access: REFRESH,
+    refresh: REFRESH,
+    expires: EXPIRES,
   }),
   credential('custom-stored', { type: 'key', key: STORED_KEY }),
 ]
@@ -70,6 +93,14 @@ const PROVIDERS = [
     ...firstParty('opencode', 'OpenCode', 'https://opencode.ai/inference/v1'),
     package: COMPATIBLE,
     settings: { apiKey: 'public', baseURL: 'https://opencode.ai/inference/v1' },
+  },
+  {
+    ...firstParty(
+      'opencode-go',
+      'OpenCode Go',
+      'https://opencode.ai/inference/go/openai/v1'
+    ),
+    package: COMPATIBLE,
   },
   custom('token-splitwise', 'Token Splitwise', {
     baseURL: `${ORIGIN}/v1`,
@@ -112,6 +143,32 @@ const MODELS = [
   model('custom-http', 'http-model'),
   model('custom-nokey', 'nokey-model'),
   model('openai', 'gpt-a'),
+  model('openai', 'gpt-old', { enabled: false }),
+  model('github-copilot', 'gpt-c', {
+    package: `${COMPATIBLE}-responses`,
+  }),
+  model('github-copilot', 'claude-c', {
+    package: '@opencode/ai/providers/anthropic',
+  }),
+  model('github-copilot', 'gemini-c', { package: COMPATIBLE }),
+  model('github-copilot', 'odd-c', {
+    package: '@opencode/ai/providers/google',
+  }),
+  model('opencode', 'zen-model'),
+  model('opencode-go', 'go-chat', { package: COMPATIBLE }),
+  model('opencode-go', 'go-responses', {
+    package: '@opencode/ai/providers/openai/responses',
+  }),
+  model('opencode-go', 'go-messages', {
+    package: '@opencode/ai/providers/anthropic',
+  }),
+  model('opencode-go', 'go-gemini', {
+    package: '@opencode/ai/providers/google',
+  }),
+  model('opencode-go', 'go-embed', {
+    type: 'embedding',
+    package: `${COMPATIBLE}/embeddings`,
+  }),
 ]
 const OPENCODE: OpenCodeLists = {
   credentials: CREDENTIALS,
@@ -129,7 +186,8 @@ function registered(body: Record<string, unknown>) {
     ...(typeof body.base_url === 'string' && { base_url: body.base_url }),
     models: (body.models as string[]).map((id) => ({ id })),
     visibility: body.visibility,
-    subscription: false,
+    subscription: body.subscription === true,
+    credential_type: body.credential_type ?? 'api_key',
     credential_set: true,
     created_at: '2026-12-04T00:00:00Z',
   }
@@ -186,7 +244,7 @@ function everythingShown(result: Awaited<ReturnType<typeof run>>): string {
 }
 
 describe('lend: share a provider from OpenCode', () => {
-  test('lists API-key providers the server can serve, and the rest under their own heading with the reason', async () => {
+  test('lists API keys and subscription sign-ins the server can serve, and the rest under their own heading with the reason', async () => {
     const result = await run(['Share a provider from OpenCode', undefined])
 
     const list = result.shown.find(
@@ -207,6 +265,21 @@ describe('lend: share a provider from OpenCode', () => {
         category: ready,
       },
       {
+        title: 'OpenAI',
+        description: 'chatgpt_codex · 1 model',
+        category: ready,
+      },
+      {
+        title: 'GitHub Copilot',
+        description: 'github_copilot · 3 models',
+        category: ready,
+      },
+      {
+        title: 'OpenCode Go',
+        description: 'opencode_go · 3 models',
+        category: ready,
+      },
+      {
         title: 'Team GLM',
         description: 'openai_compatible · llm.example.test · 2 models',
         category: ready,
@@ -217,8 +290,8 @@ describe('lend: share a provider from OpenCode', () => {
         category: ready,
       },
       {
-        title: 'OpenAI',
-        description: 'subscription login: not shared yet',
+        title: 'OpenCode',
+        description: 'account sign-in: add a Go key instead',
         category: not,
       },
       {
@@ -239,16 +312,16 @@ describe('lend: share a provider from OpenCode', () => {
   test('choosing a provider that cannot be shared explains why and offers the list again', async () => {
     const result = await run([
       'Share a provider from OpenCode',
-      'OpenAI',
+      'OpenCode',
       'Env var keys',
       undefined,
     ])
 
     expect(result.toasts).toEqual([
       {
-        title: 'OpenAI',
+        title: 'OpenCode',
         message:
-          'Not shared from OpenCode: subscription login: not shared yet.',
+          'Not shared from OpenCode: account sign-in: add a Go key instead.',
         variant: 'info',
       },
       {
@@ -486,9 +559,359 @@ describe('lend: share a provider from OpenCode', () => {
       {
         title: 'Nothing to share from OpenCode',
         message:
-          'OpenCode has no API key the server can use. Subscription logins are not shared yet; env var keys: add them on the dashboard.',
+          'OpenCode has no API key or sign-in the server can use. Env var keys: add them on the dashboard.',
         variant: 'info',
       },
     ])
+  })
+
+  test('registers a ChatGPT Codex sign-in with its access token, expiry and account id only, and remembers it for keep-fresh', async () => {
+    const result = await run([
+      'Share a provider from OpenCode',
+      'OpenAI',
+      'Continue',
+      true,
+      undefined,
+    ])
+
+    expect(await body(result.creates[0])).toEqual({
+      kind: 'chatgpt_codex',
+      display_name: 'OpenAI',
+      credential: CODEX_ACCESS,
+      credential_type: 'oauth',
+      credential_expires_at: '2026-12-05T00:00:00.000Z',
+      credential_account_id: ACCOUNT,
+      subscription: true,
+      models: ['gpt-a'],
+      visibility: 'private',
+    })
+    expect(result.stored.get('keep-fresh')).toEqual({
+      logins: [
+        {
+          origin: ORIGIN,
+          provider: 'p-new',
+          credential: 'cred_openai',
+          expires: EXPIRES,
+        },
+      ],
+    })
+    expect(everythingShown(result)).not.toContain(KEY)
+    expect(everythingShown(result)).not.toContain(EMAIL)
+  })
+
+  test.each([
+    ['the top-level claim', { chatgpt_account_id: `${KEY}-top` }, `${KEY}-top`],
+    [
+      'the OpenAI auth claim',
+      { 'https://api.openai.com/auth': { chatgpt_account_id: `${KEY}-auth` } },
+      `${KEY}-auth`,
+    ],
+    [
+      'the first organization',
+      { organizations: [{ id: `${KEY}-org` }] },
+      `${KEY}-org`,
+    ],
+  ])(
+    'without a stored account id, the Codex account id comes from %s of the access token, as OpenCode reads it',
+    async (_, claims, account) => {
+      const codex = credential('openai', {
+        type: 'oauth',
+        methodID: 'chatgpt-headless',
+        access: jwt(claims),
+        refresh: REFRESH,
+        expires: EXPIRES,
+      })
+      const result = await run(
+        [
+          'Share a provider from OpenCode',
+          'OpenAI',
+          'Continue',
+          true,
+          undefined,
+        ],
+        server(),
+        { ...OPENCODE, credentials: [codex] }
+      )
+
+      expect((await body(result.creates[0])).credential_account_id).toBe(
+        account
+      )
+    }
+  )
+
+  test('a Codex sign-in without an account id or an expiry is not shared', async () => {
+    const codex = (value: object) =>
+      credential('openai', {
+        type: 'oauth',
+        methodID: 'chatgpt-browser',
+        refresh: REFRESH,
+        ...value,
+      })
+    const reasons = async (value: object) => {
+      const result = await run(
+        ['Share a provider from OpenCode', undefined],
+        server(),
+        {
+          ...OPENCODE,
+          credentials: [codex(value)],
+        }
+      )
+      return result.shown[1]?.options?.find(
+        (option) => option.title === 'OpenAI'
+      )?.description
+    }
+
+    expect(await reasons({ access: jwt({}), expires: EXPIRES })).toBe(
+      'no ChatGPT account id'
+    )
+    expect(await reasons({ access: CODEX_ACCESS, expires: 0 })).toBe(
+      'sign-in has no expiry'
+    )
+  })
+
+  test('registers GitHub Copilot with its access token, each model on the wire API OpenCode routes it to, and no base URL on the default endpoint', async () => {
+    const result = await run([
+      'Share a provider from OpenCode',
+      'GitHub Copilot',
+      'Continue',
+      true,
+      undefined,
+    ])
+
+    expect(await body(result.creates[0])).toEqual({
+      kind: 'github_copilot',
+      display_name: 'GitHub Copilot',
+      credential: COPILOT_ACCESS,
+      credential_type: 'oauth',
+      subscription: true,
+      models: ['gpt-c', 'claude-c', 'gemini-c'],
+      wire_apis: {
+        'gpt-c': 'responses',
+        'claude-c': 'anthropic_messages',
+        'gemini-c': 'chat_completions',
+      },
+      visibility: 'private',
+    })
+    expect(result.stored.get('keep-fresh')).toBeUndefined()
+  })
+
+  test('sends a Copilot endpoint the server allows, and does not share one it refuses', async () => {
+    const copilotAt = (baseURL: string) => ({
+      ...OPENCODE,
+      providers: PROVIDERS.map((provider) =>
+        provider.id === 'github-copilot'
+          ? firstParty('github-copilot', 'GitHub Copilot', baseURL)
+          : provider
+      ),
+    })
+    const business = await run(
+      [
+        'Share a provider from OpenCode',
+        'GitHub Copilot',
+        'Continue',
+        true,
+        undefined,
+      ],
+      server(),
+      copilotAt('https://api.business.githubcopilot.com/')
+    )
+    expect((await body(business.creates[0])).base_url).toBe(
+      'https://api.business.githubcopilot.com'
+    )
+
+    const enterprise = await run(
+      ['Share a provider from OpenCode', undefined],
+      server(),
+      copilotAt('https://copilot-api.corp.example.test')
+    )
+    expect(
+      enterprise.shown[1]?.options?.find(
+        (option) => option.title === 'GitHub Copilot'
+      )
+    ).toMatchObject({
+      description: 'Copilot endpoint not allowed',
+      category: 'Not shared from OpenCode',
+    })
+  })
+
+  test('registers an OpenCode Go key with each chat model on its wire API, leaving out Google and non-chat models', async () => {
+    const result = await run([
+      'Share a provider from OpenCode',
+      'OpenCode Go',
+      '[x] go-responses',
+      'Continue',
+      true,
+      undefined,
+    ])
+
+    expect(await body(result.creates[0])).toEqual({
+      kind: 'opencode_go',
+      display_name: 'OpenCode Go',
+      credential: GO_KEY,
+      subscription: true,
+      models: ['go-chat', 'go-messages'],
+      wire_apis: {
+        'go-chat': 'chat_completions',
+        'go-messages': 'anthropic_messages',
+      },
+      visibility: 'private',
+    })
+    expect(
+      result.shown
+        .find((shown) => shown.title.startsWith('Models to share'))
+        ?.options?.map((option) => option.title)
+    ).toEqual([
+      'Continue',
+      '[x] go-chat',
+      '[x] go-responses',
+      '[x] go-messages',
+    ])
+  })
+
+  test('the confirmation for a subscription says the login is shared, for Codex that it needs OpenCode running, and for Copilot how to revoke it', async () => {
+    const codex = await run([
+      'Share a provider from OpenCode',
+      'OpenAI',
+      'Continue',
+      false,
+    ])
+    const subscription = [
+      'Your subscription login will be shared.',
+      "Your provider's terms may not allow sharing an account.",
+    ]
+    expect(codex.shown.find((shown) => shown.kind === 'confirm')).toMatchObject(
+      {
+        title: 'Register OpenAI?',
+        message: [
+          'OpenAI · chatgpt_codex · 1 model',
+          'Base URL: the official API',
+          'Visibility: private',
+          ...subscription,
+          'Borrowers can use it only while your OpenCode keeps the login fresh.',
+        ].join('\n'),
+      }
+    )
+
+    const copilot = await run([
+      'Share a provider from OpenCode',
+      'GitHub Copilot',
+      'Continue',
+      false,
+    ])
+    expect(
+      copilot.shown.find((shown) => shown.kind === 'confirm')?.message
+    ).toEndWith(
+      [
+        ...subscription,
+        'This shares your GitHub sign-in until you revoke it on GitHub.',
+      ].join('\n')
+    )
+    const go = await run([
+      'Share a provider from OpenCode',
+      'OpenCode Go',
+      'Continue',
+      false,
+    ])
+    expect(
+      go.shown.find((shown) => shown.kind === 'confirm')?.message
+    ).toEndWith(['Visibility: private', ...subscription].join('\n'))
+    expect(
+      everythingShown(codex) + everythingShown(copilot) + everythingShown(go)
+    ).not.toContain(KEY)
+    expect(codex.creates).toEqual([])
+  })
+
+  test('other sign-ins stay under Not shared with a short reason', async () => {
+    const result = await run(
+      ['Share a provider from OpenCode', undefined],
+      server(),
+      {
+        ...OPENCODE,
+        credentials: [
+          credential('openai', {
+            type: 'oauth',
+            methodID: 'chatgpt-token-sharing',
+            access: CODEX_ACCESS,
+            refresh: REFRESH,
+            expires: EXPIRES,
+          }),
+          credential('anthropic', {
+            type: 'oauth',
+            methodID: 'oauth',
+            access: REFRESH,
+            refresh: REFRESH,
+            expires: EXPIRES,
+          }),
+          credential('github-copilot', {
+            type: 'external',
+            methodID: 'device',
+          }),
+        ],
+      }
+    )
+
+    const reasons = Object.fromEntries(
+      (result.shown[1]?.options ?? [])
+        .filter((option) =>
+          ['OpenAI', 'Anthropic', 'GitHub Copilot'].includes(option.title)
+        )
+        .map((option) => [option.title, option.description])
+    )
+    expect(reasons).toEqual({
+      OpenAI: 'ChatGPT token sharing cannot be passed on',
+      Anthropic: 'this login cannot be shared',
+      'GitHub Copilot': 'this login cannot be shared',
+    })
+  })
+
+  test.each([
+    [
+      400,
+      {
+        code: 'validation_failed',
+        message: 'request validation failed',
+        fields: {
+          credential_account_id: `unknown account ${ACCOUNT}`,
+          credential: `bad token ${CODEX_ACCESS}`,
+        },
+      },
+    ],
+    [502, { code: 'credential_rejected', message: `refused ${CODEX_ACCESS}` }],
+  ])(
+    'a refused Codex registration (%p) shows neither the token nor the account id',
+    async (status, error) => {
+      const result = await run(
+        ['Share a provider from OpenCode', 'OpenAI', 'Continue', true],
+        server([], () => Response.json({ error }, { status }))
+      )
+
+      expect(
+        result.toasts.filter((toast) => toast.variant === 'error')
+      ).toHaveLength(1)
+      expect(everythingShown(result)).not.toContain(KEY)
+      expect(result.stored.get('keep-fresh')).toBeUndefined()
+    }
+  )
+
+  test('reusing a registered Codex provider remembers it, so keep-fresh sends the current sign-in', async () => {
+    const existing = registered({
+      kind: 'chatgpt_codex',
+      display_name: 'OpenAI',
+      models: ['gpt-a'],
+      visibility: 'private',
+      subscription: true,
+      credential_type: 'oauth',
+    })
+    const result = await run(
+      ['Share a provider from OpenCode', 'OpenAI', true, undefined],
+      server([{ ...existing, id: 'p-old' }])
+    )
+
+    expect(result.creates).toEqual([])
+    expect(result.stored.get('keep-fresh')).toEqual({
+      logins: [
+        { origin: ORIGIN, provider: 'p-old', credential: 'cred_openai' },
+      ],
+    })
   })
 })
