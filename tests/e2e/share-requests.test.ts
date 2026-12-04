@@ -105,6 +105,10 @@ async function requestNotices(user: User): Promise<Json[]> {
   return (await listed(user, "/notifications")).filter((n) => n.kind === "share_request");
 }
 
+async function getShare(user: User, id: string): Promise<Json> {
+  return must(await call("GET", `/shares/${id}`, { session: user.session }), 200, "get share");
+}
+
 async function usableOn(user: User, providerId: string): Promise<boolean[]> {
   const items = must(await call("GET", "/borrow?limit=100", { session: user.session }), 200, "list borrowable").items;
   return items.filter((b: Json) => b.provider.id === providerId).map((b: Json) => b.usable);
@@ -155,7 +159,7 @@ describe.skipIf(!BASE)("share requests", () => {
       const accepted = must(await decide(p.borrower, asked.request.id, "accept"), 200, "accept counter");
       expect(accepted.status).toBe("accepted");
 
-      const share = must(await call("GET", `/shares/${accepted.share_id}`, { session: p.borrower.session }), 200, "get share");
+      const share = await getShare(p.borrower, accepted.share_id);
       expect(share.status).toBe("active");
       expect(share.terms.models).toEqual([COUNTER_MODEL]);
       expect(share.terms.request_limit).toBe(COUNTERED.request_limit);
@@ -200,10 +204,22 @@ describe.skipIf(!BASE)("share requests", () => {
       expectRejected(await chat(p.borrower.key, `${share.id}/${ASKED_MODEL}`), 403, "share_requires_approval");
       expect(upstreamCalls(mock, lent.credential)).toEqual([]);
 
+      const askBefore = await getShare(p.borrower, share.id);
       const request = await requestAccess(p, lent.provider.id);
+      const acceptFrom = Date.now();
       const accepted = must(await decide(p.lender, request.id, "accept"), 200, "accept");
-      expect(await usableOn(p.borrower, lent.provider.id)).toContain(true);
-      expect(await modelIds(p.borrower)).toContain(`${accepted.share_id}/${ASKED_MODEL}`);
+      const acceptTo = Date.now();
+      expect(accepted.share_id).not.toBe(share.id);
+      const granted = await getShare(p.borrower, accepted.share_id);
+      expect(granted.approval_mode).toBe("auto");
+      expect(granted.terms).toEqual({ ...accepted.terms, starts_at: expect.any(String) });
+      expect(Date.parse(granted.terms.starts_at)).toBeGreaterThanOrEqual(acceptFrom - 1_000);
+      expect(Date.parse(granted.terms.starts_at)).toBeLessThanOrEqual(acceptTo + 1_000);
+      expect(await getShare(p.borrower, share.id)).toEqual(askBefore);
+
+      expect(await usableOn(p.borrower, lent.provider.id)).toEqual([true]);
+      expect(await modelIds(p.borrower)).toEqual([`${accepted.share_id}/${ASKED_MODEL}`]);
+      expectRejected(await chat(p.borrower.key, `${share.id}/${ASKED_MODEL}`), 403, "share_requires_approval");
       must(await chat(p.borrower.key, `${accepted.share_id}/${ASKED_MODEL}`), 200, "chat once accepted");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
     },
