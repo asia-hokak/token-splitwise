@@ -81,6 +81,7 @@ export function SignIn() {
           </Show>
           <form noValidate onSubmit={submit} class='flex flex-col gap-4'>
             <TextField
+              class='w-full'
               label='Handle'
               autocomplete='username'
               autocapitalize='none'
@@ -91,6 +92,7 @@ export function SignIn() {
               alertId={credentialsAlert()}
             />
             <TextField
+              class='w-full'
               label='Password'
               type='password'
               autocomplete='current-password'

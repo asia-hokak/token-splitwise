@@ -104,6 +104,7 @@ export function SignUp() {
           </Show>
           <form noValidate onSubmit={submit} class='flex flex-col gap-4'>
             <TextField
+              class='w-full'
               label='Display name'
               autocomplete='nickname'
               value={form.values.display_name}
@@ -111,6 +112,7 @@ export function SignUp() {
               error={form.errors().display_name}
             />
             <TextField
+              class='w-full'
               label='Handle'
               autocomplete='username'
               autocapitalize='none'
@@ -121,6 +123,7 @@ export function SignUp() {
               error={form.errors().handle}
             />
             <TextField
+              class='w-full'
               label='Password'
               type='password'
               autocomplete='new-password'
@@ -130,6 +133,7 @@ export function SignUp() {
               error={form.errors().password}
             />
             <TextField
+              class='w-full'
               label='Confirm password'
               type='password'
               autocomplete='new-password'
