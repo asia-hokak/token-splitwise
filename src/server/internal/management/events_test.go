@@ -219,29 +219,24 @@ func TestEventsReplayNeedsAnIssuedLastEventID(t *testing.T) {
 	alice, bob := newUserID(t, pool, "alice"), newUserID(t, pool, "bob")
 	oldest := notify(t, pool, alice, "oldest")
 	bobs := notify(t, pool, bob, "bob's")
-	middle := notify(t, pool, alice, "middle")
-	newest := notify(t, pool, alice, "newest")
-
-	s, _ := openStream(t, srv, alice, bobs)
-	for _, want := range []string{oldest, middle, newest} {
-		if f := s.next(t); f.id != want {
-			t.Fatalf("another user's id: frame %+v, want %s", f, want)
-		}
-	}
-	s.none(t, 300*time.Millisecond)
-	s.cancel()
+	notify(t, pool, alice, "newest")
 
 	last := byte('0')
 	if oldest[35] == '0' {
 		last = '1'
 	}
 	mutated := oldest[:35] + string(last)
-	for _, tc := range []struct{ name, id string }{
-		{"all-zero id", zeroID},
-		{"mutated real id", mutated},
-		{"uppercase never-issued id", strings.ToUpper(mutated)},
+	for _, tc := range []struct {
+		name string
+		set  func(*http.Request)
+	}{
+		{"another user's id", byHeader(bobs)},
+		{"another user's id by query", byQuery(bobs)},
+		{"all-zero id", byHeader(zeroID)},
+		{"mutated real id", byHeader(mutated)},
+		{"uppercase never-issued id", byHeader(strings.ToUpper(mutated))},
 	} {
-		s, resp := openStream(t, srv, alice, tc.id)
+		s, resp := openStreamWith(t, srv, alice, tc.set)
 		if s == nil {
 			t.Fatalf("%s: status %d", tc.name, resp.StatusCode)
 		}
@@ -252,6 +247,10 @@ func TestEventsReplayNeedsAnIssuedLastEventID(t *testing.T) {
 		}
 		s.cancel()
 	}
+}
+
+func byHeader(lastEventID string) func(*http.Request) {
+	return func(r *http.Request) { r.Header.Set("Last-Event-ID", lastEventID) }
 }
 
 func byQuery(lastEventID string) func(*http.Request) {

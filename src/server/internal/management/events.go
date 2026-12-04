@@ -214,14 +214,15 @@ func (h *eventHub) serveEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Subscribe before reading the start point, so nothing committed in between is lost. An issued
-	// Last-Event-ID replays from lateCommitWindow before it; any other id starts after the caller's
-	// latest row, with the rows visible in one snapshot marked sent.
+	// Subscribe before reading the start point, so nothing committed in between is lost. The
+	// caller's own Last-Event-ID replays from lateCommitWindow before it; any other id, another
+	// user's included, starts after the caller's latest row, with the rows visible in one
+	// snapshot marked sent.
 	var cursor string
 	sent := map[string]struct{}{}
 	err := pgx.BeginTxFunc(ctx, h.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(
-				(SELECT id FROM notifications WHERE id = $3::uuid),
+				(SELECT id FROM notifications WHERE id = $3::uuid AND user_id = $1),
 				(SELECT id FROM notifications WHERE user_id = $1 ORDER BY id DESC LIMIT 1),
 				$2::uuid)::text`, userID, zeroID, lastEventID).Scan(&cursor); err != nil {
 			return err
