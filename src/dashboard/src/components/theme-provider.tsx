@@ -110,7 +110,7 @@ function readStoredPalette(): Palette {
 }
 
 // The theme last followed from OpenCode, kept so theme-init.js can apply it
-// before the server answers. Read with the same checks as the user's choice.
+// before the server answers.
 function readCachedOpenCode(): OpenCodeTheme {
   const stored = storage()?.getItem(OPENCODE_PALETTE_STORAGE_KEY)
   const mode = storage()?.getItem(OPENCODE_MODE_STORAGE_KEY)

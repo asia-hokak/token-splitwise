@@ -109,7 +109,6 @@ async function selectInMenu(item: () => HTMLElement) {
   await act(async () => {
     fireEvent.click(item())
   })
-  // The menu has closed once focus is back on its trigger.
   const trigger = screen.getByRole('button', { name: 'Change theme' })
   await waitFor(() => expect(document.activeElement === trigger).toBe(true))
 }
