@@ -145,6 +145,46 @@ describe.skipIf(!BASE)("what friends and fellow group members see", () => {
     TEST_TIMEOUT_MS,
   );
 
+  const viaOf = async (viewer: User, providerId: string, path = "/borrow") =>
+    (await seenBy(viewer, providerId, path)).map((b: Json) => ({ type: b.via?.type, id: b.via?.id }));
+  const theOwner = () => [{ type: "user", id: owner.id }];
+  const theGroup = () => [{ type: "group", id: groupId }];
+
+  test(
+    "via: a group share names its group, before the friendship that also makes a friends provider visible",
+    async () => {
+      const id = await provider({ visibility: "friends" });
+      await createShare(owner, id, { groupId }, { models: [MODEL] });
+      expect(await viaOf(host, id)).toEqual(theGroup());
+      expect(await viaOf(member, id)).toEqual(theGroup());
+      expect(await viaOf(friend, id)).toEqual(theOwner());
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "via: a direct share names the friendship with the owner",
+    async () => {
+      const id = await provider({ visibility: "private" });
+      await createShare(owner, id, friend, { models: [MODEL] });
+      expect(await viaOf(friend, id)).toEqual(theOwner());
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "via: a groups provider names the group even for a friend in it, the owner once a direct share covers that friend, and the group again with group_id",
+    async () => {
+      const id = await provider({ visibility: "groups", visible_group_ids: [groupId] });
+      expect(await viaOf(member, id)).toEqual(theGroup());
+      expect(await viaOf(host, id)).toEqual(theGroup());
+      await createShare(owner, id, host, { models: [MODEL] });
+      expect(await viaOf(host, id)).toEqual(theOwner());
+      expect(await viaOf(host, id, `/borrow?group_id=${groupId}`)).toEqual(theGroup());
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   test(
     "every member's members list is exactly the group's members, with each one's user ref, joined_at and role: the creator owner, every added friend member",
     async () => {
