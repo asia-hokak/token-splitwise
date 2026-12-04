@@ -1,7 +1,7 @@
 import type { ApiClient, components } from '@token-splitwise/sdk'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Env } from './config'
+import { type Config, type Env, createApiClient, serverFetch } from './config'
 import { isRecord } from './format'
 
 const THEME_ID = /^[a-z0-9][a-z0-9-]{0,31}$/
@@ -43,7 +43,38 @@ function nameIn(text: string | undefined): string | undefined {
   }
 }
 
-/** Never rejects; a PUT that got no answer, a 5xx or a 429 is retried on the next poll. */
+type Preferences = components['schemas']['PreferencesUpdate']
+
+/**
+ * Sends one call at a time and never rejects. Skips a body that was accepted or refused last time;
+ * a PUT that got no answer, a 5xx or a 429 is sent again on the next call.
+ */
+export function preferencesSender(
+  client: ApiClient
+): (body: Preferences) => Promise<void> {
+  let sent: string | undefined
+  let queue = Promise.resolve()
+  const logged = new Set<string>()
+  const fail = (kind: string) => {
+    if (logged.has(kind)) return
+    logged.add(kind)
+    console.debug(`[token-splitwise] theme sync failed: ${kind}`)
+  }
+  const send = async (body: Preferences) => {
+    const key = JSON.stringify(body)
+    if (key === sent) return
+    try {
+      const { response } = await client.PUT('/me/preferences', { body })
+      // Repeating a refused body gets the same refusal; only a change is worth another try.
+      if (response.status < 500 && response.status !== 429) sent = key
+      if (!response.ok) fail(`HTTP ${response.status}`)
+    } catch {
+      fail('no response')
+    }
+  }
+  return (body) => (queue = queue.then(() => send(body)))
+}
+
 export function startThemeSync({
   client,
   env,
@@ -55,37 +86,59 @@ export function startThemeSync({
   readonly mode: () => unknown
   readonly pollMs?: number
 }): () => void {
-  let sent: string | undefined
+  const send = preferencesSender(client)
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
-  const logged = new Set<string>()
-  const fail = (kind: string) => {
-    if (logged.has(kind)) return
-    logged.add(kind)
-    console.debug(`[token-splitwise] theme sync failed: ${kind}`)
-  }
   const poll = async () => {
-    try {
-      const current = mode()
-      const body: components['schemas']['PreferencesUpdate'] = {
-        theme: themeName(env),
-        mode: current === 'dark' || current === 'light' ? current : null,
-      }
-      const key = JSON.stringify(body)
-      if (key !== sent) {
-        const { response } = await client.PUT('/me/preferences', { body })
-        // Repeating a refused body gets the same refusal; only a change is worth another try.
-        if (response.status < 500 && response.status !== 429) sent = key
-        if (!response.ok) fail(`HTTP ${response.status}`)
-      }
-    } catch {
-      fail('no response')
-    }
+    const current = mode()
+    await send({
+      theme: themeName(env),
+      mode: current === 'dark' || current === 'light' ? current : null,
+    })
     if (!stopped) timer = setTimeout(() => void poll(), pollMs)
   }
   void poll()
   return () => {
     stopped = true
     clearTimeout(timer)
+  }
+}
+
+/** The desktop app's report, kept only when it is exactly a body the API accepts. */
+export function preferencesFrom(input: unknown): Preferences | undefined {
+  if (!isRecord(input) || Object.keys(input).length !== 2) return undefined
+  const { theme, mode } = input
+  if (theme !== null && !(typeof theme === 'string' && THEME_ID.test(theme)))
+    return undefined
+  if (mode !== null && mode !== 'light' && mode !== 'dark') return undefined
+  return { theme, mode }
+}
+
+/**
+ * The server half's end of the desktop app's theme report: the session token stays in this
+ * process, and nothing is sent without one.
+ */
+export function themeReporter(
+  currentConfig: () => Config | undefined,
+  fetchImpl: typeof fetch
+): (input: unknown) => Promise<Record<string, never>> {
+  let session:
+    { config: Config; send: (body: Preferences) => Promise<void> } | undefined
+  return async (input) => {
+    const body = preferencesFrom(input)
+    const config = currentConfig()
+    if (body === undefined || config?.sessionToken === undefined) return {}
+    if (
+      session?.config.sessionToken !== config.sessionToken ||
+      session.config.apiBaseUrl !== config.apiBaseUrl
+    )
+      session = {
+        config,
+        send: preferencesSender(
+          createApiClient(config, serverFetch(config.apiBaseUrl, fetchImpl))
+        ),
+      }
+    await session.send(body)
+    return {}
   }
 }

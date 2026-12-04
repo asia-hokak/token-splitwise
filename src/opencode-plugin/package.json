@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/server.ts",
-    "./tui": "./src/tui.ts"
+    "./tui": "./src/tui.ts",
+    "./gui-experimental": "./src/gui.cjs"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -1,6 +1,7 @@
 import { type Env, loadConfig } from './config'
 import { isRecord, plain } from './format'
 import { readSettings } from './settings-file'
+import { themeReporter } from './theme-sync'
 
 export const PROVIDER_ID = 'token-splitwise'
 export const MAX_MODELS = 200
@@ -47,7 +48,10 @@ export interface PluginContext {
   readonly rpc: {
     register(
       definition: typeof SETTINGS_RPC,
-      handlers: { reload(): Promise<ReloadResult> }
+      handlers: {
+        reload(): Promise<ReloadResult>
+        theme(input: unknown): Promise<Record<string, never>>
+      }
     ): Promise<unknown>
   }
 }
@@ -58,7 +62,8 @@ export interface ReloadResult {
   readonly reason?: string
 }
 
-// The TUI half runs in another process; it calls this after saving settings.
+// The TUI half calls reload after saving settings. The desktop app's window (src/gui.cjs) calls
+// theme, so that only this process holds the session token.
 export const SETTINGS_RPC = {
   id: PROVIDER_ID,
   methods: {
@@ -77,6 +82,10 @@ export const SETTINGS_RPC = {
         required: ['status', 'models'],
         additionalProperties: false,
       },
+    },
+    theme: {
+      input: { type: 'object' },
+      output: { type: 'object', additionalProperties: false },
     },
   },
   events: {},
@@ -210,7 +219,13 @@ export async function setupProvider(
   })
   registered = true
   try {
-    await ctx.rpc.register(SETTINGS_RPC, { reload: syncInTurn })
+    await ctx.rpc.register(SETTINGS_RPC, {
+      reload: syncInTurn,
+      theme: themeReporter(() => {
+        const loaded = loadConfig(ctx.options, env, readSettings(env).settings)
+        return loaded.status === 'configured' ? loaded.config : undefined
+      }, fetchImpl),
+    })
   } catch {
     warn(
       'could not register the settings reload; restart OpenCode after changing settings'

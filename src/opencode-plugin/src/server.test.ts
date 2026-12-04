@@ -53,7 +53,11 @@ function fakeContext(options: Record<string, unknown> = {}) {
     latest = []
     transforms.forEach((callback) => callback(editor))
   }
-  const rpc: { definition?: unknown; reload?: Reload } = {}
+  const rpc: {
+    definition?: unknown
+    reload?: Reload
+    theme?: (input: unknown) => Promise<unknown>
+  } = {}
   const ctx: PluginContext = {
     options,
     provider: {
@@ -68,6 +72,7 @@ function fakeContext(options: Record<string, unknown> = {}) {
       register: async (definition, handlers) => {
         rpc.definition = definition
         rpc.reload = () => handlers.reload()
+        rpc.theme = (input) => handlers.theme(input)
         return { dispose: async () => {} }
       },
     },
@@ -568,6 +573,35 @@ describe('setupProvider', () => {
       reason:
         'GET /v1/models returned HTTP 401 (check the API key in /splitwise → Settings)',
     })
+  })
+
+  test('the theme RPC PUTs a valid report with the session token, and drops garbage', async () => {
+    const { ctx, rpc } = fakeContext()
+    const { fetchImpl, requests } = stubFetch((request) =>
+      request.method === 'PUT' ? Response.json({}) : modelList([])
+    )
+    await setup(ctx, ENV, fetchImpl, 60_000)
+
+    await rpc.theme?.({ theme: 'nord', mode: 'dark', token: 'x' })
+    await rpc.theme?.({ theme: 'nord', mode: 'dark' })
+
+    const puts = requests.filter((request) => request.method === 'PUT')
+    expect(puts).toHaveLength(1)
+    expect(puts[0]?.url).toBe('https://splitwise.test/api/me/preferences')
+    expect(puts[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
+    expect(await puts[0]?.json()).toEqual({ theme: 'nord', mode: 'dark' })
+  })
+
+  test('the theme RPC sends nothing without a session token', async () => {
+    const { ctx, rpc } = fakeContext()
+    const { fetchImpl, requests } = stubFetch(() => modelList([]))
+    const { TOKEN_SPLITWISE_SESSION_TOKEN: _session, ...env } = ENV
+    await setup(ctx, env, fetchImpl, 60_000)
+
+    expect(await rpc.theme?.({ theme: 'nord', mode: 'dark' })).toEqual({})
+    expect(requests.filter((request) => request.method === 'PUT')).toHaveLength(
+      0
+    )
   })
 
   test('still starts when the reload RPC cannot be registered', async () => {
