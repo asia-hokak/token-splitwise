@@ -12,14 +12,30 @@ type UserRef = components['schemas']['UserRef']
 export type Variant = Parameters<Ui['toast']['show']>[0]['variant']
 
 const MODELS_SHOWN = 3
-// OpenCode 2.4.1 cuts a select row (title, description, footer) at the dialog's width, mid-word
-// and without an ellipsis: inner widths measured on a terminal wider than the dialog.
-const ROW_WIDTH = { large: 80, xlarge: 108 } as const
+// OpenCode 2.4.4 cuts a select row (title, description, footer) at the dialog's width, mid-word
+// and without an ellipsis. Its dialog is this wide, at most the terminal width less 2, and a row
+// is the dialog less 4 cells on each side.
+const DIALOG_WIDTH = { large: 88, xlarge: 116 } as const
+const ROW_INSET = 8
 const TITLE_WIDTH = 61
 const DETAIL_SEPARATOR = ' · '
 export const UNKNOWN_AMOUNT = 'an unknown amount'
 export const PAGE_LIMIT = 100
 export const MAX_PAGES = 10
+
+let terminalWidth: () => number | undefined = () => undefined
+
+export function followTerminalWidth(read: () => number | undefined): void {
+  terminalWidth = read
+}
+
+function rowWidth(size: keyof typeof DIALOG_WIDTH): number {
+  const columns = terminalWidth()
+  const dialog = DIALOG_WIDTH[size]
+  return (
+    (columns === undefined ? dialog : Math.min(dialog, columns - 2)) - ROW_INSET
+  )
+}
 
 export interface Page<Item> {
   readonly items: readonly Item[]
@@ -65,7 +81,7 @@ export async function selectWide<Value>(
   const picked = ui.dialog.select({
     ...options,
     options: options.options.map((option) =>
-      fitDescription(option, ROW_WIDTH[size], droppedNoun)
+      fitDescription(option, rowWidth(size), droppedNoun)
     ),
   })
   // select opens its dialog synchronously; the default size truncates descriptions.

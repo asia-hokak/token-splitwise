@@ -10,7 +10,7 @@ import {
   serverFetch,
 } from './config'
 import { failureMessage } from './errors'
-import { isRecord, toast } from './format'
+import { followTerminalWidth, isRecord, toast } from './format'
 import { friends } from './friends'
 import { lend } from './lend'
 import { warnOnModelFallback } from './model-fallback'
@@ -106,6 +106,7 @@ export interface SlashCommand {
 export interface TuiContext {
   readonly options: Readonly<Record<string, unknown>>
   readonly ui: Ui
+  readonly renderer?: { readonly width: number }
   readonly themeMode: 'dark' | 'light'
   readonly keymap: {
     layer(
@@ -291,6 +292,7 @@ export function setupCommands(
   fetchImpl: typeof fetch,
   apply: Apply
 ): void {
+  followTerminalWidth(() => ctx.renderer?.width)
   const settingsAfter =
     (open: () => Promise<typeof SETTINGS | undefined | void>) => async () => {
       if ((await open()) === SETTINGS)

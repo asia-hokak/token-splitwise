@@ -2,6 +2,7 @@ import { unwrap } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { chmodSync } from 'node:fs'
 import type { Config } from './config'
+import { followTerminalWidth } from './format'
 import { SETTINGS } from './settings'
 import { saveSettings } from './settings-file'
 import {
@@ -52,6 +53,61 @@ describe('setupCommands', () => {
       'friends',
     ])
     expect(plugin.id).toBe('token-splitwise')
+  })
+})
+
+describe('list rows', () => {
+  afterEach(() => followTerminalWidth(() => undefined))
+
+  test('fit the terminal width OpenCode reports, not only the dialog size', async () => {
+    const { ctx, shown } = fakeContext([undefined])
+    let commands: readonly SlashCommand[] = []
+    const { fetchImpl } = stubFetch((request) =>
+      Response.json({
+        items:
+          new URL(request.url).pathname === '/api/borrow'
+            ? [
+                {
+                  provider: {
+                    id: 'prov_k',
+                    kind: 'openai_compatible',
+                    display_name: 'Team Kimi',
+                    models: [
+                      {
+                        id: 'k1',
+                        display_name: 'Kimi K3 Long Context Preview',
+                      },
+                      { id: 'k2', display_name: 'Kimi K3 Turbo Instruct' },
+                      { id: 'k3', display_name: 'Kimi K3 Mini' },
+                    ],
+                  },
+                  owner: {
+                    id: 'u_a',
+                    handle: 'alice',
+                    display_name: 'Alice Lender',
+                  },
+                  via: { type: 'user', id: 'u_a' },
+                  usable: false,
+                },
+              ]
+            : [],
+        next_cursor: null,
+      })
+    )
+    setupCommands(
+      {
+        ...ctx,
+        renderer: { width: 80 },
+        keymap: { layer: (factory) => (commands = factory().commands) },
+      },
+      ENV,
+      fetchImpl,
+      async () => undefined
+    )
+
+    await commands.find((command) => command.slash.name === 'borrow')?.run()
+
+    expect(shown[0]?.options?.[0]?.description).toBe('from Alice Lender')
   })
 })
 

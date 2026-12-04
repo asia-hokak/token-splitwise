@@ -1,9 +1,10 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import {
   MAX_PAGES,
   allPages,
   count,
   firstPage,
+  followTerminalWidth,
   plain,
   selectWide,
   usd,
@@ -63,6 +64,32 @@ describe('count', () => {
 })
 
 describe('selectWide', () => {
+  afterEach(() => followTerminalWidth(() => undefined))
+
+  test('fits a row to the dialog OpenCode draws two cells inside a narrower terminal', async () => {
+    const { ctx, shown } = fakeContext([undefined, undefined, undefined])
+    const options = [
+      {
+        title: 'Team Kimi',
+        value: 1,
+        description:
+          'from Alice Lender · starts 2026-12-07 06:30 UTC · $4.00 left · until 2026-12-14 06:30 UTC · kimi-k3',
+        footer: 'scheduled, on request',
+      },
+    ]
+
+    for (const columns of [80, 100, 200]) {
+      followTerminalWidth(() => columns)
+      await selectWide(ctx.ui, { title: 'Pick', options }, 'xlarge')
+    }
+
+    expect(shown.map((dialog) => dialog.options?.[0]?.description)).toEqual([
+      'from Alice Lender',
+      'from Alice Lender · starts 2026-12-07 06:30 UTC',
+      'from Alice Lender · starts 2026-12-07 06:30 UTC · $4.00 left',
+    ])
+  })
+
   test('cuts a description at a detail boundary so the row fits the dialog', async () => {
     const { ctx, shown } = fakeContext([undefined, undefined])
     const options = [
