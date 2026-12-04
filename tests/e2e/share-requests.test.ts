@@ -20,6 +20,7 @@ import {
   randomHex,
   upstreamCalls,
   usd,
+  type HttpResult,
   type Json,
   type Lent,
   type Pair,
@@ -31,6 +32,7 @@ const COUNTER_MODEL = PRICED_MODEL;
 const ENDS_AT = new Date(Date.now() + 3_600_000).toISOString();
 const ASKED = { ends_at: ENDS_AT, models: [ASKED_MODEL], request_limit: 5 };
 const COUNTERED = { ends_at: ENDS_AT, models: [COUNTER_MODEL], request_limit: 2, usd_limit: usd(1_000_000_000n) };
+const UNLISTED_MODEL = "e2e-ask-unlisted";
 
 type Asked = { p: Pair; lent: Lent; request: Json; groupName?: string };
 
@@ -42,11 +44,11 @@ async function ask(forGroup = false): Promise<Asked> {
   return { p, lent, request: await requestAccess(p, lent.provider.id, group?.id), groupName: group?.name };
 }
 
-function sendRequest({ borrower }: Pair, providerId: string, groupId?: string) {
+function sendRequest({ borrower }: Pair, providerId: string, groupId?: string, terms: Json = ASKED) {
   return call("POST", "/share-requests", {
     session: borrower.session,
     headers: { "idempotency-key": crypto.randomUUID() },
-    body: { provider_id: providerId, group_id: groupId, terms: ASKED },
+    body: { provider_id: providerId, group_id: groupId, terms },
   });
 }
 
@@ -103,7 +105,7 @@ async function statusOf({ p, request }: Asked): Promise<string> {
   return must(res, 200, "list outgoing requests").items.find((r: Json) => r.id === request.id)?.status;
 }
 
-async function sharesOn({ p, lent }: Asked): Promise<Json[]> {
+async function sharesOn({ p, lent }: Pick<Asked, "p" | "lent">): Promise<Json[]> {
   const items = must(await call("GET", "/shares?limit=100", { session: p.lender.session }), 200, "list shares").items;
   return items.filter((s: Json) => s.provider.id === lent.provider.id);
 }
@@ -131,7 +133,54 @@ async function expectNoAccess(asked: Asked): Promise<void> {
   expect(upstreamCalls(mock, lent.credential)).toEqual([]);
 }
 
+type SendModels = (models: string[]) => Promise<HttpResult>;
+
+const UNLISTED_SENDERS: [string, (p: Pair, lent: Lent) => Promise<SendModels>][] = [
+  [
+    "createShare",
+    async (p, lent) => (models) =>
+      call("POST", "/shares", {
+        session: p.lender.session,
+        headers: { "idempotency-key": crypto.randomUUID() },
+        body: { provider_id: lent.provider.id, grantee: { type: "user", id: p.borrower.id }, approval_mode: "auto", ends_at: ENDS_AT, models },
+      }),
+  ],
+  [
+    "updateShare",
+    async (p, lent) => {
+      const share = await createShare(p.lender, lent.provider.id, p.borrower, { models: [ASKED_MODEL] });
+      return (models) => call("PATCH", `/shares/${share.id}`, { session: p.lender.session, body: { models } });
+    },
+  ],
+  ["createShareRequest", async (p, lent) => (models) => sendRequest(p, lent.provider.id, undefined, { ...ASKED, models })],
+  [
+    "counterShareRequest",
+    async (p, lent) => {
+      const request = await requestAccess(p, lent.provider.id);
+      return (models) => decide(p.lender, request.id, "counter", { ...COUNTERED, models });
+    },
+  ],
+];
+
+async function sharingState(p: Pair, lent: Lent): Promise<Json> {
+  const requests = (await listed(p.borrower, "/share-requests?direction=outgoing")).filter((r) => r.provider_id === lent.provider.id);
+  return { shares: await sharesOn({ p, lent }), requests };
+}
+
 describe.skipIf(!BASE)("share requests", () => {
+  test.each(UNLISTED_SENDERS.flatMap(([op, ready]) => [[UNLISTED_MODEL], [ASKED_MODEL, UNLISTED_MODEL]].map((models) => [op, models, ready] as const)))(
+    "%s with models %j, one the provider does not list, is 400 validation_failed and changes nothing",
+    async (_, models, ready) => {
+      const p = await friendsPair();
+      const lent = await createMockProvider(p.lender, [ASKED_MODEL, COUNTER_MODEL]);
+      const send = await ready(p, lent);
+      const before = await sharingState(p, lent);
+      expectRejected(await send(models), 400, "validation_failed");
+      expect(await sharingState(p, lent)).toEqual(before);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   test(
     "the requester cannot accept their own pending request (409), and a pending request grants no access",
     async () => {
