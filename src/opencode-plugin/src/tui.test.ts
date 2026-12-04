@@ -472,6 +472,32 @@ describe('startBackground', () => {
     }
   )
 
+  test('listens for model steps before it returns, with a fresh storage', async () => {
+    const { ctx } = fakeContext()
+    const listening: string[] = []
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://a.test', sessionToken: SESSION })
+    const server = fakeServer()
+
+    const background = startBackground(
+      {
+        ...ctx,
+        data: {
+          ...ctx.data,
+          on: (type) => {
+            listening.push(type)
+            return () => {}
+          },
+        },
+      },
+      env,
+      server.fetchImpl
+    )
+    expect(listening).toContain('session.step.started')
+    await waitFor(() => server.streams().length === 1)
+    await background.stop()
+  })
+
   test('a failed restart does not block the next one', async () => {
     const { ctx } = fakeContext()
     let failSave = false

@@ -190,6 +190,24 @@ export function startBackground(
     if (loaded.status === 'not_configured') return
     const { config } = loaded
     checkProxyKey(ctx.ui, config, fetchImpl).catch(() => {})
+    const client =
+      config.sessionToken === undefined
+        ? undefined
+        : createApiClient(config, serverFetch(config.apiBaseUrl, fetchImpl))
+    // Before any await, so a model step right after setup is not missed.
+    const stopWarning = warnOnModelFallback(ctx, client)
+    const stopThemeSync =
+      client === undefined
+        ? () => {}
+        : startThemeSync({ client, env, mode: () => ctx.themeMode })
+    const controller = new AbortController()
+    let stopped = Promise.resolve()
+    stopRunning = async () => {
+      stopWarning()
+      stopThemeSync()
+      controller.abort()
+      await stopped
+    }
     // A stream position belongs to one account on one server, across OpenCode restarts too.
     const owner = positionOwner(config)
     if (saved.owner !== owner)
@@ -198,17 +216,7 @@ export function startBackground(
         delete draft.lastEventId
         delete draft.seenIds
       })
-    const client =
-      config.sessionToken === undefined
-        ? undefined
-        : createApiClient(config, serverFetch(config.apiBaseUrl, fetchImpl))
-    const stopWarning = warnOnModelFallback(ctx, client)
-    const stopThemeSync =
-      client === undefined
-        ? () => {}
-        : startThemeSync({ client, env, mode: () => ctx.themeMode })
-    const controller = new AbortController()
-    const stopped = startNotifier({
+    stopped = startNotifier({
       config,
       signal: controller.signal,
       toast: (toast) => ctx.ui.toast.show(toast),
@@ -220,12 +228,6 @@ export function startBackground(
         }),
       fetch: fetchImpl,
     })
-    stopRunning = async () => {
-      stopWarning()
-      stopThemeSync()
-      controller.abort()
-      await stopped
-    }
   }
   const stop = async () => {
     const stopping = stopRunning
