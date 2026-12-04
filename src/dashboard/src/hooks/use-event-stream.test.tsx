@@ -213,7 +213,7 @@ describe('deduplicating at-least-once delivery', () => {
     unmount()
   })
 
-  test('a changed share refreshes shares, borrow and groups, once', async () => {
+  test('a changed share refreshes shares, borrow, groups and friends, once', async () => {
     const { invalidatedKeys, unmount } = renderStream()
     const [stream] = FakeEventSource.instances
 
@@ -222,7 +222,7 @@ describe('deduplicating at-least-once delivery', () => {
     await waitFor(() => expect(toastCount('n_1')).toBe(1))
     await settle()
     expect(toastCount('n_1')).toBe(1)
-    expect(invalidatedKeys()).toBe('borrow,groups,notifications,shares')
+    expect(invalidatedKeys()).toBe('borrow,friends,groups,notifications,shares')
     unmount()
   })
 
