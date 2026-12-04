@@ -125,9 +125,11 @@ func awaitClaim(w http.ResponseWriter, r *http.Request, pool *pgxpool.Pool, user
 		case prev.status != nil:
 			replay(w, prev)
 		case time.Now().After(deadline):
-			api.Error(w, http.StatusConflict, "conflict", "a request with this Idempotency-Key is still in progress")
+			api.Error(w, http.StatusConflict, "conflict",
+				"Your earlier attempt is still being processed. Wait a few seconds, then check before trying again.")
 		case !waiting && !idempotencyWaiters.join(userID):
-			api.Error(w, http.StatusConflict, "conflict", "too many retries are waiting for requests still in progress; retry later")
+			api.Error(w, http.StatusConflict, "conflict",
+				"Too many of your attempts are waiting for earlier ones to finish. Wait a few seconds, then check before trying again.")
 		default:
 			waiting = true
 			select {

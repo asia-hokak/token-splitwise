@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -150,6 +151,18 @@ func TestCreateProviderValidation(t *testing.T) {
 			_, err := f.s.createProvider(f.ctx, alice, in)
 			wantFields(t, err, tt.fields...)
 		})
+	}
+	for raw, want := range map[string]string{
+		"https://10.0.0.1/v1":    "Use a public https:// address; local or private network addresses can't be used.",
+		"http://8.8.8.8/v1":      "must use https",
+		"https://u:p@8.8.8.8/v1": "must not contain user information",
+	} {
+		in := valid()
+		in.Kind, in.BaseURL = kindOpenAICompatible, raw
+		_, err := f.s.createProvider(f.ctx, alice, in)
+		if v := (*validationError)(nil); !errors.As(err, &v) || v.Fields["base_url"] != want {
+			t.Errorf("base_url %q: err = %v, want field message %q", raw, err, want)
+		}
 	}
 	var n int
 	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM providers`).Scan(&n); err != nil || n != 0 {

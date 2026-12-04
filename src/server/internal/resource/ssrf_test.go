@@ -194,6 +194,30 @@ func TestValidateBaseURLRejects(t *testing.T) {
 	}
 }
 
+func TestValidateBaseURLFieldMessages(t *testing.T) {
+	const notPublic = "Use a public https:// address; local or private network addresses can't be used."
+	r := &fakeResolver{records: map[string][]string{"api.example.com": {"8.8.8.8"}, "db.corp.example": {"10.0.0.5"}}}
+	for raw, want := range map[string]string{
+		"https://api.example.com/v1?x=1":  "must not contain a query or fragment",
+		"https://api.example.com:0/v1":    "has an invalid host or port",
+		"https://api.example.com:/v1":     "has an invalid port",
+		"ftp://api.example.com/v1":        "must use https",
+		"http://api.example.com/v1":       "must use https",
+		"https:///v1":                     "must include a host",
+		"https://user@api.example.com/v1": "must not contain user information",
+		"https://10.0.0.1/v1":             notPublic,
+		"https://169.254.169.254/latest":  notPublic,
+		"https://db.corp.example/v1":      notPublic,
+		"https://nothing.corp.example/v1": notPublic,
+		"https://api.example.com/v1\n":    "is not a valid URL",
+	} {
+		_, err := testGuard(r).validateBaseURL(t.Context(), raw)
+		if !errors.Is(err, errInvalidBaseURL) || err.Error() != want {
+			t.Errorf("%q: err = %v, want %q", raw, err, want)
+		}
+	}
+}
+
 func TestValidateBaseURLErrorDoesNotEchoUserinfo(t *testing.T) {
 	_, err := testGuard(&fakeResolver{}).validateBaseURL(t.Context(), "https://user:s3cr3t-synthetic@api.example.com")
 	if err == nil || strings.Contains(err.Error(), "s3cr3t-synthetic") {

@@ -254,6 +254,8 @@ func TestIdempotencyStaleClaim(t *testing.T) {
 	if rec.Code != 409 || errorCode(t, rec) != "conflict" || time.Since(start) > 2*time.Second || calls.Load() != 1 {
 		t.Fatalf("fresh in-flight claim: %d after %v, calls=%d", rec.Code, time.Since(start), calls.Load())
 	}
+	assertError(t, "fresh in-flight claim", rec, 409, "conflict",
+		"Your earlier attempt is still being processed. Wait a few seconds, then check before trying again.")
 }
 
 func TestIdempotencyKeyIsScopedToCaller(t *testing.T) {
@@ -329,6 +331,8 @@ func TestIdempotencyCapsWaitingRetriesPerUser(t *testing.T) {
 		if rec.Code != 409 || errorCode(t, rec) != "conflict" {
 			t.Fatalf("fifth waiting retry = %d %s, want 409 conflict", rec.Code, rec.Body)
 		}
+		assertError(t, "fifth waiting retry", rec, 409, "conflict",
+			"Too many of your attempts are waiting for earlier ones to finish. Wait a few seconds, then check before trying again.")
 	case <-time.After(3 * time.Second):
 		t.Fatal("five retries are waiting; the fifth was not refused")
 	}

@@ -14,11 +14,16 @@ import (
 )
 
 var (
-	// errInvalidBaseURL wraps every validateBaseURL rejection. The wrapped message
-	// says which rule failed and never echoes the input, which may carry userinfo.
 	errInvalidBaseURL  = errors.New("invalid base_url")
 	errInvalidHostPort = errors.New("resource: allow-list entry must be host:port with a port from 1 to 65535")
 )
+
+// baseURLError is every validateBaseURL rejection. Its text is the base_url field message,
+// so it never echoes the input, which may carry userinfo.
+type baseURLError string
+
+func (e baseURLError) Error() string { return string(e) }
+func (e baseURLError) Unwrap() error { return errInvalidBaseURL }
 
 // ErrUnsafeDial is returned by Guard.DialContext for a refused destination.
 var ErrUnsafeDial = errors.New("resource: refusing to dial a non-public upstream address")
@@ -92,7 +97,7 @@ func (g *Guard) exempt(host, port string) bool {
 // must also dial through DialContext.
 func (g *Guard) validateBaseURL(ctx context.Context, raw string) (string, error) {
 	invalid := func(reason string) (string, error) {
-		return "", fmt.Errorf("%w: %s", errInvalidBaseURL, reason)
+		return "", baseURLError(reason)
 	}
 	if raw == "" || len(raw) > maxBaseURLLength {
 		return invalid(fmt.Sprintf("must be 1 to %d characters", maxBaseURLLength))
@@ -131,8 +136,8 @@ func (g *Guard) validateBaseURL(ctx context.Context, raw string) (string, error)
 		if u.Scheme != "https" {
 			return invalid("must use https")
 		}
-		if err := g.checkPublicHost(ctx, strings.ToLower(u.Hostname())); err != nil {
-			return invalid(err.Error())
+		if !g.publicHost(ctx, strings.ToLower(u.Hostname())) {
+			return invalid("Use a public https:// address; local or private network addresses can't be used.")
 		}
 	}
 
@@ -142,28 +147,25 @@ func (g *Guard) validateBaseURL(ctx context.Context, raw string) (string, error)
 	return u.String(), nil
 }
 
-// host is already validated and lowercase.
-func (g *Guard) checkPublicHost(ctx context.Context, host string) error {
+// publicHost reports whether host is, or resolves only to, public addresses. A failed lookup
+// counts as not public, so the answer does not reveal internal DNS names. host is already
+// validated and lowercase.
+func (g *Guard) publicHost(ctx context.Context, host string) bool {
 	if addr, err := netip.ParseAddr(host); err == nil {
-		if !isPublicAddr(addr) {
-			return errors.New("must not point to a private, loopback, link-local or reserved address")
-		}
-		return nil
+		return isPublicAddr(addr)
 	}
 	ctx, cancel := context.WithTimeout(ctx, resolveTimeout)
 	defer cancel()
-	// One message for both failures, so the answer does not reveal internal DNS names.
-	unusable := errors.New("host name must resolve only to public addresses")
 	addrs, err := g.resolver.LookupNetIP(ctx, "ip", host)
 	if err != nil || len(addrs) == 0 {
-		return unusable
+		return false
 	}
 	for _, a := range addrs {
 		if !isPublicAddr(a) {
-			return unusable
+			return false
 		}
 	}
-	return nil
+	return true
 }
 
 // validHostname accepts ASCII DNS names (letters, digits, hyphens, dots; IDNs
