@@ -48,7 +48,11 @@ export function DataTable<TData extends RowData>({
               {table.getHeaderGroups().map((headerGroup) => (
                 <TableRow key={headerGroup.id}>
                   {headerGroup.headers.map((header) => (
-                    <TableHead key={header.id} colSpan={header.colSpan}>
+                    <TableHead
+                      key={header.id}
+                      colSpan={header.colSpan}
+                      className={header.column.columnDef.meta?.className}
+                    >
                       {header.isPlaceholder ? null : (
                         <FlexRender header={header} />
                       )}
@@ -62,7 +66,10 @@ export function DataTable<TData extends RowData>({
                 rows.map((row) => (
                   <TableRow key={row.id}>
                     {row.getVisibleCells().map((cell) => (
-                      <TableCell key={cell.id}>
+                      <TableCell
+                        key={cell.id}
+                        className={cell.column.columnDef.meta?.className}
+                      >
                         <FlexRender cell={cell} />
                       </TableCell>
                     ))}

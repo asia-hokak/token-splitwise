@@ -9,7 +9,10 @@ type Share = { id: string; name: string; status: 'active' | 'paused' }
 const helper = createColumnHelper<DataTableFeatures, Share>()
 const columns = helper.columns([
   helper.accessor('name', { header: 'Name' }),
-  helper.accessor('status', { header: 'Status' }),
+  helper.accessor('status', {
+    header: 'Status',
+    meta: { className: 'text-end' },
+  }),
 ])
 
 const SHARES: Share[] = [
@@ -97,6 +100,21 @@ describe('DataTable', () => {
     screen.getByRole('table', { name: 'Shares' })
     expect(scroller().className).toContain('overflow-x-auto')
     expect(bodyRows()).toEqual(['Charlieactive', 'alphapaused', 'Bravoactive'])
+  })
+
+  test("a column's meta className reaches its header and every cell", () => {
+    render(<SharesTable />)
+    const table = screen.getByRole('table')
+    const status = [...table.querySelectorAll('tr')].map(
+      (row) => row.children[1]
+    )
+    expect(status.length).toBe(4)
+    expect(status.every((cell) => cell?.classList.contains('text-end'))).toBe(
+      true
+    )
+    expect(table.querySelector('td')?.classList.contains('text-end')).toBe(
+      false
+    )
   })
 
   test('an empty data set renders one blank row across all columns', () => {
