@@ -1,0 +1,5 @@
+# Synthetic test fixtures: tsk_test_0123456789abcdef and base64("short-key-sentinel").
+603454346c5ed5ad5b37dc7343b04eaac6ed944b:src/opencode-plugin/src/test-support.ts:generic-api-key:6
+4f00c5976d0e8e1d78ed76a53794461f0b95f088:src/server/internal/management/config_test.go:generic-api-key:87
+74a79d42f171e2ece08241b3a7534fb807193bbb:src/opencode-plugin/src/config.test.ts:generic-api-key:6
+74a79d42f171e2ece08241b3a7534fb807193bbb:src/opencode-plugin/src/server.test.ts:generic-api-key:13
