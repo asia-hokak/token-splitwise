@@ -3,6 +3,7 @@ import {
   type ShareTermsErrors,
   ShareTermsFields,
   defaultShareTermsValues,
+  shareTermsValues,
   toShareTerms,
   validateShareTerms,
 } from '@/components/share-terms-form'
@@ -26,6 +27,22 @@ import { type Borrowable, useAskForAccess } from './queries'
 const MESSAGE_MAX = 500
 
 type Errors = ShareTermsErrors & { message?: string }
+type Share = NonNullable<Borrowable['share']>
+
+// A usable share has started, so its start is not asked again. Only models
+// the provider still lists can be ticked.
+function valuesFromShare(
+  share: Share,
+  models: Borrowable['provider']['models']
+) {
+  return {
+    ...shareTermsValues(share.terms),
+    startsOn: '',
+    models: models
+      .map((model) => model.id)
+      .filter((id) => share.terms.models.includes(id)),
+  }
+}
 
 export function AskDialog(props: { borrowable: Borrowable }) {
   const dialog = useDialog()
@@ -38,9 +55,13 @@ export function AskDialog(props: { borrowable: Borrowable }) {
       ? { id: via.id, name: via.display_name ?? 'you asked through' }
       : null
   const noOutputCap = blocksOutputCap(provider.kind)
+  // Asking again on a usable share starts from its terms.
+  const current = props.borrowable.usable ? props.borrowable.share : undefined
 
   const [values, setValues] = createSignal(
-    defaultShareTermsValues(provider.models.map((model) => model.id))
+    current
+      ? valuesFromShare(current, provider.models)
+      : defaultShareTermsValues(provider.models.map((model) => model.id))
   )
   const [message, setMessage] = createSignal('')
   const [errors, setErrors] = createSignal<Errors>({})
@@ -107,7 +128,11 @@ export function AskDialog(props: { borrowable: Borrowable }) {
               Ask {owner.display_name} for {provider.display_name}
             </span>
           }
-          description={`Propose the terms you need. Access starts only after ${owner.display_name} accepts.${
+          description={`Propose the terms you need. ${
+            current
+              ? `Your current share stays active; the new one starts only after ${owner.display_name} accepts.`
+              : `Access starts only after ${owner.display_name} accepts.`
+          }${
             group
               ? ` If accepted, the share goes to the whole group ${group.name}, not only to you: every member can use ${provider.display_name}.`
               : ''

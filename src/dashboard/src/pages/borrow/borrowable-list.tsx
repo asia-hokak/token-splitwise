@@ -1,7 +1,7 @@
 import { For } from 'solid-js'
 import { dotted } from '@/components/dotted'
 import { showDialog } from '@/components/focus'
-import { ListRow, RowList } from '@/components/list-row'
+import { ListRow, RowList, type RowMenuItem } from '@/components/list-row'
 import { Money } from '@/components/money'
 import { StatusBadge } from '@/components/share-status'
 import {
@@ -12,7 +12,7 @@ import {
 } from '@/lib/format'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
-import { accessStatus, canAsk } from './access'
+import { accessStatus, canAsk, canAskAgain } from './access'
 import { AskDialog } from './ask-dialog'
 import { GroupMembers } from './group-members'
 import type { Borrowable } from './queries'
@@ -100,6 +100,19 @@ function meta({ provider, owner, via, remaining, share }: Borrowable) {
 }
 
 export function BorrowableList(props: { items: Borrowable[] }) {
+  const dialog = useDialog()
+  const menu = (borrowable: Borrowable): RowMenuItem[] =>
+    canAskAgain(borrowable)
+      ? [
+          {
+            label: 'Ask for different terms',
+            onSelect: () =>
+              void showDialog(dialog, () => (
+                <AskDialog borrowable={borrowable} />
+              )),
+          },
+        ]
+      : []
   return (
     <RowList label='Providers shared with you'>
       <For each={props.items}>
@@ -109,6 +122,7 @@ export function BorrowableList(props: { items: Borrowable[] }) {
             meta={meta(borrowable)}
             status={<StatusBadge display={accessStatus(borrowable)} />}
             action={<PrimaryAction borrowable={borrowable} />}
+            menu={menu(borrowable)}
           />
         )}
       </For>
