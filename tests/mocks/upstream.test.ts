@@ -86,6 +86,83 @@ test("usage null omits usage from an OpenAI completion", async () => {
   expect("usage" in body).toBe(false);
 });
 
+const responsesUsage = {
+  input_tokens: 100,
+  input_tokens_details: { cached_tokens: 30 },
+  output_tokens: 40,
+  output_tokens_details: { reasoning_tokens: 10 },
+  total_tokens: 140,
+};
+
+test("Responses non-stream returns output_text and usage with cached and reasoning details", async () => {
+  mock.setScenario("m", { usage });
+  const res = await post("/v1/responses", { model: "m", input: "hi" });
+  const body = await res.json();
+  expect(res.status).toBe(200);
+  expect(body.object).toBe("response");
+  expect(body.status).toBe("completed");
+  expect(body.output).toHaveLength(1);
+  expect(body.output[0].content).toEqual([{ type: "output_text", text: DEFAULT_CONTENT, annotations: [] }]);
+  expect(body.usage).toEqual(responsesUsage);
+});
+
+test("Responses stream sends typed events with text deltas and ends with response.completed carrying usage", async () => {
+  mock.setScenario("m", { usage, content: "a b c" });
+  const res = await post("/v1/responses", { model: "m", input: "hi", stream: true });
+  expect(res.headers.get("content-type")).toBe("text/event-stream");
+  const text = await res.text();
+  expect(text).not.toContain("[DONE]");
+  const frames = text.split("\n\n").filter((f) => f.trim() !== "");
+  const events = frames.map((f) => {
+    const [eventLine, dataLine] = f.split("\n");
+    const payload = JSON.parse(dataLine!.slice("data: ".length));
+    expect(eventLine).toBe(`event: ${payload.type}`);
+    return payload;
+  });
+  expect(events.map((e) => e.type)).toEqual([
+    "response.created",
+    "response.output_item.added",
+    "response.output_text.delta",
+    "response.output_text.delta",
+    "response.output_text.delta",
+    "response.output_text.done",
+    "response.output_item.done",
+    "response.completed",
+  ]);
+  expect(events.map((e) => e.sequence_number)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+  expect(events.filter((e) => e.type === "response.output_text.delta").map((e) => e.delta).join("")).toBe("a b c");
+  expect(events[0].response.status).toBe("in_progress");
+  expect("usage" in events[0].response).toBe(false);
+  const done = events.at(-1).response;
+  expect(done.status).toBe("completed");
+  expect(done.output[0].content[0].text).toBe("a b c");
+  expect(done.usage).toEqual(responsesUsage);
+});
+
+test("usage null omits usage from a Responses completion and its completed event", async () => {
+  mock.setScenario("m", { usage: null });
+  const body = await (await post("/v1/responses", { model: "m", input: "hi" })).json();
+  expect(body.output[0].content[0].text).toBe(DEFAULT_CONTENT);
+  expect("usage" in body).toBe(false);
+  const stream = await (await post("/v1/responses", { model: "m", input: "hi", stream: true })).text();
+  expect(stream).toContain("response.completed");
+  expect(stream).not.toContain('"usage"');
+});
+
+test("Responses stream faults count content deltas after the two preamble events", async () => {
+  mock.setScenario("m", { usage, content: "a b c", endAfterChunks: 1 });
+  const text = await (await post("/v1/responses", { model: "m", input: "hi", stream: true })).text();
+  const types = parseSse(text).map((f) => JSON.parse(f.data).type);
+  expect(types).toEqual(["response.created", "response.output_item.added", "response.output_text.delta"]);
+});
+
+test("forced status applies to the Responses route", async () => {
+  mock.setScenario("m", { status: 500 });
+  const res = await post("/responses", { model: "m", input: "hi" });
+  expect(res.status).toBe(500);
+  expect(typeof (await res.json()).error.message).toBe("string");
+});
+
 test("client abort during a stall marks the request aborted and resolves waitForAbort", async () => {
   mock.setScenario("m", { stallAfterChunks: 1, content: "one two three" });
   const ac = new AbortController();

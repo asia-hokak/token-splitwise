@@ -85,7 +85,7 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
       const data = [...scenarios.keys()].map((id) => ({ id, object: "model", created: 0, owned_by: "mock" }));
       return Response.json({ object: "list", data });
     }
-    if (req.method !== "POST" || route !== "/chat/completions") {
+    if (req.method !== "POST" || (route !== "/chat/completions" && route !== "/responses")) {
       return Response.json(
         { error: { message: `mock upstream: no route for ${req.method} ${path}`, type: "not_found" } },
         { status: 404 },
@@ -128,12 +128,16 @@ export async function startMockUpstream(opts: { port?: number } = {}): Promise<M
     const id = nextId++;
     const padding = Object.fromEntries((s.paddingHeaders ?? []).map((n, i) => [`${PADDING_HEADER}-${i}`, "x".repeat(n)]));
 
+    const responses = route === "/responses";
     if (body.stream !== true) {
       finished = true;
-      return Response.json(openaiCompletion(id, model, content, usage), { headers: padding });
+      const payload = responses ? responsesObject(id, model, content, usage) : openaiCompletion(id, model, content, usage);
+      return Response.json(payload, { headers: padding });
     }
 
-    const { frames, preamble } = openaiFrames(id, model, content, usage, includeUsage(body));
+    const { frames, preamble } = responses
+      ? responsesFrames(id, model, content, usage)
+      : openaiFrames(id, model, content, usage, includeUsage(body));
     const contentChunks = splitContent(content).length;
     const afterChunks = (n: number | undefined) => (n === undefined ? null : preamble + Math.min(n, contentChunks));
     const malformedAt = afterChunks(s.malformedFrameAfterChunks);
@@ -355,6 +359,52 @@ function openaiFrames(id: number, model: string, content: string, usage: MockUsa
   if (withUsage && usage) frames.push(chunk([], { usage: openaiUsage(usage) }));
   frames.push("data: [DONE]\n\n");
   return { frames, preamble: 1 };
+}
+
+function responsesUsage(u: MockUsage) {
+  return {
+    input_tokens: u.prompt_tokens,
+    input_tokens_details: { cached_tokens: u.cached_tokens ?? 0 },
+    output_tokens: u.completion_tokens,
+    output_tokens_details: { reasoning_tokens: u.reasoning_tokens ?? 0 },
+    total_tokens: u.prompt_tokens + u.completion_tokens,
+  };
+}
+
+function responsesMessage(id: number, content: string, status: string) {
+  const parts = status === "completed" ? [{ type: "output_text", text: content, annotations: [] }] : [];
+  return { id: `msg_mock_${id}`, type: "message", role: "assistant", status, content: parts };
+}
+
+function responsesObject(id: number, model: string, content: string, usage: MockUsage | null, status = "completed") {
+  return {
+    id: `resp_mock_${id}`,
+    object: "response",
+    created_at: CREATED,
+    status,
+    model,
+    output: status === "completed" ? [responsesMessage(id, content, status)] : [],
+    ...(usage && status === "completed" ? { usage: responsesUsage(usage) } : {}),
+  };
+}
+
+// Usage arrives on response.completed; a Responses stream has no [DONE].
+function responsesFrames(id: number, model: string, content: string, usage: MockUsage | null): Frames {
+  let seq = 0;
+  const event = (type: string, payload: Record<string, unknown>) =>
+    `event: ${type}\n${data({ type, sequence_number: seq++, ...payload })}`;
+  const item = { item_id: `msg_mock_${id}`, output_index: 0, content_index: 0 };
+  const frames = [
+    event("response.created", { response: responsesObject(id, model, content, null, "in_progress") }),
+    event("response.output_item.added", { output_index: 0, item: responsesMessage(id, content, "in_progress") }),
+  ];
+  for (const piece of splitContent(content)) {
+    frames.push(event("response.output_text.delta", { ...item, delta: piece, logprobs: [] }));
+  }
+  frames.push(event("response.output_text.done", { ...item, text: content, logprobs: [] }));
+  frames.push(event("response.output_item.done", { output_index: 0, item: responsesMessage(id, content, "completed") }));
+  frames.push(event("response.completed", { response: responsesObject(id, model, content, usage) }));
+  return { frames, preamble: 2 };
 }
 
 function sseResponse(
