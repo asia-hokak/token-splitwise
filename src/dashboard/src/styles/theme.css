@@ -1,6 +1,6 @@
 /* Semantic colour tokens: :root is Mono light, .dark is Mono dark, data-theme on <html> selects the rest. */
 :root {
-  --radius: 0.625rem;
+  --radius: 0.5rem;
   --background: #ffffff;
   --foreground: #000000;
   --card: #ffffff;
