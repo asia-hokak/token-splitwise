@@ -3,8 +3,14 @@ import { createColumnHelper, useTable } from '@tanstack/react-table'
 import { CircleAlert } from 'lucide-react'
 import { useMe } from '@/hooks/use-me'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import { DataTable } from '@/components/data-table/data-table'
 import {
   type DataTableFeatures,
@@ -19,40 +25,86 @@ import { GroupLabel } from './group-label'
 import { LedgerEntry, LedgerNote } from './ledger-entry'
 
 const tokenCount = new Intl.NumberFormat()
-// Exact counts would push the ledger past a desktop width; the exact count
-// stays in the accessible text and the title.
+// Exact counts would push the ledger past a desktop width; they stay in the
+// button's description and its popover.
 const compactTokenCount = new Intl.NumberFormat(undefined, {
   notation: 'compact',
   maximumFractionDigits: 1,
 })
 
-function Tokens({ tokens }: { tokens: UsageEvent['tokens'] }) {
+const shortLabels: Record<string, string> = { Input: 'In', Output: 'Out' }
+
+function Tokens({
+  tokens,
+  label,
+}: {
+  tokens: UsageEvent['tokens']
+  label: string
+}) {
+  const exactId = useId()
+  const headingId = useId()
   if (!tokens) {
     return <span className='text-xs text-muted-foreground'>Not reported</span>
   }
+  const always: [string, number][] = [
+    ['Input', tokens.input],
+    ['Output', tokens.output],
+  ]
   const billedOnly: [string, number][] = [
     ['Cache read', tokens.cache_read],
     ['Cache write', tokens.cache_write],
     ['Reasoning', tokens.reasoning],
     ...Object.entries(tokens.other ?? {}),
   ]
-  const rows: [string, number][] = [
-    ['In', tokens.input],
-    ['Out', tokens.output],
-    ...billedOnly.filter(([, count]) => count > 0),
-  ]
+  const all = [...always, ...billedOnly]
+  const shown = [...always, ...billedOnly.filter(([, count]) => count > 0)]
   return (
-    <dl className='flex w-max max-w-56 flex-wrap gap-x-2 text-xs leading-4'>
-      {rows.map(([label, count]) => (
-        <div key={label} className='flex gap-1'>
-          <dt className='text-muted-foreground'>{label}</dt>
-          <dd className='tabular-nums' title={tokenCount.format(count)}>
-            <span aria-hidden>{compactTokenCount.format(count)}</span>
-            <span className='sr-only'>{tokenCount.format(count)}</span>
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant='ghost'
+          aria-label={`Token details for ${label}`}
+          aria-describedby={exactId}
+          className='-mx-1 flex h-auto w-max max-w-56 flex-wrap justify-start gap-x-2 gap-y-0 rounded-sm px-1 py-0 text-xs leading-4 font-normal'
+        >
+          {shown.map(([name, count]) => (
+            <span key={name} className='flex gap-1'>
+              <span className='text-muted-foreground'>
+                {shortLabels[name] ?? name}
+              </span>
+              <span className='tabular-nums'>
+                {compactTokenCount.format(count)}
+              </span>
+            </span>
+          ))}
+          <span id={exactId} className='sr-only'>
+            {shown
+              .map(([name, count]) => `${name} ${tokenCount.format(count)}`)
+              .join('; ')}
+          </span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align='start'
+        collisionPadding={8}
+        aria-labelledby={headingId}
+        className='flex w-56 max-w-[calc(100vw-2rem)] flex-col gap-2 p-3'
+      >
+        <h3 id={headingId} className='text-sm font-semibold'>
+          Token details
+        </h3>
+        <dl className='grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm'>
+          {all.map(([name, count]) => (
+            <Fragment key={name}>
+              <dt className='wrap-anywhere text-muted-foreground'>{name}</dt>
+              <dd className='text-end tabular-nums'>
+                {tokenCount.format(count)}
+              </dd>
+            </Fragment>
+          ))}
+        </dl>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -143,7 +195,12 @@ function UsageLedger({ rows }: { rows: UsageEvent[] }) {
         helper.display({
           id: 'tokens',
           header: 'Tokens',
-          cell: ({ row }) => <Tokens tokens={row.original.tokens} />,
+          cell: ({ row }) => (
+            <Tokens
+              tokens={row.original.tokens}
+              label={`${row.original.model}, ${describe(row.original, meId)}`}
+            />
+          ),
         }),
         helper.display({
           id: 'pricing',

@@ -362,44 +362,46 @@ describe('Splitwise activity', () => {
     const table = await screen.findByRole('table', { name: 'Usage activity' })
     within(table).getByText('Unresolved')
     within(table).getByText('No official price')
-    within(table).getByText('1,200')
     expect(table.textContent).not.toContain('$0')
   })
 
-  test('shows large token counts compactly, exact for assistive tech and on hover', async () => {
-    serve({
-      'GET /api/usage': () =>
-        Response.json(
-          page([
-            {
-              ...unresolved,
-              tokens: {
-                input: 2_612_345,
-                output: 812_400,
-                cache_read: 0,
-                cache_write: 0,
-                reasoning: 999,
-              },
-            },
-          ])
-        ),
+  const large: Schemas['UsageEvent'] = {
+    ...unresolved,
+    tokens: {
+      input: 2_612_345,
+      output: 812_400,
+      cache_read: 0,
+      cache_write: 0,
+      reasoning: 999,
+      other: { image: 12 },
+    },
+  }
+
+  const tokenDetails = (table: HTMLElement) =>
+    within(table).getByRole('button', {
+      name: 'Token details for gpt-5, You used Ana’s provider',
     })
+
+  const compactTokens = (table: HTMLElement) =>
+    [...tokenDetails(table).querySelectorAll(':scope > :not(.sr-only)')].map(
+      (span) => span.textContent
+    )
+
+  test('shows large token counts compactly, exact in the description', async () => {
+    serve({ 'GET /api/usage': () => Response.json(page([large])) })
     renderSplitwise()
     openTab('Activity')
 
     const table = await screen.findByRole('table', { name: 'Usage activity' })
-    const counts = [...cell(table, 'Tokens').querySelectorAll('dd')].map(
-      (dd) => ({
-        shown: dd.querySelector('[aria-hidden]')?.textContent,
-        exact: dd.querySelector('.sr-only')?.textContent,
-        title: dd.getAttribute('title'),
-      })
-    )
-    expect(counts).toEqual([
-      { shown: '2.6M', exact: '2,612,345', title: '2,612,345' },
-      { shown: '812.4K', exact: '812,400', title: '812,400' },
-      { shown: '999', exact: '999', title: '999' },
+    expect(compactTokens(table)).toEqual([
+      'In2.6M',
+      'Out812.4K',
+      'Reasoning999',
+      'image12',
     ])
+    expect(describedText(tokenDetails(table))).toBe(
+      'Input 2,612,345; Output 812,400; Reasoning 999; image 12'
+    )
   })
 
   test('lists input and output tokens, and other categories only when billed', async () => {
@@ -408,10 +410,43 @@ describe('Splitwise activity', () => {
     openTab('Activity')
 
     const table = await screen.findByRole('table', { name: 'Usage activity' })
-    const terms = [...cell(table, 'Tokens').querySelectorAll('dt')].map(
-      (dt) => dt.textContent
+    expect(compactTokens(table)).toEqual(['In1.2K', 'Out300', 'Reasoning40'])
+  })
+
+  test('opens every exact token count from a focusable button; Escape returns focus', async () => {
+    serve({ 'GET /api/usage': () => Response.json(page([large])) })
+    renderSplitwise()
+    openTab('Activity')
+
+    const table = await screen.findByRole('table', { name: 'Usage activity' })
+    const trigger = tokenDetails(table)
+    expect(trigger.tagName).toBe('BUTTON')
+    trigger.focus()
+    expect(document.activeElement === trigger).toBe(true)
+    // happy-dom does not turn Enter into a click; a native button does.
+    fireEvent.click(trigger)
+
+    const details = await screen.findByRole('dialog', { name: 'Token details' })
+    const counts = [...details.querySelectorAll('dt')].map((dt) => [
+      dt.textContent,
+      dt.nextElementSibling?.textContent,
+    ])
+    expect(counts).toEqual([
+      ['Input', '2,612,345'],
+      ['Output', '812,400'],
+      ['Cache read', '0'],
+      ['Cache write', '0'],
+      ['Reasoning', '999'],
+      ['image', '12'],
+    ])
+
+    fireEvent.keyDown(details, { key: 'Escape' })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Token details' }) === null
+      ).toBe(true)
     )
-    expect(terms).toEqual(['In', 'Out', 'Reasoning'])
+    expect(document.activeElement === trigger).toBe(true)
   })
 
   test('says "your provider" when you are the lender', async () => {
