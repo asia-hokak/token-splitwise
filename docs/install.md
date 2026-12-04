@@ -137,27 +137,6 @@ toast those that arrived while OpenCode was closed. Nothing is marked read. A dr
 reconnects; an expired session token stops notifications with one warning toast until
 OpenCode restarts.
 
-## Changes since 0.1.3
-
-- The dashboard's session cookie is now `__Host-ts_session`, and it is always `Secure`.
-  Sign in again after updating; the old `ts_session` cookie is ignored. Browse on
-  `localhost` or a loopback IP: with an `http://` `TS_PUBLIC_URL` on any other host the
-  server logs a startup warning, and browsers drop the cookie.
-- `.env.example` leaves `POSTGRES_PASSWORD`, `TS_DATABASE_URL` and
-  `TS_CREDENTIAL_ENCRYPTION_KEY` empty, so Compose refuses to start until you fill them.
-  The server reads only the process environment, as before.
-- `TS_ALLOWED_ORIGINS` is empty in the template. To use the dashboard through the Vite dev
-  server, set it to `http://localhost:5173`.
-- The `VITE_API_BASE_URL` block is gone from `.env.example`. Vite reads `.env` only from
-  `src/dashboard`, so the root value was never used. Unset, the dashboard calls `/api` on
-  its own origin.
-- `TS_TRUSTED_PROXIES` is new and empty by default; leave it empty in development.
-  Compose now passes `TS_UPSTREAM_HEADER_TIMEOUT`, `TS_UPSTREAM_IDLE_TIMEOUT` and
-  `TS_UPSTREAM_MAX_DURATION` to the server. Each must be a positive Go duration with a
-  unit, such as `60m` (not `60`), or the server stops at startup.
-- CI now fails on a skipped Go test, as `deploy/release-check.sh` already did, so run
-  `go test` with `TS_TEST_DATABASE_URL` set. `deploy/release-check.sh` also needs `jq` now.
-
 ## Environment variables
 
 Names and safe placeholders are in `.env.example`. Copy it to `.env` (git-ignored) only for
@@ -169,7 +148,7 @@ value, and so does `deploy/compose.yaml`; "Compose" means only `deploy/compose.y
 |---|---|---|---|
 | `TS_HTTP_ADDR` | no, default `127.0.0.1:8080` | server | Listen address. Compose overrides it with `0.0.0.0:8080` inside the container. |
 | `TS_PUBLIC_URL` | yes | server | Base URL the dashboard and plugin use to reach the server; its origin is always allowed |
-| `TS_ALLOWED_ORIGINS` | no | server | More exact origins, comma-separated, for CORS and the cookie `Origin` check |
+| `TS_ALLOWED_ORIGINS` | no | server | More exact origins, comma-separated, for CORS and the cookie `Origin` check; `http://localhost:5173` for the Vite dev server |
 | `TS_DATABASE_URL` | yes | server | PostgreSQL connection string; host is `db` under Compose |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Compose | `db` container | Role and database created when the Compose volume is first initialised |
 | `TS_TLS_CERT_FILE`, `TS_TLS_KEY_FILE` | no, both or neither | server | Serve HTTPS from the server itself. Under Compose they are paths inside the container, such as `/run/tls/fullchain.pem` |

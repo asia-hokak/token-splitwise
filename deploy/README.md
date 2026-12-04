@@ -83,6 +83,10 @@ operator's. The secret scan runs only in CI.
 > below, or keep `TS_PUBLISH_ADDR` on loopback and put a TLS-terminating reverse proxy or an
 > SSH tunnel (`ssh -L 8080:127.0.0.1:8080 host`) in front of it.
 
+Through an SSH tunnel, `TS_PUBLIC_URL` must be the exact origin typed in the browser, or that
+origin must be in `TS_ALLOWED_ORIGINS`; otherwise sign-in fails the `Origin` check.
+`http://localhost:8080` and `http://127.0.0.1:8080` are different origins.
+
 ### Trusted proxies
 
 `TS_TRUSTED_PROXIES` lists the addresses the server sees a reverse proxy connect from. Leave
@@ -103,10 +107,10 @@ it empty for an SSH tunnel, which adds no `X-Forwarded-For`. Never set `0.0.0.0/
 ### Server-side TLS
 
 When `TS_TLS_CERT_FILE` and `TS_TLS_KEY_FILE` are both set, the server serves HTTPS only
-(TLS 1.2 minimum, with HSTS) on its single port. A plain HTTP request gets `400 Client sent
-an HTTP request to an HTTPS server`. Setting only one of the pair is a startup error. The
-server also sends HSTS without its own TLS when `TS_PUBLIC_URL` is `https://`, as behind a
-TLS-terminating proxy.
+(TLS 1.2 minimum, with HSTS `max-age=31536000`) on its single port. A plain HTTP request
+gets `400 Client sent an HTTP request to an HTTPS server`. Setting only one of the pair is a
+startup error. The server also sends HSTS without its own TLS when `TS_PUBLIC_URL` is
+`https://`, as behind a TLS-terminating proxy.
 
 1. Put the PEM certificate chain and private key in one host directory, for example
    `/etc/token-splitwise/tls`. They must be regular files: certbot's `live/` directory holds
@@ -201,27 +205,7 @@ Going back to 0.1.3 means restoring the step-1 backup and running the 0.1.3 chec
 0.1.3 on the schema after `0007` and `0008` is untested. Restore before checking out 0.1.3,
 which has no `deploy/backup.sh`.
 
-Also new since 0.1.3:
-
-- The session cookie is always `Secure`, as before. When `TS_PUBLIC_URL` is `http://` on a
-  host other than `localhost` or a loopback IP, the server now logs a startup warning:
-  browsers drop the cookie there, so nobody can sign in. Use HTTPS or an SSH tunnel.
-- Through an SSH tunnel, `TS_PUBLIC_URL` must be the exact origin typed in the browser, or
-  that origin must be listed in `TS_ALLOWED_ORIGINS`; otherwise sign-in fails the `Origin`
-  check. `http://localhost:8080` and `http://127.0.0.1:8080` are different origins.
-- When `TS_PUBLIC_URL` is `https://`, the server sends HSTS (`max-age=31536000`), even
-  behind a TLS-terminating proxy.
-- The `db` container's log is capped like the server's, at five 10 MB `json-file` files.
-- After a restore, `deploy/backup.sh` prints the command that starts the server with the
-  `COMPOSE_FILE`, `COMPOSE_ENV_FILES` and `COMPOSE_PROJECT_NAME` it used. It does not add
-  `deploy/compose.tls.yaml`; it reminds you to.
-- At startup the server logs one error if stored credentials cannot be decrypted with
-  `TS_CREDENTIAL_ENCRYPTION_KEY`; see [The encryption key](#the-encryption-key).
-- `TS_UPSTREAM_ALLOW_INSECURE_HOSTS` entries the upstream guard cannot parse now stop the
-  server at startup.
-- `deploy/release-check.sh` adds the `black-box`, `db-private`, `compose-services`,
-  `pinned-images`, `dashboard`, `backup-restore` and `tls` gates and now needs `jq`. CI fails
-  when a Go test is skipped.
+Everything else that changed since 0.1.3 is in [CHANGELOG.md](../CHANGELOG.md).
 
 ### Every upgrade
 
