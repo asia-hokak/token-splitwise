@@ -476,6 +476,68 @@ func TestCodexZstdEncodesEveryBody(t *testing.T) {
 	}
 }
 
+// codexBodyOf returns n bytes of JSON-like text that differ for each seed.
+func codexBodyOf(seed, n int) []byte {
+	b := make([]byte, 0, n+64)
+	for i := 0; len(b) < n; i++ {
+		b = fmt.Appendf(b, `{"role":"user","content":"lorem ipsum %d %x"},`, seed, i*2654435761)
+	}
+	return b[:n]
+}
+
+// One user's large Codex bodies must not hold the only encoder while everyone else's wait. The
+// library exposes no hook inside EncodeAll, so instead of timing overlap this reads the size of
+// the encoder pool EncodeAll takes from: it is exactly how many encodes can run at once.
+func TestZstdEncoderRunsInParallel(t *testing.T) {
+	zstdEncoder.EncodeAll(nil, nil) // the pool is built on first use
+	pool := reflect.ValueOf(zstdEncoder).Elem().FieldByName("encoders")
+	if !pool.IsValid() || pool.Kind() != reflect.Chan {
+		t.Fatal("zstd.Encoder no longer keeps its encoders in a channel; re-check how EncodeAll is bounded")
+	}
+	if pool.Cap() < 2 {
+		t.Fatalf("zstd encoder pool holds %d encoder, so every Codex body waits for the one before it", pool.Cap())
+	}
+
+	dec, err := zstd.NewReader(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dec.Close()
+	// Twice the pool, alternating the one-block and multi-block paths, all decode to their input.
+	n := 2 * pool.Cap()
+	errs := make(chan error, n)
+	for i := range n {
+		go func() {
+			body := codexBodyOf(i, []int{1 << 10, 300 << 10}[i%2])
+			got, err := dec.DecodeAll(zstdEncoder.EncodeAll(body, nil), nil)
+			if err == nil && !bytes.Equal(got, body) {
+				err = fmt.Errorf("body %d decoded to %d bytes that differ from its %d", i, len(got), len(body))
+			}
+			errs <- err
+		}()
+	}
+	for range n {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// 16 concurrent 10 MiB Codex bodies, one user's in-flight limit.
+func BenchmarkZstdEncode16x10MiB(b *testing.B) {
+	body := codexBodyOf(0, 10<<20)
+	b.SetBytes(16 * int64(len(body)))
+	for b.Loop() {
+		done := make(chan struct{})
+		for range 16 {
+			go func() { zstdEncoder.EncodeAll(body, nil); done <- struct{}{} }()
+		}
+		for range 16 {
+			<-done
+		}
+	}
+}
+
 func TestOtherKindsNeverCompress(t *testing.T) {
 	for _, tc := range []struct{ kind, wire string }{
 		{kindOpenAI, ""}, {kindOpenAICompatible, ""}, {kindAnthropic, ""},
