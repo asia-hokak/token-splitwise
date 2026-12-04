@@ -5,6 +5,7 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd -P)
 readonly SCRIPT_DIR ROOT
 readonly E2E=$SCRIPT_DIR/e2e-env.sh
+readonly CSP_SMOKE=tests/scripts/dashboard-csp-smoke.sh
 readonly LIVE_PATTERN='TS_E2E_BASE_URL|from "[^"]*/helpers"'
 readonly RUN_TIMEOUT=${GATE_RUN_TIMEOUT:-900}
 readonly TRUSTED_PROXIES=127.0.0.1/32
@@ -38,10 +39,14 @@ Release gate: runs every tests/**/*.test.ts, one run per file and mode, from $RO
                 e2e-env.sh --trusted-proxies $TRUSTED_PROXIES
   new-key       tests/e2e/credential-key.test.ts only this way: e2e-env.sh --restart-with-new-key;
                 its counts add up the before and after runs
+  dashboard-csp opt-in, only with GATE_DASHBOARD_CSP=1: $CSP_SMOKE <server-worktree>,
+                which builds the real dashboard and loads it in headless Firefox under the
+                server's CSP; counted as one test, passed if it exits 0
 
 GATE_SHARD=i/N runs only the i-th of every N files of the sorted list, with all of each
 file's modes, so every run is in exactly one shard (integers, 1 <= i <= N; a shard with no
-files is an error). --list prints the files the gate (or the shard) would run, and exits.
+files is an error). --list prints the files the gate (or the shard) would run, and exits;
+with GATE_DASHBOARD_CSP=1 the sorted list ends with $CSP_SMOKE.
 
 GATE_JOBS=n (default 2) runs up to n runs at once, each with its own server and containers;
 GATE_JOBS=1 runs them one at a time. The gate stops if a finished run left a container
@@ -84,6 +89,11 @@ fi
 cd -- "$ROOT"
 shopt -s globstar nullglob
 files=(tests/**/*.test.ts)
+case ${GATE_DASHBOARD_CSP:-0} in
+  0) ;;
+  1) files+=("$CSP_SMOKE") ;;
+  *) usage_error "GATE_DASHBOARD_CSP must be 0 or 1, got '$GATE_DASHBOARD_CSP'" ;;
+esac
 if [[ -v GATE_SHARD ]]; then
   [[ $GATE_SHARD =~ ^([1-9][0-9]{0,5})/([1-9][0-9]{0,5})$ ]] && ((BASH_REMATCH[1] <= BASH_REMATCH[2])) ||
     usage_error "GATE_SHARD must be i/N with integers 1 <= i <= N, got '$GATE_SHARD'"
@@ -149,6 +159,7 @@ modes() { # <file>: the modes the gate runs it in, one per line, in order
     tests/e2e/max-duration.test.ts) echo max-duration ;;
     tests/e2e/upstream-errors.test.ts) echo idle-timeout ;;
     tests/e2e/credential-key.test.ts) echo new-key ;;
+    "$CSP_SMOKE") echo dashboard-csp ;;
     *)
       if ! grep -qE "$LIVE_PATTERN" "$1"; then
         echo offline
@@ -178,6 +189,7 @@ command_of() { # <file> <mode>: sets cmd to the run's command
     no-dashboard) cmd=("$E2E" --no-dashboard "$worktree" -- "${bun_test[@]}") ;;
     https-public-url) cmd=("$E2E" --https-public-url "$worktree" -- "${bun_test[@]}") ;;
     trusted-proxies) cmd=("$E2E" --trusted-proxies "$TRUSTED_PROXIES" "$worktree" -- "${bun_test[@]}") ;;
+    dashboard-csp) cmd=("./$1" "$worktree") ;;
   esac
 }
 
@@ -197,7 +209,11 @@ finish() { # <n> <exit code>: checks the finished run n and records its line
     printf 'gate: error: run %d (%s) left containers named *%s*; stopping\n' $((n + 1)) "$file" "$id" >&2
     halt TERM 1
   fi
-  pass=$(count pass "$log") skip=$(count skip "$log") fail=$(count fail "$log")
+  if [[ ${run_mode[n]} == dashboard-csp ]]; then
+    pass=$((rc == 0)) skip=0 fail=$((rc != 0))
+  else
+    pass=$(count pass "$log") skip=$(count skip "$log") fail=$(count fail "$log")
+  fi
   where=$(sed -n 's/^e2e-env: server log: //p' "$log" | tail -n 1)
   where=${where:-$log}
   ((rc != 124)) || where="TIMED OUT after ${RUN_TIMEOUT}s; $where"
