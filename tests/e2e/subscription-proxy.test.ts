@@ -225,6 +225,25 @@ describe.skipIf(!BASE || !TEST_BASE)("subscription providers through the proxy",
   );
 
   test(
+    "a long Codex answer reaches a non-stream client whole, though its stream passes 10 MiB",
+    async () => {
+      const { lender } = await ready();
+      const mock = await mockUpstream();
+      const p = await codex(lender, [M("codex-long")]);
+      // One delta event of about 140 bytes per token: some 14 MB of stream for 400 KB of text.
+      const tokens = 100_000;
+      const content = " tok".repeat(tokens);
+      mock.setScenario(M("codex-long"), { content, usage: { prompt_tokens: 10, completion_tokens: tokens } });
+
+      const res = await proxy(lender.key, `${p.id}/${M("codex-long")}`);
+      if (res.status !== 200) throw new Error(`expected 200, got ${res.status}: ${res.text.slice(0, 300)}`);
+      expect(res.body.choices[0].message.content).toBe(content);
+      expect(res.body.usage).toMatchObject({ prompt_tokens: 10, completion_tokens: tokens });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "an expired Codex sign-in is 502 credential_expired with nothing sent or spent, and its owner hears once",
     async () => {
       const { lender, borrower } = await ready();

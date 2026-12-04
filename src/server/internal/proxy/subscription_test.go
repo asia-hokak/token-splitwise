@@ -296,7 +296,7 @@ func TestCodexNonStreamClientStreamFailures(t *testing.T) {
 		"not JSON":               {created, `internal detail`},
 		"terminal with no body":  {created, `{"type":"response.completed"}`},
 		"terminal not finished":  {created, `{"type":"response.completed","response":{"id":"resp_f","status":"in_progress","usage":{"input_tokens":1,"output_tokens":1}}}`},
-		"over the response size": append([]string{created}, slices.Repeat([]string{`{"type":"response.output_text.delta","delta":"` + strings.Repeat("x", 1<<20-64) + `"}`}, 11)...),
+		"over the response size": append([]string{created}, outputItems(11, 1<<20-256)...),
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
@@ -312,6 +312,74 @@ func TestCodexNonStreamClientStreamFailures(t *testing.T) {
 			}
 			if !reflect.DeepEqual(res, want) || rec.Body.Len() != 0 || len(rec.Header()) != 0 {
 				t.Fatalf("result %+v, wrote %q; want %+v and nothing written", res, rec.Body.String(), want)
+			}
+		})
+	}
+}
+
+// outputItems returns n output_item.done events, each holding text of the given length.
+func outputItems(n, length int) []string {
+	events := make([]string, n)
+	for i := range events {
+		events[i] = fmt.Sprintf(`{"type":"response.output_item.done","output_index":%d,"item":{"type":"message","content":[{"type":"output_text","text":"%s"}]}}`,
+			i, strings.Repeat("x", length))
+	}
+	return events
+}
+
+func sseStream(events []string) (*sseReader, int) {
+	var b strings.Builder
+	size := 0
+	for _, ev := range events {
+		fmt.Fprintf(&b, "data: %s\n\n", ev)
+		size += len(ev)
+	}
+	return newSSEReader(strings.NewReader(b.String())), size
+}
+
+// A long answer streams one small delta event per token, which together pass maxResponseBytes
+// long before the text collectResponse keeps does.
+func TestCodexCollectsALongAnswer(t *testing.T) {
+	const tokens = 60_000
+	events := []string{`{"type":"response.created","response":{"id":"resp_l","status":"in_progress","output":[]}}`}
+	for i := range tokens {
+		events = append(events, fmt.Sprintf(`{"type":"response.output_text.delta","sequence_number":%d,"item_id":"msg_0123456789abcdef0123456789abcdef",`+
+			`"output_index":0,"content_index":0,"delta":" tok","logprobs":[],"obfuscation":"abcdefghijkl"}`, i+1))
+	}
+	text := strings.Repeat(" tok", tokens)
+	events = append(events,
+		fmt.Sprintf(`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","content":[{"type":"output_text","text":%q}]}}`, text),
+		fmt.Sprintf(`{"type":"response.completed","response":{"id":"resp_l","status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":%d}}}`, tokens))
+	in, size := sseStream(events)
+	if size <= maxResponseBytes {
+		t.Fatalf("stream is %d bytes; the test needs more than %d", size, maxResponseBytes)
+	}
+	r, err := collectResponse(in)
+	if err != nil {
+		t.Fatalf("collectResponse: %v", err)
+	}
+	if message, _ := r.message(); message["content"] != text {
+		t.Errorf("content has %d bytes, want %d", len(fmt.Sprint(message["content"])), len(text))
+	}
+	if u, _ := r.Usage.tokenUsage(); !reflect.DeepEqual(u, &accounting.TokenUsage{Input: 10, Output: tokens}) {
+		t.Errorf("usage = %+v", u)
+	}
+}
+
+func TestCodexCollectedResponseOverTheCap(t *testing.T) {
+	completed := `{"type":"response.completed","response":{"id":"resp_b","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1}}}`
+	items := outputItems(10, 1<<20-2048)
+	_, itemBytes := sseStream(items)
+	padded := `{"type":"response.completed","response":{"id":"resp_b","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"` +
+		strings.Repeat("x", maxResponseBytes-itemBytes+1) + `"}]}],"usage":{"input_tokens":1,"output_tokens":1}}}`
+	for name, events := range map[string][]string{
+		"items":                  append(outputItems(11, 1<<20-256), completed),
+		"items and the response": append(items, padded),
+	} {
+		t.Run(name, func(t *testing.T) {
+			in, _ := sseStream(events)
+			if _, err := collectResponse(in); !errors.Is(err, errUpstream) || !strings.Contains(err.Error(), "response too large") {
+				t.Fatalf("err = %v, want response too large", err)
 			}
 		})
 	}
