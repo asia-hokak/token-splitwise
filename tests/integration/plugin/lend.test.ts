@@ -9,6 +9,7 @@ import {
   borrowPriced,
   call,
   chat,
+  createGroup,
   createMockProvider,
   createShare,
   expectRejected,
@@ -23,11 +24,13 @@ import {
   upstreamCalls,
   usd,
 } from "../../e2e/helpers";
-import { modelRows, slash } from "./helpers";
+import { PAGE_LIMIT } from "../../../src/opencode-plugin/src/format";
+import { modelRows, selectOptions, slash } from "./helpers";
 
 const SHARE_MODEL = "plugin-lend-share";
 const ASK_MODEL = "plugin-lend-ask";
 const COUNTER_MODEL = "plugin-lend-counter";
+const PAGED_MODEL = "plugin-lend-paged";
 const DAY_MS = 86_400_000;
 
 describe.skipIf(!BASE)("/lend against the server", () => {
@@ -202,6 +205,34 @@ describe.skipIf(!BASE)("/lend against the server", () => {
       expect(Date.parse(after.terms.ends_at)).toBe(Date.parse(endsAt));
       expect(after.terms).toMatchObject({ models: [PRICED_MODEL], request_limit: 100, max_output_tokens: 16 });
       must(await chat(pair.borrower.key, `${share.id}/${PRICED_MODEL}`), 200, "chat after Modify");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "offers a group from past the first page of groups, and shares with it",
+    async () => {
+      const target = await createGroup(pair.lender, [pair.borrower], "Plugin lend oldest group");
+      for (let i = 0; i < PAGE_LIMIT; i++) await createGroup(pair.lender, [], `Plugin lend group ${i}`);
+      expect((await listed(pair.lender, "/groups")).map((g) => g.id)).not.toContain(target.id);
+      const { provider } = await createMockProvider(pair.lender, [PAGED_MODEL]);
+
+      const shared = await slash(pair.lender, "lend", [
+        "Share a provider",
+        provider.display_name,
+        target.name,
+        "All models",
+        "7 days",
+        "1.50",
+        "Right away",
+        true,
+      ]);
+      const title = `Share ${provider.display_name} with`;
+      expect(selectOptions(shared.shown, title).filter((o) => o.category === "Groups")).toHaveLength(PAGE_LIMIT + 1);
+      expect(shared.toasts.map((t) => t.title)).toEqual(["Shared"]);
+
+      const mine = (await shares()).filter((s) => s.provider.id === provider.id);
+      expect(mine.map((s) => s.grantee)).toEqual([expect.objectContaining({ type: "group", id: target.id })]);
     },
     TEST_TIMEOUT_MS,
   );
