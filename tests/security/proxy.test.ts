@@ -4,6 +4,8 @@ import {
   befriend,
   call,
   createApiKey,
+  createGroup,
+  createShare,
   errorOf,
   expectNotFound,
   expectStatus,
@@ -31,6 +33,9 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
   let providerId: string;
   let shareId: string;
   let keyB: string, keyC: string;
+  let O: User, X: User, Y: User;
+  let groupId: string, groupShareId: string;
+  let keyX: string, keyY: string;
 
   function ready(): void {
     if (setupError) throw new Error(setupError);
@@ -81,6 +86,12 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     shareId = share.body.id;
     keyB = (await createApiKey(B)).secret;
     keyC = (await createApiKey(C)).secret;
+    [O, X, Y] = [await registerUser(), await registerUser(), await registerUser()];
+    for (const user of [A, X, Y]) await befriend(O, user);
+    groupId = await createGroup(O, [A, X, Y]);
+    groupShareId = (await createShare(A, providerId, { type: "group", id: groupId }, { models: [M_OK] })).id;
+    keyX = (await createApiKey(X)).secret;
+    keyY = (await createApiKey(Y)).secret;
   });
 
   test("grantee C's request through the share reaches the mock (control)", async () => {
@@ -168,6 +179,28 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     if (!eventId) throw new Error("control: C's /usage shows no event for the share within 5s");
     expect(await listIds(A, "/usage")).toContain(eventId);
     expect(await listIds(B, "/usage")).not.toContain(eventId);
+  });
+
+  test("group members X and Y reach the mock through A's group share (control)", async () => {
+    ready();
+    const before = mockSaw(M_OK);
+    expectStatus(await chat(keyX, `${groupShareId}/${M_OK}`), 200);
+    expectStatus(await chat(keyY, `${groupShareId}/${M_OK}`), 200);
+    expect(mockSaw(M_OK)).toBe(before + 2);
+  });
+
+  const exMembers: [string, () => User, () => User, () => string][] = [
+    ["removed by the owner", () => X, () => O, () => keyX],
+    ["who left", () => Y, () => Y, () => keyY],
+  ];
+  test.each(exMembers)("a member %s is 404 on the group share and the mock receives nothing", async (_label, member, actor, key) => {
+    ready();
+    expectStatus(await call("DELETE", `/groups/${groupId}/members/${member().id}`, { token: actor().token }), 204);
+    const before = mockSaw(M_OK);
+    const res = await chat(key(), `${groupShareId}/${M_OK}`);
+    expectNotFound(res);
+    expect(res.headers.get("x-should-retry")).toBe("false");
+    expect(mockSaw(M_OK)).toBe(before);
   });
 
   // Last in the file: it leaves the share paused.
