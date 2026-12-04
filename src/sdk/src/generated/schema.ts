@@ -1322,10 +1322,25 @@ export interface components {
          *     Per-address limits use the connection's address; `X-Forwarded-For` counts only when that
          *     address is in `TS_TRUSTED_PROXIES`, and then the rightmost hop not in it is the client.
          *     Register, login and password change hash passwords one at a time per address: a
-         *     request that cannot start within a short wait is 429 even under the request-count
-         *     limit, so a client should send these one at a time.
+         *     request that cannot start within a short wait behind another from the same address is
+         *     429 even under the request-count limit, so a client should send these one at a time.
          */
         TooManyRequests: {
+            headers: {
+                /** @description Seconds to wait before retrying. */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description Code `server_busy`: the server is hashing as many passwords as it allows at once and
+         *     this request could not start within a short wait. Not caused by this client; retry
+         *     after Retry-After.
+         */
+        ServerBusy: {
             headers: {
                 /** @description Seconds to wait before retrying. */
                 "Retry-After"?: number;
@@ -1427,6 +1442,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServerBusy"];
         };
     };
     login: {
@@ -1454,6 +1470,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServerBusy"];
         };
     };
     logout: {
@@ -1529,6 +1546,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServerBusy"];
         };
     };
     getMe: {

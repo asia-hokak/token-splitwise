@@ -84,6 +84,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "409": { $ref: "#/components/responses/Conflict" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServerBusy" }
   /auth/login:
     post:
       tags: [auth]
@@ -103,6 +104,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServerBusy" }
   /auth/logout:
     post:
       tags: [auth]
@@ -156,6 +158,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServerBusy" }
   /me:
     get:
       tags: [auth]
@@ -1260,8 +1263,18 @@ components:
         Per-address limits use the connection's address; `X-Forwarded-For` counts only when that
         address is in `TS_TRUSTED_PROXIES`, and then the rightmost hop not in it is the client.
         Register, login and password change hash passwords one at a time per address: a
-        request that cannot start within a short wait is 429 even under the request-count
-        limit, so a client should send these one at a time.
+        request that cannot start within a short wait behind another from the same address is
+        429 even under the request-count limit, so a client should send these one at a time.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema: { type: integer, minimum: 1 }
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    ServerBusy:
+      description: |
+        Code `server_busy`: the server is hashing as many passwords as it allows at once and
+        this request could not start within a short wait. Not caused by this client; retry
+        after Retry-After.
       headers:
         Retry-After:
           description: Seconds to wait before retrying.
