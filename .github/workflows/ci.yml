@@ -89,6 +89,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Lint workflows with actionlint
+        run: |
+          docker run --rm --network none -v "$PWD:/repo:ro" -w /repo \
+            rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
       - name: Validate deploy/compose.yaml
         # Per-run throwaway values, never real credentials. GITHUB_ENV carries them to later
         # steps, whose logs print it, so the secret ones are masked.

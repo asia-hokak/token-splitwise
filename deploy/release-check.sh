@@ -141,14 +141,14 @@ db_private() {
 compose_services() { both_configs '.services | keys == ["db", "server"]'; }
 
 # Pinned by digest, a build or pull fetches only what this checkout names, including the
-# postgres that go_test_race, CI, the e2e script and install.md run.
+# postgres that go_test_race, CI, the e2e script and install.md run, and CI's actionlint.
 pinned_images() {
   local refs
   ! grep -iE '^(# *syntax=|FROM )' deploy/Dockerfile | grep -v '@sha256:' &&
     both_configs '[.services[] | select(.build == null) | .image] | all(contains("@sha256:"))' ||
     return
   # A tag starts with a digit, which skips postgres:// URLs and the ci.yml `postgres:` key.
-  refs=$(grep -nE 'postgres:[0-9]' deploy/release-check.sh .github/workflows/ci.yml \
+  refs=$(grep -nE '(postgres|actionlint):[0-9]' deploy/release-check.sh .github/workflows/ci.yml \
     tests/scripts/e2e-env.sh docs/install.md) || return
   ! grep -v '@sha256:' <<<"$refs" >&2
 }

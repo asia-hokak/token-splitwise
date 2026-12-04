@@ -90,7 +90,7 @@ tmp/                     scratch space — git-ignored, never committed
 | `contracts/openapi.yaml` v0 | in use; the SDK is generated from it |
 | SDK (`src/sdk`) | typed client, event stream reader, money helpers, with tests |
 | Deployment (`deploy/`) | done; `compose.yaml` health-checks the server with `/app/server healthcheck` and caps its memory and pids; `deploy/compose.tls.yaml` adds optional server-side TLS |
-| CI (`.github/workflows/ci.yml`) | Go, Bun, image build, Compose smoke test and secret scan |
+| CI (`.github/workflows/ci.yml`) | Go, Bun, workflow lint, image build, Compose smoke test and secret scan |
 | Server (`src/server`) | proxy (`/v1`), management API and event stream (`/api`), auth, resources, accounting. Applies migrations and loads rate cards on startup, serves the dashboard from `TS_DASHBOARD_DIR`, and serves HTTPS when `TS_TLS_CERT_FILE` and `TS_TLS_KEY_FILE` are set |
 | Dashboard (`src/dashboard`) | sign-in, sign-up, Borrow, Lend, Splitwise, Notifications and Settings pages, with tests |
 | `tests/` | black-box e2e, integration, security and performance suites. `tests/scripts/gate.sh <server-worktree>` runs every test file, each live one against a fresh server; it needs Docker, Go, Bun, `curl` and `timeout`. `tests/scripts/e2e-env.sh` runs one command against a single server |
