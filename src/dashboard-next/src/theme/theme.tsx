@@ -130,7 +130,6 @@ function apply(palette: string, mode: ResolvedMode) {
   const switchTo = () => {
     root.setAttribute('data-theme-switching', '')
     root.setAttribute('data-color-scheme', mode)
-    root.style.colorScheme = mode
     if (palette === MONO) root.removeAttribute('data-theme')
     else root.setAttribute('data-theme', palette)
     requestAnimationFrame(() =>

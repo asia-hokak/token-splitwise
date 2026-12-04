@@ -43,7 +43,6 @@
       window.matchMedia('(prefers-color-scheme: dark)').matches)
   var root = document.documentElement
   root.setAttribute('data-color-scheme', dark ? 'dark' : 'light')
-  root.style.colorScheme = dark ? 'dark' : 'light'
   if (known(palette)) {
     root.setAttribute('data-theme', palette)
     // A stylesheet that fails to load (say a cached copy of this script names
