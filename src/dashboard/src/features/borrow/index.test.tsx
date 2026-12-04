@@ -166,8 +166,22 @@ describe('Borrow page', () => {
     if (!share) throw new Error('the usable fixture has a share')
     const onRequest: Borrowable = {
       ...usable,
+      provider: {
+        ...usable.provider,
+        id: 'p_claude_lab',
+        display_name: 'Claude Lab',
+      },
       usable: false,
-      share: { ...share, approval_mode: 'ask' },
+      share: {
+        ...share,
+        id: 's_2',
+        provider: {
+          ...share.provider,
+          id: 'p_claude_lab',
+          display_name: 'Claude Lab',
+        },
+        approval_mode: 'ask',
+      },
     }
     serve({ borrow: () => page([onRequest, usable]) })
     renderPage(<Borrow />)
@@ -179,7 +193,7 @@ describe('Borrow page', () => {
     const [askRow, autoRow] = rows as [HTMLElement, HTMLElement]
     expect(askRow.textContent).toContain('On request')
     expect(askRow.textContent).not.toContain('Active')
-    within(askRow).getByRole('button', { name: 'Ask Ana for Claude Team' })
+    within(askRow).getByRole('button', { name: 'Ask Ana for Claude Lab' })
     expect(autoRow.textContent).toContain('Usable')
   })
 
