@@ -3,6 +3,7 @@ import { BASE, type Frame, TEST_TIMEOUT_MS, type User, listed, newUser, poll, pu
 
 const SETTLE_MS = 500;
 const HEADERS_TIMEOUT_MS = 10_000;
+const SLOT_RELEASE_MS = 5_000;
 const RECONNECT_CYCLES = 24;
 const BACKGROUND_EVENTS = 16;
 const CONCURRENT_STREAMS = 4;
@@ -35,12 +36,18 @@ async function open(user: User, lastEventId?: string, signal?: AbortSignal): Pro
   };
 }
 
+// A closed stream keeps one of the user's 5 stream slots until the server notices the close, so
+// 429 rate_limited is retried briefly; its Retry-After is a fixed 30 s, far longer than that takes.
 async function connect(user: User, lastEventId?: string): Promise<Stream> {
-  const stream = await open(user, lastEventId);
-  if (stream.status !== 200) {
-    throw new Error(`GET /events (Last-Event-ID ${lastEventId ?? "none"}): expected HTTP 200, got ${stream.status}: ${stream.text.slice(0, 300)}`);
+  const deadline = Date.now() + SLOT_RELEASE_MS;
+  for (;;) {
+    const stream = await open(user, lastEventId);
+    if (stream.status === 200) return stream;
+    if (stream.status !== 429 || !stream.text.includes('"code":"rate_limited"') || Date.now() > deadline) {
+      throw new Error(`GET /events (Last-Event-ID ${lastEventId ?? "none"}): expected HTTP 200, got ${stream.status}: ${stream.text.slice(0, 300)}`);
+    }
+    await Bun.sleep(250);
   }
-  return stream;
 }
 
 function ids(frames: Frame[]): string[] {
@@ -91,7 +98,7 @@ function after(all: string[], cursor: string): string[] {
 }
 
 // The server may take a moment to notice a closed connection, so 429 is retried briefly.
-async function acceptedStreams(user: User, cursor: string, timeoutMs = 5_000): Promise<Stream[]> {
+async function acceptedStreams(user: User, cursor: string, timeoutMs = SLOT_RELEASE_MS): Promise<Stream[]> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const streams = await Promise.all(Array.from({ length: CONCURRENT_STREAMS }, () => open(user, cursor)));
