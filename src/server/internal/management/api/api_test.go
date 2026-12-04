@@ -30,6 +30,23 @@ func TestValidID(t *testing.T) {
 	}
 }
 
+func TestHasBidiControl(t *testing.T) {
+	for _, lo := range [][2]rune{{0x202a, 0x202e}, {0x2066, 0x2069}} {
+		for r := lo[0]; r <= lo[1]; r++ {
+			for _, s := range []string{string(r), "ab" + string(r) + "c"} {
+				if !HasBidiControl(s) {
+					t.Errorf("HasBidiControl(%q) = false", s)
+				}
+			}
+		}
+	}
+	for _, ok := range []string{"", "plain", "a\u2029b", "a\u202fb", "a\u2065b", "a\u206ab", "a\u200eb", "a\u200fb", "שלום", "مرحبا", "😀 ok", "é"} {
+		if HasBidiControl(ok) {
+			t.Errorf("HasBidiControl(%q) = true", ok)
+		}
+	}
+}
+
 func TestParseID(t *testing.T) {
 	tests := []struct {
 		in   string

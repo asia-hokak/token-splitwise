@@ -204,6 +204,8 @@ func TestHandlerSettlementsAndExpenses(t *testing.T) {
 		{"self", body(alice, "1"), "to_user_id"},
 		{"self in upper case", body(strings.ToUpper(alice), "1"), "to_user_id"},
 		{"long note", `{"to_user_id":"` + bob + `","amount":{"amount":"1","currency":"USD"},"note":"` + strings.Repeat("x", 201) + `"}`, "note"},
+		{"note with a bidi override", `{"to_user_id":"` + bob + `","amount":{"amount":"1","currency":"USD"},"note":"rent \u202e01"}`, "note"},
+		{"note with a bidi isolate", `{"to_user_id":"` + bob + `","amount":{"amount":"1","currency":"USD"},"note":"rent \u2067x"}`, "note"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f.rejected(400, "validation_failed", tc.field, alice, "POST", "/settlements", tc.body)

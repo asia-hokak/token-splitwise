@@ -697,6 +697,40 @@ func TestGroupsHTTP(t *testing.T) {
 	wantError(t, h.do(member, "GET", "/groups/"+gid, ""), 404, "not_found")
 }
 
+func TestBidiControlsRefusedHTTP(t *testing.T) {
+	h := newHTTPFixture(t)
+	owner := h.signUp("owner")
+	rec := h.do(owner, "POST", "/groups", `{"name":"Hackers","description":"weekend"}`)
+	want(t, rec, http.StatusCreated)
+	var g struct{ ID string }
+	decode(t, rec, &g)
+
+	for _, tc := range []struct {
+		field      string
+		p          principal
+		method     string
+		path, body string
+	}{
+		{"display_name", principal{}, "POST", "/auth/register", `{"handle":"eve","display_name":"eve\u202egnp.exe","password":"` + testPassword + `","session_mode":"bearer"}`},
+		{"name", owner, "POST", "/groups", `{"name":"Team \u2067x"}`},
+		{"description", owner, "POST", "/groups", `{"name":"Team","description":"a\u202ab"}`},
+		{"name", owner, "PATCH", "/groups/" + g.ID, `{"name":"Team \u2069x"}`},
+		{"description", owner, "PATCH", "/groups/" + g.ID, `{"name":"Team","description":"a\u202db"}`},
+		{"name", owner, "POST", "/me/api-keys", `{"name":"laptop \u2066x"}`},
+	} {
+		t.Run(tc.method+" "+tc.path+" "+tc.field, func(t *testing.T) {
+			fields := wantError(t, h.do(tc.p, tc.method, tc.path, tc.body), 400, "validation_failed")
+			if fields[tc.field] == "" {
+				t.Fatalf("fields = %v, want %q", fields, tc.field)
+			}
+		})
+	}
+	rec = h.do(owner, "GET", "/groups/"+g.ID, "")
+	if want(t, rec, http.StatusOK); !strings.Contains(rec.Body.String(), `"name":"Hackers"`) {
+		t.Fatalf("group after refused PATCH = %s", rec.Body)
+	}
+}
+
 func TestLoginLimitedPerHandleAndIP(t *testing.T) {
 	h := newHTTPFixture(t)
 	h.register("alice")

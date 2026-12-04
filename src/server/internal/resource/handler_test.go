@@ -326,6 +326,26 @@ func TestBorrowRoute(t *testing.T) {
 	f.invalid("limit", bob, "GET", "/borrow?limit=0", "")
 }
 
+func TestBidiControlsRefused(t *testing.T) {
+	f := newFixture(t)
+	owner, asker := f.user("owner"), f.user("asker")
+	f.befriend(owner, asker)
+	p := f.provider(owner, visibilityFriends)
+
+	for _, tc := range []struct{ field, user, method, target, body string }{
+		{"display_name", owner, "POST", "/providers", strings.Replace(providerBody("synthetic-credential-7f3a9c", ""), `"Claude"`, `"Claude\u202e"`, 1)},
+		{"display_name", owner, "PATCH", "/providers/" + p.ID, `{"display_name":"Clau\u2068de"}`},
+		{"message", asker, "POST", "/share-requests", `{"provider_id":"` + p.ID + `","terms":{"ends_at":"` + inADay() + `","models":["model-a"]},"message":"pay \u202bme"}`},
+	} {
+		code, out, raw := f.call(tc.user, tc.method, tc.target, tc.body)
+		e, _ := out["error"].(obj)
+		fields, _ := e["fields"].(obj)
+		if code != http.StatusBadRequest || e["code"] != "validation_failed" || fields[tc.field] == nil {
+			t.Errorf("%s %s = %d %s, want validation_failed on %q", tc.method, tc.target, code, raw, tc.field)
+		}
+	}
+}
+
 func TestShareRequestRoutes(t *testing.T) {
 	f := newFixture(t)
 	owner, asker, stranger := f.user("owner"), f.user("asker"), f.user("stranger")
