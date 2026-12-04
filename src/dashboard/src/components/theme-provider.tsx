@@ -6,9 +6,12 @@ type ResolvedTheme = Exclude<Theme, 'system'>
 
 // Mono is :root/.dark, so it sets no data-theme; the rest are OpenCode's GUI
 // themes under OpenCode's own ids, so a theme OpenCode reports maps 1:1.
-// Brand-named ones get a plain label. public/theme-init.js mirrors the ids;
-// theme-init.test.tsx checks the two agree and match theme.css.
+// OpenCode's own default (oc-2) is listed first, then Mono (still the
+// default here), then the rest by label. Other brand-named ones get a plain
+// label. public/theme-init.js mirrors the ids; theme-init.test.tsx checks the
+// two agree and match theme.css.
 export const palettes = [
+  { value: 'oc-2', label: 'OpenCode' },
   { value: 'mono', label: 'Mono' },
   { value: 'amoled', label: 'AMOLED' },
   { value: 'aura', label: 'Aura' },
@@ -44,7 +47,6 @@ export const palettes = [
   { value: 'synthwave84', label: "Synthwave '84" },
   { value: 'tokyonight', label: 'Tokyonight' },
   { value: 'vesper', label: 'Vesper' },
-  { value: 'oc-2', label: 'Warm Grey' },
   { value: 'zenburn', label: 'Zenburn' },
 ] as const
 export type Palette = (typeof palettes)[number]['value']

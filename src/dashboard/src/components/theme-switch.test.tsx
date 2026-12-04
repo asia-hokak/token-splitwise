@@ -4,6 +4,7 @@ import {
   PALETTE_STORAGE_KEY,
   THEME_STORAGE_KEY,
   ThemeProvider,
+  palettes,
 } from './theme-provider'
 import { ThemeSwitch } from './theme-switch'
 
@@ -132,19 +133,33 @@ describe('ThemeSwitch', () => {
     expect(screen.getByRole('menu').textContent).not.toContain('Dark only')
   })
 
-  test('lists Mono, then every OpenCode theme by name', async () => {
+  test('lists OpenCode, then Mono, then the rest alphabetically', async () => {
     renderSwitch()
     await openMenu()
     const themes = screen.getByRole('group', { name: 'Palette' })
-    expect(
-      [...themes.querySelectorAll('[role="menuitemradio"]')].map(
-        (item) => item.textContent
-      )
-    ).toEqual(themeLabels)
+    const labels = [...themes.querySelectorAll('[role="menuitemradio"]')].map(
+      (item) => item.textContent ?? ''
+    )
+    expect(labels.slice(0, 2)).toEqual(['OpenCode', 'Mono'])
+    const rest = labels.slice(2)
+    expect(rest).toEqual([...rest].sort((a, b) => a.localeCompare(b)))
+    expect(labels).toEqual(themeLabels)
+  })
+
+  test("OpenCode's own default theme oc-2 is labelled OpenCode", () => {
+    expect(palettes.find((p) => p.value === 'oc-2')?.label).toBe('OpenCode')
+  })
+
+  test('choosing OpenCode sets data-theme oc-2', async () => {
+    renderSwitch()
+    await choose('OpenCode')
+    expect(root().getAttribute('data-theme')).toBe('oc-2')
+    expect(localStorage.getItem(PALETTE_STORAGE_KEY)).toBe('oc-2')
   })
 })
 
 const themeLabels = [
+  'OpenCode',
   'Mono',
   'AMOLED',
   'Aura',
@@ -180,6 +195,5 @@ const themeLabels = [
   "Synthwave '84",
   'Tokyonight',
   'Vesper',
-  'Warm Grey',
   'Zenburn',
 ]
