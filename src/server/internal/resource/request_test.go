@@ -1,6 +1,9 @@
 package resource
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestShareRequestDecidedBodies(t *testing.T) {
 	f := newFixture(t)
@@ -104,4 +107,34 @@ func TestShareRequestDeclinedByProviderDelete(t *testing.T) {
 	notice(bob, pending, declined)
 	notice(carol, countered, "Share request countered: Alice proposed different terms for your request for Mock OpenAI. | "+declined)
 	notice(bob, forGroup, declined+` The request is for the group "Night Shift".`)
+}
+
+func TestShareRequestForGroupNeedsVisibilityThroughIt(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	g, h := f.group("g", alice, bob), f.group("h", alice, bob)
+	friendsP := f.provider(alice, visibilityFriends)
+	groupsP := f.provider(alice, visibilityGroups, g)
+	shared := f.provider(alice, visibilityPrivate)
+	f.share(alice, shared.ID, toGroup(g), approvalAsk, f.terms())
+
+	ask := func(providerID, group string) error {
+		_, err := f.s.createShareRequest(f.ctx, bob, shareRequestCreate{ProviderID: providerID, GroupID: group, Terms: f.terms()})
+		return err
+	}
+	for _, c := range []struct {
+		name, providerID, group string
+		want                    error
+	}{
+		{"friends provider for a group", friendsP.ID, g, ErrNotFound},
+		{"groups provider for its group", groupsP.ID, g, nil},
+		{"groups provider for another group", groupsP.ID, h, ErrNotFound},
+		{"group share for its group", shared.ID, g, nil},
+		{"friends provider without a group", friendsP.ID, "", nil},
+	} {
+		if err := ask(c.providerID, c.group); !errors.Is(err, c.want) {
+			t.Errorf("%s: err = %v, want %v", c.name, err, c.want)
+		}
+	}
 }

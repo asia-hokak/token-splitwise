@@ -153,13 +153,17 @@ func (s *Service) createShareRequest(ctx context.Context, requesterID string, in
 		return shareRequest{}, fmt.Errorf("resource: encode terms: %w", err)
 	}
 
+	var group any
+	if in.GroupID != "" {
+		group = in.GroupID
+	}
 	var created shareRequest
 	err = storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var ownerID, id string
 		var models []string
 		err := tx.QueryRow(ctx, `SELECT p.owner_id::text, ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id)
 			FROM providers p WHERE p.id = $3 AND `+visibleProvider+` FOR SHARE OF p`,
-			requesterID, nil, in.ProviderID).Scan(&ownerID, &models)
+			requesterID, group, in.ProviderID).Scan(&ownerID, &models)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -167,11 +171,6 @@ func (s *Service) createShareRequest(ctx context.Context, requesterID string, in
 			return fmt.Errorf("resource: find provider: %w", err)
 		}
 		if in.GroupID != "" {
-			if ok, err := isMember(ctx, tx, in.GroupID, requesterID); err != nil {
-				return err
-			} else if !ok {
-				return ErrNotFound
-			}
 			if ok, err := isMember(ctx, tx, in.GroupID, ownerID); err != nil {
 				return err
 			} else if !ok {
