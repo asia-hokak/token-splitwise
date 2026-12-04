@@ -23,6 +23,8 @@ credentials.json
 node_modules/
 .bun/
 vendor/
+# OpenCode UI sources copied verbatim into the Solid dashboard are ours to track.
+!src/dashboard-next/src/vendor/
 
 # ---- Build output ----
 dist/
