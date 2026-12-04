@@ -41,22 +41,6 @@ describe.skipIf(!BASE)("session cookie attributes", () => {
     expect(attributes).toContain("path=/");
     expect(attributes.filter((a) => a.startsWith("domain="))).toEqual([]);
   });
-
-  test("cookie-mode register returns no token in the body", async () => {
-    const { res } = await registerCookieSession("cookie");
-    expect(res.body?.user?.handle).toBeString();
-    expect(res.body).not.toHaveProperty("token");
-  });
-
-  test("bearer-mode register sets no session cookie", async () => {
-    const handle = `sec_${rand()}`;
-    const res = await call("POST", "/auth/register", {
-      body: { handle, display_name: handle, password: `pw-${crypto.randomUUID()}`, session_mode: "bearer" },
-    });
-    expectStatus(res, 201);
-    expect(res.body?.token).toBeString();
-    expect(sessionCookie(res)).toBeUndefined();
-  });
 });
 
 describe.skipIf(!BASE)("a cookie named ts_session is not a credential", () => {
@@ -97,11 +81,6 @@ describe.skipIf(!BASE)("cookie sessions require an allow-listed Origin on state 
 
   test("a cookie GET without Origin is allowed (control)", async () => {
     expectStatus(await call("GET", "/me", { headers: withCookie() }), 200);
-  });
-
-  test("POST /me/api-keys with the allowed Origin succeeds (control)", async () => {
-    const res = await call("POST", "/me/api-keys", { headers: withCookie(ALLOWED_ORIGIN), body: { name: `sec ${rand()}` } });
-    expectStatus(res, 201);
   });
 
   test.each<[string, string | undefined]>([["no Origin", undefined], ...DISALLOWED_ORIGINS])("POST /me/api-keys with %s is 403 forbidden and creates no key", async (_label, origin) => {

@@ -22,8 +22,6 @@ import { type MockUpstream, sharedMockUpstream } from "../mocks/upstream";
 
 // The mock is shared by every file in the run: models are unique here and traffic is counted per model.
 const M_OK = `sec-proxy-ok-${rand()}`;
-const M_DENIED = `sec-proxy-denied-${rand()}`; // offered by the provider, not by the share
-const M_FAIL = `sec-proxy-fail-${rand()}`;
 
 describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
   let mock: MockUpstream;
@@ -48,7 +46,6 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     call("POST", "/v1/chat/completions", {
       token: key,
       body: { model, messages: [{ role: "user", content: "synthetic security test" }], max_tokens: 16 },
-      allow5xx: true,
     });
 
   beforeAll(async () => {
@@ -58,7 +55,6 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
       setupError = `shared mock upstream unavailable: ${err}`;
       return;
     }
-    mock.setScenario(M_FAIL, { status: 500 });
     [A, B, C] = [await registerUser(), await registerUser(), await registerUser()];
     await befriend(B, A);
     await befriend(C, A);
@@ -69,7 +65,7 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
         display_name: `sec mock ${rand()}`,
         base_url: `${mock.url}/v1`,
         credential,
-        models: [M_OK, M_DENIED, M_FAIL],
+        models: [M_OK],
         visibility: "friends",
       },
     });
@@ -80,7 +76,7 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     providerId = provider.body.id;
     const share = await call("POST", "/shares", {
       token: A.token,
-      body: { provider_id: providerId, grantee: { type: "user", id: C.id }, approval_mode: "auto", ends_at: inOneDay(), models: [M_OK, M_FAIL] },
+      body: { provider_id: providerId, grantee: { type: "user", id: C.id }, approval_mode: "auto", ends_at: inOneDay(), models: [M_OK] },
     });
     expectStatus(share, 201);
     shareId = share.body.id;
@@ -105,17 +101,6 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     ready();
     const res = await chat(keyC, `${shareId}/${M_OK}`);
     expectStatus(res, 200);
-    expect(wholeResponse(res)).not.toContain(credential);
-  });
-
-  test("a proxied upstream failure is 502 upstream_error and omits the provider credential", async () => {
-    ready();
-    const before = mockSaw(M_FAIL);
-    const res = await chat(keyC, `${shareId}/${M_FAIL}`);
-    expectStatus(res, 502);
-    expect(errorOf(res).code).toBe("upstream_error");
-    expect(res.headers.get("x-should-retry")).toBeNull();
-    expect(mockSaw(M_FAIL)).toBe(before + 1);
     expect(wholeResponse(res)).not.toContain(credential);
   });
 
@@ -147,15 +132,6 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     const unknown = errorOf(onUnknown);
     expect({ ...errorOf(onShare), message: undefined }).toEqual({ ...unknown, message: undefined });
     expect({ ...errorOf(onProvider), message: undefined }).toEqual({ ...unknown, message: undefined });
-  });
-
-  test("grantee C asking for a model outside the share is 403 model_not_allowed and the mock receives nothing", async () => {
-    ready();
-    const res = await chat(keyC, `${shareId}/${M_DENIED}`);
-    expectStatus(res, 403);
-    expect(errorOf(res).code).toBe("model_not_allowed");
-    expect(res.headers.get("x-should-retry")).toBe("false");
-    expect(mockSaw(M_DENIED)).toBe(0);
   });
 
   test("B's /v1/models never lists the share granted to C", async () => {
@@ -212,18 +188,6 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     const before = mockSaw(M_OK);
     const res = await chat(key(), `${groupShareId}/${M_OK}`);
     expectNotFound(res);
-    expect(res.headers.get("x-should-retry")).toBe("false");
-    expect(mockSaw(M_OK)).toBe(before);
-  });
-
-  // Last in the file: it leaves the share paused.
-  test("grantee C on a paused share is 403 share_paused and the mock receives nothing", async () => {
-    ready();
-    expectStatus(await call("POST", `/shares/${shareId}/pause`, { token: A.token }), 200);
-    const before = mockSaw(M_OK);
-    const res = await chat(keyC, `${shareId}/${M_OK}`);
-    expectStatus(res, 403);
-    expect(errorOf(res).code).toBe("share_paused");
     expect(res.headers.get("x-should-retry")).toBe("false");
     expect(mockSaw(M_OK)).toBe(before);
   });

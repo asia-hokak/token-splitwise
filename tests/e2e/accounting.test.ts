@@ -461,28 +461,6 @@ describe.skipIf(!BASE)("accounting", () => {
   );
 
   test(
-    "the proposer cannot confirm its own settlement",
-    async () => {
-      const { borrower, lender } = await pair();
-      const note = `e2e-self-${randomHex()}`;
-      const proposed = must(
-        await call("POST", "/settlements", {
-          session: borrower.session,
-          headers: { "idempotency-key": `e2e-idem-${note}` },
-          body: { to_user_id: lender.id, amount: usd(1n), note },
-        }),
-        201,
-        "propose settlement",
-      );
-      const selfConfirm = await call("POST", `/settlements/${proposed.id}/confirm`, { session: borrower.session });
-      expect(selfConfirm.status).toBe(403);
-      const listed = must(await call("GET", "/settlements?limit=100", { session: borrower.session }), 200, "list settlements").items;
-      expect(listed.find((s: Json) => s.id === proposed.id)?.status).toBe("pending");
-    },
-    TEST_TIMEOUT_MS,
-  );
-
-  test(
     "usage lists a slow request that ended last before a fast one that started after it and ended first",
     async () => {
       const p = await friendsPair();

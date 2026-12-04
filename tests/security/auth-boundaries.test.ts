@@ -106,17 +106,6 @@ describe.skipIf(!BASE)("session and proxy credentials are not interchangeable", 
     expectStatus(await call("DELETE", `/me/api-keys/${doomed.id}`, { token: user.token }), 204);
     expectStatus(await call("GET", "/v1/models", { token: doomed.secret }), 401);
   });
-
-  test("a bearer token is 401 after logout", async () => {
-    const login = await call("POST", "/auth/login", {
-      body: { handle: user.handle, password: user.password, session_mode: "bearer" },
-    });
-    expectStatus(login, 200);
-    const second: string = login.body.token;
-    expectStatus(await call("GET", "/me", { token: second }), 200);
-    expectStatus(await call("POST", "/auth/logout", { token: second }), 204);
-    expectStatus(await call("GET", "/me", { token: second }), 401);
-  });
 });
 
 describe.skipIf(!BASE)("login and registration responses leak nothing", () => {

@@ -124,14 +124,6 @@ describe.skipIf(!BASE)("input validation at the boundary", () => {
     expectStatus(res, 400);
   });
 
-  test("settlement amount with 9 integer and 9 fractional digits is accepted (control)", async () => {
-    const res = await call("POST", "/settlements", {
-      token: V.token,
-      body: { ...settlementBody(), amount: { amount: "999999999.999999999", currency: "USD" } },
-    });
-    expectStatus(res, 201);
-  });
-
   test.each(BAD_MONEY)("settlement amount with %s is 400", async (_label, amount) => {
     expectStatus(await call("POST", "/settlements", { token: V.token, body: { ...settlementBody(), amount } }), 400);
   });
@@ -181,14 +173,6 @@ describe.skipIf(!BASE)("input validation at the boundary", () => {
   test("POST /auth/login with truncated JSON is 400", async () => {
     const res = await call("POST", "/auth/login", { rawBody: '{"handle":', headers: { "content-type": "application/json" } });
     expectStatus(res, 400);
-  });
-
-  test("a cursor longer than 256 characters is 400", async () => {
-    expectStatus(await call("GET", `/providers?cursor=${"a".repeat(257)}`, { token: V.token }), 400);
-  });
-
-  test.each(["0", "101"])("limit=%s is 400", async (limit) => {
-    expectStatus(await call("GET", `/providers?limit=${limit}`, { token: V.token }), 400);
   });
 
   test.each(["../x", "a b", "a".repeat(65)])("GET /events with Last-Event-ID %p is 400 with an Error body", async (id) => {

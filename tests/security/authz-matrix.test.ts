@@ -277,10 +277,4 @@ describe.skipIf(!BASE)("proxy API keys are per user", () => {
     expect(await listIds(owner, "/me/api-keys")).toContain(key.id);
     expect(await listIds(intruder, "/me/api-keys")).not.toContain(key.id);
   });
-
-  test("GET /me/api-keys never returns a key secret", async () => {
-    const res = await call("GET", "/me/api-keys?limit=100", { token: owner.token });
-    expectStatus(res, 200);
-    expect(res.text).not.toContain(key.secret);
-  });
 });

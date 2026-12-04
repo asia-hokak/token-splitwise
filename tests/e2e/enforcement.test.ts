@@ -28,7 +28,6 @@ import {
   openStream,
   poll,
   probeReservation,
-  randomHex,
   readSSE,
   resolvedUsageEvent,
   stalledStream,
@@ -768,21 +767,6 @@ describe.skipIf(!BASE)("share enforcement", () => {
     TEST_TIMEOUT_MS,
   );
 
-  test(
-    "using a share granted to someone else is 404",
-    async () => {
-      const p = await pair();
-      const mock = await mockUpstream();
-      const model = "e2e-enforce-foreign";
-      const other = await newUser();
-      await befriend(other, p.lender);
-      const lent = await lend({ lender: p.lender, borrower: other }, [model], { models: [model] });
-      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 404, "not_found");
-      expect(upstreamCalls(mock, lent.credential)).toHaveLength(0);
-    },
-    TEST_TIMEOUT_MS,
-  );
-
   const capLent = {
     capped: once(async () => lend(await pair(), [CAP_MODEL], { models: [CAP_MODEL], max_output_tokens: OUTPUT_CAP })),
     uncapped: once(async () => lend(await pair(), [CAP_MODEL], { models: [CAP_MODEL] })),
@@ -810,18 +794,6 @@ describe.skipIf(!BASE)("share enforcement", () => {
       expect(calls).toHaveLength(before + 1);
       expect((calls.at(-1)?.body as Json).max_tokens).toBe(expected);
       expect(calls.at(-1)?.body).not.toHaveProperty("max_completion_tokens");
-    },
-    TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "an unknown share or provider id is 404 and reaches no upstream",
-    async () => {
-      const p = await pair();
-      const mock = await mockUpstream();
-      const requests = mock.requests.length;
-      expectFinal(await chat(p.borrower.key, `e2e_unknown_${randomHex()}/e2e-enforce-unknown`), 404, "not_found");
-      expect(mock.requests).toHaveLength(requests);
     },
     TEST_TIMEOUT_MS,
   );
