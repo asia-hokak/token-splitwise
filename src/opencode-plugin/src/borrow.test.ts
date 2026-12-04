@@ -1568,6 +1568,15 @@ describe('toOption', () => {
     expect(option.description).toStartWith('from Eve ]0;pwned ·')
   })
 
+  test('names a provider without a display name by its id, stripped of terminal escapes', () => {
+    const named = (id: string) =>
+      toOption(item({ provider: { ...item().provider, id, display_name: '' } }))
+        .title
+
+    expect(named('prov_1')).toBe('prov_1')
+    expect(named('prov\u001b[2J\nevil\u202e')).toBe('prov [2J evil')
+  })
+
   test('names an owner without a display name by handle', () => {
     const option = toOption(item({ owner: { ...bob, display_name: '' } }))
     expect(option.description).toStartWith('from bob ·')

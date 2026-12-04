@@ -635,5 +635,5 @@ function accessLabel(item: Borrowable): string {
 }
 
 function providerName(item: Borrowable): string {
-  return plain(item.provider.display_name, item.provider.id)
+  return label(item.provider.display_name, item.provider.id)
 }
