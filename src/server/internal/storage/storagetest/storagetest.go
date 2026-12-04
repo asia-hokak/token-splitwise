@@ -16,6 +16,9 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
+// pgxpool's default is max(4, NumCPU), so a test needing more connections would pass or fail by machine.
+const testPoolMaxConns = "10"
+
 // NewDB returns a migrated database that is dropped when the test ends.
 func NewDB(t testing.TB) *pgxpool.Pool {
 	t.Helper()
@@ -52,6 +55,9 @@ func NewEmptyDB(t testing.TB) *pgxpool.Pool {
 	}
 
 	u.Path = "/" + dbName
+	q := u.Query()
+	q.Set("pool_max_conns", testPoolMaxConns)
+	u.RawQuery = q.Encode()
 	pool, err := storage.Open(ctx, u.String())
 	t.Cleanup(func() {
 		if pool != nil {
