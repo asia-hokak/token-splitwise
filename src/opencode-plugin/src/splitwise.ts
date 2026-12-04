@@ -11,6 +11,7 @@ import {
 import { CommandError } from './errors'
 import {
   PAGE_LIMIT,
+  type Page,
   UNKNOWN_AMOUNT,
   allPages,
   day,
@@ -105,7 +106,7 @@ async function showExpenses(ui: Ui, client: ApiClient): Promise<void> {
   const details = await selectWide(
     ui,
     {
-      title: listTitle('Recent expenses', page.next_cursor),
+      title: listTitle('Recent expenses', page),
       placeholder: 'Search by model or person',
       options: page.items.map((event) => usageChoice(event, me.id)),
     },
@@ -216,8 +217,12 @@ async function groupMember(
 async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
   const [me, page, groups] = await Promise.all([
     unwrap(client.GET('/me')),
-    unwrap(
-      client.GET('/settlements', { params: { query: { limit: LIST_LIMIT } } })
+    allPages((cursor) =>
+      unwrap(
+        client.GET('/settlements', {
+          params: { query: { limit: LIST_LIMIT, cursor } },
+        })
+      )
     ),
     allPages((cursor) =>
       unwrap(
@@ -234,7 +239,7 @@ async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
   const picked = await selectWide(
     ui,
     {
-      title: listTitle('Settlements', page.next_cursor),
+      title: listTitle('Settlements', page),
       options: settlementChoices(
         page.items,
         me.id,
@@ -316,9 +321,9 @@ export function activityChoice(
   }
 }
 
-function listTitle(title: string, nextCursor: string | null | undefined) {
-  return typeof nextCursor === 'string'
-    ? `${title} (first ${LIST_LIMIT}; the dashboard has the rest)`
+function listTitle(title: string, page: Page<unknown>) {
+  return typeof page.next_cursor === 'string'
+    ? `${title} (first ${page.items.length}; the dashboard has the rest)`
     : title
 }
 

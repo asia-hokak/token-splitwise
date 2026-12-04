@@ -150,12 +150,14 @@ function server({
     if (route === 'GET /api/balances') return Response.json(balances)
     if (route === 'GET /api/usage')
       return Response.json({ items: events, next_cursor: nextCursor })
-    if (route === 'GET /api/settlements')
-      return Response.json({ items: settlements, next_cursor: nextCursor })
     const list = (items: unknown[]) =>
       paged
         ? onePerPage(request, items)
         : Response.json({ items, next_cursor: null })
+    if (route === 'GET /api/settlements')
+      return paged
+        ? list(settlements)
+        : Response.json({ items: settlements, next_cursor: nextCursor })
     if (route === 'GET /api/groups') return list(groups)
     if (route === `GET /api/groups/${alpha.id}/members`)
       return list(
@@ -478,7 +480,7 @@ describe('/splitwise', () => {
     const list = requests.find((request) => request.url.includes('/api/usage'))!
     expect(new URL(list.url).searchParams.get('limit')).toBe(String(LIST_LIMIT))
     expect(shown[1]?.title).toBe(
-      `Recent expenses (first ${LIST_LIMIT}; the dashboard has the rest)`
+      'Recent expenses (first 1; the dashboard has the rest)'
     )
     expect(shown[1]?.options?.map((option) => option.title)).toEqual([
       'claude-sonnet-4-5 · $0.004125',
@@ -799,6 +801,37 @@ describe('/splitwise', () => {
     expect(shown[1]?.options?.[0]?.description).toBe(
       'confirm or reject · Group: Alpha team'
     )
+  })
+
+  test('Settlements offers a payment awaiting me from a later page first', async () => {
+    const { ctx, shown, toasts } = fakeContext([
+      'Settlements',
+      '$1.25 from Bob',
+      'Confirm',
+    ])
+    const { fetchImpl, requests } = server({
+      settlements: [
+        settlement({ id: 'st_0', from: me, to: bob }),
+        settlement(),
+      ],
+      paged: true,
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expect(shown[1]?.title).toBe('Settlements')
+    expect(
+      shown[1]?.options?.map(({ title, category }) => [title, category])
+    ).toEqual([
+      ['$1.25 from Bob', AWAITING_YOU],
+      ['$1.25 to Bob', 'History'],
+    ])
+    expect(
+      posts(requests).map((request) => new URL(request.url).pathname)
+    ).toEqual(['/api/settlements/st_1/confirm'])
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'Confirmed: Bob paid you $1.25.',
+    ])
   })
 
   test('Settlements keeps the status when the other name is long', async () => {
