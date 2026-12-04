@@ -897,7 +897,8 @@ paths:
         Record a payment you made to `to_user_id`. It moves balances only after they confirm.
         You may pay a friend or a member of a group you share, and also anyone you still have a
         non-zero balance with in that scope after an unfriend, a leave or a removal. Paying a
-        group member who is not your friend needs that group's `group_id`.
+        group member who is not your friend needs that group's `group_id`; a payee you may not
+        pay in the given scope is 404 `not_found`.
         `to_user_id` equal to yourself is 400 `validation_failed`. The recipient is notified with
         `settlement_proposed`; the proposer is notified with `settlement_decided` when the
         recipient confirms or rejects.
