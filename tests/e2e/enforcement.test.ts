@@ -307,6 +307,32 @@ describe.skipIf(!BASE)("share enforcement", () => {
   );
 
   test(
+    "requests_used counts a request the upstream fails, and pause, resume and a terms update never reset it",
+    async () => {
+      const p = await pair();
+      const mock = await mockUpstream();
+      const model = "e2e-enforce-requests-used";
+      const lent = await lend(p, [model], { models: [model] });
+      mock.setScenario(model, { status: 500 });
+      expect((await chat(p.borrower.key, `${lent.share.id}/${model}`)).status).not.toBe(200);
+      expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
+      expect((await getShare(p, lent.share.id)).requests_used).toBe(1);
+      const steps: [string, () => Promise<HttpResult>][] = [
+        ["pause", () => changeState(p, lent.share.id, "pause")],
+        ["resume", () => changeState(p, lent.share.id, "resume")],
+        ["update terms", () => patchShare(p, lent.share.id, { request_limit: 100 })],
+      ];
+      const used: Record<string, number> = {};
+      for (const [what, step] of steps) {
+        must(await step(), 200, what);
+        used[what] = (await getShare(p, lent.share.id)).requests_used;
+      }
+      expect(used).toEqual({ pause: 1, resume: 1, "update terms": 1 });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "after ends_at passes, requests get 403 share_expired before upstream and the share is expired",
     async () => {
       const p = await pair();
