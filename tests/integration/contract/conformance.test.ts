@@ -207,6 +207,10 @@ describe.skipIf(!BASE)("contract conformance", () => {
       await checked("POST", "/auth/login", 401, { body: { handle: h, password: `wrong-${password}` } });
       const { token } = await checked("POST", "/auth/login", 200, { body: { handle: h, password, session_mode: "bearer" } });
       await checked("GET", "/me", 200, { token: registered.token });
+      await checked("GET", "/me/preferences", 200, { token: registered.token });
+      await checked("PUT", "/me/preferences", 400, { token: registered.token, body: { theme: "Not-A-Theme", mode: "dark" } });
+      await checked("PUT", "/me/preferences", 200, { token: registered.token, body: { theme: "catppuccin", mode: "dark" } });
+      await checked("GET", "/me/preferences", 200, { token: registered.token });
       await checked("POST", "/me/api-keys", 400, { token, body: { name: "" } });
       const key = await checked("POST", "/me/api-keys", 201, { token, body: { name: "conformance" } });
       await checked("GET", "/me/api-keys", 200, { token, query: { limit: "10" } });
