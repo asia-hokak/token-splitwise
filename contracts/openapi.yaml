@@ -729,8 +729,8 @@ paths:
       operationId: acceptShareRequest
       description: |
         Owner accepts the request as proposed, or requester accepts the owner's counter-proposal.
-        Creates a new share with `approval_mode: auto` and the agreed terms; access becomes
-        active only now. An `ask` share the requester already holds stays as it is. The other
+        Creates a new share with `approval_mode: auto` and the agreed terms, with `starts_at`
+        the time of acceptance when the terms set none; access becomes active only now. An `ask` share the requester already holds stays as it is. The other
         party is notified with `share_request_decided`.
       parameters: [{ $ref: "#/components/parameters/RequestId" }]
       responses:
