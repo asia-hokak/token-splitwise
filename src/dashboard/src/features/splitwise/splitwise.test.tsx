@@ -366,6 +366,42 @@ describe('Splitwise activity', () => {
     expect(table.textContent).not.toContain('$0')
   })
 
+  test('shows large token counts compactly, exact for assistive tech and on hover', async () => {
+    serve({
+      'GET /api/usage': () =>
+        Response.json(
+          page([
+            {
+              ...unresolved,
+              tokens: {
+                input: 2_612_345,
+                output: 812_400,
+                cache_read: 0,
+                cache_write: 0,
+                reasoning: 999,
+              },
+            },
+          ])
+        ),
+    })
+    renderSplitwise()
+    openTab('Activity')
+
+    const table = await screen.findByRole('table', { name: 'Usage activity' })
+    const counts = [...cell(table, 'Tokens').querySelectorAll('dd')].map(
+      (dd) => ({
+        shown: dd.querySelector('[aria-hidden]')?.textContent,
+        exact: dd.querySelector('.sr-only')?.textContent,
+        title: dd.getAttribute('title'),
+      })
+    )
+    expect(counts).toEqual([
+      { shown: '2.6M', exact: '2,612,345', title: '2,612,345' },
+      { shown: '812.4K', exact: '812,400', title: '812,400' },
+      { shown: '999', exact: '999', title: '999' },
+    ])
+  })
+
   test('lists input and output tokens, and other categories only when billed', async () => {
     serve({ 'GET /api/usage': () => Response.json(page([unresolved])) })
     renderSplitwise()

@@ -19,6 +19,12 @@ import { GroupLabel } from './group-label'
 import { LedgerEntry, LedgerNote } from './ledger-entry'
 
 const tokenCount = new Intl.NumberFormat()
+// Exact counts would push the ledger past a desktop width; the exact count
+// stays in the accessible text and the title.
+const compactTokenCount = new Intl.NumberFormat(undefined, {
+  notation: 'compact',
+  maximumFractionDigits: 1,
+})
 
 function Tokens({ tokens }: { tokens: UsageEvent['tokens'] }) {
   if (!tokens) {
@@ -36,11 +42,14 @@ function Tokens({ tokens }: { tokens: UsageEvent['tokens'] }) {
     ...billedOnly.filter(([, count]) => count > 0),
   ]
   return (
-    <dl className='flex w-max max-w-64 flex-wrap gap-x-2 text-xs leading-4'>
+    <dl className='flex w-max max-w-56 flex-wrap gap-x-2 text-xs leading-4'>
       {rows.map(([label, count]) => (
         <div key={label} className='flex gap-1'>
           <dt className='text-muted-foreground'>{label}</dt>
-          <dd className='tabular-nums'>{tokenCount.format(count)}</dd>
+          <dd className='tabular-nums' title={tokenCount.format(count)}>
+            <span aria-hidden>{compactTokenCount.format(count)}</span>
+            <span className='sr-only'>{tokenCount.format(count)}</span>
+          </dd>
         </div>
       ))}
     </dl>
