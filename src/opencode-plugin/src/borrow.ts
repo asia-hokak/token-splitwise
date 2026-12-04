@@ -121,7 +121,7 @@ export function toOption(
     footer: accessLabel(item),
     category:
       item.via.type === 'group'
-        ? `Group: ${plain(item.via.display_name, item.via.id)}`
+        ? `Group: ${label(item.via.display_name, item.via.id)}`
         : 'Friends',
   }
 }
@@ -282,7 +282,7 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
   // Server rejects a non-friend ask without group_id; with it, an accepted share goes to the group.
   const group =
     item.via.type === 'group'
-      ? { id: item.via.id, name: plain(item.via.display_name, item.via.id) }
+      ? { id: item.via.id, name: label(item.via.display_name, item.via.id) }
       : undefined
   const shared =
     item.share?.approval_mode === 'ask' || item.share?.status === 'paused'

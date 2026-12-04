@@ -1022,6 +1022,35 @@ describe('/borrow', () => {
     )
   })
 
+  test('Ask through a group without a display name names it by its id, stripped of terminal escapes, and sends the id as is', async () => {
+    const asked = async (id: string) => {
+      const { ctx, shown } = fakeContext([
+        'Bob Anthropic',
+        'All models',
+        '1 day',
+        '',
+        'Send request',
+        '',
+        true,
+      ])
+      const { fetchImpl, requests } = server([
+        item({ via: { type: 'group', id, display_name: '' } }),
+      ])
+      await runCommand(ctx, ENV, fetchImpl, borrow)
+      return {
+        sent: await posts(requests)[0]!.json(),
+        message: shown.find((dialog) => dialog.kind === 'confirm')?.message,
+      }
+    }
+
+    const plainId = await asked('g_1')
+    expect(plainId.sent).toMatchObject({ group_id: 'g_1' })
+    expect(plainId.message).toMatch(/^Ask Bob for group g_1 for /)
+    const evilId = await asked('g\u001b[2J\nevil\u202e')
+    expect(evilId.sent).toMatchObject({ group_id: 'g\u001b[2J\nevil\u202e' })
+    expect(evilId.message).toMatch(/^Ask Bob for group g \[2J evil for /)
+  })
+
   test('Ask through a friendship sends no group_id', async () => {
     const { ctx } = fakeContext([
       'Bob Anthropic',
@@ -1575,6 +1604,14 @@ describe('toOption', () => {
 
     expect(named('prov_1')).toBe('prov_1')
     expect(named('prov\u001b[2J\nevil\u202e')).toBe('prov [2J evil')
+  })
+
+  test('names a group without a display name by its id, stripped of terminal escapes', () => {
+    const category = (id: string) =>
+      toOption(item({ via: { type: 'group', id, display_name: '' } })).category
+
+    expect(category('g_1')).toBe('Group: g_1')
+    expect(category('g\u001b[2J\nevil\u202e')).toBe('Group: g [2J evil')
   })
 
   test('names an owner without a display name by handle', () => {
