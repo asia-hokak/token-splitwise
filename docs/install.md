@@ -118,11 +118,16 @@ In the OpenCode TUI, run `/splitwise` and choose Settings:
    session token is set and no API key is, choose Create an API key for this computer. That key
    is saved without being shown. The provider uses the API key.
 
-A pasted token or key is checked with the server before it is saved. Changes apply without
-restarting OpenCode: a toast gives the provider's model count, or says why it has no models. If
-the provider could not be reloaded, the toast says so and it retries within about 30 s; if the
-server half did not answer, restart OpenCode. Forget saved settings revokes the API key this
-computer created (not a pasted one), signs the session out and deletes the settings file.
+A pasted token or key is checked with the server before it is saved. If the server refuses it
+(HTTP 401), nothing is saved. If the server can't be reached or answers another error, a "Not
+checked" dialog gives the reason and asks "Save anyway?".
+
+Changes apply without restarting OpenCode, and a toast says how: "Provider updated:" and the
+model count; why the provider has no models; "Couldn't refresh the models; keeping the N you
+had" and why, when the server and API key are unchanged but the models can't be listed; or
+that the provider wasn't reloaded, which it retries within about 30 s. If the server half
+didn't answer, restart OpenCode. Forget saved settings revokes the API key this computer created
+(not a pasted one), signs the session out and deletes the settings file.
 
 OpenCode returns provider settings, including the API key, to any client authenticated to the
 OpenCode server.
