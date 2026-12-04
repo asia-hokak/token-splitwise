@@ -1,7 +1,7 @@
 import tailwindcss from '@tailwindcss/vite'
 import { URL, fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
-import solid from 'vite-plugin-solid'
+import solid, { type Options } from 'vite-plugin-solid'
 import { solidSonnerWithoutStyleInjection } from './vite/solid-sonner.ts'
 import { opencodeThemes } from './vite/themes.ts'
 
@@ -9,11 +9,18 @@ const path = (relative: string) =>
   fileURLToPath(new URL(relative, import.meta.url))
 const ui = './src/vendor/opencode-ui/src'
 
+// Static style={...} would otherwise be written into template HTML, which the
+// server's CSP (style-src 'self') blocks; this sets them from JS instead.
+// dom-expressions supports the option; vite-plugin-solid's types omit it.
+const compiler = { inlineStyles: false } as NonNullable<Options['solid']>
+
 export default defineConfig({
+  // The solid-sonner patch reads the published source, so it runs before
+  // vite-plugin-solid compiles that file's JSX.
   plugins: [
-    solid(),
-    tailwindcss(),
     solidSonnerWithoutStyleInjection(),
+    solid({ solid: compiler }),
+    tailwindcss(),
     opencodeThemes(),
   ],
   resolve: {
