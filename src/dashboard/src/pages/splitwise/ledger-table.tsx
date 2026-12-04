@@ -60,7 +60,7 @@ export function LedgerTable<T>(props: {
 
   return (
     <div class='min-w-0'>
-      <div class='relative overflow-hidden rounded-md border border-v2-border-border-muted has-[>div:focus-visible]:outline-2 has-[>div:focus-visible]:outline-v2-border-border-strong'>
+      <div class='relative overflow-hidden rounded-md border border-v2-border-border-muted has-[>div:focus-visible]:outline-2 has-[>div:focus-visible]:outline-v2-border-border-focus'>
         <div
           ref={(element) => (scroller = element)}
           role={scrolls() ? 'region' : undefined}

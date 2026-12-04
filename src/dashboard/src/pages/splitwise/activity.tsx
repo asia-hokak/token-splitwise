@@ -57,7 +57,7 @@ function Tokens(props: { tokens: UsageEvent['tokens']; label: string }) {
               'aria-label': `Token details for ${props.label}`,
               'aria-describedby': exactId,
               class:
-                '-mx-1 flex w-max max-w-56 cursor-pointer flex-wrap justify-start gap-x-2 rounded-sm px-1 text-[12px] leading-4 hover:bg-v2-overlay-simple-overlay-hover focus-visible:outline-2 focus-visible:outline-v2-border-border-strong',
+                '-mx-1 flex w-max max-w-56 cursor-pointer flex-wrap justify-start gap-x-2 rounded-sm px-1 text-[12px] leading-4 hover:bg-v2-overlay-simple-overlay-hover focus-visible:outline-2 focus-visible:outline-v2-border-border-focus',
             }}
             trigger={
               <>
