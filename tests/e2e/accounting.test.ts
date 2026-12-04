@@ -16,6 +16,7 @@ import {
   createShare,
   friendsPair,
   lend,
+  listed,
   mockUpstream,
   moneyView,
   must,
@@ -25,6 +26,7 @@ import {
   newUsageEvent,
   once,
   openStream,
+  poll,
   randomHex,
   readSSE,
   resolvedUsageEvent,
@@ -41,6 +43,8 @@ const MIXED_USAGE: MockUsage = { prompt_tokens: 1000, cached_tokens: 200, comple
 const MIXED_TOKENS = { input: 800, cache_read: 200, cache_write: 0, output: 400, reasoning: 100 };
 // 300×1000 + 40×2000 nano-USD
 const SMALL_USAGE: MockUsage = { prompt_tokens: 300, completion_tokens: 40 };
+const SLOW_MODEL = "e2e-order-slow";
+const FAST_MODEL = "e2e-order-fast";
 const NO_BALANCE = { total: 0n, you_owe: 0n, you_are_owed: 0n, entries: [] };
 
 describe.skipIf(!BASE)("accounting", () => {
@@ -400,6 +404,43 @@ describe.skipIf(!BASE)("accounting", () => {
       expect(selfConfirm.status).toBe(403);
       const listed = must(await call("GET", "/settlements?limit=100", { session: borrower.session }), 200, "list settlements").items;
       expect(listed.find((s: Json) => s.id === proposed.id)?.status).toBe("pending");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "usage lists a slow request that ended last before a fast one that started after it and ended first",
+    async () => {
+      const p = await friendsPair();
+      const mock = await mockUpstream();
+      const lent = await lend(p, [SLOW_MODEL, FAST_MODEL], { models: [SLOW_MODEL, FAST_MODEL] });
+      mock.setScenario(SLOW_MODEL, { headerDelayMs: 1_500 });
+      const slow = chat(p.borrower.key, `${lent.share.id}/${SLOW_MODEL}`);
+      await poll("the slow request to reach the upstream", async () => upstreamCalls(mock, lent.credential).length, (n) => n === 1);
+      must(await chat(p.borrower.key, `${lent.share.id}/${FAST_MODEL}`), 200, "fast chat");
+      must(await slow, 200, "slow chat");
+
+      const models = await poll("both usage events", async () => (await usageEvents(p.borrower)).map((e) => e.model), (m) => m.length === 2);
+      expect(models).toEqual([SLOW_MODEL, FAST_MODEL]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "expenses list the most recently recorded entry first",
+    async () => {
+      const p = await friendsPair();
+      (await mockUpstream()).setScenario(PRICED_MODEL, {});
+      const lent = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL] });
+      const expenseEvents = async () => (await listed(p.borrower, "/expenses")).map((e) => e.usage_event_id);
+      const events: string[] = [];
+      for (const n of [1, 2]) {
+        const seen = await usageIds(p.borrower);
+        must(await chat(p.borrower.key, `${lent.share.id}/${PRICED_MODEL}`), 200, `chat ${n}`);
+        events.push((await resolvedUsageEvent(p.borrower, seen, PRICED_MODEL)).id);
+        await poll(`expense ${n}`, expenseEvents, (ids) => ids.length === n);
+      }
+      expect(await expenseEvents()).toEqual([events[1], events[0]]);
     },
     TEST_TIMEOUT_MS,
   );
