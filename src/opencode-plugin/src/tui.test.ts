@@ -135,8 +135,12 @@ describe('runCommand', () => {
     expect(shown[0]?.title).toBe(
       'Token Splitwise is not set up: no server URL is set.'
     )
-    expect(toasts.map((toast) => toast.message)).toEqual([
-      `Ignored the settings file ${path}: other users can read or change it; run "chmod 600 ${path}".`,
+    expect(toasts).toEqual([
+      {
+        title: 'Token Splitwise',
+        message: `Ignored the settings file ${path}: other users can read or change it; run "chmod 600 ${path}".`,
+        variant: 'warning',
+      },
     ])
   })
 
@@ -148,8 +152,13 @@ describe('runCommand', () => {
 
     await runCommand(ctx, ENV, fetchImpl, listBorrow)
 
-    expect(toasts.map((toast) => toast.message)).toEqual([
-      'Could not reach the Token Splitwise server at https://splitwise.test.',
+    expect(toasts).toEqual([
+      {
+        title: 'Token Splitwise',
+        message:
+          'Could not reach the Token Splitwise server at https://splitwise.test.',
+        variant: 'error',
+      },
     ])
   })
 
