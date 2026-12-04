@@ -80,6 +80,8 @@ type upstream struct {
 	IdleTimeout time.Duration
 	// The longest the whole exchange may take; 0 means none.
 	MaxDuration time.Duration
+	// Speak POST {base}/responses instead of the kind's own wire format. No provider sets it yet.
+	ResponsesAPI bool
 }
 
 type parsedRequest struct {
@@ -275,10 +277,12 @@ func (u upstream) do(ctx context.Context, w http.ResponseWriter, req parsedReque
 	}
 	var res result
 	var err error
-	switch u.Kind {
-	case kindOpenAI, kindOpenAICompatible:
+	switch {
+	case u.ResponsesAPI:
+		res, err = u.doResponses(ctx, w, req)
+	case u.Kind == kindOpenAI, u.Kind == kindOpenAICompatible:
 		res, err = u.doOpenAI(ctx, w, req)
-	case kindAnthropic:
+	case u.Kind == kindAnthropic:
 		res, err = u.doAnthropic(ctx, w, req)
 	default:
 		return result{}, fmt.Errorf("proxy: unknown provider kind %q", u.Kind)
