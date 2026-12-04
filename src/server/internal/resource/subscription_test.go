@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -497,4 +498,46 @@ func TestAdmitReservesCodexOutputUpToTheModelsMaximumOrTheWholeHeadroom(t *testi
 	if err != nil || asked != 100 || a.ReservedNano != 100_000_000 {
 		t.Fatalf("copilot: asked %d, reserved %d, %v; want the request's 100 and the estimate", asked, a.ReservedNano, err)
 	}
+}
+
+func TestACappedCodexShareAllowsTwoConcurrentRequestsWhenTheHeadroomCoversBoth(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	var asked []int
+	estimate := func(nanos int64) AdmitRequest {
+		return AdmitRequest{Estimate: func(_ context.Context, _ storage.Querier, _ string, maxOutput int) (accounting.Money, bool) {
+			asked = append(asked, maxOutput)
+			return accounting.FromNanos(nanos), true
+		}}
+	}
+	models := []string{"gpt-6-luna", "gpt-6.2-sol", "no-such-model"}
+	p := f.subscriptionProvider(alice, kindChatGPTCodex, func(in *providerCreate) { in.Models = models })
+	terms := f.terms(models...)
+	terms.USDLimit = usd("1")
+	codex := f.share(alice, p.ID, toUser(bob), approvalAuto, terms)
+
+	first, err := f.s.Admit(f.ctx, bob, codex.ID, "gpt-6-luna", estimate(400_000_000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.s.Admit(f.ctx, bob, codex.ID, "gpt-6.2-sol", estimate(400_000_000))
+	if err != nil {
+		t.Fatalf("second request while the first is held: %v; want admitted, 0.8 of 1 USD reserved", err)
+	}
+	if first.ReservedNano != 400_000_000 || second.ReservedNano != 400_000_000 || !slices.Equal(asked, []int{128_000, 128_000}) {
+		t.Fatalf("reserved %d and %d at max output %v; want each estimate at the models' 128,000", first.ReservedNano, second.ReservedNano, asked)
+	}
+	for _, a := range []Admission{first, second} {
+		if err := f.s.Release(f.ctx, codex.ID, a.ReservedNano); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	unknown, err := f.s.Admit(f.ctx, bob, codex.ID, "no-such-model", estimate(400_000_000))
+	if err != nil || unknown.ReservedNano != 1_000_000_000 {
+		t.Fatalf("model without a row: reserved %d, %v; want the whole 1 USD headroom", unknown.ReservedNano, err)
+	}
+	_, err = f.s.Admit(f.ctx, bob, codex.ID, "gpt-6-luna", estimate(400_000_000))
+	wantErr(t, err, ErrLimitExhausted)
 }
