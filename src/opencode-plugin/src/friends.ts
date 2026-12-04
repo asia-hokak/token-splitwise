@@ -49,7 +49,7 @@ export async function friends(ui: Ui, client: ApiClient): Promise<void> {
       {
         title: 'Friend requests',
         value: 'requests' as const,
-        description: `${waiting} waiting for you, and the ones you sent`,
+        description: `${waiting} waiting for you`,
       },
       {
         title: 'Add a friend',
@@ -59,12 +59,12 @@ export async function friends(ui: Ui, client: ApiClient): Promise<void> {
       {
         title: 'Friends',
         value: 'friends' as const,
-        description: 'Your friends, and removing one',
+        description: 'See or remove a friend',
       },
       {
         title: 'Groups',
         value: 'groups' as const,
-        description: 'Members, adding and removing them, and new groups',
+        description: 'Members and new groups',
       },
     ],
   })

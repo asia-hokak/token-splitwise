@@ -123,11 +123,13 @@ describe('/friends menu', () => {
       `?direction=incoming&limit=${PAGE_LIMIT}`,
     ])
     expect(shown[0]?.title).toBe('Friends · 2 incoming requests')
-    expect(shown[0]?.options?.map((option) => option.title)).toEqual([
-      'Friend requests',
-      'Add a friend',
-      'Friends',
-      'Groups',
+    expect(
+      shown[0]?.options?.map(({ title, description }) => [title, description])
+    ).toEqual([
+      ['Friend requests', '2 waiting for you'],
+      ['Add a friend', 'Send a request by handle'],
+      ['Friends', 'See or remove a friend'],
+      ['Groups', 'Members and new groups'],
     ])
   })
 
