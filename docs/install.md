@@ -159,7 +159,7 @@ warning, if it is a symlink, is owned by another user, can be read or changed by
 ### Desktop app and web UI
 
 The OpenCode desktop app and web UI load only the provider: the shared models work there, but
-`/borrow`, `/lend`, `/splitwise`, toasts and notifications are TUI-only. Set the plugin up in
+`/borrow`, `/lend`, `/splitwise`, `/friends`, toasts and notifications are TUI-only. Set the plugin up in
 the TUI, or with the environment variables or the settings file. The provider rereads the
 settings every 30 seconds, so a saved change reaches the GUI within about 30 s without a
 restart.
