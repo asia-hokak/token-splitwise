@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
   BASE,
+  INPUT_TOKEN_NANO,
   PRICED_MODEL,
+  PROBE_TERMS,
   TEST_TIMEOUT_MS,
   befriend,
   borrowRows,
+  borrowableRemaining,
   call,
   chat,
   createMockProvider,
@@ -17,18 +20,35 @@ import {
   nano,
   newUser,
   once,
+  openProbeStream,
   openStream,
+  poll,
+  probeReservation,
   randomHex,
   readSSE,
+  resolvedUsageEvent,
+  spentOf,
   streamedText,
   upstreamCalls,
+  usageIds,
   usd,
   within,
+  type Pair,
 } from "./helpers";
 
 const CHAT_MODEL = "e2e-borrow-chat";
 const STREAM_MODEL = "e2e-borrow-stream";
 const UNSHARED_MODEL = "e2e-borrow-unshared";
+const LIMIT = 1_000_000_000n;
+const PRICED_INPUT_TOKENS = 10;
+const PRICED_COST = BigInt(PRICED_INPUT_TOKENS) * INPUT_TOKEN_NANO;
+
+async function pricedChat(p: Pair, shareId: string, promptTokens = PRICED_INPUT_TOKENS): Promise<void> {
+  (await mockUpstream()).setScenario(PRICED_MODEL, { usage: { prompt_tokens: promptTokens, completion_tokens: 0 } });
+  const seen = await usageIds(p.borrower);
+  must(await chat(p.borrower.key, `${shareId}/${PRICED_MODEL}`), 200, "priced request");
+  await resolvedUsageEvent(p.borrower, seen, PRICED_MODEL);
+}
 
 describe.skipIf(!BASE)("borrow flow", () => {
   const lender = once(newUser);
@@ -195,7 +215,6 @@ describe.skipIf(!BASE)("borrow flow", () => {
     TEST_TIMEOUT_MS,
   );
 
-  // USD remaining on /borrow is pinned in disconnect-billing.test.ts.
   test(
     "/borrow shows an active share's exact ends_at, its limits and the requests used so far",
     async () => {
@@ -247,6 +266,72 @@ describe.skipIf(!BASE)("borrow flow", () => {
       const usable = await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL] });
       await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL] }, "ask");
       expect(await borrowRows(p.borrower, provider.id)).toEqual([{ usable: true, shareId: usable.id }]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/borrow has no remaining for an uncapped share nor for a provider you hold no share on",
+    async () => {
+      const p = await friendsPair();
+      const { share } = await lend(p, [CHAT_MODEL], { models: [CHAT_MODEL] });
+      const { provider: unshared } = await createMockProvider(p.lender, [CHAT_MODEL]);
+      const entries = await listed(p.borrower, "/borrow");
+      const uncapped = entries.find((b) => b.share?.id === share.id);
+      const notShared = entries.find((b) => b.provider.id === unshared.id);
+      expect(uncapped).toMatchObject({ usable: true });
+      expect(notShared).toMatchObject({ usable: false });
+      expect(notShared).not.toHaveProperty("share");
+      expect(uncapped).not.toHaveProperty("remaining");
+      expect(notShared).not.toHaveProperty("remaining");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/borrow remaining on a capped share is usd_limit minus spent after a priced request",
+    async () => {
+      const p = await friendsPair();
+      const { share } = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL], usd_limit: usd(LIMIT) });
+      await pricedChat(p, share.id);
+      expect(await spentOf(p.lender, share.id)).toBe(PRICED_COST);
+      expect(await borrowableRemaining(p.borrower, share.id)).toEqual(usd(LIMIT - PRICED_COST));
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/borrow remaining holds back an in-flight request's reservation, then holds back only its priced cost once it finishes",
+    async () => {
+      const p = await friendsPair();
+      const mock = await mockUpstream();
+      const { spent: reservation } = await probeReservation(p);
+      const limit = 2n * reservation;
+      const lent = await lend(p, [PRICED_MODEL], { ...PROBE_TERMS, usd_limit: usd(limit) });
+      mock.setScenario(PRICED_MODEL, { headerDelayMs: 3_000, usage: { prompt_tokens: PRICED_INPUT_TOKENS, completion_tokens: 0 } });
+      const seen = await usageIds(p.borrower);
+      const pending = openProbeStream(p.borrower.key, lent.share.id, AbortSignal.timeout(15_000));
+      await poll("the stream reaching the upstream", async () => upstreamCalls(mock, lent.credential), (calls) => calls.length > 0);
+      const during = await borrowableRemaining(p.borrower, lent.share.id);
+      const res = await pending;
+      expect(res.status).toBe(200);
+      expect((await readSSE(res)).done).toBe(true);
+      await resolvedUsageEvent(p.borrower, seen, PRICED_MODEL);
+      expect(during).toEqual(usd(limit - reservation));
+      expect(await spentOf(p.lender, lent.share.id)).toBe(PRICED_COST);
+      expect(await borrowableRemaining(p.borrower, lent.share.id)).toEqual(usd(limit - PRICED_COST));
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/borrow remaining is exactly 0, never negative, once a request's priced cost overshoots usd_limit",
+    async () => {
+      const p = await friendsPair();
+      const { share } = await lend(p, [PRICED_MODEL], { models: [PRICED_MODEL], usd_limit: usd(LIMIT) });
+      await pricedChat(p, share.id, Number(LIMIT / INPUT_TOKEN_NANO) + 1);
+      expect(await spentOf(p.lender, share.id)).toBeGreaterThan(LIMIT);
+      expect(await borrowableRemaining(p.borrower, share.id)).toEqual({ amount: "0", currency: "USD" });
     },
     TEST_TIMEOUT_MS,
   );
