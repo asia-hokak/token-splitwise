@@ -30,6 +30,6 @@
       "@opencode/util/uuid": ["./src/vendor/opencode-util/src/uuid.ts"]
     }
   },
-  "include": ["src", "vite", "vite.config.ts"],
+  "include": ["src", "themes", "vite", "vite.config.ts"],
   "exclude": ["src/vendor/opencode-theme"]
 }

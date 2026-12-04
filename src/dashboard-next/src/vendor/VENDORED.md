@@ -32,11 +32,8 @@ imports (`popover.css`, `checkbox.css`, `tabs.css`).
 - **Fonts:** `assets/fonts/Inter.ttf` is replaced by `@fontsource-variable/inter` 5.3.0, which is the
   same Inter 4 family as woff2 subsets. OpenMono and JetBrains Mono are left out: the mono stack
   falls through to the system monospace font.
-- **The TUI glue:** `packages/tui/src/theme/index.ts` and `v1.ts`. `v1.ts` imports every terminal
-  theme file, including the ones left out below. The one dispatch the dashboard needs, from
-  `parseTheme` (`index.ts:68-78`), is reproduced in the dashboard's theme build:
-  `"theme" in source ? migrateV1NewDesigns(source) : parseThemeDocument(source, name)`, with
-  new-designs on, which is the TUI's default (`config/index.tsx:416`, `useNewDesigns`).
+- **The TUI glue:** `packages/tui/src/theme/index.ts`, `v1.ts`, `resolve.ts` and `color.ts`. They
+  run only inside the terminal resolver, from an OpenCode clone (see "Terminal themes").
 - **Themes with a known copyleft licence**, listed in THIRD_PARTY_NOTICES.md: `modus` (GPL-3.0,
   desktop) and `zenburn` (GPL, desktop and terminal). Every other theme OpenCode ships is included
   under its MIT licence.
@@ -72,7 +69,81 @@ imports (`popover.css`, `checkbox.css`, `tabs.css`).
   `isolatedModules`). The vendored code does not pass `noUncheckedIndexedAccess` or
   `verbatimModuleSyntax`, so the dashboard does not use them either. `opencode-theme/` is left out
   of type checking: it needs `@opentui/core` and `effect`, which this repository does not install.
-  It is the reviewed copy of the terminal resolver, which runs only from an OpenCode clone.
+  It is the reviewed copy of the terminal resolver, which runs only from an OpenCode clone (see
+  "Terminal themes").
+
+## Desktop themes
+
+`themes/desktop.ts` runs the vendored `resolveThemeVariant`/`themeToCss` and
+`resolveThemeVariantV2`/`themeV2ToCss` at build time and writes the same declarations OpenCode's
+ThemeProvider writes into its inline `<style>` (`getThemeCss` in `theme/context.tsx`), under
+`:root[data-theme='<id>'][data-color-scheme='<mode>']`, plus the `<html>` background it sets
+(`resolveRootHex`). The Vite plugin `vite/themes.ts` emits one stylesheet per theme as
+`assets/themes/<id>-<sha256 of the CSS, 8 hex>.css`, with the terminal themes alongside.
+
+## Terminal themes
+
+OpenCode's TUI resolves a terminal theme with `parseTheme(source, name, { newDesigns })` and
+`resolveThemeDocument(document, mode)` (`packages/tui/src/context/theme.tsx`, `loadTheme`).
+`new-designs` is on unless the user's config turns it off, so v1 theme files go through
+`migrateV1NewDesigns`. A theme with one palette is painted in that palette whatever the mode.
+
+That resolver needs `@opentui/core` (Bun FFI with native binaries) and `effect`, which this
+repository does not install. So it runs only when OpenCode is bumped, and its output is committed:
+
+- `themes/tui-resolved.json`: for each of the 32 terminal themes and each requested mode, the mode
+  painted and every resolved token as hex, plus `@dialog.<token>` for the tokens the dialog view
+  changes. A capture of the real v2.4.4 TUI (opencode and tokyonight, dark and light) matched it.
+- `themes/generated/tui-<name>.css`: `themes/tui-mapping.ts` applied to that JSON by
+  `bun themes/generate.ts`. A test checks the committed files equal the mapping of the JSON, and
+  every value equals the token it names.
+- `themes/generated/mono.css`: Mono, from our own `themes/mono.json` through the same mapping.
+
+The mapping was first written against the v1 theme keys; each v1 key is now replaced by the token
+the TUI paints it as:
+
+| v1 key | Resolved token | Why |
+|---|---|---|
+| `background` | `background.base` | the screen |
+| `backgroundPanel` | `background.raised.base` | `migrateV1NewDesigns` step 700 |
+| `backgroundElement` | `background.raised.high` | step 600; the TUI's prompt panel |
+| `backgroundMenu` | `background.raised.max` | step 500 |
+| `text`, `textMuted` | `text.base`, `text.muted` | |
+| `primary` | `hue.interactive.400` | the anchor of the interactive hue |
+| `accent` | `hue.accent.400` | |
+| `secondary` | `categorical.0.400` | the first categorical hue: `secondary`'s when it has one |
+| `error`, `warning`, `success`, `info` | `text.feedback.<kind>.base` | |
+| `border` | `border.base` | |
+| `borderActive` | `scrollbar.base` | where the migration puts it |
+| `borderSubtle` | `background.raised.max` | no token of its own; the step just below `border` |
+| `selectedListItemText` | `text.action.destructive.base` | the migration's text on a filled colour |
+| `diff*`, `markdown*`, `syntax*` | `diff.*`, `markdown.*`, `syntax.*` | same names |
+
+One exception: `surface-raised-stronger-non-alpha`, the popover and standard menu surface, takes
+`@dialog.background.base`, the colour the TUI paints dialogs. packages/ui has no other variable of
+its own for overlays: `dialog.css` paints `--v2-background-bg-layer-01`, which inputs, tooltips and
+toasts share. Overlays, shadows and the scrim copy oc-2's values (`OPENCODE_CONSTANTS`).
+
+### Bumping OpenCode
+
+1. Fetch the new tag into the read-only reference clone, and note its commit.
+2. Re-vendor: copy each file in the table below from the new tag, add or drop files as the import
+   closure changes, update the sha256 column and the tag and commit at the top, and byte-compare
+   every file against `git show <tag>:<path>`. Update `TAG` and `COMMIT` in
+   `themes/prepare-tui-resolver.sh` and the `opencode` field in `themes/resolve-tui.ts`.
+3. Regenerate the terminal themes. Step a copies OpenCode's code (git archive) and installs its
+   dependencies with install scripts off; it runs no OpenCode code. Step b runs it, and refuses to
+   run outside a private network namespace:
+
+   ```sh
+   themes/prepare-tui-resolver.sh <opencode-clone> <scratch-dir>   # a
+   unshare -rn themes/resolve-tui.sh <scratch-dir>                 # b
+   bun themes/generate.ts
+   ```
+
+4. Run the workspace tests: the checksums, desktop and terminal themes, Mono's contrast.
+5. Redo the TUI capture proof: run the new release in the private namespace and compare what it
+   paints with `themes/tui-resolved.json`.
 
 ## Deviations from OpenCode's package versions
 

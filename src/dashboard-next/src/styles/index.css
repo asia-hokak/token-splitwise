@@ -106,6 +106,7 @@
 @import '../vendor/opencode-ui/src/styles/tailwind/colors.css';
 @import '../vendor/opencode-ui/src/styles/tokens/index.css';
 @import 'solid-sonner/styles.css';
+@import '../../themes/generated/mono.css';
 
 /* OpenCode's app loads Inter.ttf under this name; the same Inter 4 family
    comes from @fontsource-variable/inter, latin subset only. */

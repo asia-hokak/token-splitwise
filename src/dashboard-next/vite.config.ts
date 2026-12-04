@@ -3,13 +3,19 @@ import { URL, fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import solid from 'vite-plugin-solid'
 import { solidSonnerWithoutStyleInjection } from './vite/solid-sonner.ts'
+import { opencodeThemes } from './vite/themes.ts'
 
 const path = (relative: string) =>
   fileURLToPath(new URL(relative, import.meta.url))
 const ui = './src/vendor/opencode-ui/src'
 
 export default defineConfig({
-  plugins: [solid(), tailwindcss(), solidSonnerWithoutStyleInjection()],
+  plugins: [
+    solid(),
+    tailwindcss(),
+    solidSonnerWithoutStyleInjection(),
+    opencodeThemes(),
+  ],
   resolve: {
     // The vendored files import each other through OpenCode's package names;
     // tsconfig.json "paths" holds the same table.
