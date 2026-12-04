@@ -93,6 +93,7 @@ export function PaletteButton(props: {
   return (
     <button
       type='button'
+      aria-label='Search'
       aria-keyshortcuts={props.spoken
         .replace('Command', 'Meta')
         .replace(' ', '+')}
