@@ -24,6 +24,7 @@ const NOTIFICATION_KINDS: Record<NotificationKind, true> = {
   share_limit_near: true,
   share_limit_reached: true,
   share_expired: true,
+  provider_credential_problem: true,
   settlement_proposed: true,
   settlement_decided: true,
 }
@@ -32,6 +33,7 @@ const SUBJECT_TYPES: Record<SubjectType, true> = {
   share: true,
   share_request: true,
   settlement: true,
+  provider: true,
 }
 
 function fail(reason: string): never {
