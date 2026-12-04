@@ -130,6 +130,7 @@ export function AskDialog(props: { borrowable: Borrowable }) {
               noOutputCap={noOutputCap}
             />
             <TextField
+              class='w-full'
               label='Message (optional)'
               name='message'
               autocomplete='off'

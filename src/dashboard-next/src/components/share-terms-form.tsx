@@ -176,6 +176,7 @@ export function ShareTermsFields(props: {
     extra: { type?: string; inputMode?: 'decimal' | 'numeric' } = {}
   ) => (
     <TextField
+      class='w-full'
       label={label}
       name={field}
       data-field={field}
@@ -194,6 +195,7 @@ export function ShareTermsFields(props: {
       <div class='grid gap-4 sm:grid-cols-2'>
         <Show when={props.showStart ?? true}>
           <TextField
+            class='w-full'
             label='Starts on'
             name='startsOn'
             data-field='startsOn'

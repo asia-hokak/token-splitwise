@@ -252,6 +252,7 @@ export function ProviderDialog(props: {
             />
           </Show>
           <TextField
+            class='w-full'
             label='Name'
             data-field='displayName'
             autocomplete='off'
@@ -262,6 +263,7 @@ export function ProviderDialog(props: {
           />
           <Show when={!isEdit && values.kind === 'openai_compatible'}>
             <TextField
+              class='w-full'
               label='Base URL'
               data-field='baseUrl'
               type='url'
@@ -275,6 +277,7 @@ export function ProviderDialog(props: {
           </Show>
           <Show when={!nameAndVisibilityOnly}>
             <TextField
+              class='w-full'
               label='API key'
               data-field='credential'
               type='password'
@@ -287,6 +290,7 @@ export function ProviderDialog(props: {
               error={errors().credential}
             />
             <TextField
+              class='w-full'
               label='Models'
               data-field='models'
               autocomplete='off'

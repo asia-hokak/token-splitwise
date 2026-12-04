@@ -60,6 +60,7 @@ export function SelectField<T>(props: {
       <Select
         aria-labelledby={`${id}-label`}
         appearance='large'
+        class='w-full!'
         sameWidth
         options={props.options}
         current={props.current}
