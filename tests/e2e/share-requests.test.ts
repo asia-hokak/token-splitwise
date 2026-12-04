@@ -22,6 +22,7 @@ import {
   newUser,
   poll,
   randomHex,
+  sendShareRequest,
   upstreamCalls,
   usd,
   type HttpResult,
@@ -48,16 +49,8 @@ async function ask(forGroup = false): Promise<Asked> {
   return { p, lent, request: await requestAccess(p, lent.provider.id, group?.id), groupName: group?.name };
 }
 
-function sendRequest({ borrower }: Pair, providerId: string, groupId?: string, terms: Json = ASKED) {
-  return call("POST", "/share-requests", {
-    session: borrower.session,
-    headers: { "idempotency-key": crypto.randomUUID() },
-    body: { provider_id: providerId, group_id: groupId, terms },
-  });
-}
-
 async function requestAccess(p: Pair, providerId: string, groupId?: string): Promise<Json> {
-  return must(await sendRequest(p, providerId, groupId), 201, "ask for access");
+  return must(await sendShareRequest(p.borrower, providerId, ASKED, groupId), 201, "ask for access");
 }
 
 function groupOf({ lender, borrower }: Pair): Promise<Json> {
@@ -150,7 +143,7 @@ const UNLISTED_SENDERS: [string, (p: Pair, lent: Lent) => Promise<SendModels>][]
       return (models) => call("PATCH", `/shares/${share.id}`, { session: p.lender.session, body: { models } });
     },
   ],
-  ["createShareRequest", async (p, lent) => (models) => sendRequest(p, lent.provider.id, undefined, { ...ASKED, models })],
+  ["createShareRequest", async (p, lent) => (models) => sendShareRequest(p.borrower, lent.provider.id, { ...ASKED, models })],
   [
     "counterShareRequest",
     async (p, lent) => {
@@ -274,7 +267,7 @@ describe.skipIf(!BASE)("share requests", () => {
       const p = await friendsPair();
       const lent = await createMockProvider(p.lender, [ASKED_MODEL]);
       const group = await groupOf(p);
-      expectRejected(await sendRequest(p, lent.provider.id, group.id), 404, "not_found");
+      expectRejected(await sendShareRequest(p.borrower, lent.provider.id, ASKED, group.id), 404, "not_found");
     },
     TEST_TIMEOUT_MS,
   );

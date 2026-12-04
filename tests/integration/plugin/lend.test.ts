@@ -14,6 +14,7 @@ import {
   mockUpstream,
   must,
   nano,
+  sendShareRequest,
   upstreamCalls,
 } from "../../e2e/helpers";
 import { modelRows, slash } from "./helpers";
@@ -31,15 +32,7 @@ describe.skipIf(!BASE)("/lend against the server", () => {
   const shareStatus = async (id: string) => (await getShare(pair.lender, id)).status;
 
   const askFor = async (providerId: string, terms: Json): Promise<Json> =>
-    must(
-      await call("POST", "/share-requests", {
-        session: pair.borrower.session,
-        headers: { "idempotency-key": crypto.randomUUID() },
-        body: { provider_id: providerId, terms },
-      }),
-      201,
-      "ask for access",
-    );
+    must(await sendShareRequest(pair.borrower, providerId, terms), 201, "ask for access");
   const outgoing = async (id: string): Promise<Json> => (await listed(pair.borrower, "/share-requests?direction=outgoing")).find((r) => r.id === id);
   const askedTerms = (models: string[]) => ({
     ends_at: new Date(Date.now() + 2 * DAY_MS).toISOString(),

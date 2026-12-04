@@ -15,6 +15,7 @@ import {
   listed,
   must,
   poll,
+  sendShareRequest,
   within,
 } from "../../e2e/helpers";
 import { envFor, scriptedTui } from "./helpers";
@@ -22,11 +23,7 @@ import { envFor, scriptedTui } from "./helpers";
 const ASK_MODEL = "plugin-notifier-ask";
 
 function askFor(borrower: User, providerId: string, model: string) {
-  return call("POST", "/share-requests", {
-    session: borrower.session,
-    headers: { "idempotency-key": crypto.randomUUID() },
-    body: { provider_id: providerId, terms: { models: [model], ends_at: new Date(Date.now() + 86_400_000).toISOString() } },
-  });
+  return sendShareRequest(borrower, providerId, { models: [model], ends_at: new Date(Date.now() + 86_400_000).toISOString() });
 }
 
 describe.skipIf(!BASE)("the plugin's notifier against the server", () => {

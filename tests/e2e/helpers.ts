@@ -321,6 +321,14 @@ export async function abandonStream(p: Pair, share: Json, whileInFlight?: () => 
   return { event, spent: await spentOf(p.lender, share.id) };
 }
 
+export function sendShareRequest(borrower: User, providerId: string, terms: Json, groupId?: string): Promise<HttpResult> {
+  return call("POST", "/share-requests", {
+    session: borrower.session,
+    headers: { "idempotency-key": crypto.randomUUID() },
+    body: { provider_id: providerId, group_id: groupId, terms },
+  });
+}
+
 export async function getShare(user: User, shareId: string): Promise<Json> {
   return must(await call("GET", `/shares/${shareId}`, { session: user.session }), 200, "get share");
 }
