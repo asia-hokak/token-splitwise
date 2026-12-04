@@ -1,7 +1,7 @@
 import { setPlatform } from '@/test/platform'
 import { act, render, screen } from '@testing-library/react'
 import { describe, expect, test } from 'bun:test'
-import { SidebarProvider, SidebarTrigger } from './sidebar'
+import { SidebarInset, SidebarProvider, SidebarTrigger } from './sidebar'
 
 function focusTrigger() {
   render(
@@ -38,5 +38,15 @@ describe('SidebarTrigger', () => {
     } finally {
       happyDOM.setViewport({ width: previousWidth })
     }
+  })
+})
+
+describe('SidebarInset', () => {
+  // A wide ledger must scroll in its own box, not stretch the inset past the viewport.
+  test('can shrink below its content width', () => {
+    render(<SidebarInset data-testid='inset' />)
+    expect(screen.getByTestId('inset').className.split(' ')).toContain(
+      'min-w-0'
+    )
   })
 })
