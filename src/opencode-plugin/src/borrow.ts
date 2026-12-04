@@ -436,21 +436,26 @@ async function answerCounter(
   const owner = userName(item.owner)
   const provider = providerName(item)
   const group = groupName(request)
-  const decision = await selectWide(ui, {
-    title: `${owner} proposed different terms${forGroup(group)}`,
-    options: [
-      {
-        title: 'Accept',
-        value: 'accept',
-        description: termParts(terms).join(' · '),
-      },
-      {
-        title: 'Decline',
-        value: 'decline',
-        description: 'close the request',
-      },
-    ] as const,
-  })
+  const decision = await selectWide(
+    ui,
+    {
+      title: `${owner} proposed different terms${forGroup(group)}`,
+      options: [
+        {
+          title: 'Accept',
+          value: 'accept',
+          description: termParts(terms).join(' · '),
+        },
+        {
+          title: 'Decline',
+          value: 'decline',
+          description: 'close the request',
+        },
+      ] as const,
+    },
+    'large',
+    'term'
+  )
   if (decision === undefined) return
   const accept = decision === 'accept'
   const confirmed = await ui.dialog.confirm({

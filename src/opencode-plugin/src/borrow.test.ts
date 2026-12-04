@@ -434,15 +434,43 @@ describe('/borrow', () => {
     expect(shown[1]?.title).toBe(
       'Bob proposed different terms for group Beta team'
     )
-    expect(shown[1]?.options?.[0]?.description).toBe(
-      'gpt-5, gpt-5-mini · from 2026-12-20 09:30 UTC until 2026-12-31 00:00 UTC'
-    )
+    expect(shown[1]?.options?.[0]).toMatchObject({
+      description: 'gpt-5, gpt-5-mini',
+      footer: '+4 more terms',
+    })
     expect(shown[2]).toEqual({
       kind: 'confirm',
       title: "Accept Bob's counter-offer for Team OpenAI?",
       message:
         'gpt-5, gpt-5-mini from 2026-12-20 09:30 UTC until 2026-12-31 00:00 UTC, with no USD cap, at most 50 requests, at most 1 output token per request. Access starts on these terms for the whole group Beta team: every member can use Team OpenAI. Usage you incur is billable to you.',
     })
+  })
+
+  test('ends a counter-offer row with how many terms did not fit', async () => {
+    const rows = []
+    for (const counter_terms of [
+      { ...COUNTER_TERMS, request_limit: 50, max_output_tokens: 1000 },
+      { ends_at: COUNTER_TERMS.ends_at, models: ['gpt-5'], request_limit: 50 },
+    ]) {
+      const { ctx, shown } = fakeContext(['Team OpenAI', undefined])
+      const { fetchImpl } = counterServer({ counter_terms })
+
+      await runCommand(ctx, ENV, fetchImpl, borrow)
+
+      const { description, footer } = shown[1]?.options?.[0] ?? {}
+      rows.push({ description, footer })
+    }
+
+    expect(rows).toEqual([
+      {
+        description: 'gpt-5 · until 2026-12-31 00:00 UTC · up to $3.00',
+        footer: '+2 more terms',
+      },
+      {
+        description: 'gpt-5 · until 2026-12-31 00:00 UTC · with no USD cap',
+        footer: '+1 more term',
+      },
+    ])
   })
 
   test('Accept accepts the counter-offer and names the model to pick in /models', async () => {

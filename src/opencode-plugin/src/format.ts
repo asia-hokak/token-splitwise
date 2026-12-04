@@ -59,12 +59,13 @@ export async function selectWide<Value>(
     readonly placeholder?: string
     readonly options: readonly SelectOption<Value>[]
   },
-  size: 'large' | 'xlarge' = 'large'
+  size: 'large' | 'xlarge' = 'large',
+  droppedNoun?: string
 ): Promise<Value | undefined> {
   const picked = ui.dialog.select({
     ...options,
     options: options.options.map((option) =>
-      fitDescription(option, ROW_WIDTH[size])
+      fitDescription(option, ROW_WIDTH[size], droppedNoun)
     ),
   })
   // select opens its dialog synchronously; the default size truncates descriptions.
@@ -72,29 +73,44 @@ export async function selectWide<Value>(
   return picked
 }
 
+// OpenCode never shrinks the footer, so a count of dropped details there stays visible.
 function fitDescription<Value>(
   option: SelectOption<Value>,
-  rowWidth: number
+  rowWidth: number,
+  droppedNoun?: string
 ): SelectOption<Value> {
   if (option.description === undefined) return option
-  // OpenCode shows a category in the footer's place only for a select given `search`; ours is not.
+  const details = option.description.split(DETAIL_SEPARATOR)
+  const keeping = (kept: number) => {
+    const dropped = details.length - kept
+    const footer =
+      droppedNoun !== undefined && dropped > 0
+        ? `+${count(dropped, `more ${droppedNoun}`)}`
+        : option.footer
+    return { ...option, ...(footer !== undefined && { footer }) }
+  }
+  for (let kept = details.length; kept > 0; kept--) {
+    const fitted = keeping(kept)
+    const description = details.slice(0, kept).join(DETAIL_SEPARATOR)
+    if (width(description) <= room(fitted, rowWidth))
+      return { ...fitted, description }
+  }
+  const fitted = keeping(1)
+  return {
+    ...fitted,
+    description: wholeWordsThatFit(details[0] ?? '', room(fitted, rowWidth)),
+  }
+}
+
+// OpenCode shows a category in the footer's place only for a select given `search`; ours is not.
+function room(option: SelectOption<unknown>, rowWidth: number): number {
   const footer = width(option.footer)
-  const room =
+  return (
     rowWidth -
     Math.min(width(option.title), TITLE_WIDTH) -
     1 -
     (footer === 0 ? 0 : footer + 1)
-  const [first = '', ...rest] = option.description.split(DETAIL_SEPARATOR)
-  if (width(first) > room) {
-    return { ...option, description: wholeWordsThatFit(first, room) }
-  }
-  let description = first
-  for (const detail of rest) {
-    const longer = `${description}${DETAIL_SEPARATOR}${detail}`
-    if (width(longer) > room) break
-    description = longer
-  }
-  return { ...option, description }
+  )
 }
 
 function wholeWordsThatFit(text: string, room: number): string | undefined {
