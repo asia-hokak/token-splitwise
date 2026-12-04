@@ -1,4 +1,4 @@
-import { For, Show, createSignal, createUniqueId } from 'solid-js'
+import { For, Show, createEffect, createSignal, createUniqueId } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { ApiError, type components } from '@token-splitwise/sdk'
 import { TextField } from '@/components/text-field'
@@ -147,6 +147,11 @@ export function ProviderDialog(props: {
   })
   const [errors, setErrors] = createSignal<Partial<Record<Field, string>>>({})
   const [rootError, setRootError] = createSignal<string>()
+  const [submitted, setSubmitted] = createSignal(false)
+  const findErrors = () => validate(values, { isEdit, nameAndVisibilityOnly })
+  createEffect(() => {
+    if (submitted()) setErrors(findErrors())
+  })
 
   async function submit(event: SubmitEvent) {
     event.preventDefault()
@@ -157,7 +162,8 @@ export function ProviderDialog(props: {
       setErrors(found)
       focusFirstInvalid(form, fieldOrder, found)
     }
-    const found = validate(values, { isEdit, nameAndVisibilityOnly })
+    setSubmitted(true)
+    const found = findErrors()
     showErrors(found)
     if (Object.keys(found).length > 0) return
 

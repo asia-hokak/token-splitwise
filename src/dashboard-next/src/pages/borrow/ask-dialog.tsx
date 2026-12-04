@@ -1,4 +1,4 @@
-import { Show, createSignal } from 'solid-js'
+import { Show, createEffect, createSignal } from 'solid-js'
 import {
   type ShareTermsErrors,
   ShareTermsFields,
@@ -25,6 +25,8 @@ import { type Borrowable, useAskForAccess } from './queries'
 
 const MESSAGE_MAX = 500
 
+type Errors = ShareTermsErrors & { message?: string }
+
 export function AskDialog(props: { borrowable: Borrowable }) {
   const dialog = useDialog()
   const ask = useAskForAccess()
@@ -40,10 +42,20 @@ export function AskDialog(props: { borrowable: Borrowable }) {
   const [values, setValues] = createSignal(
     defaultShareTermsValues(provider.models.map((model) => model.id))
   )
-  const [errors, setErrors] = createSignal<ShareTermsErrors>({})
   const [message, setMessage] = createSignal('')
-  const [messageError, setMessageError] = createSignal<string>()
+  const [errors, setErrors] = createSignal<Errors>({})
   const [rootError, setRootError] = createSignal<string>()
+  const [submitted, setSubmitted] = createSignal(false)
+
+  const findErrors = (): Errors => ({
+    ...validateShareTerms(values()),
+    ...(message().trim().length > MESSAGE_MAX
+      ? { message: 'Message must be 500 characters or fewer.' }
+      : {}),
+  })
+  createEffect(() => {
+    if (submitted()) setErrors(findErrors())
+  })
 
   async function submit(
     event: SubmitEvent & { currentTarget: HTMLFormElement }
@@ -52,23 +64,18 @@ export function AskDialog(props: { borrowable: Borrowable }) {
     const form = event.currentTarget
     if (ask.isPending) return
     setRootError(undefined)
-    const termErrors = validateShareTerms(values())
-    const text = message().trim()
-    setErrors(termErrors)
-    setMessageError(
-      text.length > MESSAGE_MAX
-        ? 'Message must be 500 characters or fewer.'
-        : undefined
-    )
-    if (Object.keys(termErrors).length > 0 || messageError()) {
-      const firstInvalid =
-        [...form.querySelectorAll<HTMLElement>('[data-field]')].find(
-          (field) => (field.dataset.field ?? '') in termErrors
-        ) ?? form.querySelector<HTMLElement>('[name=message]')
+    setSubmitted(true)
+    const found = findErrors()
+    setErrors(found)
+    if (Object.keys(found).length > 0) {
+      const firstInvalid = [
+        ...form.querySelectorAll<HTMLElement>('[data-field]'),
+      ].find((field) => (field.dataset.field ?? '') in found)
       firstInvalid?.focus()
       return
     }
 
+    const text = message().trim()
     const body = {
       provider_id: provider.id,
       ...(group ? { group_id: group.id } : {}),
@@ -127,9 +134,10 @@ export function AskDialog(props: { borrowable: Borrowable }) {
               name='message'
               autocomplete='off'
               maxLength={MESSAGE_MAX}
+              data-field='message'
               value={message()}
               onValue={setMessage}
-              error={messageError()}
+              error={errors().message}
             />
             <Show when={rootError()}>
               <p role='alert' class='text-[13px] text-v2-state-fg-danger'>

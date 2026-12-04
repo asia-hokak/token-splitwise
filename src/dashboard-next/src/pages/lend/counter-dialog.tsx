@@ -1,4 +1,4 @@
-import { createSignal } from 'solid-js'
+import { createEffect, createSignal } from 'solid-js'
 import type { components } from '@token-splitwise/sdk'
 import {
   type ShareTermsErrors,
@@ -42,6 +42,10 @@ export function CounterDialog(props: {
   const [terms, setTerms] = createSignal(shareTermsValues(props.request.terms))
   const [errors, setErrors] = createSignal<ShareTermsErrors>({})
   const [rootError, setRootError] = createSignal<string>()
+  const [submitted, setSubmitted] = createSignal(false)
+  createEffect(() => {
+    if (submitted()) setErrors(validateShareTerms(terms()))
+  })
   const requester = props.request.requester.display_name
   const providerName = props.provider?.display_name ?? 'your provider'
   const models =
@@ -52,6 +56,7 @@ export function CounterDialog(props: {
     const form = event.currentTarget as HTMLFormElement
     if (counter.isPending) return
     setRootError(undefined)
+    setSubmitted(true)
     const found = validateShareTerms(terms())
     setErrors(found)
     if (Object.keys(found).length > 0) {

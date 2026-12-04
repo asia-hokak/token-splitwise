@@ -1,4 +1,4 @@
-import { Show, createSignal } from 'solid-js'
+import { Show, createEffect, createSignal } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import type { components } from '@token-splitwise/sdk'
 import {
@@ -83,7 +83,22 @@ export function ShareDialog(props: { share: Share | null }) {
   })
   const [errors, setErrors] = createSignal<Errors>({})
   const [rootError, setRootError] = createSignal<string>()
+  const [submitted, setSubmitted] = createSignal(false)
   const pending = () => create.isPending || update.isPending
+
+  const findErrors = () => {
+    const found: Errors = validateShareTerms(terms(), {
+      storedStart: share?.terms.starts_at,
+    })
+    if (!share) {
+      if (!choices.providerId) found.providerId = 'Choose a provider.'
+      if (!choices.granteeId) found.granteeId = 'Choose a friend or group.'
+    }
+    return found
+  }
+  createEffect(() => {
+    if (submitted()) setErrors(findErrors())
+  })
 
   const models = (): readonly Model[] =>
     providers().get(choices.providerId)?.models ??
@@ -114,13 +129,8 @@ export function ShareDialog(props: { share: Share | null }) {
     const form = event.currentTarget as HTMLFormElement
     if (pending()) return
     setRootError(undefined)
-    const found: Errors = validateShareTerms(terms(), {
-      storedStart: share?.terms.starts_at,
-    })
-    if (!share) {
-      if (!choices.providerId) found.providerId = 'Choose a provider.'
-      if (!choices.granteeId) found.granteeId = 'Choose a friend or group.'
-    }
+    setSubmitted(true)
+    const found = findErrors()
     setErrors(found)
     if (Object.keys(found).length > 0) {
       focusFirstInvalid(form, fieldOrder, found)
