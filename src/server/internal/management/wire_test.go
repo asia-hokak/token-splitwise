@@ -157,7 +157,7 @@ func (s *stream) ids() []string {
 func TestWiredRoutesAreServed(t *testing.T) {
 	h, _ := wiredHandler(t)
 	// Drives the real auth service: an invalid credential must be a 401, never a 500.
-	for _, path := range []string{"/api/events", "/api/me", "/api/balances", "/api/providers", "/v1/models"} {
+	for _, path := range []string{"/api/events", "/api/me", "/api/me/preferences", "/api/balances", "/api/providers", "/v1/models"} {
 		for name, set := range map[string]func(*http.Request){
 			"none":   func(*http.Request) {},
 			"bearer": func(r *http.Request) { r.Header.Set("Authorization", "Bearer tss_invalid") },
@@ -171,6 +171,17 @@ func TestWiredRoutesAreServed(t *testing.T) {
 				t.Errorf("GET %s with %s credential = %d %s, want 401", path, name, rec.Code, rec.Body)
 			}
 		}
+	}
+}
+
+func TestWiredPreferencesWithBearer(t *testing.T) {
+	h, _ := wiredHandler(t)
+	_, token := register(t, h, "alice")
+	if rec := serveJSON(h, http.MethodPut, "/api/me/preferences", token, map[string]any{"theme": "nord", "mode": nil}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT = %d %s", rec.Code, rec.Body)
+	}
+	if rec := serveJSON(h, http.MethodGet, "/api/me/preferences", token, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"theme":"nord"`) {
+		t.Fatalf("GET = %d %s", rec.Code, rec.Body)
 	}
 }
 

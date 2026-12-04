@@ -110,6 +110,8 @@ func TestRoutesMatchContract(t *testing.T) {
 		"POST /auth/logout":                            session,
 		"POST /auth/logout-all":                        session,
 		"GET /me":                                      session,
+		"GET /me/preferences":                          session,
+		"PUT /me/preferences":                          session,
 		"POST /me/password":                            {api.Session, api.LoginIPLimit},
 		"GET /me/api-keys":                             session,
 		"POST /me/api-keys":                            session,
@@ -321,6 +323,80 @@ func TestLogoutAndMeHTTP(t *testing.T) {
 	var revoked bool
 	if err := h.pool.QueryRow(h.ctx, `SELECT revoked_at IS NOT NULL FROM sessions WHERE id = $1`, p.sessionID).Scan(&revoked); err != nil || !revoked {
 		t.Fatalf("session revoked = %v, %v", revoked, err)
+	}
+}
+
+func TestPreferencesHTTP(t *testing.T) {
+	h := newHTTPFixture(t)
+	alice, bob := h.signUp("alice"), h.signUp("bob")
+	const unset = `{"theme":null,"mode":null,"updated_at":null}`
+	body := func(rec *httptest.ResponseRecorder) string { return strings.TrimSpace(rec.Body.String()) }
+	put := func(b string) (string, time.Time) {
+		t.Helper()
+		rec := h.do(alice, "PUT", "/me/preferences", b)
+		want(t, rec, http.StatusOK)
+		var out struct {
+			UpdatedAt string `json:"updated_at"`
+		}
+		decode(t, rec, &out)
+		at, err := time.Parse(time.RFC3339Nano, out.UpdatedAt)
+		if err != nil || !strings.HasSuffix(out.UpdatedAt, "Z") {
+			t.Fatalf("updated_at = %q, %v", out.UpdatedAt, err)
+		}
+		if got := h.do(alice, "GET", "/me/preferences", ""); body(got) != body(rec) {
+			t.Fatalf("GET = %s, want the PUT echo %s", got.Body, rec.Body)
+		}
+		return body(rec), at
+	}
+
+	rec := h.do(alice, "GET", "/me/preferences", "")
+	want(t, rec, http.StatusOK)
+	if body(rec) != unset {
+		t.Fatalf("GET with no row = %s", rec.Body)
+	}
+
+	first, firstAt := put(`{"theme":"catppuccin","mode":"dark"}`)
+	if !strings.HasPrefix(first, `{"theme":"catppuccin","mode":"dark",`) {
+		t.Fatalf("PUT = %s", first)
+	}
+	second, secondAt := put(`{"theme":null,"mode":"light"}`)
+	if !strings.HasPrefix(second, `{"theme":null,"mode":"light",`) || !secondAt.After(firstAt) {
+		t.Fatalf("second PUT = %s, after %v", second, firstAt)
+	}
+	var rows int
+	if err := h.pool.QueryRow(h.ctx, `SELECT count(*) FROM user_preferences WHERE user_id = $1`, alice.userID).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("rows = %d, %v", rows, err)
+	}
+
+	for b, field := range map[string]string{
+		`{"mode":"dark"}`:                                           "theme",
+		`{"theme":"x"}`:                                             "mode",
+		`{"theme":"x","mode":"dark","font":1}`:                      "font",
+		`{"theme":"Catppuccin","mode":"dark"}`:                      "theme",
+		`{"theme":"-x","mode":"dark"}`:                              "theme",
+		`{"theme":"` + strings.Repeat("a", 33) + `","mode":"dark"}`: "theme",
+		`{"theme":123,"mode":"dark"}`:                               "theme",
+		`{"theme":"x","mode":"system"}`:                             "mode",
+	} {
+		if fields := wantError(t, h.do(alice, "PUT", "/me/preferences", b), http.StatusBadRequest, "validation_failed"); fields[field] == "" {
+			t.Errorf("PUT %s fields = %v, want %s", b, fields, field)
+		}
+	}
+	if fields := wantError(t, h.do(alice, "PUT", "/me/preferences", `{}`), http.StatusBadRequest, "validation_failed"); fields["theme"] != "required" || fields["mode"] != "required" {
+		t.Errorf("PUT {} fields = %v", fields)
+	}
+	if got := h.do(alice, "GET", "/me/preferences", ""); body(got) != second {
+		t.Fatalf("a rejected PUT changed the row: %s", got.Body)
+	}
+
+	if got := h.do(bob, "GET", "/me/preferences", ""); body(got) != unset {
+		t.Fatalf("bob sees %s", got.Body)
+	}
+	if _, err := h.pool.Exec(h.ctx, `DELETE FROM users WHERE id = $1`, alice.userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pool.QueryRow(h.ctx, `SELECT count(*) FROM user_preferences`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("rows after deleting the user = %d, %v", rows, err)
 	}
 }
 

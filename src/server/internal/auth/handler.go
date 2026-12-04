@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -35,6 +36,8 @@ func (h *handler) routes() []api.Route {
 		{Pattern: "POST /auth/logout", Auth: api.Session, Handler: h.logout},
 		{Pattern: "POST /auth/logout-all", Auth: api.Session, Handler: h.logoutAll},
 		{Pattern: "GET /me", Auth: api.Session, Handler: h.me},
+		{Pattern: "GET /me/preferences", Auth: api.Session, Handler: h.getPreferences},
+		{Pattern: "PUT /me/preferences", Auth: api.Session, Handler: h.putPreferences},
 		{Pattern: "POST /me/password", Auth: api.Session, RateLimit: api.LoginIPLimit, Handler: h.changePassword},
 		{Pattern: "GET /me/api-keys", Auth: api.Session, Handler: h.listAPIKeys},
 		{Pattern: "POST /me/api-keys", Auth: api.Session, Handler: h.createAPIKey},
@@ -283,6 +286,54 @@ func (h *handler) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api.WriteJSON(w, http.StatusOK, userOf(u))
+}
+
+func (h *handler) getPreferences(w http.ResponseWriter, r *http.Request) {
+	p, err := h.svc.getPreferences(r.Context(), api.UserID(r.Context()))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, p)
+}
+
+func (h *handler) putPreferences(w http.ResponseWriter, r *http.Request) {
+	// RawMessage tells an absent field (nil) from an explicit null ("null").
+	var b struct {
+		Theme json.RawMessage `json:"theme"`
+		Mode  json.RawMessage `json:"mode"`
+	}
+	if !api.Decode(w, r, &b) {
+		return
+	}
+	fields := map[string]string{}
+	theme := nullableString(fields, "theme", b.Theme, themePattern.MatchString,
+		"must be 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit")
+	mode := nullableString(fields, "mode", b.Mode, func(s string) bool { return s == "light" || s == "dark" },
+		"must be light, dark or null")
+	if len(fields) > 0 {
+		api.Validation(w, fields)
+		return
+	}
+	p, err := h.svc.putPreferences(r.Context(), api.UserID(r.Context()), theme, mode)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, p)
+}
+
+func nullableString(fields map[string]string, name string, raw json.RawMessage, valid func(string) bool, rule string) *string {
+	var s *string
+	switch {
+	case raw == nil:
+		fields[name] = "required"
+	case json.Unmarshal(raw, &s) != nil:
+		fields[name] = "has the wrong type"
+	case s != nil && !valid(*s):
+		fields[name] = rule
+	}
+	return s
 }
 
 // Shares login's limits, so a stolen session cannot be used to guess the password.
