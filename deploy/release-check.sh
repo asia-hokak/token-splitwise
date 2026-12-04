@@ -140,17 +140,20 @@ db_private() {
 
 compose_services() { both_configs '.services | keys == ["db", "server"]'; }
 
-# Pinned by digest, a build or pull fetches only what this checkout names, including the
-# postgres that go_test_race, CI, the e2e script and install.md run, and CI's actionlint.
+# Pinned by digest, a build or pull fetches only what this checkout names, including CI's
+# actionlint and the postgres that compose, go_test_race, CI, the e2e script and install.md
+# run, which must be one tag and digest so tests run against the production postgres.
 pinned_images() {
   local refs
   ! grep -iE '^(# *syntax=|FROM )' deploy/Dockerfile | grep -v '@sha256:' &&
     both_configs '[.services[] | select(.build == null) | .image] | all(contains("@sha256:"))' ||
     return
   # A tag starts with a digit, which skips postgres:// URLs and the ci.yml `postgres:` key.
-  refs=$(grep -nE '(postgres|actionlint):[0-9]' deploy/release-check.sh .github/workflows/ci.yml \
-    tests/scripts/e2e-env.sh docs/install.md) || return
-  ! grep -v '@sha256:' <<<"$refs" >&2
+  refs=$(grep -nE '(postgres|actionlint):[0-9]' deploy/release-check.sh deploy/compose.yaml \
+    .github/workflows/ci.yml tests/scripts/e2e-env.sh docs/install.md) || return
+  ! grep -v '@sha256:' <<<"$refs" >&2 || return
+  [ "$(grep -oE 'postgres:[^@[:space:]]+@sha256:[0-9a-f]+' <<<"$refs" | sort -u | wc -l)" = 1 ] ||
+    { grep 'postgres:[0-9]' <<<"$refs" >&2; return 1; }
 }
 
 # The same stack plus compose.tls.yaml, as its own project with its own volume.
