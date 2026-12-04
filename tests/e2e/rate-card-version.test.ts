@@ -59,13 +59,17 @@ function insertCard(card: Card): string {
 VALUES ('openai_compatible', :'model', '${card.version}', '${SOURCE}', ${card.effectiveFrom}, ${rates.join(", ")});`;
 }
 
-function loadRateCard(card: Card): void {
+function psql(sql: string, model: string): void {
   if (!/^ts-test-[a-z0-9-]+$/.test(DB_CONTAINER ?? "")) throw new Error(`not a harness container: ${DB_CONTAINER}`);
   const out = Bun.spawnSync(
-    ["timeout", "60", "docker", "exec", "-i", DB_CONTAINER!, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-v", `model=${MODEL}`, "-U", "ts", "-d", "ts"],
-    { stdin: new TextEncoder().encode(insertCard(card)), stdout: "pipe", stderr: "pipe" },
+    ["timeout", "60", "docker", "exec", "-i", DB_CONTAINER!, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-v", `model=${model}`, "-U", "ts", "-d", "ts"],
+    { stdin: new TextEncoder().encode(sql), stdout: "pipe", stderr: "pipe" },
   );
   if (out.exitCode !== 0) throw new Error(`psql exited ${out.exitCode}: ${out.stderr.toString().slice(0, 500)}`);
+}
+
+function loadRateCard(card: Card): void {
+  psql(insertCard(card), MODEL);
 }
 
 async function expenseFor(user: User, eventId: string): Promise<Json[]> {
@@ -100,6 +104,43 @@ describe.skipIf(!BASE || !DB_CONTAINER)("a new rate card version", () => {
       expect(after.find((e) => e.id === first.id)).toEqual(reread);
       expect((await expenseFor(borrower, first.id)).map((e) => nano(e.amount))).toEqual([cost(V1)]);
       expect(netWith(await balances(borrower), lender.id)).toBe(-(cost(V1) + cost(V2)));
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
+const TIERED_MODEL = `ts-mock-tiered-${randomHex()}`;
+const TIERED_VERSION = "synthetic-tiered-1";
+// Per token: input 1, cache read 3, output 2 nano-USD for prompts up to 1,000 tokens; ten times that above.
+const TIERS = JSON.stringify({
+  prompt_counting: "input_and_cache",
+  tiers: [
+    { max_prompt_tokens: 1000, nano_per_mtok: { input: 1_000_000, cache_read: 3_000_000, output: 2_000_000 }, other_nano_per_mtok: {} },
+    { max_prompt_tokens: null, nano_per_mtok: { input: 10_000_000, cache_read: 30_000_000, output: 20_000_000 }, other_nano_per_mtok: {} },
+  ],
+});
+
+describe.skipIf(!BASE || !DB_CONTAINER)("a prompt-tiered rate card", () => {
+  test(
+    "prices each request wholly at the tier its prompt, cache reads included, falls in and names that tier",
+    async () => {
+      psql(
+        `INSERT INTO rate_cards (provider_kind, model, version, source, effective_from, prompt_tiers)
+VALUES ('openai_compatible', :'model', '${TIERED_VERSION}', '${SOURCE}', '2000-01-01T00:00:00Z', '${TIERS}'::jsonb);`,
+        TIERED_MODEL,
+      );
+      const { lender, borrower } = await friendsPair();
+      const { share } = await lend({ lender, borrower }, [TIERED_MODEL], { models: [TIERED_MODEL] });
+
+      // 600 input + 400 cache reads is a 1,000-token prompt: 600×1 + 400×3 + 10×2.
+      const atBound = await borrowPriced(borrower, share.id, { prompt_tokens: 1000, cached_tokens: 400, completion_tokens: 10 }, TIERED_MODEL);
+      expect(nano(atBound.cost)).toBe(1_820n);
+      expect(atBound.pricing).toEqual({ source: SOURCE, version: `${TIERED_VERSION}; tier ≤1000` });
+
+      // 601 + 400 = 1,001: every token at the higher tier, 601×10 + 400×30 + 10×20.
+      const over = await borrowPriced(borrower, share.id, { prompt_tokens: 1001, cached_tokens: 400, completion_tokens: 10 }, TIERED_MODEL);
+      expect(nano(over.cost)).toBe(18_210n);
+      expect(over.pricing).toEqual({ source: SOURCE, version: `${TIERED_VERSION}; tier >1000` });
     },
     TEST_TIMEOUT_MS,
   );
