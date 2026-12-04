@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { DateOnly } from '@/components/date-time'
 import { dotted } from '@/components/dotted'
 import { ListRow, RowList } from '@/components/list-row'
-import { providerKindLabels } from '@/components/provider-kind'
+import { isPayPerUse, providerKindLabels } from '@/components/provider-kind'
 import { visibilityLabels } from '../data/data'
 import { useLend } from './lend-provider'
 
@@ -60,7 +60,8 @@ function ProviderRow({ provider }: { provider: Provider }) {
         </>
       }
       action={
-        provider.credential_set ? undefined : (
+        // A subscription sign-in is re-sent by the owner's OpenCode, not entered here.
+        provider.credential_set || !isPayPerUse(provider.kind) ? undefined : (
           <MissingCredential provider={provider} />
         )
       }

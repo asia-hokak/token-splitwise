@@ -27,7 +27,11 @@ import {
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { errorMessage } from '@/components/paged-section'
-import { providerKindLabels } from '@/components/provider-kind'
+import {
+  isPayPerUse,
+  payPerUseKinds,
+  providerKindLabels,
+} from '@/components/provider-kind'
 import { useSaveProvider } from '../api'
 import { visibilityLabels } from '../data/data'
 
@@ -54,7 +58,7 @@ function isHttpUrl(value: string) {
 function providerSchema(isEdit: boolean) {
   return z
     .object({
-      kind: z.enum(['anthropic', 'openai', 'openai_compatible']),
+      kind: z.enum(payPerUseKinds),
       displayName: z
         .string()
         .trim()
@@ -141,12 +145,15 @@ export function ProviderDialog({
 }: ProviderDialogProps) {
   const returnFocus = useReturnFocus()
   const isEdit = provider !== null
+  // OpenCode owns a subscription provider's sign-in, models and plan flag.
+  const nameAndVisibilityOnly = isEdit && !isPayPerUse(provider.kind)
   const save = useSaveProvider()
   const groups = useGroupOptions()
   const form = useForm<ProviderForm>({
     resolver: zodResolver(providerSchema(isEdit)),
     defaultValues: {
-      kind: provider?.kind ?? 'anthropic',
+      kind:
+        provider && isPayPerUse(provider.kind) ? provider.kind : 'anthropic',
       displayName: provider?.display_name ?? '',
       baseUrl: provider?.base_url ?? '',
       credential: '',
@@ -163,17 +170,22 @@ export function ProviderDialog({
   })
 
   const onSubmit = async (values: ProviderForm) => {
-    const shared = {
+    const nameAndVisibility = {
       display_name: values.displayName,
-      models: parseModels(values.models),
       visibility: values.visibility,
-      subscription: values.subscription,
       ...(values.visibility === 'groups'
         ? { visible_group_ids: values.groupIds }
         : {}),
     }
+    const shared = {
+      ...nameAndVisibility,
+      models: parseModels(values.models),
+      subscription: values.subscription,
+    }
     try {
-      if (isEdit) {
+      if (nameAndVisibilityOnly) {
+        await save.mutateAsync({ id: provider.id, body: nameAndVisibility })
+      } else if (isEdit) {
         await save.mutateAsync({
           id: provider.id,
           body: {
@@ -248,13 +260,11 @@ export function ProviderDialog({
                     <FormLabel>Provider type</FormLabel>
                     <FormControl>
                       <NativeSelect {...field}>
-                        {Object.entries(providerKindLabels).map(
-                          ([value, label]) => (
-                            <option key={value} value={value}>
-                              {label}
-                            </option>
-                          )
-                        )}
+                        {payPerUseKinds.map((value) => (
+                          <option key={value} value={value}>
+                            {providerKindLabels[value]}
+                          </option>
+                        ))}
                       </NativeSelect>
                     </FormControl>
                     <FormMessage />
@@ -298,68 +308,72 @@ export function ProviderDialog({
                 )}
               />
             )}
-            <FormField
-              control={form.control}
-              name='credential'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>API key</FormLabel>
-                  <FormControl>
-                    <Input
-                      type='password'
-                      autoComplete='off'
-                      spellCheck={false}
-                      placeholder={
-                        isEdit ? 'Leave empty to keep the current key' : ''
-                      }
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name='models'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Models</FormLabel>
-                  <FormControl>
-                    <Input autoComplete='off' {...field} />
-                  </FormControl>
-                  <FormDescription>
-                    Upstream model ids, separated by commas.
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name='subscription'
-              render={({ field: { value, onChange, ...field } }) => (
-                <FormItem>
-                  <div className='flex items-center gap-2'>
-                    <FormControl>
-                      <input
-                        type='checkbox'
-                        className='size-4 accent-primary'
-                        checked={value}
-                        onChange={(event) => onChange(event.target.checked)}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormLabel>Subscription plan</FormLabel>
-                  </div>
-                  <FormDescription>
-                    Usage is valued at API prices for reference; it isn&apos;t
-                    what you pay for the plan.
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            {!nameAndVisibilityOnly && (
+              <>
+                <FormField
+                  control={form.control}
+                  name='credential'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>API key</FormLabel>
+                      <FormControl>
+                        <Input
+                          type='password'
+                          autoComplete='off'
+                          spellCheck={false}
+                          placeholder={
+                            isEdit ? 'Leave empty to keep the current key' : ''
+                          }
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name='models'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Models</FormLabel>
+                      <FormControl>
+                        <Input autoComplete='off' {...field} />
+                      </FormControl>
+                      <FormDescription>
+                        Upstream model ids, separated by commas.
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name='subscription'
+                  render={({ field: { value, onChange, ...field } }) => (
+                    <FormItem>
+                      <div className='flex items-center gap-2'>
+                        <FormControl>
+                          <input
+                            type='checkbox'
+                            className='size-4 accent-primary'
+                            checked={value}
+                            onChange={(event) => onChange(event.target.checked)}
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormLabel>Subscription plan</FormLabel>
+                      </div>
+                      <FormDescription>
+                        Usage is valued at API prices for reference; it
+                        isn&apos;t what you pay for the plan.
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </>
+            )}
             <FormField
               control={form.control}
               name='visibility'

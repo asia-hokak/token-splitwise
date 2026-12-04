@@ -23,6 +23,7 @@ const claude: Provider = {
   visibility: 'friends',
   subscription: false,
   credential_set: true,
+  credential_type: 'api_key',
   created_at: '2026-11-01T00:00:00Z',
 }
 
@@ -290,6 +291,7 @@ describe('Providers', () => {
       visibility: 'private',
       subscription: false,
       credential_set: true,
+      credential_type: 'api_key',
       created_at: '2026-12-02T00:00:00Z',
     }
     const api = serve({
@@ -478,6 +480,7 @@ describe('Providers', () => {
       visibility: 'private',
       subscription: true,
       credential_set: true,
+      credential_type: 'api_key',
       created_at: '2026-12-02T00:00:00Z',
     }
     const api = serve({

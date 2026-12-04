@@ -21,6 +21,7 @@ const affectedQueries: Record<NotificationKind, string[]> = {
   share_limit_near: shareQueries,
   share_limit_reached: shareQueries,
   share_expired: shareQueries,
+  provider_credential_problem: [],
   settlement_proposed: ['settlements'],
   settlement_decided: ['settlements', 'balances', 'expenses', 'friends'],
 }
