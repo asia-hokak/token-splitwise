@@ -111,7 +111,7 @@ function SettlementsLedger(props: { rows: Settlement[] }) {
               <LedgerNote>
                 <span
                   title={note()}
-                  class='inline-block max-w-48 truncate align-bottom'
+                  class='inline-block max-w-48 truncate align-bottom leading-4'
                 >
                   {note()}
                 </span>
