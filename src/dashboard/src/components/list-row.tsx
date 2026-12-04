@@ -32,6 +32,7 @@ type RowMenuItem = {
 
 type ListRowProps = {
   title: string
+  subject?: string
   meta?: React.ReactNode
   status?: React.ReactNode
   action?: React.ReactNode
@@ -40,6 +41,7 @@ type ListRowProps = {
 
 export function ListRow({
   title,
+  subject = title,
   meta,
   status,
   action,
@@ -84,7 +86,7 @@ export function ListRow({
               ref={trigger}
               variant='ghost'
               size='icon-sm'
-              aria-label={`More actions for ${title}`}
+              aria-label={`More actions for ${subject}`}
             >
               <Ellipsis aria-hidden />
             </Button>
