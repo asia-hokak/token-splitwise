@@ -1,4 +1,4 @@
-import { For, type JSX, Show, createUniqueId } from 'solid-js'
+import { For, type JSX, Show, children, createUniqueId } from 'solid-js'
 import { Icon } from '@opencode/ui/icon'
 import { IconButton } from '@opencode/ui/icon-button'
 import { Menu } from '@/vendor/opencode-ui/src/navigation/menu/menu'
@@ -19,6 +19,17 @@ export function RowList(props: {
       {props.children}
     </ul>
   )
+}
+
+// A JSX prop read twice is rendered twice (refs run, a <Show> is always
+// truthy), so each optional slot is resolved once and tested by its output.
+function slot(read: () => JSX.Element) {
+  const resolved = children(read)
+  const present = () =>
+    resolved
+      .toArray()
+      .some((part) => part != null && part !== false && part !== '')
+  return [resolved, present] as const
 }
 
 export type RowMenuItem = {
@@ -42,6 +53,10 @@ export function ListRow(props: {
   const id = createUniqueId()
   const titleId = () => props.titleId ?? `${id}-title`
   let chosen: (() => void) | undefined
+  const [subject, hasSubject] = slot(() => props.subject)
+  const [meta, hasMeta] = slot(() => props.meta)
+  const [status, hasStatus] = slot(() => props.status)
+  const [action, hasAction] = slot(() => props.action)
 
   // Act only once the menu has closed and focus is back on the trigger, so a
   // dialog the action opens returns focus there instead of to a dead item.
@@ -64,16 +79,16 @@ export function ListRow(props: {
           >
             {props.title}
           </span>
-          <Show when={props.meta}>
+          <Show when={hasMeta()}>
             <span class='text-[12px] wrap-anywhere text-v2-text-text-muted'>
-              {props.meta}
+              {meta()}
             </span>
           </Show>
         </div>
-        <Show when={props.status || props.action}>
+        <Show when={hasStatus() || hasAction()}>
           <div class='flex flex-wrap items-center gap-x-3 gap-y-1'>
-            {props.status}
-            {props.action}
+            {status()}
+            {action()}
           </div>
         </Show>
       </div>
@@ -87,9 +102,9 @@ export function ListRow(props: {
             <span id={`${id}-more`} hidden>
               More actions for
             </span>
-            <Show when={props.subject}>
+            <Show when={hasSubject()}>
               <span id={`${id}-subject`} hidden>
-                {props.subject}
+                {subject()}
               </span>
             </Show>
             <Menu>
@@ -98,7 +113,7 @@ export function ListRow(props: {
                 id={`${id}-trigger`}
                 variant='ghost'
                 icon={<Icon name='outline-dots' />}
-                aria-labelledby={`${id}-more ${props.subject ? `${id}-subject` : titleId()}`}
+                aria-labelledby={`${id}-more ${hasSubject() ? `${id}-subject` : titleId()}`}
               />
               <Menu.Portal>
                 <Menu.Content onCloseAutoFocus={runChosen}>
