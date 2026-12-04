@@ -3,17 +3,9 @@ import { KeyRound, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DateOnly } from '@/components/date-time'
+import { ListRow, RowList } from '@/components/list-row'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states/empty-state'
 import { type ApiKey, useApiKeys, useRevokeApiKey } from '../queries'
@@ -60,52 +52,34 @@ export function ApiKeysSection() {
           }
         >
           {(items) => (
-            <Table>
-              <TableCaption className='sr-only'>API keys</TableCaption>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Key</TableHead>
-                  <TableHead>Created</TableHead>
-                  <TableHead>Last used</TableHead>
-                  <TableHead className='text-end'>
-                    <span className='sr-only'>Actions</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((key) => (
-                  <TableRow key={key.id}>
-                    <TableCell className='font-medium'>
-                      <span className='block w-max max-w-56 wrap-anywhere whitespace-normal'>
-                        {key.name}
-                      </span>
-                    </TableCell>
-                    <TableCell className='font-mono'>{key.prefix}…</TableCell>
-                    <TableCell>
-                      <DateOnly value={key.created_at} />
-                    </TableCell>
-                    <TableCell>
+            <RowList label='API keys'>
+              {items.map((key) => (
+                <ListRow
+                  key={key.id}
+                  title={key.name}
+                  meta={
+                    <>
+                      <span className='font-mono'>{key.prefix}…</span> · Created{' '}
+                      <DateOnly value={key.created_at} /> ·{' '}
                       {key.last_used_at ? (
-                        <DateOnly value={key.last_used_at} />
+                        <>
+                          Last used <DateOnly value={key.last_used_at} />
+                        </>
                       ) : (
-                        'Never'
+                        'Never used'
                       )}
-                    </TableCell>
-                    <TableCell className='text-end'>
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        aria-label={`Revoke ${key.name}`}
-                        onClick={() => setRevoking(key)}
-                      >
-                        Revoke
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                    </>
+                  }
+                  menu={[
+                    {
+                      label: 'Revoke',
+                      destructive: true,
+                      onSelect: () => setRevoking(key),
+                    },
+                  ]}
+                />
+              ))}
+            </RowList>
           )}
         </PagedSection>
       </CardContent>

@@ -366,14 +366,19 @@ describe('API keys', () => {
     })
     renderPage(<ApiKeysSection />)
 
-    await click(await screen.findByRole('button', { name: 'Revoke Laptop' }))
-    let confirm = screen.getByRole('alertdialog', { name: 'Revoke API key?' })
+    const trigger = await chooseRowAction('Laptop', 'Revoke')
+    let confirm = await screen.findByRole('alertdialog', {
+      name: 'Revoke API key?',
+    })
     expect(confirm.textContent).toContain('"Laptop" (tsk_ab12…)')
     await click(within(confirm).getByRole('button', { name: 'Cancel' }))
     expect(callsTo('DELETE', '/api/me/api-keys/k_1')).toHaveLength(0)
+    await waitFor(() => expect(document.activeElement === trigger).toBe(true))
 
-    await click(screen.getByRole('button', { name: 'Revoke Laptop' }))
-    confirm = screen.getByRole('alertdialog', { name: 'Revoke API key?' })
+    await chooseRowAction('Laptop', 'Revoke')
+    confirm = await screen.findByRole('alertdialog', {
+      name: 'Revoke API key?',
+    })
     await click(within(confirm).getByRole('button', { name: 'Revoke' }))
 
     expect(callsTo('DELETE', '/api/me/api-keys/k_1')).toHaveLength(1)
@@ -391,8 +396,10 @@ describe('API keys', () => {
     })
     renderPage(<ApiKeysSection />)
 
-    await click(await screen.findByRole('button', { name: 'Revoke Laptop' }))
-    const confirm = screen.getByRole('alertdialog', { name: 'Revoke API key?' })
+    await chooseRowAction('Laptop', 'Revoke')
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Revoke API key?',
+    })
     await click(within(confirm).getByRole('button', { name: 'Revoke' }))
 
     await screen.findByText('API key "Laptop" was already removed.')
@@ -412,8 +419,10 @@ describe('API keys', () => {
     })
     renderPage(<ApiKeysSection />)
 
-    await click(await screen.findByRole('button', { name: 'Revoke Laptop' }))
-    const confirm = screen.getByRole('alertdialog', { name: 'Revoke API key?' })
+    await chooseRowAction('Laptop', 'Revoke')
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Revoke API key?',
+    })
     await click(within(confirm).getByRole('button', { name: 'Revoke' }))
 
     await within(confirm).findByText(
@@ -439,8 +448,10 @@ describe('API keys', () => {
     })
     renderPage(<ApiKeysSection />)
 
-    await click(await screen.findByRole('button', { name: 'Revoke Laptop' }))
-    const confirm = screen.getByRole('alertdialog', { name: 'Revoke API key?' })
+    await chooseRowAction('Laptop', 'Revoke')
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Revoke API key?',
+    })
     await click(within(confirm).getByRole('button', { name: 'Revoke' }))
     await waitFor(() =>
       expect(callsTo('GET', '/api/me/api-keys')).toHaveLength(2)
@@ -467,11 +478,15 @@ describe('API keys', () => {
       button: 0,
     })
 
-    const opener = await screen.findByRole('button', { name: 'Revoke Laptop' })
+    const trigger = await screen.findByRole('button', {
+      name: 'More actions for Laptop',
+    })
     // Moving focus off the tab trigger blurs its roving-focus group.
-    await act(async () => opener.focus())
-    await click(opener)
-    const confirm = screen.getByRole('alertdialog', { name: 'Revoke API key?' })
+    await act(async () => trigger.focus())
+    await chooseRowAction('Laptop', 'Revoke')
+    const confirm = await screen.findByRole('alertdialog', {
+      name: 'Revoke API key?',
+    })
     await click(within(confirm).getByRole('button', { name: 'Revoke' }))
     await screen.findByText('No API keys yet')
 
@@ -1436,8 +1451,8 @@ describe('long names wrap instead of being cut', () => {
     serve({ 'GET /api/me/api-keys': () => Response.json(page([KEY])) })
     renderPage(<ApiKeysSection />)
 
-    const table = await screen.findByRole('table', { name: 'API keys' })
-    expect(wrapsText(cell(table, 'Name'), 'Laptop')).toBe(true)
+    const list = await screen.findByRole('list', { name: 'API keys' })
+    expect(wrapsText(list, 'Laptop')).toBe(true)
   })
 
   test('Friends › Friend', async () => {
