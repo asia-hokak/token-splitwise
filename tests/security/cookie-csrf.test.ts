@@ -108,6 +108,24 @@ describe.skipIf(!BASE)("cookie sessions require an allow-listed Origin on state 
     expect(keys.body.items.map((k: { id: string }) => k.id)).toContain(created.body.id);
   });
 
+  const preferences = async () => {
+    const res = await call("GET", "/me/preferences", { headers: withCookie() });
+    expectStatus(res, 200);
+    return res.body;
+  };
+
+  test("PUT /me/preferences with the allowed Origin is 200 and saved (control)", async () => {
+    const body = { theme: "nord", mode: "light" };
+    expectStatus(await call("PUT", "/me/preferences", { headers: withCookie(ALLOWED_ORIGIN), body }), 200);
+    expect(await preferences()).toMatchObject(body);
+  });
+
+  test.each<[string, string | undefined]>([["no Origin", undefined], ...DISALLOWED_ORIGINS])("PUT /me/preferences with %s is 403 forbidden and changes nothing", async (_label, origin) => {
+    const before = await preferences();
+    expectForbidden(await call("PUT", "/me/preferences", { headers: withCookie(origin), body: { theme: `sec-${rand()}`, mode: "dark" } }));
+    expect(await preferences()).toEqual(before);
+  });
+
   test("the session cookie is 401 on GET /v1/models", async () => {
     expectStatus(await call("GET", "/v1/models", { headers: withCookie(ALLOWED_ORIGIN) }), 401);
   });
@@ -133,6 +151,13 @@ describe.skipIf(!BASE)("public endpoints refuse a disallowed Origin; bearer requ
     expectForbidden(refused);
     expect(refused.body?.token).toBeUndefined();
     expectStatus(await call("POST", "/auth/login", { body: login }), 200);
+  });
+
+  test("a bearer PUT /me/preferences with a foreign Origin is 200 and saved", async () => {
+    const user = await registerUser();
+    const body = { theme: `sec-${rand()}`, mode: "dark" };
+    expectStatus(await call("PUT", "/me/preferences", { token: user.token, headers: { origin: "http://evil.example" }, body }), 200);
+    expect((await call("GET", "/me/preferences", { token: user.token })).body).toMatchObject(body);
   });
 
   test("a bearer POST /me/api-keys with a foreign Origin is 201 and the key exists", async () => {
