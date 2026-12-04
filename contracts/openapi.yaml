@@ -770,7 +770,7 @@ paths:
     post:
       tags: [share-requests]
       operationId: counterShareRequest
-      description: Owner proposes different terms; the requester must accept them. Only the provider's owner may counter; the requester gets 409 `conflict`. The requester is notified with `share_request_decided`.
+      description: Owner proposes different terms; the requester must accept them. Only the provider's owner may counter; the requester gets 409 `conflict`, and anyone who is neither party gets 404 `not_found`, as for every share request. The requester is notified with `share_request_decided`.
       parameters: [{ $ref: "#/components/parameters/RequestId" }]
       requestBody:
         required: true
