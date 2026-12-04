@@ -1,12 +1,11 @@
 import { Show } from 'solid-js'
 import { formatDate, formatDateTime, isValidTimestamp } from '@/lib/format'
 
-// Medium date; `time` adds the short time.
-export function DateTime(props: {
-  value: string
-  time?: boolean
-  class?: string
-}) {
+type TimestampProps = { value: string; class?: string }
+
+function Timestamp(
+  props: TimestampProps & { format: (value: string) => string }
+) {
   return (
     <Show
       when={isValidTimestamp(props.value)}
@@ -18,8 +17,16 @@ export function DateTime(props: {
         datetime={props.value}
         class={`whitespace-nowrap ${props.class ?? ''}`}
       >
-        {props.time ? formatDateTime(props.value) : formatDate(props.value)}
+        {props.format(props.value)}
       </time>
     </Show>
   )
+}
+
+export function DateTime(props: TimestampProps) {
+  return <Timestamp {...props} format={formatDateTime} />
+}
+
+export function DateOnly(props: TimestampProps) {
+  return <Timestamp {...props} format={formatDate} />
 }

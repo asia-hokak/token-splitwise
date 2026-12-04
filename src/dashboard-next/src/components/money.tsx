@@ -1,18 +1,25 @@
 import { Show, createUniqueId } from 'solid-js'
 import { Icon } from '@opencode/ui/icon'
+import type { Money as MoneyValue } from '@token-splitwise/sdk'
 import { formatExactUsd, formatUsd, signOf } from '@/lib/format'
 import { Popover } from '@/vendor/opencode-ui/src/components/popover'
 
 // Two decimals by default; when that rounds, the amount opens a popover with
 // the exact figure, which screen readers also get through aria-describedby.
-export function Money(props: { usd: string; sign?: boolean; class?: string }) {
+export function Money(props: {
+  value: MoneyValue | string
+  signed?: boolean
+  class?: string
+}) {
   const id = createUniqueId()
-  const exact = () => formatExactUsd(props.usd)
-  const sign = () => signOf({ amount: props.usd, currency: 'USD' })
-  const signed = () => props.sign && sign() !== 0
+  const amount = () =>
+    typeof props.value === 'string' ? props.value : props.value.amount
+  const exact = () => formatExactUsd(amount())
+  const sign = () => signOf({ amount: amount(), currency: 'USD' })
+  const signed = () => props.signed && sign() !== 0
   const withSign = (text: string) =>
     signed() && sign() === 1 ? `+${text}` : text
-  const shown = () => withSign(formatUsd(props.usd) ?? '')
+  const shown = () => withSign(formatUsd(amount()) ?? '')
   const exactShown = () => withSign(exact() ?? '')
 
   return (
