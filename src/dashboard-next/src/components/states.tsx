@@ -15,6 +15,11 @@ export function LoadingState(props: { label?: string }) {
   )
 }
 
+// Empty and error states sit centred in their region, as OpenCode's list
+// empty state does (padding 32px 48px, 8px gaps).
+const centred =
+  'flex flex-col items-center justify-center gap-2 px-12 py-8 text-center text-[13px]'
+
 export function ErrorState(props: {
   title: string
   description?: JSX.Element
@@ -22,42 +27,49 @@ export function ErrorState(props: {
   retrying?: boolean
 }) {
   return (
-    <div role='alert' class='flex items-start gap-2 py-2 text-[13px]'>
-      <Icon
-        name='circle-exclamation'
-        class='shrink-0 text-v2-state-fg-danger'
-      />
-      <div class='flex min-w-0 flex-col items-start gap-1'>
-        <p class='font-medium text-v2-text-text-base'>{props.title}</p>
-        <Show when={props.description}>
-          <p class='text-v2-text-text-muted'>{props.description}</p>
-        </Show>
-        <Show when={props.onRetry}>
-          {(retry) => (
-            // aria-disabled, not disabled: a disabled button drops focus.
-            <Button
-              class='mt-2'
-              variant={props.retrying ? 'loading' : 'neutral'}
-              aria-disabled={props.retrying}
-              onClick={() => {
-                if (!props.retrying) retry()()
-              }}
-            >
-              Try again
-            </Button>
-          )}
-        </Show>
-      </div>
+    <div role='alert' class={centred}>
+      <Icon name='circle-exclamation' class='text-v2-state-fg-danger' />
+      <p class='font-medium text-v2-text-text-base'>{props.title}</p>
+      <Show when={props.description}>
+        <p class='text-v2-text-text-muted'>{props.description}</p>
+      </Show>
+      <Show when={props.onRetry}>
+        {(retry) => (
+          // aria-disabled, not disabled: a disabled button drops focus.
+          <Button
+            class='mt-2'
+            variant={props.retrying ? 'loading' : 'neutral'}
+            aria-disabled={props.retrying}
+            onClick={() => {
+              if (!props.retrying) retry()()
+            }}
+          >
+            Try again
+          </Button>
+        )}
+      </Show>
     </div>
   )
 }
 
-export function EmptyState(props: { title: string; description?: string }) {
+export function EmptyState(props: {
+  title: string
+  description?: string
+  // An icon name from the vendored catalog.
+  icon?: string
+  action?: JSX.Element
+}) {
   return (
-    <div class='flex flex-col gap-1 py-6 text-center text-[13px]'>
+    <div class={centred}>
+      <Show when={props.icon}>
+        {(icon) => <Icon name={icon()} class='text-v2-icon-icon-muted' />}
+      </Show>
       <p class='font-medium text-v2-text-text-base'>{props.title}</p>
       <Show when={props.description}>
         <p class='text-v2-text-text-muted'>{props.description}</p>
+      </Show>
+      <Show when={props.action}>
+        <div class='mt-2'>{props.action}</div>
       </Show>
     </div>
   )
