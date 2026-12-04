@@ -3,9 +3,15 @@
 ;(function () {
   var mode = null
   var palette = null
+  var match = null
+  var openCodePalette = null
+  var openCodeMode = null
   try {
     mode = localStorage.getItem('token-splitwise-theme')
     palette = localStorage.getItem('token-splitwise-palette')
+    match = localStorage.getItem('token-splitwise-match-opencode')
+    openCodePalette = localStorage.getItem('token-splitwise-opencode-palette')
+    openCodeMode = localStorage.getItem('token-splitwise-opencode-mode')
   } catch (blockedStorage) {}
   if (palette === 'tokyo-night') palette = 'tokyonight'
   var opencode = [
@@ -46,6 +52,11 @@
     'vesper',
     'zenburn',
   ]
+  if (match !== 'off') {
+    if (openCodePalette === 'mono' || opencode.indexOf(openCodePalette) !== -1)
+      palette = openCodePalette
+    if (openCodeMode === 'light' || openCodeMode === 'dark') mode = openCodeMode
+  }
   var dark =
     mode === 'dark' ||
     (mode !== 'light' &&

@@ -1,6 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
+  MATCH_OPENCODE_STORAGE_KEY,
+  OPENCODE_MODE_STORAGE_KEY,
+  OPENCODE_PALETTE_STORAGE_KEY,
   PALETTE_STORAGE_KEY,
   THEME_STORAGE_KEY,
   ThemeProvider,
@@ -136,6 +139,70 @@ test('the picker offers exactly the themes theme.css defines', () => {
       .filter((id) => id !== 'mono')
       .sort()
   ).toEqual([...defined].sort())
+})
+
+describe('theme-init.js with a cached OpenCode theme', () => {
+  const cachedPalettes = [
+    'tokyonight',
+    'oc-2',
+    'mono',
+    'tokyo-night',
+    'evil<script>',
+    null,
+  ]
+  const cachedModes = ['light', 'dark', 'evil', null]
+  for (const match of ['on', 'off', 'evil', null]) {
+    test(`Match stored as ${match} agrees with ThemeProvider`, () => {
+      for (const cachedPalette of cachedPalettes) {
+        for (const cachedMode of cachedModes) {
+          localStorage.clear()
+          localStorage.setItem(PALETTE_STORAGE_KEY, 'catppuccin')
+          localStorage.setItem(THEME_STORAGE_KEY, 'light')
+          if (match !== null)
+            localStorage.setItem(MATCH_OPENCODE_STORAGE_KEY, match)
+          if (cachedPalette !== null)
+            localStorage.setItem(OPENCODE_PALETTE_STORAGE_KEY, cachedPalette)
+          if (cachedMode !== null)
+            localStorage.setItem(OPENCODE_MODE_STORAGE_KEY, cachedMode)
+          setSystemDark(false)
+          const follow = match !== 'off'
+          const palette =
+            follow && cachedPalette !== null && ids.has(cachedPalette)
+              ? cachedPalette
+              : 'catppuccin'
+          const dark = follow && cachedMode === 'dark'
+          const expected = {
+            dataTheme: palette === 'mono' ? null : palette,
+            dark,
+            colorScheme: dark ? 'dark' : 'light',
+          }
+
+          resetHtml()
+          new Function(initScript)()
+          expect(htmlTheme()).toEqual(expected)
+
+          resetHtml()
+          const { unmount } = render(<ThemeProvider>{null}</ThemeProvider>)
+          expect(htmlTheme()).toEqual(expected)
+          unmount()
+        }
+      }
+    })
+  }
+
+  test('applies the cached OpenCode theme before paint while Match is on', () => {
+    localStorage.setItem(PALETTE_STORAGE_KEY, 'mono')
+    localStorage.setItem(THEME_STORAGE_KEY, 'light')
+    localStorage.setItem(MATCH_OPENCODE_STORAGE_KEY, 'on')
+    localStorage.setItem(OPENCODE_PALETTE_STORAGE_KEY, 'catppuccin')
+    localStorage.setItem(OPENCODE_MODE_STORAGE_KEY, 'dark')
+    new Function(initScript)()
+    expect(htmlTheme()).toEqual({
+      dataTheme: 'catppuccin',
+      dark: true,
+      colorScheme: 'dark',
+    })
+  })
 })
 
 describe('with storage blocked', () => {

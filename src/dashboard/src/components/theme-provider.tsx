@@ -1,4 +1,10 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from 'react'
 
 const themes = ['light', 'dark', 'system'] as const
 export type Theme = (typeof themes)[number]
@@ -50,9 +56,16 @@ export const palettes = [
   { value: 'zenburn', label: 'Zenburn' },
 ] as const
 export type Palette = (typeof palettes)[number]['value']
+export type OpenCodeTheme = {
+  palette: Palette | null
+  mode: ResolvedTheme | null
+}
 
 export const THEME_STORAGE_KEY = 'token-splitwise-theme'
 export const PALETTE_STORAGE_KEY = 'token-splitwise-palette'
+export const MATCH_OPENCODE_STORAGE_KEY = 'token-splitwise-match-opencode'
+export const OPENCODE_PALETTE_STORAGE_KEY = 'token-splitwise-opencode-palette'
+export const OPENCODE_MODE_STORAGE_KEY = 'token-splitwise-opencode-mode'
 const DARK_QUERY = '(prefers-color-scheme: dark)'
 
 type ThemeContextValue = {
@@ -61,6 +74,8 @@ type ThemeContextValue = {
   setTheme: (theme: Theme) => void
   palette: Palette
   setPalette: (palette: Palette) => void
+  openCode: OpenCodeTheme
+  setOpenCode: (reported: OpenCodeTheme) => void
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)
@@ -89,14 +104,41 @@ function readStoredPalette(): Palette {
   return palettes.find((p) => p.value === id)?.value ?? 'mono'
 }
 
+// OpenCode's last reported theme, kept so theme-init.js can apply it before
+// the server answers. Read with the same checks as the user's own choice.
+function readCachedOpenCode(): OpenCodeTheme {
+  const palette = storage()?.getItem(OPENCODE_PALETTE_STORAGE_KEY)
+  const mode = storage()?.getItem(OPENCODE_MODE_STORAGE_KEY)
+  return {
+    palette: palettes.find((p) => p.value === palette)?.value ?? null,
+    mode: mode === 'light' || mode === 'dark' ? mode : null,
+  }
+}
+
+function readStoredMatch(): boolean | null {
+  const stored = storage()?.getItem(MATCH_OPENCODE_STORAGE_KEY)
+  return stored === 'on' ? true : stored === 'off' ? false : null
+}
+
+function storeOrRemove(key: string, value: string | null) {
+  if (value === null) storage()?.removeItem(key)
+  else storage()?.setItem(key, value)
+}
+
 function systemTheme(): ResolvedTheme {
   return window.matchMedia(DARK_QUERY).matches ? 'dark' : 'light'
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(readStoredTheme)
-  const [palette, setPaletteState] = useState<Palette>(readStoredPalette)
+  const [storedTheme, setThemeState] = useState<Theme>(readStoredTheme)
+  const [storedPalette, setPaletteState] = useState<Palette>(readStoredPalette)
   const [system, setSystem] = useState<ResolvedTheme>(systemTheme)
+  const [storedMatch] = useState(readStoredMatch)
+  const [openCode, setOpenCodeState] = useState(readCachedOpenCode)
+  const matchOpenCode =
+    storedMatch ?? (openCode.palette !== null || openCode.mode !== null)
+  const theme = (matchOpenCode && openCode.mode) || storedTheme
+  const palette = (matchOpenCode && openCode.palette) || storedPalette
   const resolvedTheme = theme === 'system' ? system : theme
 
   useEffect(() => {
@@ -127,6 +169,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setPaletteState(next)
   }
 
+  const setOpenCode = useCallback((reported: OpenCodeTheme) => {
+    storeOrRemove(OPENCODE_PALETTE_STORAGE_KEY, reported.palette)
+    storeOrRemove(OPENCODE_MODE_STORAGE_KEY, reported.mode)
+    setOpenCodeState((current) =>
+      current.palette === reported.palette && current.mode === reported.mode
+        ? current
+        : reported
+    )
+  }, [])
+
   return (
     <ThemeContext
       value={{
@@ -135,6 +187,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         setTheme,
         palette,
         setPalette,
+        openCode,
+        setOpenCode,
       }}
     >
       {children}
