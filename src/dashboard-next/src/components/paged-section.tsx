@@ -1,52 +1,55 @@
-import { type JSX, Match, Switch } from 'solid-js'
-import type {
-  InfiniteData,
-  UseInfiniteQueryResult,
-} from '@tanstack/solid-query'
+import { type JSX, Match, Show, Switch } from 'solid-js'
+import { errorMessage } from '@/lib/errors'
+import {
+  type PagedQuery,
+  pagedItems,
+  pagedStatus,
+  retryCanWork,
+} from '@/lib/paging'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
-import { ErrorState, LoadingState, errorMessage } from './states'
+import { ErrorState, LoadingState } from './states'
 
-type Page<T> = { items: T[]; next_cursor?: string | null }
-
-// One cursor-paged list: loading, error with retry, empty, the rows, and a
-// Load more button while the server has more. Pages show a bounded list and
-// load the rest on request.
+// One cursor-paged list from usePagedQuery: loading, error with retry, empty,
+// the rows, and Load more while the server has more. Pages show one bounded
+// page and load the rest on request.
 export function PagedSection<T>(props: {
-  query: UseInfiniteQueryResult<InfiniteData<Page<T>>>
+  query: PagedQuery<T>
   loadingLabel: string
   errorTitle: string
   empty: JSX.Element
   children: (items: T[]) => JSX.Element
 }) {
-  const items = () =>
-    props.query.data?.pages.flatMap((page) => page.items) ?? []
+  const retry = (run: () => void) =>
+    retryCanWork(props.query.error) ? run : undefined
 
   return (
     <Switch>
-      <Match when={props.query.isPending}>
+      <Match when={pagedStatus(props.query) === 'loading'}>
         <LoadingState label={props.loadingLabel} />
       </Match>
-      <Match when={props.query.isError && !props.query.data}>
+      <Match when={pagedStatus(props.query) === 'error'}>
         <ErrorState
           title={props.errorTitle}
           description={errorMessage(props.query.error)}
           retrying={props.query.isFetching}
-          onRetry={() => void props.query.refetch()}
+          onRetry={retry(() => void props.query.refetch())}
         />
       </Match>
-      <Match when={items().length === 0}>{props.empty}</Match>
+      <Match when={pagedStatus(props.query) === 'empty'}>{props.empty}</Match>
       <Match when={true}>
-        {props.children(items())}
-        <Switch>
-          <Match when={props.query.isFetchNextPageError}>
+        {props.children(pagedItems(props.query))}
+        <Show
+          when={!props.query.isFetchNextPageError}
+          fallback={
             <ErrorState
               title='We could not load more.'
               description={errorMessage(props.query.error)}
               retrying={props.query.isFetchingNextPage}
-              onRetry={() => void props.query.fetchNextPage()}
+              onRetry={retry(() => void props.query.fetchNextPage())}
             />
-          </Match>
-          <Match when={props.query.hasNextPage}>
+          }
+        >
+          <Show when={props.query.hasNextPage}>
             <Button
               class='mt-2 self-start'
               variant={props.query.isFetchingNextPage ? 'loading' : 'neutral'}
@@ -58,8 +61,8 @@ export function PagedSection<T>(props: {
             >
               Load more
             </Button>
-          </Match>
-        </Switch>
+          </Show>
+        </Show>
       </Match>
     </Switch>
   )

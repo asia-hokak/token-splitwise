@@ -6,8 +6,8 @@ import {
   isUnauthorized,
   sessionExpiredMessage,
 } from '@/lib/api'
+import { notify } from '@/lib/notify'
 import { authHref } from '@/lib/session'
-import { showToast } from '@/vendor/opencode-ui/src/feedback/toast/toast'
 
 // Mounted only inside the signed-in shell, so a wrong password on the sign-in
 // form is never mistaken for an expired session.
@@ -27,7 +27,7 @@ export function useSessionExpiryRedirect() {
     redirected = true
     // On plain http there never was a session; the sign-in page says why.
     if (!isInsecureOrigin())
-      showToast({ variant: 'error', description: sessionExpiredMessage })
+      notify({ variant: 'error', title: sessionExpiredMessage })
     navigate(
       authHref('/sign-in', location.pathname + location.search + location.hash)
     )

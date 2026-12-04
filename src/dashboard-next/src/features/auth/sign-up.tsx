@@ -4,15 +4,14 @@ import { unwrap } from '@token-splitwise/sdk'
 import { AuthLayout } from '@/components/auth-layout'
 import { TextField } from '@/components/text-field'
 import { api, isInsecureOrigin, isStatus } from '@/lib/api'
+import { authErrorMessage, serverFieldErrors } from '@/lib/errors'
+import { notify } from '@/lib/notify'
 import { authHref } from '@/lib/session'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
-import { showToast } from '@/vendor/opencode-ui/src/feedback/toast/toast'
 import {
-  authErrorMessage,
   createAuthForm,
   handlePattern,
   handleRuleMessage,
-  serverFieldErrors,
   useFinishSignIn,
 } from './auth-form'
 import { InsecureOriginNotice } from './insecure-origin-notice'
@@ -59,9 +58,9 @@ export function SignUp() {
           },
         })
       )
-      showToast({
+      notify({
         variant: 'success',
-        description: isInsecureOrigin()
+        title: isInsecureOrigin()
           ? 'Your account is ready. Sign in over https to use it.'
           : 'Your account is ready.',
       })
@@ -76,7 +75,7 @@ export function SignUp() {
         form.setFieldErrors({
           handle: 'That handle is already taken. Choose another one.',
         })
-      } else if (fields) {
+      } else if (Object.keys(fields).length > 0) {
         form.setFieldErrors(fields)
       } else {
         form.setRoot({

@@ -3,8 +3,10 @@ import { Navigate, Route, Router } from '@solidjs/router'
 import { QueryClientProvider } from '@tanstack/solid-query'
 import { SignIn } from '@/features/auth/sign-in'
 import { SignUp } from '@/features/auth/sign-up'
+import { setNotifier } from '@/lib/notify'
 import { createQueryClient } from '@/lib/query-client'
 import { NotFound } from '@/shell/not-found'
+import { showNotification } from '@/shell/notifier'
 import { SignedIn } from '@/shell/signed-in'
 import { ThemeProvider } from '@/theme/theme'
 import { DialogProvider } from '@/vendor/opencode-ui/src/context/dialog'
@@ -12,7 +14,9 @@ import { Toast } from '@/vendor/opencode-ui/src/feedback/toast/toast'
 
 const queryClient = createQueryClient()
 
+// Above every route, so the sign-in pages' notifications show too.
 function Root(props: ParentProps) {
+  setNotifier(showNotification)
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>

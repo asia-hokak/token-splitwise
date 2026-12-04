@@ -4,14 +4,13 @@ import { unwrap } from '@token-splitwise/sdk'
 import { AuthLayout } from '@/components/auth-layout'
 import { TextField } from '@/components/text-field'
 import { api, isStatus, isUnauthorized } from '@/lib/api'
+import { authErrorMessage, serverFieldErrors } from '@/lib/errors'
 import { authHref } from '@/lib/session'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import {
-  authErrorMessage,
   createAuthForm,
   handlePattern,
   handleRuleMessage,
-  serverFieldErrors,
   useFinishSignIn,
 } from './auth-form'
 import { InsecureOriginNotice } from './insecure-origin-notice'
@@ -53,7 +52,7 @@ export function SignIn() {
           type: 'credentials',
           message: 'Handle or password is incorrect.',
         })
-      } else if (fields) {
+      } else if (Object.keys(fields).length > 0) {
         form.setFieldErrors(fields)
       } else {
         form.setRoot({

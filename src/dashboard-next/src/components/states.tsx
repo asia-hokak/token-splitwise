@@ -1,16 +1,7 @@
 import { type JSX, Show } from 'solid-js'
 import { Icon } from '@opencode/ui/icon'
-import { NetworkError } from '@/lib/api'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { Loader } from '@/vendor/opencode-ui/src/feedback/loader/loader'
-
-// STAND-IN: replace with errorMessage from @/lib/errors when lib lands; same
-// signature, so only the imports change.
-export function errorMessage(error: unknown): string {
-  if (error instanceof NetworkError)
-    return "Can't reach the server. Check your connection and try again."
-  return 'Something went wrong. Try again.'
-}
 
 export function LoadingState(props: { label?: string }) {
   return (

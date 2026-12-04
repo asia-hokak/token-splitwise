@@ -2,12 +2,12 @@ import { Show, createSignal } from 'solid-js'
 import { useNavigate } from '@solidjs/router'
 import { useQuery, useQueryClient } from '@tanstack/solid-query'
 import { unwrap } from '@token-splitwise/sdk'
-import { errorMessage } from '@/components/states'
 import { api, isUnauthorized } from '@/lib/api'
+import { errorMessage } from '@/lib/errors'
+import { notify } from '@/lib/notify'
 import { meQueryOptions } from '@/lib/session'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { Popover } from '@/vendor/opencode-ui/src/components/popover'
-import { showToast } from '@/vendor/opencode-ui/src/feedback/toast/toast'
 
 export function AccountMenu() {
   const me = useQuery(() => meQueryOptions)
@@ -23,7 +23,7 @@ export function AccountMenu() {
       // 401: the session is already gone, which is what signing out wants.
       if (!isUnauthorized(error)) {
         setSigningOut(false)
-        showToast({
+        notify({
           variant: 'error',
           title: 'We could not sign you out.',
           description: errorMessage(error),
