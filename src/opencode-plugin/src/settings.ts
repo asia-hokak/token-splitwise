@@ -83,7 +83,6 @@ const KEY_LIMIT_MESSAGE =
   "You already have 25 active API keys. Revoke one in the dashboard's Settings → API keys."
 const MAX_KEY_NAME = 64
 
-/** Loops until Esc, re-reading the settings each time. */
 export async function openSettings(
   ctx: TuiContext,
   env: Env,
