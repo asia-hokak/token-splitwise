@@ -1192,7 +1192,7 @@ paths:
         `share_expired`, `insufficient_quota` for `limit_exhausted`, and the code itself
         otherwise (`upstream_error`).
         Errors that a retry cannot fix (400, 402, 403, 404, and 502 `credential_unavailable`,
-        `credential_rejected` or `upstream_blocked`)
+        `credential_expired`, `credential_rejected` or `upstream_blocked`)
         carry `x-should-retry: false`. So does `upstream_error` once the upstream may have
         accepted the request (a timeout, reset or broken response after it was sent, or the
         maximum duration), because a retry could be billed twice. `upstream_error` for any
@@ -1338,6 +1338,9 @@ components:
         server's current key; nothing was sent, no usage event is recorded and the reservation
         is released. Its owner must
         re-enter the credential.
+        `credential_expired`: the provider's sign-in token passed `credential_expires_at`;
+        nothing was sent, no usage event is recorded and the reservation is released. It works
+        again once the owner's OpenCode, which renews the token while it runs, sends a new one.
         `credential_rejected`: the provider answered 401 or 403, so the stored credential is
         invalid, expired or lacks access. Like any provider rejection it costs nothing and
         releases its reservation. A retry cannot fix it; the provider's owner must re-enter or
@@ -1556,7 +1559,41 @@ components:
     # ---- providers
     ProviderKind:
       type: string
-      enum: [anthropic, openai, openai_compatible]
+      enum: [anthropic, openai, openai_compatible, github_copilot, chatgpt_codex, opencode_go]
+      description: |
+        `anthropic`, `openai` and `openai_compatible` are pay-per-use APIs. The other three are
+        subscription sign-ins an owner shares from OpenCode; each requires `subscription: true`.
+        - `github_copilot`: GitHub Copilot. `credential_type` must be `oauth` (a token with no
+          expiry, so `credential_expires_at` is omitted). The server calls
+          `{base_url}/chat/completions`, default `base_url` `https://api.githubcopilot.com`.
+        - `chatgpt_codex`: ChatGPT through the Codex backend. `credential_type` must be `oauth`,
+          with `credential_expires_at` and `credential_account_id`. The server calls the
+          Responses API at `{base_url}/responses`, default `base_url`
+          `https://chatgpt.com/backend-api/codex`, and translates it to and from chat
+          completions. It never sends an output limit upstream, so a share of such a provider
+          cannot set `max_output_tokens`.
+        - `opencode_go`: OpenCode Go. `credential_type` must be `api_key` (a Go key; an
+          OpenCode account sign-in is not accepted). One base serves several wire APIs, chosen
+          per model by `wire_apis`. `base_url` is always `https://opencode.ai/inference/go`.
+        For a subscription kind `base_url` may be given only where a default is listed and only
+        on a host the server allows for that kind (`api.githubcopilot.com` or a subdomain of
+        `githubcopilot.com`; `chatgpt.com`), https only; anything else is 400
+        `validation_failed`.
+    CredentialType:
+      type: string
+      enum: [api_key, oauth]
+      description: |
+        `api_key`: a key that does not expire, sent as `x-api-key` to `anthropic` (and to
+        `opencode_go`'s Anthropic messages API) and as `Authorization: Bearer` otherwise.
+        `oauth`: a sign-in access token, always sent as `Authorization: Bearer`. Only the access
+        token is stored. The server never refreshes it: the owner's OpenCode does, and its
+        plugin replaces it with PATCH. A refresh token is never sent or stored.
+    WireApi:
+      type: string
+      enum: [chat_completions, responses, anthropic_messages]
+      description: |
+        How the server calls one `opencode_go` model: `{base_url}/openai/v1/chat/completions`,
+        `{base_url}/openai/v1/responses` or `{base_url}/anthropic/v1/messages`.
     ProviderVisibility:
       type: string
       description: |
@@ -1598,9 +1635,32 @@ components:
           maxItems: 100
           items: { $ref: "#/components/schemas/Id" }
           description: Required and non-empty when `visibility` is `groups`, otherwise empty or omitted. Each id must be a group the owner belongs to; any other id is 400 `validation_failed`.
+        credential_type:
+          allOf: [{ $ref: "#/components/schemas/CredentialType" }]
+          description: Default `api_key`. Each kind allows only the type ProviderKind names for it.
+        credential_expires_at:
+          allOf: [{ $ref: "#/components/schemas/Timestamp" }]
+          description: |
+            When the access token stops working. Required for `chatgpt_codex`, not allowed for
+            any other kind. From that moment the server stops calling the provider and answers
+            502 `credential_expired` until a PATCH brings a newer token and time.
+        credential_account_id:
+          type: string
+          writeOnly: true
+          description: |
+            Required for `chatgpt_codex`, not allowed otherwise: 1 to 256 characters, else 400
+            `validation_failed`. Stored encrypted and never returned.
+        wire_apis:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/WireApi" }
+          description: |
+            Required for `opencode_go`, not allowed otherwise: the wire API of each model, keyed
+            by model id, with exactly the ids in `models`.
         subscription:
           type: boolean
           description: |
+            Must be true for `github_copilot`, `chatgpt_codex` and `opencode_go`; false there is
+            400 `validation_failed`.
             The credential is a subscription plan, not pay-per-use API access. Usage through it
             is still valued at the model's official API price and still creates debt between
             users, but its usage events are marked `subscription_equivalent`, because that value
@@ -1611,6 +1671,14 @@ components:
       properties:
         display_name: { type: string, minLength: 1, maxLength: 64, description: Must not be blank. }
         credential: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
+        credential_expires_at:
+          allOf: [{ $ref: "#/components/schemas/Timestamp" }]
+          description: For `chatgpt_codex`, required with `credential` and not allowed without it; not allowed for other kinds.
+        credential_account_id: { type: string, writeOnly: true, description: "For `chatgpt_codex` only, 1 to 256 characters; optional with `credential`, keeping the stored one when omitted." }
+        wire_apis:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/WireApi" }
+          description: For `opencode_go` only. Required with `models`, with exactly the same ids.
         models: { type: array, minItems: 1, maxItems: 100, items: { type: string, minLength: 1, maxLength: 128, description: Must not be blank. } }
         visibility: { $ref: "#/components/schemas/ProviderVisibility" }
         visible_group_ids:
@@ -1621,10 +1689,18 @@ components:
         subscription: { type: boolean, description: See ProviderCreate. }
     Provider:
       type: object
-      required: [id, kind, display_name, models, visibility, credential_set, subscription, created_at]
+      required: [id, kind, display_name, models, visibility, credential_set, credential_type, subscription, created_at]
       properties:
         id: { $ref: "#/components/schemas/Id" }
         kind: { $ref: "#/components/schemas/ProviderKind" }
+        credential_type: { $ref: "#/components/schemas/CredentialType" }
+        credential_expires_at:
+          allOf: [{ $ref: "#/components/schemas/Timestamp" }]
+          description: Present only for a credential with a lifetime.
+        wire_apis:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/WireApi" }
+          description: Present only for `opencode_go`.
         display_name: { type: string }
         base_url: { type: string }
         models: { type: array, items: { $ref: "#/components/schemas/Model" } }
@@ -1653,7 +1729,7 @@ components:
         ends_at: { $ref: "#/components/schemas/Timestamp" }
         usd_limit: { $ref: "#/components/schemas/PositiveMoney", description: Absent means no USD cap. }
         request_limit: { type: integer, minimum: 1, maximum: 1000000000 }
-        max_output_tokens: { type: integer, minimum: 1, maximum: 1000000, description: "Per-request output cap; reduces limit overshoot. Each /v1 request's output cap is the smaller of its `max_tokens` and `max_completion_tokens` (4096 when it sends neither), lowered to this value; the upstream receives only the cap, as `max_completion_tokens` for `openai` and `max_tokens` otherwise; the request's own `max_tokens` and `max_completion_tokens` are not passed through." }
+        max_output_tokens: { type: integer, minimum: 1, maximum: 1000000, description: "Per-request output cap; reduces limit overshoot. Not allowed on a share of a `chatgpt_codex` provider (400 `validation_failed`). Each /v1 request's output cap is the smaller of its `max_tokens` and `max_completion_tokens` (4096 when it sends neither), lowered to this value; the upstream receives only the cap, as `max_completion_tokens` for `openai` and `max_tokens` otherwise; the request's own `max_tokens` and `max_completion_tokens` are not passed through." }
         models:
           type: array
           minItems: 1
@@ -1937,6 +2013,11 @@ components:
           Once for each of the group's shares that member lent: `You were removed from the
           group "<group>", so your share of <provider> with it ended.`
         The user whose action caused a share notice is never sent it.
+        `provider_credential_problem` goes to a provider's owner, with subject the provider, the
+        first time a request fails with `credential_rejected` or `credential_expired` after the
+        credential was last set; a PATCH that sets the credential re-arms it. "Provider needs
+        attention": `<provider> refused its stored credential. Re-enter or reconnect it.` or
+        `<provider>'s sign-in expired. Open OpenCode to renew it.`
       enum:
         - friend_request
         - friend_request_accepted
@@ -1948,6 +2029,7 @@ components:
         - share_limit_near
         - share_limit_reached
         - share_expired
+        - provider_credential_problem
         - settlement_proposed
         - settlement_decided
     Notification:
