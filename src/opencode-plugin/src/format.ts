@@ -8,6 +8,7 @@ import {
 import type { SelectOption, Ui } from './tui'
 
 type Model = components['schemas']['Model']
+type UserRef = components['schemas']['UserRef']
 
 const MODELS_SHOWN = 3
 // OpenCode 2.4.1 cuts a select row (title, description, footer) at the dialog's width, mid-word
@@ -121,6 +122,10 @@ export function width(text: string | undefined): number {
 
 export function label(text: string | undefined, fallback: string): string {
   return plain(text, plain(fallback))
+}
+
+export function userName(user: UserRef): string {
+  return label(user.display_name, user.handle)
 }
 
 // Usage costs are often fractions of a cent: rounding to cents would show real debts as $0.00.

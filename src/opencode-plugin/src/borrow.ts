@@ -13,6 +13,7 @@ import {
   selectWide,
   success,
   usd,
+  userName,
 } from './format'
 import { MODELS_REFRESH_MS, modelName } from './server'
 import type { SelectOption, Ui } from './tui'
@@ -68,8 +69,8 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
       ui,
       providerName(item),
       requestOf(item)?.status === 'countered'
-        ? `${ownerName(item)} proposed different terms${group}. Accept or decline them in the dashboard.`
-        : `You already asked ${ownerName(item)}${group}. You will be notified of their decision.`
+        ? `${userName(item.owner)} proposed different terms${group}. Accept or decline them in the dashboard.`
+        : `You already asked ${userName(item.owner)}${group}. You will be notified of their decision.`
     )
     return
   }
@@ -89,7 +90,7 @@ export function toOption(
   requestGroup?: string
 ): SelectOption<Borrowable> {
   const details = [
-    `from ${ownerName(item)}`,
+    `from ${userName(item.owner)}`,
     ...(item.share?.status === 'scheduled'
       ? [`starts ${startDay(item.share)}`]
       : []),
@@ -127,7 +128,7 @@ function readyNotice(
   return {
     title: `${providerName(item)} is ready to use`,
     message: [
-      `Shared by ${ownerName(item)}: ${limits(item, share).join(', ')}.`,
+      `Shared by ${userName(item.owner)}: ${limits(item, share).join(', ')}.`,
       choices.length === 1
         ? 'Pick it in /models:'
         : 'Pick one of these in /models:',
@@ -252,7 +253,7 @@ function nearestDays(endsAt: string): number {
 }
 
 async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
-  const owner = ownerName(item)
+  const owner = userName(item.owner)
   // Server rejects a non-friend ask without group_id; with it, an accepted share goes to the group.
   const group =
     item.via.type === 'group'
@@ -356,8 +357,4 @@ function accessLabel(item: Borrowable): string {
 
 function providerName(item: Borrowable): string {
   return plain(item.provider.display_name, item.provider.id)
-}
-
-export function ownerName(item: Borrowable): string {
-  return plain(item.owner.display_name, item.owner.handle)
 }

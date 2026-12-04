@@ -16,6 +16,7 @@ import {
   plain,
   selectWide,
   success,
+  userName,
 } from './format'
 import type { SelectOption, Ui } from './tui'
 
@@ -400,8 +401,4 @@ function userOption(user: UserRef): SelectOption<UserRef> {
     value: user,
     description: `@${plain(user.handle)}`,
   }
-}
-
-function userName(user: UserRef): string {
-  return label(user.display_name, user.handle)
 }

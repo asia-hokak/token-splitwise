@@ -14,6 +14,7 @@ import {
   shortName,
   success,
   usd,
+  userName,
   width,
 } from './format'
 import type { SelectOption, Ui } from './tui'
@@ -195,10 +196,10 @@ async function pickRecipient(
   ])
   const options: SelectOption<Recipient>[] = [
     ...friends.items.map(({ user }) => ({
-      title: label(user.display_name, user.handle),
+      title: userName(user),
       value: {
         grantee: { type: 'user' as const, id: user.id },
-        name: label(user.display_name, user.handle),
+        name: userName(user),
       },
       description: `@${plain(user.handle)}`,
       category: 'Friends',
@@ -303,7 +304,7 @@ async function answerRequest(
     name: string,
     group: string | undefined
   ) => {
-    return `${name}${forGroup(group)} · asked by ${label(request.requester.display_name, request.requester.handle)}`
+    return `${name}${forGroup(group)} · asked by ${userName(request.requester)}`
   }
   const listed = (request: ShareRequest) => {
     const name = shortName(nameOf(request), REQUEST_ROW_PROVIDER_WIDTH)
@@ -327,10 +328,7 @@ async function answerRequest(
     'xlarge'
   )
   if (request === undefined) return
-  const requester = label(
-    request.requester.display_name,
-    request.requester.handle
-  )
+  const requester = userName(request.requester)
   const provider = nameOf(request)
   const group = groupOf(request)
   const decision = await selectWide<Decision>(ui, {

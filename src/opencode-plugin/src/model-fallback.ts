@@ -1,6 +1,6 @@
 import { type ApiClient, unwrap } from '@token-splitwise/sdk'
-import { MAX_MODEL_ID_LENGTH, ownerName } from './borrow'
-import { PAGE_LIMIT, plain } from './format'
+import { MAX_MODEL_ID_LENGTH } from './borrow'
+import { PAGE_LIMIT, plain, userName } from './format'
 import { PROVIDER_ID } from './server'
 import type { ModelRef, TuiContext } from './tui'
 
@@ -83,7 +83,7 @@ async function modelName(
     const item = page.items.find(
       (item) => item.share?.id === id.slice(0, slash)
     )
-    return item === undefined ? raw : `${model} from ${ownerName(item)}`
+    return item === undefined ? raw : `${model} from ${userName(item.owner)}`
   } catch {
     return raw
   }
