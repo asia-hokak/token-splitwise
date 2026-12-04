@@ -59,6 +59,7 @@ function fakeContext(options: Record<string, unknown> = {}) {
     reload?: Reload
     theme?: (input: unknown) => Promise<unknown>
     toasts?: (input: unknown) => Promise<{ seq: number; toasts: GuiToast[] }>
+    dashboard?: (input: unknown) => Promise<unknown>
     emitted: [string, GuiToast][]
   } = { emitted: [] }
   const ctx: PluginContext = {
@@ -77,6 +78,7 @@ function fakeContext(options: Record<string, unknown> = {}) {
         rpc.reload = () => handlers.reload()
         rpc.theme = (input) => handlers.theme(input)
         rpc.toasts = (input) => handlers.toasts(input)
+        rpc.dashboard = (input) => handlers.dashboard(input)
         return {
           events: {
             emit: async (name, data) => void rpc.emitted.push([name, data]),
@@ -656,6 +658,55 @@ describe('setupProvider', () => {
     expect(requests.filter((request) => request.method === 'PUT')).toHaveLength(
       0
     )
+  })
+
+  test('the dashboard RPC takes no input', () => {
+    expect(SETTINGS_RPC.methods.dashboard.input).toEqual({
+      type: 'object',
+      additionalProperties: false,
+    })
+  })
+
+  test('the dashboard RPC answers the server origin and a slash, and no secret', async () => {
+    const { ctx, rpc } = fakeContext()
+    const { env } = tempDataHome()
+    const { fetchImpl } = stubFetch(() => modelList([]))
+    saveSettings(env, {
+      url: 'https://saved.test',
+      apiKey: KEY,
+      sessionToken: SESSION,
+    })
+    await setup(ctx, env, fetchImpl, 60_000)
+
+    const answer = await rpc.dashboard?.({})
+
+    expect(answer).toEqual({ url: 'https://saved.test/' })
+    expect(JSON.stringify(answer)).not.toContain(KEY)
+    expect(JSON.stringify(answer)).not.toContain(SESSION)
+  })
+
+  test('the dashboard RPC answers the origin even when a secret is refused', async () => {
+    const { ctx, rpc } = fakeContext()
+    const { fetchImpl } = stubFetch(() => modelList([]))
+    await setup(
+      ctx,
+      { ...ENV, TOKEN_SPLITWISE_API_KEY: 'not-a-proxy-key' },
+      fetchImpl,
+      60_000
+    )
+
+    expect(await rpc.dashboard?.({})).toEqual({
+      url: 'https://splitwise.test/',
+    })
+  })
+
+  test('the dashboard RPC answers nothing while no server URL is set', async () => {
+    const { ctx, rpc } = fakeContext()
+    const { env } = tempDataHome()
+    const { fetchImpl } = stubFetch(() => modelList([]))
+    await setup(ctx, env, fetchImpl, 60_000)
+
+    expect(await rpc.dashboard?.({})).toEqual({})
   })
 
   test('the toasts RPC gives a window the current config warnings, and emits a new one', async () => {

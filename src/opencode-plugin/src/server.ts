@@ -53,6 +53,7 @@ export interface PluginContext {
         reload(): Promise<ReloadResult>
         theme(input: unknown): Promise<Record<string, never>>
         toasts(input: unknown): Promise<ReturnType<Feed['pull']>>
+        dashboard(input: unknown): Promise<{ url?: string }>
       }
     ): Promise<{
       readonly events: { emit(name: 'toast', data: GuiToast): Promise<void> }
@@ -68,7 +69,8 @@ export interface ReloadResult {
 }
 
 // The TUI half calls reload after saving settings. The desktop app's window (src/gui.cjs) calls
-// theme and reads toasts, so that only this process holds the session token.
+// theme, reads toasts and asks for the dashboard URL, so that only this process holds the session
+// token.
 export const SETTINGS_RPC = {
   id: PROVIDER_ID,
   methods: {
@@ -105,6 +107,14 @@ export const SETTINGS_RPC = {
         additionalProperties: false,
       },
       output: { type: 'object' },
+    },
+    dashboard: {
+      input: { type: 'object', additionalProperties: false },
+      output: {
+        type: 'object',
+        properties: { url: { type: 'string' } },
+        additionalProperties: false,
+      },
     },
   },
   events: { toast: { schema: { type: 'object' } } },
@@ -280,6 +290,17 @@ export async function setupProvider(
         return loaded.status === 'configured' ? loaded.config : undefined
       }, fetchImpl),
       toasts: async (input) => feed.pull(input),
+      dashboard: async () => {
+        // The URL alone: a refused key must not hide the dashboard, where a new one is made.
+        const loaded = loadConfig(
+          ctx.options,
+          { TOKEN_SPLITWISE_URL: env.TOKEN_SPLITWISE_URL },
+          { url: readSettings(env).settings.url }
+        )
+        return loaded.status === 'configured'
+          ? { url: `${new URL(loaded.config.apiBaseUrl).origin}/` }
+          : {}
+      },
     })
     emit = (toast) => registration.events.emit('toast', toast)
   } catch {

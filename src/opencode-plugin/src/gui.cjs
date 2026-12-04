@@ -2,9 +2,15 @@
 
 // Plain CommonJS: OpenCode 2.4 evaluates this file as is, with no build step. The session
 // token stays in the server half (theme-sync.ts, gui-feed.ts).
+let Command
+try {
+  ;({ Command } = require('@opencode/plugin/gui'))
+} catch {
+  // A host without the GUI SDK gets no command; toasts and the theme still work.
+}
 const RPC = {
   id: 'token-splitwise',
-  methods: { theme: {}, toasts: {} },
+  methods: { theme: {}, toasts: {}, dashboard: {} },
   events: {},
 }
 const TOAST_EVENT = 'rpc.token-splitwise.toast'
@@ -33,6 +39,26 @@ function show(ctx, toast) {
   } catch {
     // A window without toasts or attention shows nothing.
   }
+}
+
+const NO_SERVER =
+  'No server URL is set. Set one with /splitwise → Settings in the TUI, or see docs/install.md.'
+const UNREACHABLE =
+  "Couldn't get the dashboard address from OpenCode. Try again in a moment."
+
+async function openDashboard(ctx) {
+  let message = UNREACHABLE
+  try {
+    const answer = await ctx.client.rpc(RPC).dashboard({})
+    if (typeof answer?.url === 'string') {
+      ctx.system.openExternal(answer.url)
+      return
+    }
+    message = NO_SERVER
+  } catch {
+    // Reported below.
+  }
+  show(ctx, { title: 'Token Splitwise', message, variant: 'warning' })
 }
 
 const isToast = (value) =>
@@ -107,6 +133,17 @@ module.exports = {
       })
     } catch {
       // Without an observer the resend still reports a change, within RESEND_MS.
+    }
+    try {
+      if (Command && typeof ctx.add === 'function')
+        ctx.add(Command, {
+          id: 'open-dashboard',
+          title: 'Open Token Splitwise dashboard',
+          description: 'In your browser',
+          run: () => openDashboard(ctx),
+        })
+    } catch {
+      // The palette goes without the command.
     }
     const following = new AbortController()
     if (

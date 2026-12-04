@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { waitFor } from './test-support'
 
 const CODE = readFileSync(join(import.meta.dir, 'gui.cjs'), 'utf8')
+// Stands in for the Command registry token of @opencode/plugin/gui.
+const COMMAND = { id: 'command' }
 
 interface Plugin {
   setup(ctx: unknown): (() => void) | undefined
@@ -29,10 +31,12 @@ function load({
   storage = new Map<string, string>(),
   localStorage = { getItem: (key: string) => storage.get(key) ?? null },
   observer = FakeObserver as unknown,
+  sdk = { Command: COMMAND } as unknown,
 }: {
   storage?: Map<string, string>
   localStorage?: unknown
   observer?: unknown
+  sdk?: unknown
 } = {}) {
   const module = { exports: {} as Plugin }
   const documentElement = { dataset: {} }
@@ -58,8 +62,9 @@ function load({
     'setTimeout',
     CODE
   )(
-    () => {
-      throw new Error('gui.cjs must not require anything')
+    (name: string) => {
+      if (name === '@opencode/plugin/gui') return sdk
+      throw new Error(`the host does not share ${name}`)
     },
     module,
     module.exports,
@@ -446,4 +451,95 @@ describe('gui.cjs toasts', () => {
     expect(win.pulls).toEqual([])
     expect(win.subscriptions).toEqual([])
   })
+})
+
+interface Item {
+  id: string
+  title: string
+  bind?: string
+  slash?: unknown
+  run(): Promise<void>
+}
+
+function fakeDashboardWindow(answer: () => Promise<unknown>) {
+  const added: [unknown, Item][] = []
+  const opened: string[] = []
+  const shown: unknown[] = []
+  const ctx = {
+    ...fakeContext().ctx,
+    add: (token: unknown, item: Item) => void added.push([token, item]),
+    system: { openExternal: (url: string) => void opened.push(url) },
+    toast: { show: (options: unknown) => void shown.push(options) },
+  }
+  ctx.client = {
+    rpc: () => ({ theme: async () => ({}), dashboard: answer }),
+  } as unknown as typeof ctx.client
+  return { ctx, added, opened, shown }
+}
+
+describe('gui.cjs open dashboard', () => {
+  test('adds one palette command, with no default keybind or slash command', () => {
+    const win = fakeDashboardWindow(async () => ({}))
+    load().plugin.setup(win.ctx)
+
+    expect(win.added).toHaveLength(1)
+    const [token, item] = win.added[0] ?? []
+    expect(token).toBe(COMMAND)
+    expect(item).toMatchObject({
+      id: 'open-dashboard',
+      title: 'Open Token Splitwise dashboard',
+    })
+    expect(item?.bind).toBeUndefined()
+    expect(item?.slash).toBeUndefined()
+  })
+
+  test('opens the URL the server half answers in the browser', async () => {
+    const win = fakeDashboardWindow(async () => ({
+      url: 'https://splitwise.test/',
+    }))
+    load().plugin.setup(win.ctx)
+
+    await win.added[0]?.[1].run()
+
+    expect(win.opened).toEqual(['https://splitwise.test/'])
+    expect(win.shown).toEqual([])
+  })
+
+  test.each([
+    ['no server URL is set', async () => ({})],
+    [
+      'the server half cannot be reached',
+      async () => {
+        throw new Error('rpc.unavailable')
+      },
+    ],
+  ])('shows a warning toast when %s', async (_name, answer) => {
+    const win = fakeDashboardWindow(answer)
+    load().plugin.setup(win.ctx)
+
+    await win.added[0]?.[1].run()
+
+    expect(win.opened).toEqual([])
+    expect(win.shown).toEqual([
+      expect.objectContaining({ title: 'Token Splitwise', icon: 'warning' }),
+    ])
+  })
+
+  const url = { url: 'https://splitwise.test/' }
+  test.each([
+    ['there is no ctx.add', { add: undefined }, undefined, url],
+    ['the SDK has no Command', {}, {}, url],
+    ['there is no ctx.system', { system: undefined }, undefined, url],
+    ['there is no ctx.toast', { toast: undefined }, undefined, {}],
+  ])(
+    'never throws into the host when %s',
+    async (_name, override, sdk, answer) => {
+      const win = fakeDashboardWindow(async () => answer)
+      const { plugin } = load(sdk === undefined ? {} : { sdk })
+      expect(() => plugin.setup({ ...win.ctx, ...override })).not.toThrow()
+      await expect(
+        win.added[0]?.[1].run() ?? Promise.resolve()
+      ).resolves.toBeUndefined()
+    }
+  )
 })
