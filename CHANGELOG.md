@@ -179,7 +179,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   only on the dashboard.
 - **OpenCode plugin:** while the TUI runs with a session token, it checks OpenCode's ChatGPT
   Codex sign-in every 60 seconds and sends the server the renewed token and expiry for each
-  Codex provider it registered or reused, backing off up to 16 minutes after failures.
+  Codex provider it registered, or reused for a share that was then created, backing off up
+  to 16 minutes for each provider on its own after failures. Reusing a Codex provider says
+  that this computer's sign-in will replace the provider's. A login is kept per Token
+  Splitwise account, so signing the plugin in as another account no longer forgets it.
   Borrowers can use a Codex share only while the owner's OpenCode runs. The desktop app does
   not keep a Codex sign-in fresh.
 - **Server, accounting:** a rate card can price by prompt length (migration `0012`): a request
