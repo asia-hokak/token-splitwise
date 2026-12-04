@@ -29,6 +29,11 @@ info:
       Bearer-authenticated requests are not checked.
     - Any endpoint may answer 500 with code `internal` and the usual Error body when the server
       fails; the message carries no detail.
+    - Free text a user writes for others to see (display, group and provider names, group
+      descriptions, API key names, share request messages and settlement notes) must not contain
+      a bidirectional control character, U+202A to U+202E or U+2066 to U+2069; one is 400
+      `validation_failed` naming the field. Clients still isolate such text when they show it,
+      since a value stored earlier may hold one.
 servers:
   - url: http://localhost:8080/api
 security:
