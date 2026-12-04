@@ -269,9 +269,9 @@ cleaned=0
 stop_pid() {
   kill -0 "$1" 2>/dev/null || return 0
   kill -TERM "$1"
-  for _ in $(seq 50); do
+  for _ in $(seq 200); do
     kill -0 "$1" 2>/dev/null || break
-    sleep 0.2
+    sleep 0.05
   done
   kill -KILL "$1" 2>/dev/null
   wait "$1" 2>/dev/null
@@ -362,7 +362,7 @@ until docker exec "$CONTAINER" pg_isready -q -h 127.0.0.1 -U ts -d ts; do
     docker logs --tail 50 "$CONTAINER" >&2
     die "Postgres in $CONTAINER not ready after ${PG_READY_TIMEOUT}s"
   fi
-  sleep 0.5
+  sleep 0.1
 done
 log "Postgres ready on $pg_addr"
 
@@ -473,7 +473,7 @@ start_server() {
   until [[ $(curl -s "${curl_tls[@]}" -o /dev/null -w '%{http_code}' --max-time 2 "$base_url/healthz") == 200 ]]; do
     kill -0 "$SERVER_PID" 2>/dev/null || server_failed "server exited before /healthz returned 200"
     ((SECONDS < deadline)) || server_failed "/healthz did not return 200 within ${SERVER_READY_TIMEOUT}s"
-    sleep 0.2
+    sleep 0.05
   done
   log "server healthy"
 }
