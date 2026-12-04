@@ -1,11 +1,11 @@
 import { describedText } from '@/test/aria'
 import { serveRoutes } from '@/test/fetch-mock'
+import { page } from '@/test/page'
 import { renderPage } from '@/test/render'
 import { useQuery } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { type Notification, unwrap } from '@token-splitwise/sdk'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { useEventStream } from '@/hooks/use-event-stream'
 import { Notifications } from './index'
@@ -30,13 +30,6 @@ const SETTLED: Notification = {
   title: 'Ana confirmed your payment',
   created_at: '2026-11-30T12:00:00Z',
 }
-
-const page = (items: Notification[]) => ({ items, next_cursor: null })
-
-// Sonner keeps toasts in module state and replays them to a new Toaster.
-afterEach(() => {
-  toast.dismiss()
-})
 
 function renderNotifications() {
   return renderPage(<Notifications />)

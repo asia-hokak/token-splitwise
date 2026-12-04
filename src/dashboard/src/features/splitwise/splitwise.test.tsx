@@ -1,11 +1,11 @@
 import { describedText } from '@/test/aria'
 import { type Handler, serveRoutes } from '@/test/fetch-mock'
+import { page } from '@/test/page'
 import { renderPage } from '@/test/render'
 import { cell, wraps, wrapsText } from '@/test/wrap'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { components } from '@token-splitwise/sdk'
-import { afterEach, describe, expect, test } from 'bun:test'
-import { toast } from 'sonner'
+import { describe, expect, test } from 'bun:test'
 import { Splitwise } from './index'
 
 type Schemas = components['schemas']
@@ -65,12 +65,6 @@ const FROM_ME: Schemas['Settlement'] = {
   amount: usd('5'),
 }
 
-const page = <T,>(items: T[]) => ({ items, next_cursor: null })
-
-// Sonner keeps toasts in module state and replays them to a new Toaster.
-afterEach(() => {
-  toast.dismiss()
-})
 const apiError = (status: number, message: string, fields?: object) =>
   Response.json(
     { error: { code: `http_${status}`, message, fields } },

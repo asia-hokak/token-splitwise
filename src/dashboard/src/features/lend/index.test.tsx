@@ -1,5 +1,6 @@
 import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
+import { pageResponse } from '@/test/page'
 import { renderPage } from '@/test/render'
 import { cell, wrapsText } from '@/test/wrap'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -57,8 +58,6 @@ const pendingRequest: ShareRequest = {
   created_at: '2026-12-01T00:00:00Z',
 }
 
-const page = <T,>(items: T[]) => Response.json({ items, next_cursor: null })
-
 type Mutation = {
   method: string
   path: string
@@ -93,14 +92,14 @@ function serve(api: Api) {
     gets.push(url)
     switch (url.pathname) {
       case '/api/providers':
-        return api.providers?.() ?? page([claude])
+        return api.providers?.() ?? pageResponse([claude])
       case '/api/shares':
-        return api.shares?.(url.searchParams.get('status')) ?? page([])
+        return api.shares?.(url.searchParams.get('status')) ?? pageResponse([])
       case '/api/share-requests':
         if (url.searchParams.get('direction') !== 'incoming') break
-        return api.incoming?.() ?? page([])
+        return api.incoming?.() ?? pageResponse([])
       case '/api/friends':
-        return page([
+        return pageResponse([
           {
             user: bob,
             since: '2026-01-01T00:00:00Z',
@@ -109,7 +108,7 @@ function serve(api: Api) {
         ])
       case '/api/groups':
         if (api.groups) return api.groups()
-        return page([
+        return pageResponse([
           {
             id: 'g_lab',
             name: 'Lab',
@@ -148,13 +147,13 @@ describe('Lend lists', () => {
         new Promise<Response>((resolve) => {
           release = resolve
         }),
-      shares: () => page([activeShare]),
-      incoming: () => page([pendingRequest]),
+      shares: () => pageResponse([activeShare]),
+      incoming: () => pageResponse([pendingRequest]),
     })
     renderPage(<Lend />)
 
     await screen.findByText('Loading your providers…')
-    release(page([claude]))
+    release(pageResponse([claude]))
 
     const [provider] = rowsOf(await table('Your providers'))
     expect(provider?.textContent).toContain('Claude Team')
@@ -173,7 +172,7 @@ describe('Lend lists', () => {
   })
 
   test('says what is empty in each section', async () => {
-    serve({ providers: () => page([]) })
+    serve({ providers: () => pageResponse([]) })
     renderPage(<Lend />)
 
     await screen.findByText('No providers yet')
@@ -197,7 +196,7 @@ describe('Lend lists', () => {
               { error: { code: 'internal', message: 'Server is down.' } },
               { status: 500 }
             )
-          : page([claude]),
+          : pageResponse([claude]),
     })
     renderPage(<Lend />)
 
@@ -236,7 +235,7 @@ describe('Providers', () => {
       display_name: 'Broken Key',
       credential_set: false,
     }
-    serve({ providers: () => page([claude, broken]) })
+    serve({ providers: () => pageResponse([claude, broken]) })
     renderPage(<Lend />)
 
     const [ok, missing] = rowsOf(await table('Your providers'))
@@ -280,7 +279,7 @@ describe('Providers', () => {
       created_at: '2026-12-02T00:00:00Z',
     }
     const api = serve({
-      providers: () => page(providers),
+      providers: () => pageResponse(providers),
       mutate: () => {
         providers = [claude, created]
         return Response.json(created, { status: 201 })
@@ -468,7 +467,7 @@ describe('Providers', () => {
       created_at: '2026-12-02T00:00:00Z',
     }
     const api = serve({
-      providers: () => page(providers),
+      providers: () => pageResponse(providers),
       mutate: () => {
         providers = [claude, plan]
         return Response.json(plan, { status: 201 })
@@ -517,7 +516,7 @@ describe('Providers', () => {
   test('editing loads the subscription flag and sends a change', async () => {
     const plan: Provider = { ...claude, subscription: true }
     const api = serve({
-      providers: () => page([plan]),
+      providers: () => pageResponse([plan]),
       mutate: () => Response.json({ ...plan, subscription: false }),
     })
     renderPage(<Lend />)
@@ -589,7 +588,7 @@ describe('Providers', () => {
   test('deleting the last provider leaves focus on the page content, not body', async () => {
     let providers = [claude]
     serve({
-      providers: () => page(providers),
+      providers: () => pageResponse(providers),
       mutate: () => {
         providers = []
         return new Response(null, { status: 204 })
@@ -616,9 +615,9 @@ describe('Providers', () => {
   test('deleting a provider refreshes the requests the server declined with it', async () => {
     let deleted = false
     serve({
-      providers: () => page(deleted ? [] : [claude]),
+      providers: () => pageResponse(deleted ? [] : [claude]),
       incoming: () =>
-        page([
+        pageResponse([
           deleted ? { ...pendingRequest, status: 'declined' } : pendingRequest,
         ]),
       mutate: () => {
@@ -732,7 +731,7 @@ describe('Shares', () => {
 
   test('editing clears a removed cap with null and keeps the end date', async () => {
     const api = serve({
-      shares: () => page([activeShare]),
+      shares: () => pageResponse([activeShare]),
       mutate: () => Response.json(activeShare),
     })
     renderPage(<Lend />)
@@ -772,7 +771,7 @@ describe('Shares', () => {
       terms: { ...activeShare.terms, starts_at: '2099-01-10T12:00:00Z' },
     }
     const api = serve({
-      shares: () => page([scheduled]),
+      shares: () => pageResponse([scheduled]),
       mutate: () => Response.json(scheduled),
     })
     renderPage(<Lend />)
@@ -806,7 +805,7 @@ describe('Shares', () => {
 
   test('pause runs at once and refetches; revoke asks first', async () => {
     const api = serve({
-      shares: () => page([activeShare]),
+      shares: () => pageResponse([activeShare]),
       mutate: () => Response.json(activeShare),
     })
     renderPage(<Lend />)
@@ -847,7 +846,7 @@ describe('Shares', () => {
 
   test('a rejected state change is reported and the share stays listed', async () => {
     serve({
-      shares: () => page([{ ...activeShare, status: 'paused' }]),
+      shares: () => pageResponse([{ ...activeShare, status: 'paused' }]),
       mutate: () =>
         Response.json(
           { error: { code: 'share_revoked', message: 'Share was revoked.' } },
@@ -868,7 +867,9 @@ describe('Shares', () => {
   })
 
   test('a revoked share offers no actions', async () => {
-    serve({ shares: () => page([{ ...activeShare, status: 'revoked' }]) })
+    serve({
+      shares: () => pageResponse([{ ...activeShare, status: 'revoked' }]),
+    })
     renderPage(<Lend />)
 
     const [row] = rowsOf(await table('Your shares'))
@@ -885,7 +886,7 @@ describe('Incoming share requests', () => {
 
   test('accept shows the requested terms and posts accept', async () => {
     const api = serve({
-      incoming: () => page([pendingRequest]),
+      incoming: () => pageResponse([pendingRequest]),
       mutate: () => Response.json({ ...pendingRequest, status: 'accepted' }),
     })
     renderPage(<Lend />)
@@ -924,7 +925,7 @@ describe('Incoming share requests', () => {
     let decided = false
     serve({
       incoming: () =>
-        page([
+        pageResponse([
           decided ? { ...pendingRequest, status: 'declined' } : pendingRequest,
         ]),
       mutate: () => {
@@ -970,7 +971,9 @@ describe('Incoming share requests', () => {
   test('a group request says the whole group gets the share', async () => {
     serve({
       incoming: () =>
-        page([{ ...pendingRequest, group: { id: 'g_lab', name: 'Lab' } }]),
+        pageResponse([
+          { ...pendingRequest, group: { id: 'g_lab', name: 'Lab' } },
+        ]),
     })
     renderPage(<Lend />)
 
@@ -1002,7 +1005,7 @@ describe('Incoming share requests', () => {
 
   test('decline confirms and posts decline with no body', async () => {
     const api = serve({
-      incoming: () => page([pendingRequest]),
+      incoming: () => pageResponse([pendingRequest]),
       mutate: () => Response.json({ ...pendingRequest, status: 'declined' }),
     })
     renderPage(<Lend />)
@@ -1030,7 +1033,7 @@ describe('Incoming share requests', () => {
 
   test('counter starts from the requested terms and posts the new ones', async () => {
     const api = serve({
-      incoming: () => page([pendingRequest]),
+      incoming: () => pageResponse([pendingRequest]),
       mutate: () => Response.json({ ...pendingRequest, status: 'countered' }),
     })
     renderPage(<Lend />)
@@ -1067,7 +1070,8 @@ describe('Incoming share requests', () => {
 
   test('only pending requests can be answered by the owner', async () => {
     serve({
-      incoming: () => page([{ ...pendingRequest, status: 'countered' }]),
+      incoming: () =>
+        pageResponse([{ ...pendingRequest, status: 'countered' }]),
     })
     renderPage(<Lend />)
 
@@ -1088,9 +1092,11 @@ describe('long names wrap instead of being cut', () => {
     ['Requests for your providers', 'Provider', 'Claude Team'],
   ])('%s › %s: %s', async (caption, column, text) => {
     serve({
-      shares: () => page([activeShare]),
+      shares: () => pageResponse([activeShare]),
       incoming: () =>
-        page([{ ...pendingRequest, group: { id: 'g_lab', name: 'Lab' } }]),
+        pageResponse([
+          { ...pendingRequest, group: { id: 'g_lab', name: 'Lab' } },
+        ]),
     })
     renderPage(<Lend />)
 

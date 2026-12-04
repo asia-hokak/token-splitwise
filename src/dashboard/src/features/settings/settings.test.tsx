@@ -1,5 +1,6 @@
 import { describedText } from '@/test/aria'
 import { type Handler, serveRoutes } from '@/test/fetch-mock'
+import { page } from '@/test/page'
 import { renderPage } from '@/test/render'
 import { cell, wraps, wrapsText } from '@/test/wrap'
 import type { QueryClient } from '@tanstack/react-query'
@@ -49,10 +50,6 @@ const MEMBERS: Schemas['GroupMember'][] = [
   { user: BOB, role: 'member', joined_at: GROUP.created_at },
 ]
 
-const page = <T,>(items: T[], next_cursor: string | null = null) => ({
-  items,
-  next_cursor,
-})
 const apiError = (status: number, message: string) =>
   Response.json({ error: { code: `e_${status}`, message } }, { status })
 const noContent = () => new Response(null, { status: 204 })

@@ -5,13 +5,9 @@ import {
   createRouter,
 } from '@tanstack/react-router'
 import { render, screen } from '@testing-library/react'
-import { afterEach, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { toast } from 'sonner'
 import { RootLayout } from './root-layout'
-
-afterEach(() => {
-  toast.dismiss()
-})
 
 // Sign-in never toasts, so the toaster loads after first paint instead of
 // riding in the entry chunk.

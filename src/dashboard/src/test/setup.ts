@@ -7,10 +7,13 @@ installFetchMock()
 
 // Imported after the DOM exists: testing-library reads `document` on load.
 const { cleanup } = await import('@testing-library/react')
+const { toast } = await import('sonner')
 
 afterEach(() => {
   cleanup()
   resetFetchMock()
   localStorage.clear()
   document.documentElement.className = ''
+  // Sonner keeps toasts in module state and replays them to a new Toaster.
+  toast.dismiss()
 })

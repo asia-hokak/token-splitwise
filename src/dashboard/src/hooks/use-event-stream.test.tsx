@@ -115,7 +115,6 @@ describe('deduplicating at-least-once delivery', () => {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
 
   afterEach(() => {
-    toast.dismiss()
     globalThis.EventSource = realEventSource
   })
 

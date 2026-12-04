@@ -1,12 +1,12 @@
 import { describedText } from '@/test/aria'
 import { mockFetch } from '@/test/fetch-mock'
+import { pageResponse } from '@/test/page'
 import { renderPage } from '@/test/render'
 import { renderApp, testUser } from '@/test/render-app'
 import { cell, wrapsText } from '@/test/wrap'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { components } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, mock, test } from 'bun:test'
-import { toast } from 'sonner'
 import { Borrow } from './index'
 
 type Borrowable = components['schemas']['Borrowable']
@@ -79,13 +79,6 @@ const lab = {
   created_at: '2026-10-01T00:00:00Z',
 }
 
-const page = <T,>(items: T[]) => Response.json({ items, next_cursor: null })
-
-// Sonner keeps toasts in module state and replays them to a new Toaster.
-afterEach(() => {
-  toast.dismiss()
-})
-
 type Api = {
   borrow?: (query: URLSearchParams) => Response | Promise<Response>
   outgoing?: () => Response
@@ -103,10 +96,10 @@ function serve(api: Api) {
       return api.post?.(request) ?? new Response(null, { status: 500 })
     }
     if (pathname === '/api/borrow') {
-      return api.borrow?.(searchParams) ?? page([])
+      return api.borrow?.(searchParams) ?? pageResponse([])
     }
     if (pathname === '/api/groups') {
-      return api.groups?.(searchParams) ?? page([lab])
+      return api.groups?.(searchParams) ?? pageResponse([lab])
     }
     const members = pathname.match(/^\/api\/groups\/([^/]+)\/members$/)
     if (members?.[1]) {
@@ -116,7 +109,7 @@ function serve(api: Api) {
       pathname === '/api/share-requests' &&
       searchParams.get('direction') === 'outgoing'
     ) {
-      return api.outgoing?.() ?? page([])
+      return api.outgoing?.() ?? pageResponse([])
     }
     return new Response(null, { status: 404 })
   })
@@ -143,7 +136,7 @@ describe('Borrow page', () => {
     renderPage(<Borrow />)
 
     await screen.findByText('Loading shared providers…')
-    release(page([usable, askable]))
+    release(pageResponse([usable, askable]))
 
     const table = await sharedTable()
     const rows = within(table).getAllByRole('row').slice(1)
@@ -183,7 +176,7 @@ describe('Borrow page', () => {
         approval_mode: 'ask',
       },
     }
-    serve({ borrow: () => page([onRequest, usable]) })
+    serve({ borrow: () => pageResponse([onRequest, usable]) })
     renderPage(<Borrow />)
 
     const rows = within(await sharedTable())
@@ -209,7 +202,7 @@ describe('Borrow page', () => {
 
   test('an empty group filter names the group and points back to everything', async () => {
     serve({
-      borrow: (query) => page(query.get('group_id') ? [] : [usable]),
+      borrow: (query) => pageResponse(query.get('group_id') ? [] : [usable]),
     })
     renderPage(<Borrow />)
 
@@ -236,7 +229,7 @@ describe('Borrow page', () => {
               { error: { code: 'internal', message: 'Server is down.' } },
               { status: 500 }
             )
-          : page([usable]),
+          : pageResponse([usable]),
     })
     renderPage(<Borrow />)
 
@@ -252,7 +245,7 @@ describe('Borrow page', () => {
   test('Ask through a group posts its group_id and terms with an Idempotency-Key, then refetches', async () => {
     const posts: { body: unknown; key: string | null }[] = []
     const api = serve({
-      borrow: () => page([askable]),
+      borrow: () => pageResponse([askable]),
       post: async (request) => {
         posts.push({
           body: await request.json(),
@@ -307,7 +300,7 @@ describe('Borrow page', () => {
     const bodies: unknown[] = []
     serve({
       borrow: () =>
-        page([
+        pageResponse([
           {
             ...askable,
             via: { type: 'user', id: 'u_ana', display_name: 'Ana' },
@@ -338,7 +331,7 @@ describe('Borrow page', () => {
   test('a retried Ask reuses its Idempotency-Key', async () => {
     const keys: (string | null)[] = []
     serve({
-      borrow: () => page([askable]),
+      borrow: () => pageResponse([askable]),
       post: (request) => {
         keys.push(request.headers.get('Idempotency-Key'))
         return keys.length === 1
@@ -371,7 +364,7 @@ describe('Borrow page', () => {
 
   test('an Ask whose key was reused with another body says so', async () => {
     serve({
-      borrow: () => page([askable]),
+      borrow: () => pageResponse([askable]),
       post: () =>
         Response.json(
           {
@@ -400,7 +393,7 @@ describe('Borrow page', () => {
   })
 
   test('Ask rejects a limit that is not above zero', async () => {
-    const api = serve({ borrow: () => page([askable]) })
+    const api = serve({ borrow: () => pageResponse([askable]) })
     renderPage(<Borrow />)
 
     await sharedTable()
@@ -424,8 +417,8 @@ describe('Borrow page', () => {
   test('accepting a counter-offer shows its terms and posts accept', async () => {
     const posted: string[] = []
     const api = serve({
-      borrow: () => page([askable]),
-      outgoing: () => page([countered]),
+      borrow: () => pageResponse([askable]),
+      outgoing: () => pageResponse([countered]),
       post: (request) => {
         posted.push(new URL(request.url).pathname)
         return Response.json({ ...countered, status: 'accepted' })
@@ -465,9 +458,9 @@ describe('Borrow page', () => {
 
   test('a group request names the group and says the whole group gets access', async () => {
     serve({
-      borrow: () => page([askable]),
+      borrow: () => pageResponse([askable]),
       outgoing: () =>
-        page([{ ...countered, group: { id: 'g_lab', name: 'Lab' } }]),
+        pageResponse([{ ...countered, group: { id: 'g_lab', name: 'Lab' } }]),
     })
     renderPage(<Borrow />)
 
@@ -490,8 +483,8 @@ describe('Borrow page', () => {
   test('declining a counter-offer posts decline', async () => {
     const posted: string[] = []
     serve({
-      borrow: () => page([askable]),
-      outgoing: () => page([countered]),
+      borrow: () => pageResponse([askable]),
+      outgoing: () => pageResponse([countered]),
       post: (request) => {
         posted.push(new URL(request.url).pathname)
         return Response.json({ ...countered, status: 'declined' })
@@ -515,8 +508,8 @@ describe('Borrow page', () => {
 
   test('a failed counter-offer response keeps the dialog open with the reason', async () => {
     serve({
-      borrow: () => page([askable]),
-      outgoing: () => page([countered]),
+      borrow: () => pageResponse([askable]),
+      outgoing: () => pageResponse([countered]),
       post: () =>
         Response.json(
           {
@@ -548,9 +541,11 @@ describe('Borrow page', () => {
   test('a counter-offer already decided elsewhere refreshes the request list', async () => {
     let decided = false
     serve({
-      borrow: () => page([askable]),
+      borrow: () => pageResponse([askable]),
       outgoing: () =>
-        page([decided ? { ...countered, status: 'accepted' } : countered]),
+        pageResponse([
+          decided ? { ...countered, status: 'accepted' } : countered,
+        ]),
       post: () => {
         decided = true
         return Response.json(
@@ -594,7 +589,9 @@ describe('Borrow page', () => {
     let asked = false
     serve({
       borrow: () =>
-        page([asked ? { ...askable, pending_request_id: 'r_1' } : askable]),
+        pageResponse([
+          asked ? { ...askable, pending_request_id: 'r_1' } : askable,
+        ]),
       post: () => {
         asked = true
         return Response.json(
@@ -631,7 +628,7 @@ describe('Borrow page', () => {
     serve({
       groups: (query) =>
         query.get('cursor') === 'p2'
-          ? page([{ ...lab, id: 'g_ops', name: 'Ops' }])
+          ? pageResponse([{ ...lab, id: 'g_ops', name: 'Ops' }])
           : Response.json({ items: [lab], next_cursor: 'p2' }),
     })
     renderPage(<Borrow />)
@@ -667,7 +664,7 @@ describe('Borrow page', () => {
     serve({
       borrow: (query) => {
         groupIds.push(query.get('group_id'))
-        return page([askable])
+        return pageResponse([askable])
       },
     })
     renderPage(<Borrow />)
@@ -687,9 +684,9 @@ describe('Borrow page', () => {
     serve({
       borrow: (query) => {
         groupIds.push(query.get('group_id'))
-        return page(query.get('group_id') ? [] : [usable])
+        return pageResponse(query.get('group_id') ? [] : [usable])
       },
-      groups: () => page(left ? [] : [lab]),
+      groups: () => pageResponse(left ? [] : [lab]),
     })
     const { queryClient } = renderPage(<Borrow />)
 
@@ -712,14 +709,14 @@ describe('Borrow page', () => {
     let left = false
     const api = serve({
       borrow: (query) => {
-        if (!query.get('group_id')) return page([usable])
+        if (!query.get('group_id')) return pageResponse([usable])
         left = true
         return Response.json(
           { error: { code: 'not_found', message: 'Group not found.' } },
           { status: 404 }
         )
       },
-      groups: () => page(left ? [] : [lab]),
+      groups: () => pageResponse(left ? [] : [lab]),
     })
     renderPage(<Borrow />)
 
@@ -758,13 +755,13 @@ describe('using a provider shared with you', () => {
     mockFetch((request) => {
       const { pathname } = new URL(request.url)
       if (pathname === '/api/me') return Response.json(testUser)
-      if (pathname === '/api/borrow') return page([twoModels, askable])
-      return page([])
+      if (pathname === '/api/borrow') return pageResponse([twoModels, askable])
+      return pageResponse([])
     })
   }
 
   test('only a usable row offers Use', async () => {
-    serve({ borrow: () => page([usable, askable]) })
+    serve({ borrow: () => pageResponse([usable, askable]) })
     renderPage(<Borrow />)
 
     const table = await sharedTable()
@@ -825,10 +822,10 @@ describe('group members on Borrow', () => {
 
   test('a group row lists its members only when opened, and Escape returns focus', async () => {
     const { gets } = serve({
-      borrow: () => page([usable, askable]),
+      borrow: () => pageResponse([usable, askable]),
       members: (groupId) =>
         groupId === 'g_lab'
-          ? page([member(ana, 'owner'), member(me, 'member')])
+          ? pageResponse([member(ana, 'owner'), member(me, 'member')])
           : new Response(null, { status: 404 }),
     })
     renderPage(<Borrow />)
@@ -865,7 +862,7 @@ describe('group members on Borrow', () => {
 
   test('says so when the members cannot be loaded', async () => {
     serve({
-      borrow: () => page([askable]),
+      borrow: () => pageResponse([askable]),
       members: () =>
         Response.json(
           { error: { code: 'not_found', message: 'Group not found.' } },
@@ -897,9 +894,9 @@ describe('long names wrap instead of being cut', () => {
     ['Your access requests', 'Owner', 0, 'Ana'],
   ])('%s › %s, row %i: %s', async (caption, column, row, text) => {
     serve({
-      borrow: () => page([usable, askable]),
+      borrow: () => pageResponse([usable, askable]),
       outgoing: () =>
-        page([{ ...countered, group: { id: 'g_lab', name: 'Lab' } }]),
+        pageResponse([{ ...countered, group: { id: 'g_lab', name: 'Lab' } }]),
     })
     renderPage(<Borrow />)
 
