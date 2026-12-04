@@ -2415,9 +2415,12 @@ export interface operations {
     listUsage: {
         parameters: {
             query?: {
+                /** @description Own-resource use, where you are both borrower and lender, matches every role. */
                 role?: "borrower" | "lender" | "any";
                 share_id?: components["schemas"]["Id"];
+                /** @description Events with `occurred_at` at or after this time. */
                 since?: string;
+                /** @description Events with `occurred_at` before this time. Must be after `since`, else 400 `validation_failed`. */
                 until?: string;
                 limit?: components["parameters"]["Limit"];
                 cursor?: components["parameters"]["Cursor"];
@@ -2590,6 +2593,7 @@ export interface operations {
     listNotifications: {
         parameters: {
             query?: {
+                /** @description `true` lists only unread notifications; `false` or absent lists all. */
                 unread?: boolean;
                 limit?: components["parameters"]["Limit"];
                 cursor?: components["parameters"]["Cursor"];

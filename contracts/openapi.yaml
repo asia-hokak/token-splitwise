@@ -800,15 +800,18 @@ paths:
       parameters:
         - name: role
           in: query
+          description: Own-resource use, where you are both borrower and lender, matches every role.
           schema: { type: string, enum: [borrower, lender, any], default: any }
         - name: share_id
           in: query
           schema: { $ref: "#/components/schemas/Id" }
         - name: since
           in: query
+          description: "Events with `occurred_at` at or after this time."
           schema: { type: string, format: date-time }
         - name: until
           in: query
+          description: "Events with `occurred_at` before this time. Must be after `since`, else 400 `validation_failed`."
           schema: { type: string, format: date-time }
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -954,6 +957,7 @@ paths:
       parameters:
         - name: unread
           in: query
+          description: "`true` lists only unread notifications; `false` or absent lists all."
           schema: { type: boolean }
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
