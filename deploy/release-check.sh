@@ -144,7 +144,7 @@ compose_services() { both_configs '.services | keys == ["db", "server"]'; }
 # actionlint and gitleaks and the postgres that compose, go_test_race, CI, the e2e script and
 # install.md run, which must be one tag and digest so tests run against the production postgres.
 pinned_images() {
-  local refs from setup go
+  local refs from setup go bun pm
   ! grep -iE '^(# *syntax=|FROM )' deploy/Dockerfile | grep -v '@sha256:' &&
     both_configs '[.services[] | select(.build == null) | .image] | all(contains("@sha256:"))' ||
     return
@@ -161,6 +161,14 @@ pinned_images() {
   go=$(grep -oE 'golang:[0-9]+\.[0-9]+\.[0-9]+@' <<<"$from") && go=${go:7:-1} && [ -n "$setup" ] &&
     ! grep -qvE "go-version: *[\"']?${go//./\\.}[\"']? *\$" <<<"$setup" ||
     { printf '%s\n' "$from" "$setup" >&2; return 1; }
+  # CI and packageManager must run the bun tag's exact x.y.z, which builds the shipped dashboard.
+  from=$(grep -Hn '^FROM oven/bun:' deploy/Dockerfile)
+  setup=$(grep -HnE 'bun-version(-file)?:' .github/workflows/ci.yml)
+  pm=$(grep -Hn '"packageManager":' package.json)
+  bun=$(grep -oE 'oven/bun:[0-9]+\.[0-9]+\.[0-9]+@' <<<"$from") && bun=${bun:9:-1} &&
+    [ -n "$setup" ] && ! grep -qvE "bun-version: *[\"']?${bun//./\\.}[\"']? *\$" <<<"$setup" &&
+    grep -qE "\"packageManager\": *\"bun@${bun//./\\.}\"" <<<"$pm" ||
+    { printf '%s\n' "$from" "$setup" "$pm" >&2; return 1; }
 }
 
 # The same stack plus compose.tls.yaml, as its own project with its own volume.
