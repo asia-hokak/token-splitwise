@@ -118,9 +118,11 @@ export function AppShell(props: ParentProps) {
     <div class='flex h-dvh min-h-0 bg-v2-background-bg-deep'>
       {/* The router turns a same-page link into a scroll only, so focus
           #content here; preventDefault makes the router skip the click. */}
+      {/* Not focus:not-sr-only: the vendored .sr-only also sets clip, which
+          that utility leaves on, so the focused link stayed invisible. */}
       <a
         href='#content'
-        class='sr-only z-50 rounded-[6px] bg-v2-background-bg-base p-2 focus:not-sr-only focus:absolute focus:start-2 focus:top-2'
+        class='absolute start-2 top-2 z-50 rounded-[6px] bg-v2-background-bg-base p-2 not-focus:sr-only'
         on:click={(event) => {
           event.preventDefault()
           document.getElementById('content')?.focus()

@@ -20,6 +20,22 @@ async function dialogAndToast(page: Page) {
   await page.waitFor(`(${IN_VIEWPORT})(${FIND}("text", ${JSON.stringify(toast)}))`, `the toast "${toast}" on screen`);
 }
 
+// The first Tab on a fresh load lands on the skip link, which must then be painted, not just focused.
+async function skipLink(page: Page) {
+  await page.goto("/borrow");
+  await page.find("heading", "Borrow");
+  await page.type("\uE004");
+  await page.waitFor(
+    `(() => {
+      const a = document.activeElement;
+      if (a?.textContent.trim() !== "Skip to main content") return false;
+      const r = a.getBoundingClientRect();
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === a;
+    })()`,
+    "the focused skip link on screen",
+  );
+}
+
 async function visit(page: Page, { path, name }: { path: string; name: string }) {
   await page.click("link", name);
   await page.find("heading", name);
@@ -255,9 +271,11 @@ try {
       channel(\`\${e.effectiveDirective} blocked \${e.blockedURI || "inline"} at \${e.sourceFile}:\${e.lineNumber}\${e.sample ? \` ("\${e.sample}")\` : ""}\`))`,
     arguments: [{ type: "channel", value: { channel: "csp" } }],
   });
-  const { contexts } = await bidi.send("browsingContext.getTree", { maxDepth: 0 });
-  const page = new Page(bidi, contexts[0].context);
-  await bidi.send("browsingContext.setViewport", { context: contexts[0].context, viewport: { width: 1280, height: 900 } });
+  // A tab of our own: headless Firefox never gives its first tab focus, so :focus would match nothing there.
+  const { context } = await bidi.send("browsingContext.create", { type: "tab" });
+  await bidi.send("browsingContext.activate", { context });
+  const page = new Page(bidi, context);
+  await bidi.send("browsingContext.setViewport", { context, viewport: { width: 1280, height: 900 } });
 
   await step("load / and see the sign-in form", async () => {
     await page.goto("/");
@@ -273,6 +291,7 @@ try {
   });
   for (const route of ROUTES) await step(`visit ${route.path}`, () => visit(page, route));
   await step("open a dialog and see a toast", () => dialogAndToast(page));
+  await step("Tab once and see the skip link", () => skipLink(page));
   currentStep = "after the last step";
   await Bun.sleep(500);
   report();

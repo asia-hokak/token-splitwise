@@ -20,7 +20,8 @@ Builds <server-worktree>/src/dashboard as deploy/Dockerfile does, with Vite forc
 (bun --bun run --cwd src/dashboard build), unless --dist names an already built one, starts
 $FIREFOX headless with a fresh profile, then runs
   tests/scripts/e2e-env.sh --dashboard-dir <dist> <server-worktree> -- bun $DRIVER
-which drives Firefox over WebDriver BiDi: sign-in, every main route, one dialog, one toast.
+which drives Firefox over WebDriver BiDi: sign-in, every main route, one dialog, one toast,
+the skip link on the first Tab.
 The routes and steps are listed at the top of $DRIVER.
 
 Firefox runs with HOME, TMPDIR and every XDG_* directory inside the run's runtime dir, prefs
