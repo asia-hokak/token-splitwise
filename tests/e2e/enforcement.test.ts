@@ -10,6 +10,8 @@ import {
   borrowRows,
   call,
   chat,
+  createMockProvider,
+  createShare,
   expectFinal,
   expectNotCountedAsZero,
   expectRejected,
@@ -456,6 +458,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
   const leavesModels: [string, string, () => Partial<ShareTerms>, (p: Pair, shareId: string) => Promise<unknown>][] = [
     ["paused", "paused", () => ({}), (p, id) => changeState(p, id, "pause")],
     ["revoked", "revoked", () => ({}), (p, id) => changeState(p, id, "revoke")],
+    ["switched to ask", "active", () => ({}), (p, id) => updateShare(p, id, { approval_mode: "ask" })],
     ["expired", "expired", () => ({ ends_at: new Date(Date.now() + 3_000).toISOString() }), async () => undefined],
     ["exhausted by request_limit", "exhausted", () => ({ request_limit: 1 }), (p, id) => pricedChat(p, id)],
     [
@@ -478,6 +481,18 @@ describe.skipIf(!BASE)("share enforcement", () => {
       await enter(p, lent.share.id);
       await poll(`share status ${status}`, () => shareStatus(p, lent.share.id), (s) => s === status);
       expect(await sharedModelIds(p, lent.share.id)).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a share created as ask is active yet not in the grantee's /v1/models",
+    async () => {
+      const p = await pair();
+      const { provider } = await createMockProvider(p.lender, [PRICED_MODEL]);
+      const share = await createShare(p.lender, provider.id, p.borrower, { models: [PRICED_MODEL] }, "ask");
+      expect(share.status).toBe("active");
+      expect(await sharedModelIds(p, share.id)).toEqual([]);
     },
     TEST_TIMEOUT_MS,
   );
