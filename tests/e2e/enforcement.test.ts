@@ -42,6 +42,7 @@ import {
 
 const STOP_WITHIN_MS = 10_000;
 const HOUR_MS = 3_600_000;
+const STARTS_WITHIN_MS = 5_000;
 const PRICED_INPUT_TOKENS = 10;
 const PRICED_COST = BigInt(PRICED_INPUT_TOKENS) * INPUT_TOKEN_NANO;
 const OUTPUT_CAP = 100;
@@ -329,21 +330,18 @@ describe.skipIf(!BASE)("share enforcement", () => {
   );
 
   test(
-    "before starts_at a share is scheduled and requests get 403 share_scheduled before upstream; after it they reach upstream",
+    "before starts_at a share is scheduled and requests get 403 share_scheduled before upstream; at it the share turns active and requests reach upstream",
     async () => {
       const p = await pair();
       const mock = await mockUpstream();
       const model = "e2e-enforce-scheduled";
-      const lent = await lend(p, [model], { models: [model], starts_at: new Date(Date.now() + 3_000).toISOString() });
+      const startsAt = Date.now() + 3_000;
+      const lent = await lend(p, [model], { models: [model], starts_at: new Date(startsAt).toISOString() });
       expect(lent.share.status).toBe("scheduled");
       expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 403, "share_scheduled");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(0);
-      const after = await poll(
-        "a request past starts_at",
-        () => chat(p.borrower.key, `${lent.share.id}/${model}`),
-        (res) => res.body?.error?.code !== "share_scheduled",
-      );
-      must(after, 200, "request after starts_at");
+      await poll("share status active", () => shareStatus(p, lent.share.id), (s) => s === "active", startsAt + STARTS_WITHIN_MS - Date.now());
+      must(await chat(p.borrower.key, `${lent.share.id}/${model}`), 200, "request after starts_at");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
     },
     TEST_TIMEOUT_MS,
