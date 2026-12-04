@@ -71,7 +71,7 @@ export async function splitwise(
       {
         title: 'Settle up',
         value: settleUp,
-        description: 'Record a payment to a friend or group member',
+        description: 'Record a payment to a friend or group',
       },
       {
         title: 'Settlements',
