@@ -62,7 +62,7 @@ function MembersList({
   return (
     <div className='flex flex-col gap-4'>
       {canManage(group) && (
-        <Suspense fallback={<Skeleton className='h-8' />}>
+        <Suspense fallback={<Skeleton className='h-18 sm:h-8' />}>
           <AddMemberForm
             groupId={group.id}
             memberIds={new Set(loaded.map((member) => member.user.id))}

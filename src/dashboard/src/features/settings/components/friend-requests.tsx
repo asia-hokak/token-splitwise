@@ -85,7 +85,6 @@ function RequestList({ direction }: { direction: 'incoming' | 'outgoing' }) {
               ? 'Requests from other people appear here.'
               : 'Requests you send stay here until they answer.'
           }
-          className='py-6'
         />
       }
     >
@@ -127,7 +126,7 @@ export function FriendRequests() {
         </CardTitle>
       </CardHeader>
       <CardContent className='flex flex-col gap-6'>
-        <Suspense fallback={<Skeleton className='h-9' />}>
+        <Suspense fallback={<Skeleton className='h-18 sm:h-8' />}>
           <SendFriendRequestForm />
         </Suspense>
         <section aria-labelledby='incoming-requests' className='grid gap-2'>

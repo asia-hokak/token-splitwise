@@ -18,7 +18,6 @@ export function SessionError({ error }: ErrorComponentProps) {
   return (
     <AuthLayout>
       <ErrorState
-        className='py-4'
         title='We could not check your session.'
         description={errorMessage(error)}
         onRetry={() => void router.invalidate()}

@@ -4,6 +4,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Money, signOf } from '@/components/money'
 import { PagedSection, errorMessage } from '@/components/paged-section'
 import { StatusBadge } from '@/components/share-status'
+import { EmptyState } from '@/components/states/empty-state'
 import { ErrorState } from '@/components/states/error-state'
 import { useBorrowable } from '@/features/borrow/api'
 import { accessStatus } from '@/features/borrow/data/data'
@@ -78,11 +79,7 @@ function GroupProviders({ groupId }: { groupId: string }) {
       query={borrowable}
       loadingLabel='Loading shared providers…'
       errorTitle="Couldn't load shared providers."
-      empty={
-        <p className='text-sm text-muted-foreground'>
-          Nothing is shared in this group yet.
-        </p>
-      }
+      empty={<EmptyState title='Nothing is shared in this group yet.' />}
     >
       {(items) => (
         <ul className='flex flex-col divide-y'>

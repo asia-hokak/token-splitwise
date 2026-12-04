@@ -6,6 +6,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { PagedSection } from '@/components/paged-section'
+import { EmptyState } from '@/components/states/empty-state'
 import { useGroupMembers } from '@/features/settings/queries'
 
 function MemberList({ groupId }: { groupId: string }) {
@@ -15,7 +16,7 @@ function MemberList({ groupId }: { groupId: string }) {
       query={members}
       loadingLabel='Loading members…'
       errorTitle="Couldn't load members."
-      empty={<p className='text-sm text-muted-foreground'>No members.</p>}
+      empty={<EmptyState title='No members' />}
     >
       {(items) => (
         <ul className='flex max-h-64 flex-col gap-2 overflow-y-auto'>
