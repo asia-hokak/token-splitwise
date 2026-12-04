@@ -146,17 +146,20 @@ describe.skipIf(!BASE)("what friends and fellow group members see", () => {
   );
 
   test(
-    "every member's members list is exactly the group's members, with each one's user ref, role and joined_at",
+    "every member's members list is exactly the group's members, with each one's user ref, joined_at and role: the creator owner, every added friend member",
     async () => {
       const everyone = [host, owner, member];
+      const roleOf = (user: User) => (user === host ? "owner" : "member");
       const expected = await Promise.all(
         everyone.map(async (user) => ({
           user: { id: user.id, handle: user.handle, display_name: await displayName(user) },
-          role: must(await call("GET", `/groups/${groupId}`, { session: user.session }), 200, "get group").my_role,
+          role: roleOf(user),
           joined_at: true,
         })),
       );
-      expect(expected.filter((m) => m.role === "owner").map((m) => m.user.id)).toEqual([host.id]);
+      for (const user of everyone) {
+        expect(must(await call("GET", `/groups/${groupId}`, { session: user.session }), 200, "get group").my_role).toBe(roleOf(user));
+      }
       const byId = (a: Json, b: Json) => a.user.id.localeCompare(b.user.id);
       for (const viewer of everyone) {
         const seen = (await listed(viewer, `/groups/${groupId}/members`)).map((m: Json) => ({
