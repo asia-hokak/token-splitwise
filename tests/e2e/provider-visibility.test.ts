@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { BASE, TEST_TIMEOUT_MS, befriend, call, createMockProvider, displayName, listed, must, newUser, type Json, type User } from "./helpers";
+import { BASE, TEST_TIMEOUT_MS, befriend, call, createMockProvider, createShare, displayName, listed, must, newUser, type Json, type User } from "./helpers";
 
 const MODEL = "e2e-visibility";
 
@@ -56,9 +56,23 @@ describe.skipIf(!BASE)("what friends and fellow group members see", () => {
   );
 
   test(
-    "a groups provider is visible but not usable to a member of its group who is not the owner's friend",
+    "a groups provider is visible but not usable to a member of its group who is not the owner's friend, and hidden from the owner's friend outside it",
     async () => {
-      await expectVisibleNotUsable(member, await provider({ visibility: "groups", visible_group_ids: [groupId] }));
+      const id = await provider({ visibility: "groups", visible_group_ids: [groupId] });
+      await expectVisibleNotUsable(member, id);
+      await expectHidden(friend, id);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a private provider is visible to a friend holding a live share on it, and hidden again once that share is revoked",
+    async () => {
+      const id = await provider({ visibility: "private" });
+      const share = await createShare(owner, id, friend, { models: [MODEL] });
+      expect(await seenBy(friend, id)).not.toEqual([]);
+      must(await call("POST", `/shares/${share.id}/revoke`, { session: owner.session }), 200, "revoke share");
+      await expectHidden(friend, id);
     },
     TEST_TIMEOUT_MS,
   );
