@@ -3110,8 +3110,7 @@
 }
 
 @theme inline {
-  --font-inter: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
-  --font-manrope: 'Manrope Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);

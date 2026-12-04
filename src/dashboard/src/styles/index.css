@@ -4,7 +4,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Latin subset only; family names must match --font-* in theme.css. */
+/* Latin subset only; the family name must match --font-sans in theme.css. */
 @font-face {
   font-family: 'Inter Variable';
   font-style: normal;
@@ -14,21 +14,12 @@
     format('woff2');
 }
 
-@font-face {
-  font-family: 'Manrope Variable';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 200 800;
-  src: url('@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2')
-    format('woff2');
-}
-
 @layer base {
   * {
     @apply border-border outline-ring;
   }
   body {
-    @apply min-h-svh w-full bg-background font-inter text-foreground;
+    @apply min-h-svh w-full bg-background text-sm text-foreground;
   }
   button:not(:disabled) {
     cursor: pointer;
