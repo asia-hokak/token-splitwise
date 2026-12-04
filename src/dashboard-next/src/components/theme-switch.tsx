@@ -10,7 +10,7 @@ const modeLabels: Record<Mode, string> = {
   system: 'System',
 }
 const groups = [
-  { group: 'mono', label: 'Default' },
+  { group: 'mono', label: 'Palette' },
   { group: 'terminal', label: 'OpenCode terminal' },
   { group: 'desktop', label: 'OpenCode desktop' },
 ] as const
