@@ -102,7 +102,7 @@ type PromptCounting string
 
 // The prompt is every input token, cache reads and cache writes of any duration included.
 // Anthropic: "A request’s prompt length counts all of its input tokens, including cache
-// reads and cache writes."
+// reads and cache writes." The other vendors that count this way are quoted in seed.go.
 const PromptInputAndCache PromptCounting = "input_and_cache"
 
 // PromptTokens is false for an unknown rule or a count beyond int64.

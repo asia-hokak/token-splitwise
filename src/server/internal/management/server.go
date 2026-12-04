@@ -107,7 +107,7 @@ const shareSweepInterval = 2 * time.Second
 
 // Background work it starts stops with ctx.
 func wire(ctx context.Context, cfg config, pool *pgxpool.Pool, deps *handlerDeps) ([]api.Route, *eventHub, error) {
-	if err := ledger.LoadRateCards(ctx, pool, accounting.AnthropicRateCards()); err != nil {
+	if err := ledger.LoadRateCards(ctx, pool, accounting.SeedRateCards()); err != nil {
 		return nil, nil, err
 	}
 	sealer, err := resource.NewSealer(cfg.CredentialKey)

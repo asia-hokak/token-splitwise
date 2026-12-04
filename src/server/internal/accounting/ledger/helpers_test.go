@@ -33,7 +33,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	pool := storagetest.NewDB(t)
 	ctx := context.Background()
-	if err := ledger.LoadRateCards(ctx, pool, accounting.AnthropicRateCards()); err != nil {
+	if err := ledger.LoadRateCards(ctx, pool, accounting.SeedRateCards()); err != nil {
 		t.Fatalf("load rate cards: %v", err)
 	}
 	return &fixture{t: t, ctx: ctx, pool: pool, svc: ledger.New(pool)}

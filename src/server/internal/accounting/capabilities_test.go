@@ -24,7 +24,7 @@ func TestKnownCapabilities(t *testing.T) {
 
 func TestKnownCapabilitiesCoverOnlySeededModels(t *testing.T) {
 	seeded := map[capabilityKey]bool{}
-	for _, c := range AnthropicRateCards() {
+	for _, c := range SeedRateCards() {
 		seeded[capabilityKey{c.ProviderKind, c.Model}] = true
 	}
 	for k, c := range knownCapabilities {

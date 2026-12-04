@@ -11,7 +11,7 @@ type ModelCapabilities struct {
 
 type capabilityKey struct{ kind, model string }
 
-// The Anthropic rows are the first-party models in AnthropicRateCards, read from
+// The Anthropic rows are the first-party models in the anthropic cards, read from
 // https://platform.claude.com/docs/en/about-claude/models/overview and each model's page on
 // 2026-12-04. Tool use is from the per-model table at
 // https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview, and for

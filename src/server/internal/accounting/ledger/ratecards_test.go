@@ -66,9 +66,9 @@ func TestLoadRateCardsRejectsInvalidInputAndStoresNothing(t *testing.T) {
 func TestLoadRateCardsReloadIsNoOpAndStoredCardsPriceLikeTheSeed(t *testing.T) {
 	pool := storagetest.NewDB(t)
 	ctx := context.Background()
-	cards := accounting.AnthropicRateCards()
+	cards := accounting.SeedRateCards()
 	for range 2 {
-		if err := ledger.LoadRateCards(ctx, pool, accounting.AnthropicRateCards()); err != nil {
+		if err := ledger.LoadRateCards(ctx, pool, accounting.SeedRateCards()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -80,17 +80,49 @@ func TestLoadRateCardsReloadIsNoOpAndStoredCardsPriceLikeTheSeed(t *testing.T) {
 		t.Fatalf("rate_cards rows = %d, want %d", n, len(cards))
 	}
 
-	usage := &accounting.TokenUsage{Input: 7, Output: 11, CacheRead: 13, CacheWrite: 17, Reasoning: 19,
-		Other: map[string]int64{accounting.OtherCacheWrite1h: 23, accounting.OtherWebSearchRequests: 2}}
+	usages := []accounting.TokenUsage{
+		{Input: 7, Output: 11, Reasoning: 19},
+		{Input: 7, Output: 11, CacheRead: 13, CacheWrite: 17, Reasoning: 19, Other: map[string]int64{
+			accounting.OtherCacheWrite1h: 23, accounting.OtherCacheWrite30m: 29, accounting.OtherCacheWrite12h: 31,
+			accounting.OtherWebSearchRequests: 2}},
+		{Input: 300_000, Output: 11}, // past every seeded prompt bound
+	}
 	for _, c := range cards {
-		stored, id, err := ledger.LookupRateCard(ctx, pool, "anthropic", c.Model, afterSeed)
+		stored, id, err := ledger.LookupRateCard(ctx, pool, c.ProviderKind, c.Model, c.EffectiveFrom)
 		if err != nil || stored == nil || id == "" {
-			t.Fatalf("%s: lookup = %v, %q, %v", c.Model, stored, id, err)
+			t.Fatalf("%s %s: lookup = %v, %q, %v", c.ProviderKind, c.Model, stored, id, err)
 		}
-		want, got := accounting.Price(usage, &c), accounting.Price(usage, stored)
-		if want.Cost == nil || got.Cost == nil || *got.Cost != *want.Cost ||
-			got.Source != c.Source || got.Version != c.Version {
-			t.Fatalf("%s: stored card prices %+v, seed card %+v", c.Model, got, want)
+		for i, u := range usages {
+			want, got := accounting.Price(&u, &c), accounting.Price(&u, stored)
+			sameCost := (want.Cost == nil) == (got.Cost == nil) && (want.Cost == nil || *got.Cost == *want.Cost)
+			if (i != 1 && want.Cost == nil) || !sameCost || got.Resolution != want.Resolution || got.Tier != want.Tier ||
+				got.Source != c.Source || got.Version != c.Version {
+				t.Fatalf("%s %s, usage %d: stored card prices %+v, seed card %+v", c.ProviderKind, c.Model, i, got, want)
+			}
+		}
+	}
+}
+
+// Google: "$0.75 through December 31, 2026. $1.50 starting January 1, 2027."
+func TestSeededGemini38FlashDoublesOn20270101(t *testing.T) {
+	pool := storagetest.NewDB(t)
+	ctx := context.Background()
+	if err := ledger.LoadRateCards(ctx, pool, accounting.SeedRateCards()); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		at    time.Time
+		input string
+	}{
+		{time.Date(2026, 12, 31, 23, 59, 59, 999_999_000, time.UTC), "0.75"},
+		{time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), "1.5"},
+	} {
+		card, _, err := ledger.LookupRateCard(ctx, pool, "github_copilot", "gemini-3.8-flash", tt.at)
+		if err != nil || card == nil {
+			t.Fatalf("at %s: lookup = %v, %v", tt.at, card, err)
+		}
+		if got := accounting.FromNanos(card.RatesPerMillion[accounting.CategoryInput]).String(); got != tt.input {
+			t.Errorf("at %s: input %s per M (%s), want %s", tt.at, got, card.Version, tt.input)
 		}
 	}
 }

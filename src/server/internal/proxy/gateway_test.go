@@ -1304,8 +1304,8 @@ func TestEstimateReserveNeverUndershoots(t *testing.T) {
 
 func TestEstimateReserveAtTheHighestTierThePromptBoundAllows(t *testing.T) {
 	var haiku *accounting.RateCard
-	for _, c := range accounting.AnthropicRateCards() {
-		if c.Model == "claude-haiku-5-5" {
+	for _, c := range accounting.SeedRateCards() {
+		if c.ProviderKind == "anthropic" && c.Model == "claude-haiku-5-5" {
 			haiku = &c
 		}
 	}

@@ -129,7 +129,7 @@ func TestHandlerUsageAndBalances(t *testing.T) {
 	if unresolved["resolution"] != "unresolved_usage" {
 		t.Errorf("newest resolution = %v", unresolved["resolution"])
 	}
-	card := accounting.AnthropicRateCards()[0]
+	card := accounting.SeedRateCards()[0]
 	equalJSON(t, "cost", resolved["cost"], money("0.004"))
 	equalJSON(t, "pricing", resolved["pricing"], obj{"source": card.Source, "version": card.Version})
 	equalJSON(t, "tokens", resolved["tokens"], obj{"input": 1000, "output": 0, "cache_read": 0, "cache_write": 0,

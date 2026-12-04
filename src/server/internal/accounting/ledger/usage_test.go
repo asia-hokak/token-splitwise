@@ -69,7 +69,7 @@ func TestRecordUsagePricesAnthropicExactlyAndPostsTheCost(t *testing.T) {
 			t.Fatalf("usage = %v, %v", events, err)
 		}
 		e := events[0]
-		card := accounting.AnthropicRateCards()[0]
+		card := accounting.SeedRateCards()[0]
 		if e.ID != got.id || e.Resolution != accounting.Resolved || e.Cost == nil || e.Cost.Nanos() != want ||
 			e.Pricing == nil || e.Pricing.Source != card.Source || e.Pricing.Version != card.Version ||
 			e.Tokens == nil || e.Tokens.Input != 1234 || e.Tokens.CacheWrite != 2345 ||
