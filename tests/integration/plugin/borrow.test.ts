@@ -7,6 +7,7 @@ import {
   TEST_TIMEOUT_MS,
   call,
   createMockProvider,
+  createShare,
   friendsPair,
   lend,
   must,
@@ -68,6 +69,32 @@ describe.skipIf(!BASE)("/borrow against the server", () => {
 
       const again = await slash(pair.borrower, "borrow", [undefined]);
       expect(selectOptions(again.shown, "Shared with you").find((o) => o.title === unshared.display_name)?.footer).toBe("requested");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "Ask on an ask share that starts tomorrow creates a pending request for it",
+    async () => {
+      const own = await friendsPair();
+      const { provider } = await createMockProvider(own.lender, [PRICED_MODEL]);
+      const now = Date.now();
+      const terms = { models: [PRICED_MODEL], starts_at: new Date(now + DAY_MS).toISOString(), ends_at: new Date(now + 2 * DAY_MS).toISOString() };
+      const share = await createShare(own.lender, provider.id, own.borrower, terms, "ask");
+      expect(share.status).toBe("scheduled");
+
+      const tui = await slash(own.borrower, "borrow", [provider.display_name, "All models", "7 days", "", true]);
+      expect(selectOptions(tui.shown, "Shared with you").map((o) => o.footer)).toEqual(["scheduled, on request"]);
+      expect(tui.toasts.map((t) => t.title)).toEqual(["Request sent"]);
+
+      const outgoing = must(
+        await call("GET", "/share-requests?direction=outgoing&status=pending", { session: own.borrower.session }),
+        200,
+        "list outgoing requests",
+      ).items;
+      expect(outgoing).toHaveLength(1);
+      expect(outgoing[0].provider_id).toBe(provider.id);
+      expect(outgoing[0].terms.models).toEqual([PRICED_MODEL]);
     },
     TEST_TIMEOUT_MS,
   );
