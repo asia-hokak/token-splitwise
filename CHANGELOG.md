@@ -268,6 +268,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Dashboard:** the image now ships the SolidJS dashboard built from OpenCode's own UI
+  components and themes, in place of the React one. `src/dashboard/` holds it;
+  `THIRD_PARTY_NOTICES.md` lists the packages its bundle contains.
 - **Deploy:** `deploy/release-check.sh`'s `pinned-images` gate also fails on an unpinned
   gitleaks or shellcheck image, and unless the Dockerfile's Bun tag, CI's `bun-version` and
   `package.json`'s `packageManager` name the same version. The `dashboard` gate no longer

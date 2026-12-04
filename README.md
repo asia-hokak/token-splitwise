@@ -116,7 +116,7 @@ bash deploy/release-check.sh               # everything a release needs
 | Path | What |
 |---|---|
 | `src/server/` | Go server: the `/v1` proxy, the `/api` management API and events, and it serves the dashboard. PostgreSQL is its only store |
-| `src/dashboard/` | React dashboard (Vite, Tailwind, shadcn/ui) |
+| `src/dashboard/` | SolidJS dashboard (Vite, Tailwind) built from OpenCode's UI components and themes |
 | `src/opencode-plugin/` | OpenCode provider, commands and notifications |
 | `src/sdk/` | TypeScript client generated from `contracts/openapi.yaml` |
 | `tests/` | black-box e2e, integration, security and performance suites |
