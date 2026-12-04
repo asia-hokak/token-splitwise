@@ -10,6 +10,7 @@ import {
 import { Icon } from '@opencode/ui/icon'
 import { IconButton } from '@opencode/ui/icon-button'
 import { A, useLocation, useNavigate } from '@solidjs/router'
+import { useEventStream } from '@/hooks/use-event-stream'
 import { shortcutKeys } from '@/lib/shortcuts'
 import { AccountMenu } from './account'
 import { navItems } from './nav'
@@ -34,6 +35,7 @@ function readSidebarOpen() {
 // the page and closes on navigation.
 export function AppShell(props: ParentProps) {
   useSessionExpiryRedirect()
+  useEventStream()
   useOpenCodeTheme()
   const navigate = useNavigate()
   const location = useLocation()
