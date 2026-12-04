@@ -705,7 +705,156 @@ describe('setupProvider', () => {
   })
 })
 
+describe('model capabilities', () => {
+  const OPENCODE_DEFAULTS = {
+    capabilities: { tools: true, input: ['text', 'image'], output: ['text'] },
+    limit: { context: 200_000, output: 32_000 },
+  }
+
+  async function addedModels(data: Record<string, unknown>[]) {
+    const { ctx, added } = fakeContext()
+    const { fetchImpl } = stubFetch(() =>
+      Response.json({ object: 'list', data })
+    )
+    await setup(ctx, ENV, fetchImpl)
+    return added[0]?.models.map(({ capabilities, limit }) => ({
+      capabilities,
+      limit,
+    }))
+  }
+
+  test('maps a known model onto its tool flag, input modalities and limits', async () => {
+    expect(
+      await addedModels([
+        {
+          id: 's1/gpt-5',
+          capabilities: {
+            tools: false,
+            image_input: true,
+            context_tokens: 400_000,
+            max_output_tokens: 128_000,
+          },
+        },
+      ])
+    ).toEqual([
+      {
+        capabilities: {
+          tools: false,
+          input: ['text', 'image'],
+          output: ['text'],
+        },
+        limit: { context: 400_000, output: 128_000 },
+      },
+    ])
+  })
+
+  test('leaves image out of the input when the model takes no images', async () => {
+    expect(
+      await addedModels([
+        {
+          id: 's1/deepseek-chat',
+          capabilities: {
+            tools: true,
+            image_input: false,
+            context_tokens: 128_000,
+            max_output_tokens: 8_192,
+          },
+        },
+      ])
+    ).toEqual([
+      {
+        capabilities: { tools: true, input: ['text'], output: ['text'] },
+        limit: { context: 128_000, output: 8_192 },
+      },
+    ])
+  })
+
+  test('keeps the defaults for a model the server does not know', async () => {
+    expect(await addedModels([{ id: 's1/custom' }])).toEqual([
+      OPENCODE_DEFAULTS,
+    ])
+  })
+
+  test('keeps the default of each field the server leaves out', async () => {
+    expect(
+      await addedModels([
+        { id: 's1/a', capabilities: { context_tokens: 64_000 } },
+        { id: 's2/b', capabilities: { image_input: false } },
+        { id: 's3/c', capabilities: {} },
+      ])
+    ).toEqual([
+      { ...OPENCODE_DEFAULTS, limit: { context: 64_000, output: 32_000 } },
+      {
+        ...OPENCODE_DEFAULTS,
+        capabilities: { tools: true, input: ['text'], output: ['text'] },
+      },
+      OPENCODE_DEFAULTS,
+    ])
+  })
+
+  test('treats a bad value as absent for that field only', async () => {
+    const bad = [
+      { tools: 'false', image_input: 0, max_output_tokens: 4_096 },
+      { tools: null, image_input: 'no', context_tokens: 0 },
+      { context_tokens: -1, max_output_tokens: 1.5 },
+      { context_tokens: '128000', max_output_tokens: 2 ** 53 },
+      { context_tokens: [128_000], max_output_tokens: { n: 1 } },
+    ]
+    const models = await addedModels([
+      ...bad.map((capabilities, index) => ({
+        id: `s${index}/m`,
+        capabilities,
+      })),
+      { id: 'x/null', capabilities: null },
+      { id: 'x/array', capabilities: [true, false, 1, 1] },
+      { id: 'x/string', capabilities: 'tools' },
+    ])
+    expect(models).toEqual([
+      { ...OPENCODE_DEFAULTS, limit: { context: 200_000, output: 4_096 } },
+      ...Array.from({ length: 7 }, () => OPENCODE_DEFAULTS),
+    ])
+  })
+
+  test("reloads the provider when a model's capabilities change", async () => {
+    const { ctx, added } = fakeContext()
+    let capabilities: Record<string, unknown> = {}
+    const { fetchImpl } = stubFetch(() =>
+      Response.json({
+        object: 'list',
+        data: [{ id: 's1/gpt-5', capabilities }],
+      })
+    )
+
+    await setup(ctx, ENV, fetchImpl, 1)
+    capabilities = {
+      tools: true,
+      image_input: false,
+      context_tokens: 400_000,
+      max_output_tokens: 128_000,
+    }
+    await waitFor(() => added.length === 2)
+
+    expect(added[0]?.models[0]?.limit).toEqual(OPENCODE_DEFAULTS.limit)
+    expect(added[1]?.models[0]?.limit).toEqual({
+      context: 400_000,
+      output: 128_000,
+    })
+    expect(added[1]?.models[0]?.capabilities.input).toEqual(['text'])
+  })
+})
+
 describe('parseModelList', () => {
+  const listed = (id: string, name = id) => ({
+    id,
+    name,
+    capabilities: {
+      tools: true,
+      image_input: true,
+      context_tokens: 200_000,
+      max_output_tokens: 32_000,
+    },
+  })
+
   test('skips invalid and duplicate ids and counts them', () => {
     const result = parseModelList({
       object: 'list',
@@ -722,10 +871,7 @@ describe('parseModelList', () => {
     })
     expect(result).toEqual({
       ok: true,
-      models: [
-        { id: 'share_1/model-a', name: 'share_1/model-a' },
-        { id: 'prov_2/model-b', name: 'prov_2/model-b' },
-      ],
+      models: [listed('share_1/model-a'), listed('prov_2/model-b')],
       skipped: 6,
     })
   })
@@ -769,11 +915,8 @@ describe('parseModelList', () => {
     expect(result).toEqual({
       ok: true,
       models: [
-        {
-          id: 's1/gpt-5',
-          name: `gpt-5 · bob's Evil [2J${'x'.repeat(55)}…`,
-        },
-        { id: 's2/gpt-5', name: `gpt-5 · ${'a'.repeat(31)}…'s OpenAI` },
+        listed('s1/gpt-5', `gpt-5 · bob's Evil [2J${'x'.repeat(55)}…`),
+        listed('s2/gpt-5', `gpt-5 · ${'a'.repeat(31)}…'s OpenAI`),
       ],
       skipped: 0,
     })
@@ -796,7 +939,7 @@ describe('parseModelList', () => {
     ]
     expect(parseModelList({ object: 'list', data })).toEqual({
       ok: true,
-      models: data.map(({ id }) => ({ id, name: id })),
+      models: data.map(({ id }) => listed(id)),
       skipped: 0,
     })
   })

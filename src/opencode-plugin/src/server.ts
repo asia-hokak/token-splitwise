@@ -108,9 +108,25 @@ interface Target {
   readonly apiKey: string
 }
 
+interface Capabilities {
+  readonly tools: boolean
+  readonly image_input: boolean
+  readonly context_tokens: number
+  readonly max_output_tokens: number
+}
+
+// Same defaults as Model.Info.default in @opencode/schema, for what the server does not know.
+const DEFAULT_CAPABILITIES: Capabilities = {
+  tools: true,
+  image_input: true,
+  context_tokens: 200_000,
+  max_output_tokens: 32_000,
+}
+
 interface ListedModel {
   readonly id: string
   readonly name: string
+  readonly capabilities: Capabilities
 }
 
 type ModelList =
@@ -276,17 +292,12 @@ function sameTarget(a: Target | undefined, b: Target | undefined): boolean {
   return a?.proxyBaseUrl === b?.proxyBaseUrl && a?.apiKey === b?.apiKey
 }
 
+// Both lists come from parseModelList, so equal models serialise with the same key order.
 function sameModels(
   a: readonly ListedModel[],
   b: readonly ListedModel[]
 ): boolean {
-  return (
-    a.length === b.length &&
-    a.every(
-      (model, index) =>
-        model.id === b[index]?.id && model.name === b[index]?.name
-    )
-  )
+  return JSON.stringify(a) === JSON.stringify(b)
 }
 
 async function fetchModelList(
@@ -349,7 +360,11 @@ export function parseModelList(body: unknown): ModelList {
       MODEL_ID.test(item.id) &&
       !models.has(item.id)
     )
-      models.set(item.id, { id: item.id, name: modelName(item, item.id) })
+      models.set(item.id, {
+        id: item.id,
+        name: modelName(item, item.id),
+        capabilities: modelCapabilities(item.capabilities),
+      })
   }
   return {
     ok: true,
@@ -369,20 +384,46 @@ export function modelName(item: Record<string, unknown>, id: string): string {
   return owner === '' ? id : `${model} · ${owner}'s ${provider}`
 }
 
-// Same defaults as Model.Info.default in @opencode/schema; the proxy does not report limits.
-function toModelInfo({ id, name }: ListedModel): ModelInfo {
+function modelCapabilities(value: unknown): Capabilities {
+  const given = isRecord(value) ? value : {}
+  const flag = (key: 'tools' | 'image_input') => {
+    const field = given[key]
+    return typeof field === 'boolean' ? field : DEFAULT_CAPABILITIES[key]
+  }
+  const count = (key: 'context_tokens' | 'max_output_tokens') => {
+    const field = given[key]
+    return typeof field === 'number' && Number.isSafeInteger(field) && field > 0
+      ? field
+      : DEFAULT_CAPABILITIES[key]
+  }
+  return {
+    tools: flag('tools'),
+    image_input: flag('image_input'),
+    context_tokens: count('context_tokens'),
+    max_output_tokens: count('max_output_tokens'),
+  }
+}
+
+function toModelInfo({ id, name, capabilities }: ListedModel): ModelInfo {
   return {
     id,
     modelID: id,
     providerID: PROVIDER_ID,
     name,
-    capabilities: { tools: true, input: ['text', 'image'], output: ['text'] },
+    capabilities: {
+      tools: capabilities.tools,
+      input: capabilities.image_input ? ['text', 'image'] : ['text'],
+      output: ['text'],
+    },
     variants: [],
     time: { released: 0 },
     cost: [],
     status: 'active',
     enabled: true,
-    limit: { context: 200_000, output: 32_000 },
+    limit: {
+      context: capabilities.context_tokens,
+      output: capabilities.max_output_tokens,
+    },
   }
 }
 
