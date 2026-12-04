@@ -1041,7 +1041,9 @@ paths:
       description: |
         Models the key's owner may use now, OpenAI-compatible shape. Ids are
         `<share_id>/<model>` for a borrowed share and `<provider_id>/<model>` for a provider
-        the caller owns (own-resource use: tracked, never creates debt).
+        the caller owns (own-resource use: tracked, never creates debt). A share is listed only
+        while it is active and needs no approval: an `ask` share, or one that is paused,
+        revoked, expired, scheduled or exhausted, is not listed.
       responses:
         "200":
           description: OpenAI-style model list.
