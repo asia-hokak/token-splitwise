@@ -211,4 +211,27 @@ describe.skipIf(!BASE)("/borrow against the server", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  test(
+    "Ask on an ask share with a request limit and output cap, sent without Advanced, asks for those limits",
+    async () => {
+      const own = await friendsPair();
+      const { provider } = await createMockProvider(own.lender, [PRICED_MODEL]);
+      const terms = { models: [PRICED_MODEL], ends_at: new Date(Date.now() + 7 * DAY_MS).toISOString(), request_limit: 40, max_output_tokens: 512 };
+      await createShare(own.lender, provider.id, own.borrower, terms, "ask");
+
+      const tui = await slash(own.borrower, "borrow", [provider.display_name, "All models", "7 days", "", "Send request", "", true]);
+      expect(tui.shown.find((s) => s.kind === "confirm")?.message).toEndWith("at most 40 requests, at most 512 output tokens per request?");
+      expect(tui.toasts.map((t) => t.title)).toEqual(["Request sent"]);
+
+      const incoming = must(
+        await call("GET", "/share-requests?direction=incoming&status=pending", { session: own.lender.session }),
+        200,
+        "list incoming requests",
+      ).items;
+      expect(incoming).toHaveLength(1);
+      expect(incoming[0].terms).toMatchObject({ models: [PRICED_MODEL], request_limit: 40, max_output_tokens: 512 });
+    },
+    TEST_TIMEOUT_MS,
+  );
 });
