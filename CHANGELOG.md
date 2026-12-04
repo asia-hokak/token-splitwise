@@ -105,17 +105,41 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   filter falls back to all friends and groups when its group is gone.
 - **Deploy:** `deploy/README.md` has the steps to upgrade from v0.1.3 and links here for
   what changed.
+- **Dashboard:** a theme menu in every page's header picks Light, Dark or System, and a
+  theme: Mono, the default, or one of OpenCode's 36 GUI themes, such as Catppuccin, Nord,
+  Dracula and Tokyonight, each in light and dark. OpenCode's own default theme comes first,
+  as "OpenCode", then Mono, then the rest by name. The choice is kept in the browser.
+- **Docs:** `THIRD_PARTY_NOTICES.md` carries OpenCode's MIT licence, which covers the themes
+  derived from it, and the Catppuccin, Nord and Dracula licences.
+- **Server:** `GET` and `PUT /api/me/preferences` store a user's display `theme` and `mode`.
+  Both are null until the first save, and `PUT` replaces both, either of which may be null.
+  `theme` is any id of 1 to 32 lowercase letters, digits or hyphens, not checked against a
+  list; `mode` is `light` or `dark`. With the session cookie a `PUT` needs an allowed
+  `Origin`, as other cookie writes do; a bearer token needs none. Migration `0009` adds the
+  table; a user's row is deleted with the user.
+- **OpenCode plugin:** at startup the plugin checks `TOKEN_SPLITWISE_API_KEY` with the
+  server and shows a warning toast when the server refuses it or cannot be reached, naming
+  the variable and the server but never the key. Before, borrowed models were just missing.
+  With a session token but no API key, an info toast says to set `TOKEN_SPLITWISE_API_KEY`
+  to use models shared with you.
+- **Tests and CI:** CI can be started by hand on any branch with
+  `gh workflow run CI --ref <branch>`, and the `docker` job lints `deploy/*.sh` and
+  `tests/scripts/*.sh` with shellcheck, pinned by digest.
 
 ### Changed
 
 - **Deploy:** `deploy/release-check.sh`'s `pinned-images` gate also fails on an unpinned
-  gitleaks image, and unless the Dockerfile's Bun tag, CI's `bun-version` and
+  gitleaks or shellcheck image, and unless the Dockerfile's Bun tag, CI's `bun-version` and
   `package.json`'s `packageManager` name the same version. The `dashboard` gate no longer
   re-checks the API 404 body, which the black-box suite covers.
 - **Docs:** `docs/releasing.md` tags a release only after CI passes, on the exact commit CI
-  checked, and holds the one list of release-check gates and prerequisites. There is one
+  checked, and holds the one list of release-check gates and prerequisites. A release is now
+  a merge of `main` into `stable`, which holds every release tag, instead of a
+  `release/vX.Y` branch, and a hotfix branches from the released tag. There is one
   environment table, in `docs/install.md`, and the README says `.env` is read only by
   Docker Compose.
+- **Docs:** the README is a short guide to running the server, using the dashboard and
+  connecting OpenCode, with links to the deployment, install, architecture and release docs.
 - **Contract:** `contracts/openapi.yaml` states more of what the server already does, and
   black-box tests pin each: `/v1/models` lists a share only while it is active and needs no
   approval; `visible_group_ids` naming a group you are not in is 400 `validation_failed`;
@@ -139,10 +163,13 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `black-box` check that fails unless all pass. The `docker` job lints the workflows with
   actionlint, pinned by digest and covered by `pinned-images`, and the `go` job's Postgres
   service health check connects over TCP. Two workflow steps no longer let `export` hide a
-  failed command.
+  failed command. Each shard runs two gate runs at once, about halving the job;
+  `deploy/release-check.sh` still runs one at a time. CI runs on pushes and pull requests to
+  `main` and `stable` instead of `main` and `release/**`.
 - **Tests:** `tests/scripts/gate.sh` builds the server once per run instead of once per
   test file, and `GATE_SHARD=i/N` runs every Nth file of the same sorted list (`--list`
-  prints it), for splitting the black-box suite across CI jobs.
+  prints it), for splitting the black-box suite across CI jobs. `GATE_JOBS` sets how many
+  runs go at once, 2 by default, and shorter waits make the suites faster.
 - **Server, notifications:** "New share" says when a scheduled share starts
   (`…, starting YYYY-MM-DD HH:MM UTC.`), or, for a share that needs approval, to ask for
   access with `/borrow` or on the Borrow page; the approval wording wins when both apply. A
@@ -201,8 +228,24 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Server, proxy:** `/v1` error messages, including those in stream error events and the
   401 for a missing or invalid API key, 429 `rate_limited` and 500 `internal`, are plain
   sentences that say what to do next. The 429 `rate_limited` says the limit is for the whole
-  account, since all of a user's API keys share it. Error codes, statuses and headers are
-  unchanged, and the management API keeps its wording.
+  account, since all of a user's API keys share it. A revoked, expired or used-up share, a
+  model with no known price, and a stream stopped for one of these name one next step: pick
+  another model, ask again with `/borrow`, or ask the lender. The invalid-key 401 says to set
+  the new key and restart the client, and `upstream_error` no longer says to try again.
+  Error codes, statuses and headers are unchanged, and the management API keeps its wording.
+- **Server:** a provider `base_url` the server refuses gives the reason alone, without an
+  `invalid base_url:` prefix, and a private, local or unresolvable host reads "Use a public
+  https:// address; local or private network addresses can't be used." The two
+  `Idempotency-Key` 409s for an attempt still in progress say to wait a few seconds and check
+  before trying again, since the earlier attempt may still succeed.
+- **Server, auth:** when the server is already hashing as many passwords as it allows,
+  register, login and password change answer 503 `server_busy` with `Retry-After`, instead
+  of 429 `rate_limited`. Waiting behind another request from the same address is still 429.
+  The dashboard says "The server is busy. Try again in a few seconds."
+- **Server, Dashboard, Docs:** sessions last 60 days instead of 14, and are still not
+  extended on use. Connect OpenCode and `docs/install.md` say so.
+- **Dashboard:** Mono (black and white) is the default theme instead of Catppuccin Latte and
+  Mocha, which stay in the theme menu as Catppuccin.
 - **Server, notifications:** `/api/events` delivers each notification at least once: one can
   arrive up to 10 seconds out of id order, and after a reconnect one already received can
   arrive again. Clients deduplicate by notification id, as the dashboard and the OpenCode
@@ -236,7 +279,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Dashboard:** Activity reads "Ana used your provider" instead of "Ana used You's provider".
 - **OpenCode plugin:** the toast after sharing with a group from `/lend` starts "Group …".
-- **Docs:** the README's Getting started makes `.env` readable only by its owner.
+- **Docs:** the README's setup makes `.env` readable only by its owner.
 - **Server:** a provider's `display_name` or a model id that is only whitespace is 400
   `validation_failed`, like other names. Before, it was stored and showed blank in `/borrow`
   and notices.
@@ -381,6 +424,40 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gap are toasted; repeats from the replay are dropped by id. Before, the new stream started
   live: those notifications were never toasted, though the refetch on reopen still listed
   them, so none were lost or shown twice. A stream that had received none still starts live.
+- **Server, proxy:** a USD-limited share with money left, but less than a request could
+  cost, refuses it with "This share has less left than this request could cost; ask the
+  lender to raise the limit, or set a lower max_tokens." Before, it said "This share's limit
+  is used up." while `/borrow` still showed money left. It is still 402 `limit_exhausted`
+  with the same headers.
+- **Dashboard:** errors say what happened in plain words: "Can't reach the server. Check
+  your connection and try again." when no answer came, "The server hit a problem. Try again
+  in a moment." for a server error, and what to do about something that no longer exists,
+  instead of "Failed to fetch", the server's raw text or "not found". Sign-out and the
+  session error screen mention the connection only when that is the cause, and an expired
+  session during an action gets one toast.
+- **Dashboard:** offline, an action fails at once with "Can't reach the server" instead of
+  spinning forever, and a failed action shows its error without first waiting for the
+  lists to refresh, which took about 3 seconds offline.
+- **Dashboard:** sign-in and sign-up from an address the server does not allow say to open
+  Token Splitwise at its configured address. Asking for a share that is gone names its owner
+  and provider. Removing a friend, API key, provider or group member that is already gone,
+  or leaving a group you are no longer in, counts as done. Adding a member who unfriended
+  you, or sending a friend request to your own handle, says why on the field. A deleted
+  group's page drops a Try again that cannot work. Field errors read "USD limit", "Base
+  URL", "Group" and "Friend or group" instead of the server's field names.
+- **Dashboard:** after three refused event streams in a row while the server still answers,
+  for example with too many tabs open, a toast says "Live updates are paused. Close other
+  Token Splitwise tabs or reload this one." Before, the tab kept reconnecting and silently
+  got no live updates.
+- **Dashboard:** on a plain-http address other than `localhost` or a loopback IP, where the
+  browser drops the session cookie, sign-in and sign-up say "This address isn't secure
+  (plain http), so your browser can't keep you signed in. Open Token Splitwise over https."
+  Before, signing in seemed to work and then said the session had expired. A new account's
+  toast there adds "Sign in over https to use it." When the server refuses the address
+  itself, only that error shows.
+- **Dashboard:** a table too wide for the screen, such as on a phone, shows a fade at its
+  edge and "Scroll for more" until scrolled to the end, and can be scrolled from the
+  keyboard. A table that fits is unchanged.
 
 ### Security
 
@@ -395,7 +472,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `TS_CREDENTIAL_ENCRYPTION_KEY` empty, so Compose refuses to start until they are set.
   Before, a copied template initialised the database volume with the password `CHANGE_ME`.
 - **Server:** a user may have at most 4 requests waiting on an `Idempotency-Key` whose first
-  request is still running; one more gets 409 `conflict` at once, saying to retry later.
+  request is still running; one more gets 409 `conflict` at once, saying to wait and check.
   Before, any number could wait, each polling the database, so one user could tie up the
   server's database connections.
 - **Deploy:** the Docker build context leaves out `.env` files, `*.key` and `*.pem` files,
