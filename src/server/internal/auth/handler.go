@@ -3,7 +3,9 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
@@ -61,8 +63,11 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	// Before ServiceError: errTooManyAPIKeys wraps errConflict.
 	case errors.Is(err, errTooManyAPIKeys):
 		api.Error(w, http.StatusConflict, "conflict", fmt.Sprintf("you already have %d active API keys; revoke one first", maxAPIKeys))
-	case errors.Is(err, errKDFBusy):
+	case errors.Is(err, errKDFIPBusy):
 		api.RateLimited(w, kdfWait)
+	case errors.Is(err, errKDFServerBusy):
+		w.Header().Set("Retry-After", strconv.Itoa(max(int(math.Ceil(kdfWait.Seconds())), 1)))
+		api.Error(w, http.StatusServiceUnavailable, "server_busy", "The server is busy; try again in a few seconds.")
 	default:
 		api.ServiceError(w, r, err, errNotFound, errConflict)
 	}

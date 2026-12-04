@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -149,13 +150,14 @@ func TestErrorMapping(t *testing.T) {
 		{errForbidden, 403, "forbidden"},
 		{errNotFound, 404, "not_found"},
 		{errConflict, 409, "conflict"},
-		{fmt.Errorf("auth: %w", errKDFBusy), 429, "rate_limited"},
+		{fmt.Errorf("auth: %w", errKDFIPBusy), 429, "rate_limited"},
+		{fmt.Errorf("auth: %w", errKDFServerBusy), 503, "server_busy"},
 		{errors.New("pq: relation users at 10.0.0.5"), 500, "internal"},
 	} {
 		rec := httptest.NewRecorder()
 		writeError(rec, httptest.NewRequest("GET", "/x", nil), tc.err)
 		wantError(t, rec, tc.status, tc.code)
-		if tc.status == 429 && rec.Header().Get("Retry-After") != "2" {
+		if (tc.status == 429 || tc.status == 503) && rec.Header().Get("Retry-After") != "2" {
 			t.Errorf("Retry-After = %q, want 2", rec.Header().Get("Retry-After"))
 		}
 		if strings.Contains(rec.Body.String(), "10.0.0.5") {
@@ -677,11 +679,31 @@ func TestPasswordRoutesRefuseWhenKDFBusy(t *testing.T) {
 	for range maxConcurrentKDF {
 		h.svc.kdfSlots <- struct{}{}
 	}
-	wantError(t, h.do(principal{}, "POST", "/auth/login", `{"handle":"alice","password":"`+testPassword+`"}`), 429, "rate_limited")
-	wantError(t, h.do(principal{}, "POST", "/auth/register",
-		`{"handle":"bob","display_name":"Bob","password":"`+testPassword+`"}`), 429, "rate_limited")
-	wantError(t, h.do(p, "POST", "/me/password",
-		`{"current_password":"`+testPassword+`","new_password":"another-password-456"}`), 429, "rate_limited")
+	for _, tc := range []struct {
+		path, body string
+		as         principal
+	}{
+		{"/auth/login", `{"handle":"alice","password":"` + testPassword + `"}`, principal{}},
+		{"/auth/register", `{"handle":"bob","display_name":"Bob","password":"` + testPassword + `"}`, principal{}},
+		{"/me/password", `{"current_password":"` + testPassword + `","new_password":"another-password-456"}`, p},
+	} {
+		wantServerBusy(t, h.do(tc.as, "POST", tc.path, tc.body))
+	}
+}
+
+func wantServerBusy(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	want(t, rec, http.StatusServiceUnavailable)
+	if secs, err := strconv.Atoi(rec.Header().Get("Retry-After")); err != nil || secs < 1 {
+		t.Fatalf("Retry-After = %q, want an integer >= 1", rec.Header().Get("Retry-After"))
+	}
+	var b struct {
+		Error struct{ Code, Message string }
+	}
+	decode(t, rec, &b)
+	if b.Error.Code != "server_busy" || b.Error.Message != "The server is busy; try again in a few seconds." {
+		t.Fatalf("error = %+v, want server_busy with the busy message", b.Error)
+	}
 }
 
 func TestPasswordRoutesAllowOneKDFPerClientIP(t *testing.T) {

@@ -67,8 +67,8 @@ func TestKDFWaitIsBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	if err := s.acquireKDF(context.Background(), "192.0.2.2"); !errors.Is(err, errKDFBusy) {
-		t.Fatalf("acquire with every slot held = %v, want errKDFBusy", err)
+	if err := s.acquireKDF(context.Background(), "192.0.2.2"); !errors.Is(err, errKDFServerBusy) {
+		t.Fatalf("acquire with every slot held = %v, want errKDFServerBusy", err)
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("waited %v for a slot", elapsed)
@@ -110,8 +110,8 @@ func TestKDFOneSlotPerClientIP(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	if err := s.acquireKDF(ctx, "192.0.2.1"); !errors.Is(err, errKDFBusy) || time.Since(start) < kdfWait {
-		t.Fatalf("acquire while the same IP never releases = %v after %v, want errKDFBusy after %v", err, time.Since(start), kdfWait)
+	if err := s.acquireKDF(ctx, "192.0.2.1"); !errors.Is(err, errKDFIPBusy) || time.Since(start) < kdfWait {
+		t.Fatalf("acquire while the same IP never releases = %v after %v, want errKDFIPBusy after %v", err, time.Since(start), kdfWait)
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()

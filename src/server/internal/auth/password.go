@@ -30,11 +30,14 @@ const (
 	maxConcurrentKDF = 4
 )
 
-// Under a flood a prompt 429 beats a queue that holds every real login until its client
-// gives up. The contract has no 503 for login or register; 429 with Retry-After fits both.
+// A flood from one address gets 429 and a full server gets 503, both promptly: a queue would
+// hold every real login until its client gives up.
 var kdfWait = 2 * time.Second
 
-var errKDFBusy = errors.New("auth: no password hashing slot free")
+var (
+	errKDFIPBusy     = errors.New("auth: this address is already hashing a password")
+	errKDFServerBusy = errors.New("auth: no password hashing slot free")
+)
 
 func hashPassword(password string) string {
 	salt := make([]byte, argonSaltLen)
@@ -107,7 +110,7 @@ func (s *Service) acquireKDF(ctx context.Context, clientIP string) error {
 	select {
 	case ip.turn <- struct{}{}:
 	case <-wait.C:
-		err = errKDFBusy
+		err = errKDFIPBusy
 	case <-ctx.Done():
 		err = ctx.Err()
 	}
@@ -119,7 +122,7 @@ func (s *Service) acquireKDF(ctx context.Context, clientIP string) error {
 	case s.kdfSlots <- struct{}{}:
 		return nil
 	case <-wait.C:
-		err = errKDFBusy
+		err = errKDFServerBusy
 	case <-ctx.Done():
 		err = ctx.Err()
 	}
