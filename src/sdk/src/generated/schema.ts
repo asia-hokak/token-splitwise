@@ -929,7 +929,7 @@ export interface components {
             credential: string;
             models: string[];
             visibility: components["schemas"]["ProviderVisibility"];
-            /** @description Required and non-empty when `visibility` is `groups`, otherwise empty or omitted. Each id is a group the owner belongs to. */
+            /** @description Required and non-empty when `visibility` is `groups`, otherwise empty or omitted. Each id must be a group the owner belongs to; any other id is 400 `validation_failed`. */
             visible_group_ids?: components["schemas"]["Id"][];
             /**
              * @description The credential is a subscription plan, not pay-per-use API access. Usage through it
@@ -945,7 +945,7 @@ export interface components {
             credential?: string;
             models?: string[];
             visibility?: components["schemas"]["ProviderVisibility"];
-            /** @description Omitted keeps the list while `visibility` stays `groups`; changing `visibility` away from `groups` clears it. See ProviderCreate. */
+            /** @description Omitted keeps the list while `visibility` stays `groups`; changing `visibility` away from `groups` clears it. Each id must be a group the owner belongs to; any other id is 400 `validation_failed`. */
             visible_group_ids?: components["schemas"]["Id"][];
             /** @description See ProviderCreate. */
             subscription?: boolean;
@@ -1043,6 +1043,7 @@ export interface components {
             share?: components["schemas"]["Share"];
             /** @description USD left on the share after `spent` and the reservations of requests in flight; never negative; absent when uncapped or not shared. */
             remaining?: components["schemas"]["Money"];
+            /** @description Your newest open (`pending` or `countered`) request on this provider: with `group_id`, one made for that group; otherwise one for yourself before one for a group. Absent when you have none. */
             pending_request_id?: components["schemas"]["Id"];
         };
         /**

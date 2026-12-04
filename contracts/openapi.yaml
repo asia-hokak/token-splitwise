@@ -1477,7 +1477,7 @@ components:
           type: array
           maxItems: 100
           items: { $ref: "#/components/schemas/Id" }
-          description: Required and non-empty when `visibility` is `groups`, otherwise empty or omitted. Each id is a group the owner belongs to.
+          description: Required and non-empty when `visibility` is `groups`, otherwise empty or omitted. Each id must be a group the owner belongs to; any other id is 400 `validation_failed`.
         subscription:
           type: boolean
           description: |
@@ -1497,7 +1497,7 @@ components:
           type: array
           maxItems: 100
           items: { $ref: "#/components/schemas/Id" }
-          description: Omitted keeps the list while `visibility` stays `groups`; changing `visibility` away from `groups` clears it. See ProviderCreate.
+          description: Omitted keeps the list while `visibility` stays `groups`; changing `visibility` away from `groups` clears it. Each id must be a group the owner belongs to; any other id is 400 `validation_failed`.
         subscription: { type: boolean, description: See ProviderCreate. }
     Provider:
       type: object
@@ -1614,7 +1614,7 @@ components:
         usable: { type: boolean, description: True only when an active share covers you now. }
         share: { $ref: "#/components/schemas/Share", description: "Your newest share on this provider that is not revoked or expired (in that group, with `group_id`), or an older one when only it is usable now. Absent when you hold none." }
         remaining: { $ref: "#/components/schemas/Money", description: USD left on the share after `spent` and the reservations of requests in flight; never negative; absent when uncapped or not shared. }
-        pending_request_id: { $ref: "#/components/schemas/Id" }
+        pending_request_id: { $ref: "#/components/schemas/Id", description: "Your newest open (`pending` or `countered`) request on this provider: with `group_id`, one made for that group; otherwise one for yourself before one for a group. Absent when you have none." }
     ShareRequestStatus:
       type: string
       enum: [pending, countered, accepted, declined, withdrawn]
