@@ -38,8 +38,10 @@ describe.skipIf(!BASE)("the plugin's notifier against the server", () => {
   let stopLender: (() => Promise<void> | undefined) | undefined;
 
   // The plugin's setup reads its config from process.env, as it does inside OpenCode.
-  const launch = (user: User, on: typeof tui) => {
+  const launch = (user: User, on: typeof tui, { withKey = true } = {}) => {
     Object.assign(process.env, envFor(user));
+    if (withKey) process.env.TOKEN_SPLITWISE_API_KEY = user.key;
+    else delete process.env.TOKEN_SPLITWISE_API_KEY;
     const stopper = plugin.setup(on.ctx);
     if (!stopper) throw new Error("the plugin did not start its notifier");
     return stopper;
@@ -75,6 +77,7 @@ describe.skipIf(!BASE)("the plugin's notifier against the server", () => {
     await within(Promise.resolve(stopLender?.()), 5_000, "the lender's notifier to stop");
     delete process.env.TOKEN_SPLITWISE_URL;
     delete process.env.TOKEN_SPLITWISE_SESSION_TOKEN;
+    delete process.env.TOKEN_SPLITWISE_API_KEY;
   });
 
   test(
@@ -164,6 +167,28 @@ describe.skipIf(!BASE)("the plugin's notifier against the server", () => {
 
       await Bun.sleep(QUIET_MS);
       expect(tui.toasts.length).toBe(requesterToasts);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "with a session token but no API key it says once how to borrow",
+    async () => {
+      const keyless = scriptedTui();
+      const stopKeyless = launch(pair.borrower, keyless, { withKey: false });
+      try {
+        await toastCount(1, keyless);
+        await Bun.sleep(QUIET_MS);
+        expect(keyless.toasts.filter((t) => t.message.includes("TOKEN_SPLITWISE_API_KEY"))).toEqual([
+          {
+            title: "Token Splitwise",
+            message: "To use models shared with you, set TOKEN_SPLITWISE_API_KEY (dashboard Settings → API keys) and restart OpenCode.",
+            variant: "info",
+          },
+        ]);
+      } finally {
+        await within(Promise.resolve(stopKeyless()), 5_000, "the keyless notifier to stop");
+      }
     },
     TEST_TIMEOUT_MS,
   );
