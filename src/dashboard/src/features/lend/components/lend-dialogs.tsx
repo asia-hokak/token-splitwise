@@ -56,8 +56,12 @@ export function LendDialogs() {
           description="Every share of this provider is revoked, borrowers' in-flight requests are cancelled and open share requests for it are declined. Usage already incurred stays billable."
           confirmLabel='Delete provider'
           onConfirm={async () => {
-            await deleteProvider.mutateAsync(dialog.provider.id)
-            toast.success(`${name} deleted.`)
+            const result = await deleteProvider.mutateAsync(dialog.provider.id)
+            toast.success(
+              result === 'gone'
+                ? `${name} was already removed.`
+                : `${name} deleted.`
+            )
           }}
         />
       )

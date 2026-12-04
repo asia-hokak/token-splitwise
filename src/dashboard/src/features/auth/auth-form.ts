@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { ApiError, type components } from '@token-splitwise/sdk'
 import type { FieldValues, Path, UseFormReturn } from 'react-hook-form'
-import { NetworkError } from '@/lib/api'
+import { NetworkError, serverBusyMessage } from '@/lib/api'
 import { formatWait } from '@/lib/format-wait'
 import { meQueryOptions, safeRedirect } from '@/lib/session'
 
@@ -19,6 +19,10 @@ export function authErrorMessage(error: unknown) {
   if (error.status === 400) {
     return 'Some details are not valid. Check them and try again.'
   }
+  if (error.status === 403) {
+    return "This server doesn't accept sign-ins from this address. Open Token Splitwise at its configured address."
+  }
+  if (error.status === 503) return serverBusyMessage
   return 'Something went wrong on our side. Try again in a moment.'
 }
 

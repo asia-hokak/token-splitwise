@@ -173,18 +173,19 @@ export function GroupDetail({
     )
   }
   if (group.isError) {
+    const gone = isStatus(group.error, 404)
     return (
       <div className='flex flex-col gap-4'>
         {backButton}
-        <ErrorState
-          title={
-            isStatus(group.error, 404)
-              ? "This group doesn't exist or you're no longer a member."
-              : "Couldn't load the group."
-          }
-          description={describeError(group.error)}
-          onRetry={() => void group.refetch()}
-        />
+        {gone ? (
+          <ErrorState title="This group doesn't exist or you're no longer a member." />
+        ) : (
+          <ErrorState
+            title="Couldn't load the group."
+            description={describeError(group.error)}
+            onRetry={() => void group.refetch()}
+          />
+        )}
       </div>
     )
   }
@@ -264,15 +265,23 @@ export function GroupDetail({
           confirmLabel={dialog.leaving ? 'Leave group' : 'Remove member'}
           destructive
           onConfirm={async () => {
-            await removeMember.mutateAsync({
+            const result = await removeMember.mutateAsync({
               userId: dialog.member.user.id,
               leaving: dialog.leaving,
             })
+            const gone = result === 'gone'
+            const name = dialog.member.user.display_name
             if (dialog.leaving) {
-              toast.success(`You left ${current.name}.`)
+              toast.success(
+                gone
+                  ? `You're no longer in ${current.name}.`
+                  : `You left ${current.name}.`
+              )
               onBack()
             } else {
-              toast.success(`Removed ${dialog.member.user.display_name}.`)
+              toast.success(
+                gone ? `${name} was already removed.` : `Removed ${name}.`
+              )
             }
           }}
         />

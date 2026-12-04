@@ -165,6 +165,32 @@ describe('sign in', () => {
     )
   })
 
+  test.each([
+    [
+      403,
+      'forbidden',
+      'request origin is not allowed',
+      "This server doesn't accept sign-ins from this address. Open Token Splitwise at its configured address.",
+    ],
+    [
+      503,
+      'server_busy',
+      'busy',
+      'The server is busy. Try again in a few seconds.',
+    ],
+  ])('a %i says what to do', async (status, code, message, expected) => {
+    routes({
+      'GET /api/me': unauthorized,
+      'POST /api/auth/login': () =>
+        Response.json({ error: { code, message } }, { status }),
+    })
+    await signInPage()
+
+    fillSignIn('alice', 'secret-password')
+
+    expect((await screen.findByRole('alert')).textContent).toBe(expected)
+  })
+
   test('a 400 with field messages lands on the fields', async () => {
     routes({
       'GET /api/me': unauthorized,
@@ -263,6 +289,30 @@ describe('sign up', () => {
     fillSignUp()
 
     await screen.findByText('That handle is already taken. Choose another one.')
+  })
+
+  test('an origin the server does not allow is explained', async () => {
+    routes({
+      'GET /api/me': unauthorized,
+      'POST /api/auth/register': () =>
+        Response.json(
+          {
+            error: {
+              code: 'forbidden',
+              message: 'request origin is not allowed',
+            },
+          },
+          { status: 403 }
+        ),
+    })
+    renderApp('/sign-up')
+    await screen.findByRole('heading', { level: 1, name: 'Create an account' })
+
+    fillSignUp()
+
+    await screen.findByText(
+      "This server doesn't accept sign-ins from this address. Open Token Splitwise at its configured address."
+    )
   })
 
   test('creates the account with a cookie session and signs in', async () => {

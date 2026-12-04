@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 type ErrorStateProps = {
   title: string
   description?: React.ReactNode
-  onRetry: () => void
+  onRetry?: () => void
   className?: string
 }
 
@@ -30,10 +30,12 @@ export function ErrorState({
           {description}
         </p>
       )}
-      <Button variant='outline' className='mt-2' onClick={onRetry}>
-        <RotateCw aria-hidden />
-        Try again
-      </Button>
+      {onRetry && (
+        <Button variant='outline' className='mt-2' onClick={onRetry}>
+          <RotateCw aria-hidden />
+          Try again
+        </Button>
+      )}
     </div>
   )
 }

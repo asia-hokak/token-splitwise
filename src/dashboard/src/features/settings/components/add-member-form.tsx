@@ -50,6 +50,10 @@ export function AddMemberForm({
     } catch (error) {
       if (isStatus(error, 409)) {
         form.setError('userId', { message: `${name} is already a member.` })
+      } else if (isStatus(error, 404)) {
+        form.setError('userId', {
+          message: `${name} is no longer your friend, so you can't add them.`,
+        })
       } else {
         toastError(error, describeError(error))
       }

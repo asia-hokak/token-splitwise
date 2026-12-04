@@ -4,6 +4,7 @@ import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 import { isStatus } from '@/lib/api'
 import { z } from '@/lib/zod'
+import { useMe } from '@/hooks/use-me'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -31,12 +32,17 @@ type FriendRequestForm = z.infer<typeof formSchema>
 
 export function SendFriendRequestForm() {
   const sendRequest = useSendFriendRequest()
+  const myHandle = useMe().data?.handle
   const form = useForm<FriendRequestForm>({
     resolver: zodResolver(formSchema),
     defaultValues: { handle: '' },
   })
 
   const onSubmit = async ({ handle }: FriendRequestForm) => {
+    if (handle === myHandle) {
+      form.setError('handle', { message: "That's your own handle." })
+      return
+    }
     try {
       await sendRequest.mutateAsync(handle)
       toast.success(`Friend request sent to @${handle}.`)

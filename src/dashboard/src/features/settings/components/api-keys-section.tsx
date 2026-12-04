@@ -124,8 +124,12 @@ export function ApiKeysSection() {
           confirmLabel='Revoke'
           destructive
           onConfirm={async () => {
-            await revokeKey.mutateAsync(revoking.id)
-            toast.success(`API key "${revoking.name}" revoked.`)
+            const result = await revokeKey.mutateAsync(revoking.id)
+            toast.success(
+              result === 'gone'
+                ? `API key "${revoking.name}" was already removed.`
+                : `API key "${revoking.name}" revoked.`
+            )
           }}
         />
       )}

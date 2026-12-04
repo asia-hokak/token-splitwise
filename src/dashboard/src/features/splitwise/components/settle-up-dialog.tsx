@@ -170,7 +170,7 @@ export function SettleUpDialog({ defaults, onClose }: SettleUpDialogProps) {
       if (!placed) {
         form.setError('root', {
           message: isStatus(error, 404)
-            ? `You can't pay ${payeeName(values.toUserId)} in this scope. Choose another group, or No group.`
+            ? `You can't pay ${payeeName(values.toUserId)} in this scope. Choose another group${values.groupId ? ', or No group' : ''}.`
             : errorMessage(error),
         })
       }

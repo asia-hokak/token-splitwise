@@ -351,6 +351,26 @@ describe('API keys', () => {
     await screen.findByText('No API keys yet')
   })
 
+  test('revoking a key that is already gone closes and says so', async () => {
+    let keys = [KEY]
+    serve({
+      'GET /api/me/api-keys': () => Response.json(page(keys)),
+      'DELETE /api/me/api-keys/k_1': () => {
+        keys = []
+        return apiError(404, 'not found')
+      },
+    })
+    renderPage(<ApiKeysSection />)
+
+    await click(await screen.findByRole('button', { name: 'Revoke Laptop' }))
+    const confirm = screen.getByRole('alertdialog', { name: 'Revoke API key?' })
+    await click(within(confirm).getByRole('button', { name: 'Revoke' }))
+
+    await screen.findByText('API key "Laptop" was already removed.')
+    expect(screen.queryByRole('alertdialog') === null).toBe(true)
+    await screen.findByText('No API keys yet')
+  })
+
   test('revoking the last key leaves focus on its tab panel, not body', async () => {
     let keys = [KEY]
     serve({
@@ -382,6 +402,8 @@ describe('API keys', () => {
     )
   })
 })
+
+const usd = (amount: string) => ({ amount, currency: 'USD' as const })
 
 describe('Friends', () => {
   const REQUEST_FROM_ANA: Schemas['FriendRequest'] = {
@@ -453,6 +475,21 @@ describe('Friends', () => {
     type(await screen.findByLabelText("Friend's handle"), 'ghost')
     await click(screen.getByRole('button', { name: 'Send request' }))
     await screen.findByText('No user has the handle @ghost.')
+  })
+
+  test('your own handle is refused on the field without sending', async () => {
+    const me = { ...ME, handle: 'mia_b' }
+    serveRequests({ 'GET /api/me': () => Response.json(me) })
+    const { queryClient } = renderPage(<FriendRequests />)
+    await act(async () => {
+      queryClient.setQueryData(['me'], me)
+    })
+
+    type(await screen.findByLabelText("Friend's handle"), 'mia_b')
+    await click(screen.getByRole('button', { name: 'Send request' }))
+
+    await screen.findByText("That's your own handle.")
+    expect(callsTo('POST', '/api/friend-requests')).toHaveLength(0)
   })
 
   test('accept and decline post the decision with no body', async () => {
@@ -535,9 +572,29 @@ describe('Friends', () => {
       )
     )
   })
-})
 
-const usd = (amount: string) => ({ amount, currency: 'USD' as const })
+  test('removing a friend who is already gone closes and says so', async () => {
+    let friends: Schemas['Friend'][] = [
+      { user: ANA, since: '2026-04-02T00:00:00Z', net: usd('0') },
+    ]
+    serve({
+      'GET /api/friends': () => Response.json(page(friends)),
+      'DELETE /api/friends/u_ana': () => {
+        friends = []
+        return apiError(404, 'not found')
+      },
+    })
+    renderPage(<FriendsList />)
+
+    await click(await screen.findByRole('button', { name: 'Remove Ana' }))
+    const confirm = screen.getByRole('alertdialog', { name: 'Remove Ana?' })
+    await click(within(confirm).getByRole('button', { name: 'Remove friend' }))
+
+    await screen.findByText('Ana was already removed.')
+    expect(screen.queryByRole('alertdialog') === null).toBe(true)
+    await screen.findByText('No friends yet')
+  })
+})
 
 describe('Groups', () => {
   function serveGroup(
@@ -796,6 +853,76 @@ describe('Groups', () => {
     )
   })
 
+  test('leaving a group you are no longer in returns to the list', async () => {
+    serveGroup(
+      { ...GROUP, my_role: 'member' },
+      {
+        'DELETE /api/groups/g_1/members/u_me': () => apiError(404, 'not found'),
+      }
+    )
+    renderPage(<GroupsSection />)
+    await openGroup('GPU pool')
+
+    await click(await screen.findByRole('button', { name: 'Leave GPU pool' }))
+    const confirm = screen.getByRole('alertdialog', { name: 'Leave GPU pool?' })
+    await click(within(confirm).getByRole('button', { name: 'Leave group' }))
+
+    await screen.findByText("You're no longer in GPU pool.")
+    await screen.findByRole('button', { name: 'Open GPU pool' })
+  })
+
+  test('removing a member who is already gone closes and says so', async () => {
+    serveGroup(GROUP, {
+      'DELETE /api/groups/g_1/members/u_bob': () => apiError(404, 'not found'),
+    })
+    renderPage(<GroupsSection />)
+    await openGroup('GPU pool')
+
+    await click(await screen.findByRole('button', { name: 'Remove Bob' }))
+    const confirm = screen.getByRole('alertdialog', { name: 'Remove Bob?' })
+    await click(within(confirm).getByRole('button', { name: 'Remove member' }))
+
+    await screen.findByText('Bob was already removed.')
+    expect(screen.queryByRole('alertdialog') === null).toBe(true)
+  })
+
+  test('adding someone who unfriended you says so on the field', async () => {
+    serveGroup(GROUP, {
+      'POST /api/groups/g_1/members': () => apiError(404, 'not found'),
+    })
+    renderPage(<GroupsSection />)
+    await openGroup('GPU pool')
+
+    const select = await screen.findByLabelText('Friend to add')
+    await waitFor(() =>
+      expect(
+        within(select).queryByRole('option', { name: /Ana/ }) !== null
+      ).toBe(true)
+    )
+    type(select, ANA.id)
+    await click(screen.getByRole('button', { name: 'Add member' }))
+
+    await waitFor(() =>
+      expect(describedText(select)).toContain(
+        "Ana is no longer your friend, so you can't add them."
+      )
+    )
+  })
+
+  test('a group that is gone says so without a retry that cannot work', async () => {
+    serveGroup(GROUP, {
+      'GET /api/groups/g_1': () => apiError(404, 'not found'),
+    })
+    renderPage(<GroupsSection />)
+    await click(await screen.findByRole('button', { name: 'Open GPU pool' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(
+      "This group doesn't exist or you're no longer a member."
+    )
+    expect(within(alert).queryByRole('button') === null).toBe(true)
+  })
+
   test('long names wrap: Groups › Group', async () => {
     serveGroup(GROUP)
     renderPage(<GroupsSection />)
@@ -917,6 +1044,27 @@ describe('Security', () => {
     expect(field('Current password').getAttribute('aria-invalid')).toBe('true')
     expect(describedText(field('Current password'))).toContain(
       'Your current password is incorrect.'
+    )
+  })
+
+  test('a busy server asks to retry in a few seconds', async () => {
+    serve({
+      'POST /api/me/password': () =>
+        Response.json(
+          { error: { code: 'server_busy', message: 'busy' } },
+          { status: 503 }
+        ),
+    })
+    renderPage(<SecurityCard />)
+    const { dialog, field } = await openPasswordDialog()
+
+    type(field('Current password'), CURRENT)
+    type(field('New password'), NEXT)
+    type(field('Confirm new password'), NEXT)
+    await click(within(dialog).getByRole('button', { name: 'Change password' }))
+
+    await within(dialog).findByText(
+      'The server is busy. Try again in a few seconds.'
     )
   })
 

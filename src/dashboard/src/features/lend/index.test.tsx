@@ -587,6 +587,29 @@ describe('Providers', () => {
     await waitFor(() => expect(api.countGets('/shares')).toBe(shareGets + 1))
   })
 
+  test('deleting a provider that is already gone closes and says so', async () => {
+    const api = serve({
+      mutate: () =>
+        Response.json(
+          { error: { code: 'not_found', message: 'not found' } },
+          { status: 404 }
+        ),
+    })
+    renderPage(<Lend />)
+
+    await table('Your providers')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Claude Team' }))
+    const dialog = await screen.findByRole('alertdialog')
+    const shareGets = api.countGets('/shares')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete provider' })
+    )
+
+    await closed('alertdialog')
+    await screen.findByText('Claude Team was already removed.')
+    await waitFor(() => expect(api.countGets('/shares')).toBe(shareGets + 1))
+  })
+
   test('deleting the last provider leaves focus on the page content, not body', async () => {
     let providers = [claude]
     serve({
@@ -707,7 +730,7 @@ describe('Shares', () => {
     const submit = within(dialog).getByRole('button', { name: 'Share' })
     fireEvent.click(submit)
     expect((await within(dialog).findByRole('alert')).textContent).toBe(
-      'The server hit a problem. Try again in a moment.'
+      'The server is busy. Try again in a few seconds.'
     )
     fireEvent.click(submit)
 

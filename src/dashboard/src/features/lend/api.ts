@@ -6,7 +6,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
-import { api } from '@/lib/api'
+import { api, removeOrGone } from '@/lib/api'
 import { PAGE_SIZE, cursorPages } from '@/lib/fetch-all-pages'
 
 type ProviderCreate = components['schemas']['ProviderCreate']
@@ -131,7 +131,7 @@ export function useDeleteProvider() {
   )
   return useMutation({
     mutationFn: (providerId: string) =>
-      unwrap(
+      removeOrGone(
         api.DELETE('/providers/{providerId}', {
           params: { path: { providerId } },
         })

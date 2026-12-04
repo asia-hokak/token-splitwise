@@ -355,7 +355,7 @@ describe('Borrow page', () => {
 
     fireEvent.click(send)
     expect((await within(dialog).findByRole('alert')).textContent).toBe(
-      'The server hit a problem. Try again in a moment.'
+      'The server is busy. Try again in a few seconds.'
     )
     fireEvent.click(send)
 
@@ -391,6 +391,31 @@ describe('Borrow page', () => {
 
     expect((await within(dialog).findByRole('alert')).textContent).toBe(
       'This request was already sent with different data. Close the dialog and try again.'
+    )
+  })
+
+  test('an Ask for a provider no longer shared says so', async () => {
+    serve({
+      borrow: () => pageResponse([askable]),
+      post: () =>
+        Response.json(
+          { error: { code: 'not_found', message: 'not found' } },
+          { status: 404 }
+        ),
+    })
+    renderPage(<Borrow />)
+
+    await sharedTable()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Ask Ana for OpenAI Pro' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Send request' })
+    )
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'Ana no longer shares OpenAI Pro with you. Close this and refresh.'
     )
   })
 

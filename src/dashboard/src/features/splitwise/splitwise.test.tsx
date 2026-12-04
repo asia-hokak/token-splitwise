@@ -593,7 +593,7 @@ describe('Settle up', () => {
     })
     submit(dialog, '12.50')
     await within(dialog).findByText(
-      'The server hit a problem. Try again in a moment.'
+      'The server is busy. Try again in a few seconds.'
     )
 
     fireEvent.click(
@@ -854,7 +854,28 @@ describe('Settle up scope', () => {
 
     const alert = await within(dialog).findByRole('alert')
     expect(alert.textContent).toBe(
-      "You can't pay Ana in this scope. Choose another group, or No group."
+      "You can't pay Ana in this scope. Choose another group."
+    )
+  })
+
+  test('a payee outside a chosen group can still be paid with No group', async () => {
+    serveScope({
+      'POST /api/settlements': () => apiError(404, 'not found'),
+    })
+    renderSplitwise()
+    fireEvent.click(await screen.findByRole('button', { name: 'Settle up' }))
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByRole('option', { name: 'Lab' })
+    fireEvent.change(field(dialog, 'Group (optional)'), {
+      target: { value: 'g_1' },
+    })
+    await within(dialog).findByRole('option', { name: 'Nia (@nia)' })
+    fireEvent.change(field(dialog, 'Paid to'), { target: { value: 'u_nia' } })
+    pay(dialog, '5')
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toBe(
+      "You can't pay Nia in this scope. Choose another group, or No group."
     )
   })
 })

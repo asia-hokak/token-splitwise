@@ -3,6 +3,7 @@ import type { components } from '@token-splitwise/sdk'
 import { LoaderCircle } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
+import { isStatus } from '@/lib/api'
 import { z } from '@/lib/zod'
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key'
 import { useReturnFocus } from '@/hooks/use-return-focus'
@@ -83,7 +84,11 @@ export function AskDialog({ borrowable, open, onOpenChange }: AskDialogProps) {
       toast.success(`Request sent to ${owner.display_name}.`)
       onOpenChange(false)
     } catch (error) {
-      form.setError('root', { message: errorMessage(error) })
+      form.setError('root', {
+        message: isStatus(error, 404)
+          ? `${owner.display_name} no longer shares ${provider.display_name} with you. Close this and refresh.`
+          : errorMessage(error),
+      })
     }
   }
 

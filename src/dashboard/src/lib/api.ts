@@ -1,4 +1,4 @@
-import { ApiError, createClient } from '@token-splitwise/sdk'
+import { ApiError, createClient, unwrap } from '@token-splitwise/sdk'
 
 // The SDK needs an absolute URL: it sends the session cookie only to that origin.
 export function resolveApiBaseUrl(
@@ -44,7 +44,22 @@ export function isStatus(error: unknown, status: number): error is ApiError {
 }
 
 export const sessionExpiredMessage = 'Your session has expired. Sign in again.'
+export const serverBusyMessage =
+  'The server is busy. Try again in a few seconds.'
 
 export function isUnauthorized(error: unknown): boolean {
   return isStatus(error, 401)
+}
+
+// A removal that finds nothing to remove already has the outcome asked for.
+export async function removeOrGone(
+  pending: Promise<{ error?: unknown; response: Response }>
+): Promise<'removed' | 'gone'> {
+  try {
+    await unwrap(pending)
+    return 'removed'
+  } catch (error) {
+    if (isStatus(error, 404)) return 'gone'
+    throw error
+  }
 }

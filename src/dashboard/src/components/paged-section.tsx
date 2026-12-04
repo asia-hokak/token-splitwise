@@ -9,6 +9,7 @@ import {
   NetworkError,
   isStatus,
   isUnauthorized,
+  serverBusyMessage,
   sessionExpiredMessage,
 } from '@/lib/api'
 import { formatWait } from '@/lib/format-wait'
@@ -26,13 +27,26 @@ type PagedSectionProps<T> = {
   children: (items: T[]) => React.ReactNode
 }
 
+// Server field names that read badly once humanised.
+const fieldLabels: Record<string, string> = {
+  base_url: 'Base URL',
+  group_id: 'Group',
+  'grantee.id': 'Friend or group',
+  usd_limit: 'USD limit',
+  'usd_limit.amount': 'USD limit',
+}
+
+function fieldLabel(field: string) {
+  const name = field.replace(/[_.]/g, ' ')
+  return fieldLabels[field] ?? `${name.charAt(0).toUpperCase()}${name.slice(1)}`
+}
+
 // A validation failure's message is generic; the reasons are in its fields.
 function fieldErrors(fields: Readonly<Record<string, string>>) {
   return Object.entries(fields)
     .map(([field, message]) => {
-      const name = field.replace(/[_.]/g, ' ')
       const reason = message.replace(/\.$/, '')
-      return `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${reason}.`
+      return `${fieldLabel(field)}: ${reason}.`
     })
     .join(' ')
 }
@@ -56,6 +70,7 @@ export function errorMessage(error: unknown) {
   if (isStatus(error, 404)) {
     return 'This no longer exists or you no longer have access. Close this and refresh.'
   }
+  if (isStatus(error, 503)) return serverBusyMessage
   if (error instanceof ApiError && error.status >= 500) {
     return 'The server hit a problem. Try again in a moment.'
   }

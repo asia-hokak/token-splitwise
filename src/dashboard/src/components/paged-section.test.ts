@@ -15,7 +15,7 @@ describe('errorMessage', () => {
       }
     )
     expect(errorMessage(error)).toBe(
-      "Ends at: must be in the future. Group id: required unless you are friends with the provider's owner."
+      "Ends at: must be in the future. Group: required unless you are friends with the provider's owner."
     )
   })
 
@@ -24,7 +24,25 @@ describe('errorMessage', () => {
       base_url: 'Private addresses are not allowed.',
     })
     expect(errorMessage(error)).toBe(
-      'Base url: Private addresses are not allowed.'
+      'Base URL: Private addresses are not allowed.'
+    )
+  })
+
+  test.each([
+    ['usd_limit', 'USD limit'],
+    ['usd_limit.amount', 'USD limit'],
+    ['grantee.id', 'Friend or group'],
+    ['request_limit', 'Request limit'],
+  ])('field %p reads as %p', (field, label) => {
+    const error = new ApiError(400, 'validation_failed', 'x', {
+      [field]: 'is wrong',
+    })
+    expect(errorMessage(error)).toBe(`${label}: is wrong.`)
+  })
+
+  test('a 503 says the server is busy', () => {
+    expect(errorMessage(new ApiError(503, 'server_busy', 'busy'))).toBe(
+      'The server is busy. Try again in a few seconds.'
     )
   })
 

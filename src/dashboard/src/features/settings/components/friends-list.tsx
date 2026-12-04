@@ -104,8 +104,13 @@ export function FriendsList() {
           confirmLabel='Remove friend'
           destructive
           onConfirm={async () => {
-            await removeFriend.mutateAsync(removing.user.id)
-            toast.success(`Removed ${removing.user.display_name}.`)
+            const name = removing.user.display_name
+            const result = await removeFriend.mutateAsync(removing.user.id)
+            toast.success(
+              result === 'gone'
+                ? `${name} was already removed.`
+                : `Removed ${name}.`
+            )
           }}
         />
       )}

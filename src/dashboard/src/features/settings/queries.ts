@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { type components, unwrap } from '@token-splitwise/sdk'
-import { api } from '@/lib/api'
+import { api, removeOrGone } from '@/lib/api'
 import { PAGE_SIZE, cursorPages } from '@/lib/fetch-all-pages'
 
 export type ApiKey = components['schemas']['ApiKey']
@@ -151,7 +151,7 @@ export function useRevokeApiKey() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (keyId: string) =>
-      unwrap(
+      removeOrGone(
         api.DELETE('/me/api-keys/{keyId}', { params: { path: { keyId } } })
       ),
     onSettled: () =>
@@ -163,7 +163,9 @@ export function useRemoveFriend() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (userId: string) =>
-      unwrap(api.DELETE('/friends/{userId}', { params: { path: { userId } } })),
+      removeOrGone(
+        api.DELETE('/friends/{userId}', { params: { path: { userId } } })
+      ),
     // The server revokes shares too, so every page's data may be stale.
     onSuccess: () => queryClient.invalidateQueries(),
     onError: () =>
@@ -250,7 +252,7 @@ export function useRemoveGroupMember(groupId: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ userId }: { userId: string; leaving: boolean }) =>
-      unwrap(
+      removeOrGone(
         api.DELETE('/groups/{groupId}/members/{userId}', {
           params: { path: { groupId, userId } },
         })
