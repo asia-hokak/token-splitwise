@@ -68,8 +68,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   change, and the per-address cap on open `/api/events` streams, then key on the rightmost
   hop not in the list. From any other address, or when a hop does not parse, the header is
   ignored and the connection's address is used, as before. Empty by default; an entry that
-  is not an IP or CIDR stops the server at startup. `deploy/README.md` says which address to
-  set under Compose.
+  is not an IP or CIDR, or a `/0` range such as `0.0.0.0/0` or `::/0` that would let any
+  client forge the header, stops the server at startup. `deploy/README.md` says which
+  address to set under Compose.
 - **Server:** when `TS_PUBLIC_URL` is `http://` on a host other than `localhost` or a
   loopback IP, the server logs a startup warning that browsers drop the `Secure` session
   cookie there, so nobody can sign in.
@@ -77,6 +78,18 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that `db` publishes no port and joins only internal networks, with and without
   `deploy/compose.tls.yaml`, and a `backup-restore` gate, which registers a user, dumps,
   deletes the volume, restores and signs that user in. The script now needs `jq`.
+- **Deploy:** `deploy/release-check.sh` adds four gates: `compose-services` (Compose
+  deploys only `db` and `server`), `dashboard` (the server serves the compiled dashboard),
+  `tls` (HTTPS through `deploy/compose.tls.yaml`), and `pinned-images` (every base image and
+  every `postgres:` image reference in release-check, CI, `tests/scripts/e2e-env.sh` and
+  `docs/install.md` is pinned by digest; a missing file fails the gate too).
+- **Dashboard, OpenCode plugin:** an ask-first share the borrower must request reads "On
+  request" on Borrow and the group page, and "on request" in `/borrow`. A scheduled share
+  in `/borrow` says when it starts instead of offering to ask. Asking from a share that is
+  ask-first, paused or expired starts from that share's models, period and USD limit.
+- **OpenCode plugin:** when OpenCode falls back from a configured Token Splitwise model that
+  is not available yet, a toast says so once per session, naming the model and its lender
+  and how to switch back in `/models`. It cannot stop that first request.
 - **Tests and CI:** CI checks that the SDK's generated types match `contracts/openapi.yaml`
   (`check:generated`) and validates `deploy/compose.tls.yaml` with `docker compose config`.
 - **Server, Dashboard, OpenCode plugin:** a balance left after an unfriend, a group leave or
@@ -91,6 +104,35 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Server, notifications:** "New share" says when a scheduled share starts
+  (`…, starting YYYY-MM-DD HH:MM UTC.`), or, for a share that needs approval, to ask for
+  access with `/borrow` or on the Borrow page; the approval wording wins when both apply. A
+  new `share_changed` "Share started" tells the grantees once when a scheduled share becomes
+  active, by the sweep, an admitted request or a terms change. "Share updated" says when a
+  lender switches a share to approve each request. The `share_request` notice names the
+  requester and the provider.
+- **Server, proxy:** `/v1`'s 403 `share_scheduled` gives the start time, and 403
+  `share_requires_approval` says to ask with `/borrow` in OpenCode or on the dashboard's
+  Borrow page.
+- **Server:** `GET /borrow?group_id=` for a group you are not in is 404 `not_found` instead of
+  an empty list, and `POST /share-requests` with a `group_id` the provider is not visible
+  through is 404 `not_found` instead of being accepted. `via` in `/borrow` names what makes
+  the provider visible: the filtered group, a group share's group, your friendship with the
+  owner only when a direct share or `friends` visibility applies, or else a visible group.
+- **Contract:** `contracts/openapi.yaml` now states behaviour it left open: who each
+  visibility reaches, `visible_group_ids` rules, `Borrowable.share` and `requests_used`, that
+  a request's own `max_tokens` and `max_completion_tokens` are replaced by its output cap,
+  that accepting a request creates a new auto share starting at acceptance if no start was
+  set, that `Idempotency-Key` replays only a 2xx, that lists are ordered by when rows were
+  recorded, that a group owner cannot leave (409), that paying a group member who is not a
+  friend needs `group_id` (404 otherwise), what `unresolved_count` counts, and that names
+  must not be blank.
+- **Dashboard:** Borrow drops a group filter the server says you left instead of showing an
+  error.
+- **Deploy, CI:** the image build installs packages before copying source, with a cache
+  mount, so a source-only change reuses the install step; the image's contents are
+  unchanged. The database healthcheck polls every second while it starts. CI caches bun's
+  package cache and gives the `go` and `black-box` jobs separate Go caches.
 - **Server, security:** the session cookie is now `__Host-ts_session` (Secure, `Path=/`, no
   `Domain`), so a sibling subdomain cannot plant a session cookie the server would read
   first. A `ts_session` cookie is no longer a credential: everyone signed in to the dashboard
@@ -151,6 +193,18 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Deploy:** the database healthcheck connects over TCP. Postgres's first-start setup
+  server listens only on its socket, so the old check could pass before the real server
+  was up, and the server could start against a database about to restart.
+- **Dashboard:** the model-choice error is tied to each model checkbox and focuses the
+  first; opening the mobile menu focuses the current page's link, and one Escape closes it;
+  a wrong sign-in password marks both fields invalid; a wrong current password reads "Your
+  current password is incorrect."
+- **Server, notifications:** a member removed from a group now gets a "Removed from group"
+  `share_changed` notice for each of that group's shares they lent, so their Lend page
+  refreshes. Before, only the remaining members were told.
+- **Server, notifications:** "New share" names the lender and provider:
+  `<lender> shared <provider> with you.`, plus the group suffix for a group share.
 - **Server, proxy:** a stored credential the server's key cannot decrypt, for example after a
   restore under another `TS_CREDENTIAL_ENCRYPTION_KEY`, gets 502 `credential_unavailable`
   instead of 500. Nothing is sent upstream, no usage is recorded and the reservation is
@@ -253,9 +307,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **OpenCode plugin:** a request the server rejects with 400 `validation_failed` names each
   rejected field and why, for example `group_id required unless you are friends with the
   provider's owner`, instead of `request validation failed`.
-- **OpenCode plugin:** settling up in `/splitwise` with someone who is no longer your friend
-  says to add them as a friend again on the dashboard first. Before, it said the item does
-  not exist or is not visible to you, for a person the list had just shown.
+- **OpenCode plugin:** a refused settle-up in `/splitwise` says you can no longer pay that
+  person because you are not friends and your balance with them is settled. Before, it said
+  the item does not exist or is not visible to you, for a person the list had just shown.
+- **OpenCode plugin:** notification toasts show bodies of up to 320 characters whole, so the
+  longest share notices are not cut.
 - **OpenCode plugin:** `/borrow` on a request the owner countered says they proposed
   different terms, to accept or decline in the dashboard. Before, it said you had already
   asked and would be notified of their decision.
