@@ -19,6 +19,7 @@ import {
   success,
   usd,
 } from './format'
+import { SETTINGS, SETTINGS_OPTION } from './settings'
 import type { SelectOption, Ui } from './tui'
 
 type BalanceSummary = components['schemas']['BalanceSummary']
@@ -39,8 +40,11 @@ export const LIST_LIMIT = 50
 export const AWAITING_YOU = 'Waiting for your confirmation'
 const TITLE = 'Splitwise'
 
-export async function splitwise(ui: Ui, client: ApiClient): Promise<void> {
-  const view = await ui.dialog.select<View>({
+export async function splitwise(
+  ui: Ui,
+  client: ApiClient
+): Promise<typeof SETTINGS | undefined> {
+  const view = await ui.dialog.select<View | typeof SETTINGS>({
     title: TITLE,
     options: [
       {
@@ -63,9 +67,12 @@ export async function splitwise(ui: Ui, client: ApiClient): Promise<void> {
         value: showSettlements,
         description: 'Confirm payments to you, and history',
       },
+      SETTINGS_OPTION,
     ],
   })
+  if (view === SETTINGS) return SETTINGS
   if (view !== undefined) await view(ui, client)
+  return undefined
 }
 
 async function showBalances(ui: Ui, client: ApiClient): Promise<void> {

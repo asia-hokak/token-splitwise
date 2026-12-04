@@ -38,6 +38,7 @@ interface Shown {
   readonly options?: readonly SelectOption<unknown>[]
   readonly current?: unknown
   readonly value?: string
+  readonly description?: string
 }
 
 /**
@@ -65,10 +66,11 @@ export function fakeContext(
         shown.push({ kind: 'confirm', title, message })
         return next('confirm') as boolean | undefined
       },
-      prompt: async ({ title, value }) => {
+      prompt: async ({ title, value, description }) => {
         shown.push({
           kind: 'prompt',
           title,
+          ...(description !== undefined && { description }),
           ...(value !== undefined && { value }),
         })
         return next('prompt') as string | undefined

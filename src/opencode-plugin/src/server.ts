@@ -106,7 +106,7 @@ export default {
 }
 
 const NO_KEY =
-  'TOKEN_SPLITWISE_API_KEY is not set; the Token Splitwise provider was not added'
+  'no API key is set (add one in /splitwise → Settings); the Token Splitwise provider was not added'
 const RELOAD_FAILED =
   'reloading the model list failed; retrying at the next refresh'
 
@@ -273,7 +273,9 @@ async function fetchModelList(
   }
   if (!response.ok) {
     const hint =
-      response.status === 401 ? ' (check TOKEN_SPLITWISE_API_KEY)' : ''
+      response.status === 401
+        ? ' (check the API key in /splitwise → Settings)'
+        : ''
     return {
       ok: false,
       reason: `GET /v1/models returned HTTP ${response.status}${hint}`,

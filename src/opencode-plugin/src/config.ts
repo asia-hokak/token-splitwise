@@ -1,4 +1,5 @@
 import { type ApiClient, createClient } from '@token-splitwise/sdk'
+import { CommandError } from './errors'
 import type { SavedSettings } from './settings-file'
 
 export interface Config {
@@ -51,6 +52,7 @@ const SAVED_LABELS: Labels = {
 const SUPPORTED_OPTIONS = ['serverUrl']
 const VISIBLE_ASCII = /^[\x21-\x7e]+$/
 const MAX_SECRET_LENGTH = 1024
+const REQUEST_TIMEOUT_MS = 10_000
 
 /**
  * The URL comes from the environment, then the saved settings, then option `serverUrl`; each
@@ -67,7 +69,7 @@ export function loadConfig(
     if (!SUPPORTED_OPTIONS.includes(key)) {
       return notConfigured(
         `unknown plugin option "${key}" (supported: ${SUPPORTED_OPTIONS.join(', ')}; ` +
-          'TOKEN_SPLITWISE_SESSION_TOKEN and TOKEN_SPLITWISE_API_KEY are read only from the environment)'
+          'the session token and API key are never read from opencode.json: set them in /splitwise → Settings or the environment)'
       )
     }
   }
@@ -82,7 +84,7 @@ export function loadConfig(
         : ['option', 'option serverUrl']
   const server = envUrl ?? savedUrl ?? options.serverUrl
   if (server === undefined || server === '') {
-    return notConfigured('TOKEN_SPLITWISE_URL is not set')
+    return notConfigured('no server URL is set')
   }
   const origin = parseOrigin(server, urlLabel)
   if ('error' in origin) return notConfigured(origin.error)
@@ -162,6 +164,32 @@ export function createApiClient(
     auth: { type: 'bearer', getToken: () => config.sessionToken },
     ...(fetchImpl ? { fetch: fetchImpl } : {}),
   })
+}
+
+export function serverFetch(
+  baseUrl: string,
+  fetchImpl: typeof fetch
+): typeof fetch {
+  const origin = new URL(baseUrl).origin
+  const guarded = async (input: RequestInfo | URL, init?: RequestInit) => {
+    try {
+      return await fetchImpl(input, {
+        ...init,
+        // A redirect could carry the session token or API key to another origin.
+        redirect: 'error',
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
+    } catch (error) {
+      const timedOut = error instanceof Error && error.name === 'TimeoutError'
+      throw new CommandError(
+        timedOut
+          ? `The Token Splitwise server at ${origin} did not answer within ${REQUEST_TIMEOUT_MS / 1000} s.`
+          : `Could not reach the Token Splitwise server at ${origin}.`
+      )
+    }
+  }
+  // Bun's `typeof fetch` also requires `preconnect`, which openapi-fetch never calls.
+  return guarded as unknown as typeof fetch
 }
 
 function notConfigured(reason: string): ConfigResult {

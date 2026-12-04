@@ -105,7 +105,7 @@ export function selectOptions(shown: Shown[], title: string): SelectOption<unkno
 // Runs a slash command the way OpenCode does, and fails on any error toast or unused answer.
 export async function slash(user: User, name: string, answers: Answer[]) {
   const tui = scriptedTui(answers);
-  setupCommands(tui.ctx, envFor(user), fetch);
+  setupCommands(tui.ctx, envFor(user), fetch, async () => undefined);
   const command = tui.commands().find((c) => c.slash.name === name);
   if (!command) throw new Error(`no /${name} command registered`);
   await within(command.run(), COMMAND_TIMEOUT_MS, `/${name}`);

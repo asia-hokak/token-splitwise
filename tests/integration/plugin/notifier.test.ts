@@ -176,10 +176,10 @@ describe.skipIf(!BASE)("the plugin's notifier against the server", () => {
       try {
         await toastCount(1, keyless);
         await Bun.sleep(QUIET_MS);
-        expect(keyless.toasts.filter((t) => t.message.includes("TOKEN_SPLITWISE_API_KEY"))).toEqual([
+        expect(keyless.toasts.filter((t) => t.message.includes("API key"))).toEqual([
           {
             title: "Token Splitwise",
-            message: "To use models shared with you, set TOKEN_SPLITWISE_API_KEY (dashboard Settings → API keys) and restart OpenCode.",
+            message: "To use models shared with you, add an API key in /splitwise → Settings.",
             variant: "info",
           },
         ]);

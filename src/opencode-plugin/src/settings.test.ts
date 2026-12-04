@@ -1,0 +1,525 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { chmodSync, existsSync } from 'node:fs'
+import type { ReloadResult } from './server'
+import { openSettings } from './settings'
+import { readSettings, saveSettings } from './settings-file'
+import {
+  KEY,
+  SESSION,
+  fakeContext,
+  removeDataHomes,
+  stubFetch,
+  tempDataHome,
+} from './test-support'
+
+const ORIGIN = 'https://splitwise.test'
+const NEW_KEY = `${KEY}-new`
+const NEW_SESSION = `tss_${SESSION}`
+const SECRETS = [KEY, SESSION, NEW_KEY, NEW_SESSION]
+const VISIBLE = 'Visible while you type.'
+
+afterEach(removeDataHomes)
+
+function fakeServer(down = false) {
+  return stubFetch((request) => {
+    if (down) throw new TypeError('ECONNREFUSED')
+    const path = new URL(request.url).pathname
+    const bearer = request.headers.get('Authorization')?.replace('Bearer ', '')
+    if (path === '/api/me')
+      return bearer === SESSION || bearer === NEW_SESSION
+        ? Response.json({
+            id: 'u_1',
+            handle: 'alice‮',
+            display_name: 'Alice',
+            created_at: '2026-01-01T00:00:00Z',
+          })
+        : Response.json({ error: { code: 'unauthorized' } }, { status: 401 })
+    if (path === '/v1/models')
+      return bearer === KEY || bearer === NEW_KEY
+        ? Response.json({ object: 'list', data: [] })
+        : Response.json({}, { status: 401 })
+    if (path === '/api/auth/logout') return new Response(null, { status: 204 })
+    throw new Error(`unexpected request ${path}`)
+  })
+}
+
+async function settings(
+  answers: (string | boolean | undefined)[],
+  options: {
+    env?: Record<string, string>
+    fetchImpl?: typeof fetch
+    result?: ReloadResult | undefined
+  } = {}
+) {
+  const { env = {}, fetchImpl = fakeServer().fetchImpl } = options
+  const result: ReloadResult | undefined =
+    'result' in options ? options.result : { status: 'no_key', models: 0 }
+  const tui = fakeContext([...answers, undefined])
+  let applied = 0
+  await openSettings(tui.ctx, env, fetchImpl, async () => {
+    applied++
+    return result
+  })
+  const everything = JSON.stringify({ shown: tui.shown, toasts: tui.toasts })
+  for (const secret of SECRETS) expect(everything).not.toContain(secret)
+  return { ...tui, applied: () => applied }
+}
+
+function rows(
+  shown: { options?: readonly { title: string; description?: string }[] }[]
+) {
+  return Object.fromEntries(
+    (shown[0]?.options ?? []).map((option) => [
+      option.title,
+      option.description,
+    ])
+  )
+}
+
+describe('the Settings screen', () => {
+  test('shows each value masked, with where it comes from', async () => {
+    const { env, path } = tempDataHome()
+    saveSettings(env, {
+      url: ORIGIN,
+      apiKey: KEY,
+      sessionToken: SESSION,
+      session: { handle: 'alice‮' },
+    })
+
+    const { shown } = await settings([], { env })
+
+    expect(shown[0]?.title).toBe('Token Splitwise settings')
+    expect(rows(shown)).toEqual({
+      Server: `${ORIGIN} · saved in ${path}`,
+      'API key': `tsk_test_012… · saved in ${path}`,
+      Session: `@alice · saved in ${path}`,
+      'Forget saved settings': 'Sign out and delete the settings file',
+    })
+  })
+
+  test('names the environment and the opencode.json option as sources', async () => {
+    const { env } = tempDataHome()
+    const tui = fakeContext([undefined])
+    await openSettings(
+      { ...tui.ctx, options: { serverUrl: ORIGIN } },
+      {
+        ...env,
+        TOKEN_SPLITWISE_SESSION_TOKEN: NEW_SESSION,
+        TOKEN_SPLITWISE_API_KEY: KEY.slice(0, 9),
+      },
+      fakeServer().fetchImpl,
+      async () => undefined
+    )
+
+    expect(rows(tui.shown)).toEqual({
+      Server: `${ORIGIN} · opencode.json option serverUrl`,
+      'API key': 'set · from TOKEN_SPLITWISE_API_KEY (environment)',
+      Session: 'tss_… · from TOKEN_SPLITWISE_SESSION_TOKEN (environment)',
+    })
+  })
+
+  test('says "not set" for every value when nothing is configured', async () => {
+    const { env } = tempDataHome()
+    const { shown, toasts } = await settings([], { env })
+
+    expect(rows(shown)).toEqual({
+      Server: 'not set',
+      'API key': 'not set',
+      Session: 'not set',
+    })
+    expect(toasts).toEqual([])
+  })
+
+  test('a value from the environment cannot be changed here, and says why', async () => {
+    const { env } = tempDataHome()
+    const { shown } = await settings(['Server'], {
+      env: { ...env, TOKEN_SPLITWISE_URL: ORIGIN },
+    })
+
+    expect(shown[1]).toEqual({
+      kind: 'alert',
+      title: 'Server',
+      message:
+        'TOKEN_SPLITWISE_URL is set in the environment and wins over a saved value. Change it there and restart OpenCode.',
+    })
+    expect(readSettings(env).settings).toEqual({})
+  })
+})
+
+describe('Server', () => {
+  test('saves the origin of a valid URL and applies it', async () => {
+    const { env } = tempDataHome()
+
+    const { toasts, applied } = await settings(
+      ['Server', 'http://evil.test', 'Server', ' https://splitwise.test/ '],
+      { env }
+    )
+
+    expect(toasts.map(({ message, variant }) => [variant, message])).toEqual([
+      [
+        'error',
+        'Server URL must use https (http is allowed only for localhost).',
+      ],
+      ['info', 'Saved. No API key; models from Token Splitwise are off.'],
+    ])
+    expect(readSettings(env).settings).toEqual({ url: ORIGIN })
+    expect(applied()).toBe(1)
+  })
+
+  test('prefills the saved URL, and clearing it removes it', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, { url: ORIGIN })
+
+    const { shown } = await settings(
+      [
+        'Server',
+        'Change the server',
+        undefined,
+        'Server',
+        'Clear the saved server',
+      ],
+      {
+        env,
+        result: {
+          status: 'not_configured',
+          models: 0,
+          reason: 'no server URL is set',
+        },
+      }
+    )
+
+    expect(shown.find((dialog) => dialog.kind === 'prompt')).toEqual({
+      kind: 'prompt',
+      title: 'Server URL',
+      description: 'For example https://splitwise.example.com.',
+      value: ORIGIN,
+    })
+    expect(readSettings(env).settings).toEqual({})
+  })
+
+  test('moving to another server signs out and removes the saved secrets after a confirm', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, { url: ORIGIN, apiKey: KEY, sessionToken: SESSION })
+    const { fetchImpl, requests } = fakeServer()
+
+    const { shown } = await settings(
+      [
+        'Server',
+        'Change the server',
+        'https://other.test',
+        false,
+        'Server',
+        'Change the server',
+        'https://other.test',
+        true,
+      ],
+      { env, fetchImpl }
+    )
+
+    expect(shown.filter((dialog) => dialog.kind === 'confirm')[0]).toEqual({
+      kind: 'confirm',
+      title: 'Change the server',
+      message:
+        'Changing the server removes the saved API key and session token from this computer and signs that session out. Continue?',
+    })
+    expect(requests.map((request) => [request.method, request.url])).toEqual([
+      ['POST', `${ORIGIN}/api/auth/logout`],
+    ])
+    expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
+    expect(readSettings(env).settings).toEqual({ url: 'https://other.test' })
+  })
+})
+
+describe('API key', () => {
+  test('checks a pasted key with GET /v1/models before saving it', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, { url: ORIGIN })
+    const { fetchImpl, requests } = fakeServer()
+
+    const { shown, toasts } = await settings(['API key', `  ${NEW_KEY}\n`], {
+      env,
+      fetchImpl,
+      result: { status: 'ready', models: 2 },
+    })
+
+    expect(shown[1]).toEqual({
+      kind: 'prompt',
+      title: 'Paste API key',
+      description: `Create one in the dashboard's Settings → API keys. ${VISIBLE}`,
+    })
+    expect(requests[0]?.url).toBe(`${ORIGIN}/v1/models`)
+    expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${NEW_KEY}`)
+    expect(requests[0]?.redirect).toBe('error')
+    expect(readSettings(env).settings).toEqual({ url: ORIGIN, apiKey: NEW_KEY })
+    expect(toasts).toEqual([
+      {
+        title: 'Token Splitwise',
+        message: 'Saved. Provider updated: 2 models.',
+        variant: 'success',
+      },
+    ])
+  })
+
+  test('saves nothing when the server refuses the key', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, { url: ORIGIN })
+
+    const { toasts, applied } = await settings(['API key', `${KEY}-refused`], {
+      env,
+    })
+
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'The server refused this key (HTTP 401). Nothing was saved.',
+    ])
+    expect(readSettings(env).settings).toEqual({ url: ORIGIN })
+    expect(applied()).toBe(0)
+  })
+
+  test('refuses something that is not an API key without a request', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, { url: ORIGIN })
+    const { fetchImpl, requests } = fakeServer()
+
+    const { toasts } = await settings(['API key', NEW_SESSION], {
+      env,
+      fetchImpl,
+    })
+
+    expect(requests).toEqual([])
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'API key must be a proxy API key starting with "tsk_"; create one in the dashboard.',
+    ])
+  })
+
+  test('asks before saving a key it could not check', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, { url: ORIGIN })
+    const down = fakeServer(true).fetchImpl
+
+    const { shown } = await settings(['API key', NEW_KEY, false], {
+      env,
+      fetchImpl: down,
+    })
+    expect(readSettings(env).settings).toEqual({ url: ORIGIN })
+    expect(shown[2]).toEqual({
+      kind: 'confirm',
+      title: 'Not checked',
+      message: `Could not reach the Token Splitwise server at ${ORIGIN}. Save anyway?`,
+    })
+
+    await settings(['API key', NEW_KEY, true], { env, fetchImpl: down })
+    expect(readSettings(env).settings.apiKey).toBe(NEW_KEY)
+  })
+
+  test('needs a server first', async () => {
+    const { env } = tempDataHome()
+
+    const { toasts } = await settings(['API key'], { env })
+
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'Set the server first.',
+    ])
+  })
+
+  test('saves a key for a server from the environment together with that server', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://old.test', sessionToken: SESSION })
+
+    await settings(['API key', NEW_KEY], {
+      env: { ...env, TOKEN_SPLITWISE_URL: `${ORIGIN}/` },
+    })
+
+    expect(readSettings(env).settings).toEqual({ url: ORIGIN, apiKey: NEW_KEY })
+  })
+
+  test('clears a saved key', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, { url: ORIGIN, apiKey: KEY })
+
+    const { toasts } = await settings(['API key', 'Clear the saved API key'], {
+      env,
+    })
+
+    expect(readSettings(env).settings).toEqual({ url: ORIGIN })
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'Removed the saved API key. No API key; models from Token Splitwise are off.',
+    ])
+  })
+})
+
+describe('Session', () => {
+  test('checks a pasted token with GET /api/me and keeps the handle, not an expiry', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, { url: ORIGIN })
+    const { fetchImpl, requests } = fakeServer()
+
+    const { shown } = await settings(['Session', NEW_SESSION], {
+      env,
+      fetchImpl,
+    })
+
+    expect(shown[1]).toMatchObject({
+      kind: 'prompt',
+      title: 'Paste session token',
+    })
+    expect(shown[1]?.description).toEndWith(VISIBLE)
+    expect(shown[1]).not.toHaveProperty('value')
+    expect(requests[0]?.url).toBe(`${ORIGIN}/api/me`)
+    expect(requests[0]?.headers.get('Authorization')).toBe(
+      `Bearer ${NEW_SESSION}`
+    )
+    expect(requests[0]?.redirect).toBe('error')
+    expect(readSettings(env).settings).toEqual({
+      url: ORIGIN,
+      sessionToken: NEW_SESSION,
+      session: { handle: 'alice' },
+    })
+    expect(rows(shown.slice(2)).Session).toStartWith('@alice · saved in ')
+  })
+
+  test('saves nothing when the server refuses the token', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, { url: ORIGIN })
+
+    const { toasts } = await settings(['Session', `${SESSION}-refused`], {
+      env,
+    })
+
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'The server refused this session token (HTTP 401). Nothing was saved.',
+    ])
+    expect(readSettings(env).settings).toEqual({ url: ORIGIN })
+  })
+
+  test('refuses an API key pasted as the session token without a request', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, { url: ORIGIN })
+    const { fetchImpl, requests } = fakeServer()
+
+    const { toasts } = await settings(['Session', KEY], { env, fetchImpl })
+
+    expect(requests).toEqual([])
+    expect(toasts[0]?.message).toStartWith(
+      'Session token holds a proxy API key; put it in API key'
+    )
+  })
+
+  test('signing out clears the saved token and tells the server', async () => {
+    const { env } = tempDataHome()
+    saveSettings(env, {
+      url: ORIGIN,
+      sessionToken: SESSION,
+      session: { handle: 'alice' },
+    })
+    const { fetchImpl, requests } = fakeServer()
+
+    await settings(['Session', 'Sign out and clear the saved session token'], {
+      env,
+      fetchImpl,
+    })
+
+    expect(requests.map((request) => [request.method, request.url])).toEqual([
+      ['POST', `${ORIGIN}/api/auth/logout`],
+    ])
+    expect(readSettings(env).settings).toEqual({ url: ORIGIN })
+  })
+})
+
+describe('Forget saved settings', () => {
+  test('signs out, deletes the file and applies, after a confirm', async () => {
+    const { env, path } = tempDataHome()
+    saveSettings(env, { url: ORIGIN, apiKey: KEY, sessionToken: SESSION })
+    const { fetchImpl, requests } = fakeServer()
+
+    const { shown, toasts, applied } = await settings(
+      ['Forget saved settings', true],
+      { env, fetchImpl }
+    )
+
+    expect(shown[1]).toEqual({
+      kind: 'confirm',
+      title: 'Forget saved settings',
+      message:
+        "Forget the saved server, API key and session token? A pasted API key is not revoked; revoke it in the dashboard's Settings → API keys if this computer should lose access.",
+    })
+    expect(requests.map((request) => [request.method, request.url])).toEqual([
+      ['POST', `${ORIGIN}/api/auth/logout`],
+    ])
+    expect(existsSync(path)).toBe(false)
+    expect(applied()).toBe(1)
+    expect(toasts.map((toast) => toast.message)).toEqual([
+      'Forgot the saved settings. No API key; models from Token Splitwise are off.',
+    ])
+  })
+
+  test('still forgets when the server cannot be reached', async () => {
+    const { env, path } = tempDataHome()
+    saveSettings(env, { url: ORIGIN, sessionToken: SESSION })
+
+    await settings(['Forget saved settings', true], {
+      env,
+      fetchImpl: fakeServer(true).fetchImpl,
+    })
+
+    expect(existsSync(path)).toBe(false)
+  })
+
+  test('keeps everything when not confirmed', async () => {
+    const { env, path } = tempDataHome()
+    saveSettings(env, { url: ORIGIN, sessionToken: SESSION })
+    const { fetchImpl, requests } = fakeServer()
+
+    await settings(['Forget saved settings', false], { env, fetchImpl })
+
+    expect(requests).toEqual([])
+    expect(existsSync(path)).toBe(true)
+  })
+})
+
+describe('after a change', () => {
+  test.each([
+    [
+      undefined,
+      'warning',
+      "Saved. The server half didn't answer; restart OpenCode to apply it.",
+    ],
+    [
+      {
+        status: 'ready',
+        models: 0,
+        reason: 'GET /v1/models returned HTTP 503',
+      },
+      'warning',
+      'Saved. Provider updated: 0 models (GET /v1/models returned HTTP 503).',
+    ],
+    [
+      { status: 'not_configured', models: 0, reason: 'no server URL is set' },
+      'warning',
+      'Saved. Token Splitwise is not set up: no server URL is set.',
+    ],
+  ] as const)(
+    'reports %p from the server half',
+    async (result, variant, message) => {
+      const { env } = tempDataHome()
+
+      const { toasts } = await settings(['Server', ORIGIN], { env, result })
+
+      expect(toasts).toEqual([{ title: 'Token Splitwise', message, variant }])
+    }
+  )
+
+  test('says why the settings file was ignored when the screen opens', async () => {
+    const { env, path } = tempDataHome()
+    saveSettings(env, { url: ORIGIN })
+    chmodSync(path, 0o644)
+
+    const { toasts } = await settings([], { env })
+
+    expect(toasts.map(({ message, variant }) => [variant, message])).toEqual([
+      [
+        'warning',
+        `Ignored the settings file ${path}: other users can read or change it; run "chmod 600 ${path}".`,
+      ],
+    ])
+  })
+})

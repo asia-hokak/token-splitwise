@@ -481,7 +481,7 @@ test('reports a rejected session token once and stops', async () => {
   expect(run.toasts).toHaveLength(1)
   expect(run.toasts[0]?.variant).toBe('warning')
   expect(run.toasts[0]?.message).toBe(
-    'Token Splitwise notifications stopped: the session token is invalid or expired. Get a new one from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md), set TOKEN_SPLITWISE_SESSION_TOKEN to it and restart OpenCode.'
+    'Token Splitwise notifications stopped: your session expired or was revoked. Paste a new session token in /splitwise → Settings.'
   )
   expect(run.eventRequests()).toHaveLength(1)
 })
@@ -493,7 +493,7 @@ test('reports a missing event stream once and stops instead of retrying', async 
   )
   await run.done
   expect(run.toasts.map((t) => t.message)).toEqual([
-    'Token Splitwise notifications stopped: no event stream at http://api.test. Check TOKEN_SPLITWISE_URL.',
+    'Token Splitwise notifications stopped: no event stream at http://api.test. Check the server in /splitwise → Settings.',
   ])
   expect(run.eventRequests()).toHaveLength(1)
 })
@@ -506,7 +506,7 @@ test('reports a missing session token without any request', async () => {
   await run.done
   expect(run.toasts).toHaveLength(1)
   expect(run.toasts[0]?.message).toBe(
-    'Token Splitwise notifications are off: set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md).'
+    'Token Splitwise notifications are off: paste a session token in /splitwise → Settings.'
   )
   expect(run.requests).toHaveLength(0)
 })

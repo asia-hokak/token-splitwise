@@ -231,7 +231,7 @@ describe('setupProvider', () => {
 
     expect(added[0]?.models).toEqual([])
     expect(warnSpy.mock.calls[0]?.[0]).toContain(
-      'returned HTTP 401 (check TOKEN_SPLITWISE_API_KEY)'
+      'returned HTTP 401 (check the API key in /splitwise → Settings)'
     )
   })
 
@@ -268,9 +268,7 @@ describe('setupProvider', () => {
 
     expect(requests).toHaveLength(0)
     expect(added).toHaveLength(0)
-    expect(warnSpy.mock.calls[0]?.[0]).toContain(
-      'TOKEN_SPLITWISE_API_KEY is not set'
-    )
+    expect(warnSpy.mock.calls[0]?.[0]).toContain('no API key is set')
   })
 
   test('adds nothing, fetches nothing and does not throw when misconfigured', async () => {
@@ -504,7 +502,7 @@ describe('setupProvider', () => {
     await waitFor(() => latest().length === 0)
     expect(
       warnSpy.mock.calls.filter(([line]) =>
-        String(line).includes('TOKEN_SPLITWISE_API_KEY is not set')
+        String(line).includes('no API key is set')
       )
     ).toHaveLength(2)
   })
@@ -538,7 +536,7 @@ describe('setupProvider', () => {
     expect(await rpc.reload?.()).toEqual({
       status: 'not_configured',
       models: 0,
-      reason: 'TOKEN_SPLITWISE_URL is not set',
+      reason: 'no server URL is set',
     })
 
     saveSettings(env, { url: 'https://saved.test' })
@@ -546,7 +544,7 @@ describe('setupProvider', () => {
       status: 'no_key',
       models: 0,
       reason:
-        'TOKEN_SPLITWISE_API_KEY is not set; the Token Splitwise provider was not added',
+        'no API key is set (add one in /splitwise → Settings); the Token Splitwise provider was not added',
     })
 
     updateSettings(env, { apiKey: KEY, sessionToken: SESSION })
@@ -568,7 +566,7 @@ describe('setupProvider', () => {
       status: 'ready',
       models: 0,
       reason:
-        'GET /v1/models returned HTTP 401 (check TOKEN_SPLITWISE_API_KEY)',
+        'GET /v1/models returned HTTP 401 (check the API key in /splitwise → Settings)',
     })
   })
 

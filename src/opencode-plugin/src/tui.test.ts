@@ -2,6 +2,7 @@ import { unwrap } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { chmodSync } from 'node:fs'
 import type { Config } from './config'
+import { SETTINGS } from './settings'
 import { saveSettings, updateSettings } from './settings-file'
 import {
   ENV,
@@ -18,6 +19,7 @@ import plugin, {
   type SlashCommand,
   applySettings,
   checkProxyKey,
+  openSplitwise,
   runCommand,
   setupCommands,
   startBackground,
@@ -39,7 +41,8 @@ describe('setupCommands', () => {
         keymap: { layer: (factory) => (commands = factory().commands) },
       },
       ENV,
-      fetch
+      fetch,
+      async () => undefined
     )
 
     expect(commands.map((command) => command.slash.name)).toEqual([
@@ -52,42 +55,43 @@ describe('setupCommands', () => {
 })
 
 describe('runCommand', () => {
-  test('shows one error toast and makes no request when the server URL is missing', async () => {
-    const { ctx, toasts } = fakeContext()
+  test('offers the settings, without a request, when the server URL is missing', async () => {
+    const { ctx, shown, toasts } = fakeContext([undefined])
     const { fetchImpl, requests } = stubFetch(() =>
       Response.json({ items: [] })
     )
 
-    await runCommand(ctx, {}, fetchImpl, listBorrow)
+    expect(await runCommand(ctx, {}, fetchImpl, listBorrow)).toBeUndefined()
 
     expect(requests).toHaveLength(0)
-    expect(toasts).toEqual([
+    expect(toasts).toEqual([])
+    expect(shown).toEqual([
       {
-        title: 'Token Splitwise',
-        message:
-          'Token Splitwise is not configured: TOKEN_SPLITWISE_URL is not set.',
-        variant: 'error',
+        kind: 'select',
+        title: 'Token Splitwise is not set up: no server URL is set.',
+        options: [{ title: 'Open settings', value: SETTINGS }],
+        current: SETTINGS,
       },
     ])
   })
 
-  test('asks for a session token when only the proxy key is set', async () => {
-    const { ctx, toasts } = fakeContext()
+  test('offers the settings when there is no session token', async () => {
+    const { ctx, shown } = fakeContext(['Open settings'])
     const { fetchImpl, requests } = stubFetch(() =>
       Response.json({ items: [] })
     )
 
-    await runCommand(
-      ctx,
-      { TOKEN_SPLITWISE_URL: ENV.TOKEN_SPLITWISE_URL },
-      fetchImpl,
-      listBorrow
-    )
+    expect(
+      await runCommand(
+        ctx,
+        { TOKEN_SPLITWISE_URL: ENV.TOKEN_SPLITWISE_URL },
+        fetchImpl,
+        listBorrow
+      )
+    ).toBe(SETTINGS)
 
     expect(requests).toHaveLength(0)
-    expect(toasts.map((toast) => toast.message)).toEqual([
-      'Set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md), then restart OpenCode.',
-    ])
+    expect(shown[0]?.title).toBe('Token Splitwise has no session token yet.')
   })
 
   test('sends the session as a bearer token to <server>/api without following redirects', async () => {
@@ -120,15 +124,18 @@ describe('runCommand', () => {
   })
 
   test('says why the settings file was ignored when that leaves it unconfigured', async () => {
-    const { ctx, toasts } = fakeContext()
+    const { ctx, shown, toasts } = fakeContext([undefined])
     const { env, path } = tempDataHome()
     saveSettings(env, { url: 'https://saved.test', sessionToken: SESSION })
     chmodSync(path, 0o640)
 
     await runCommand(ctx, env, fetch, listBorrow)
 
+    expect(shown[0]?.title).toBe(
+      'Token Splitwise is not set up: no server URL is set.'
+    )
     expect(toasts.map((toast) => toast.message)).toEqual([
-      `Token Splitwise is not configured: TOKEN_SPLITWISE_URL is not set. Ignored the settings file ${path}: other users can read or change it; run "chmod 600 ${path}".`,
+      `Ignored the settings file ${path}: other users can read or change it; run "chmod 600 ${path}".`,
     ])
   })
 
@@ -168,7 +175,7 @@ describe('runCommand', () => {
     await runCommand(ctx, ENV, fetchImpl, listBorrow)
 
     expect(toasts.map((toast) => toast.message)).toEqual([
-      'Your Token Splitwise session is invalid or has expired. Get a new session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md) and update TOKEN_SPLITWISE_SESSION_TOKEN, then restart OpenCode.',
+      'Your Token Splitwise session expired or was revoked. Paste a new session token in /splitwise → Settings.',
     ])
     expect(JSON.stringify(toasts)).not.toContain(SESSION)
   })
@@ -212,7 +219,7 @@ describe('checkProxyKey', () => {
       {
         title: 'Token Splitwise',
         message:
-          "The server refused TOKEN_SPLITWISE_API_KEY (HTTP 401). Create a key in the dashboard's Settings → API keys, set it, then restart OpenCode.",
+          'The server refused the Token Splitwise API key (HTTP 401). Set a new one in /splitwise → Settings.',
         variant: 'warning',
       },
     ])
@@ -231,7 +238,7 @@ describe('checkProxyKey', () => {
       {
         title: 'Token Splitwise',
         message:
-          "Token Splitwise couldn't reach https://splitwise.test to load its models. Check TOKEN_SPLITWISE_URL and that the server is running, then restart OpenCode.",
+          "Token Splitwise couldn't reach https://splitwise.test. Check the server in /splitwise → Settings and that it is running.",
         variant: 'warning',
       },
     ])
@@ -263,7 +270,7 @@ describe('checkProxyKey', () => {
       {
         title: 'Token Splitwise',
         message:
-          'To use models shared with you, set TOKEN_SPLITWISE_API_KEY (dashboard Settings → API keys) and restart OpenCode.',
+          'To use models shared with you, add an API key in /splitwise → Settings.',
         variant: 'info',
       },
     ])
@@ -477,7 +484,7 @@ describe('startBackground', () => {
     expect(toasts.map(({ message, variant }) => [variant, message])).toEqual([
       [
         'warning',
-        'Token Splitwise notifications are off: set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from Settings → API keys → Connect OpenCode in the dashboard (or see docs/install.md).',
+        'Token Splitwise notifications are off: paste a session token in /splitwise → Settings.',
       ],
       [
         'warning',
@@ -503,11 +510,11 @@ describe('startBackground', () => {
     expect(toasts.map(({ message, variant }) => [variant, message])).toEqual([
       [
         'info',
-        'To use models shared with you, set TOKEN_SPLITWISE_API_KEY (dashboard Settings → API keys) and restart OpenCode.',
+        'To use models shared with you, add an API key in /splitwise → Settings.',
       ],
       [
         'warning',
-        "The server refused TOKEN_SPLITWISE_API_KEY (HTTP 401). Create a key in the dashboard's Settings → API keys, set it, then restart OpenCode.",
+        'The server refused the Token Splitwise API key (HTTP 401). Set a new one in /splitwise → Settings.',
       ],
     ])
     const models = server.requests.filter((request) =>
@@ -583,4 +590,126 @@ describe('applySettings', () => {
       expect(restarted).toBe(true)
     }
   )
+})
+
+function meServer(respond: () => Response) {
+  return stubFetch((request) => {
+    if (new URL(request.url).pathname === '/api/me') return respond()
+    throw new Error(`unexpected request ${request.url}`)
+  })
+}
+
+const ME = {
+  id: 'u_1',
+  handle: 'alice',
+  display_name: 'Alice',
+  created_at: '2026-01-01T00:00:00Z',
+}
+
+describe('openSplitwise', () => {
+  test('opens with only Settings, highlighted, when nothing is set up', async () => {
+    const { ctx, shown } = fakeContext(['Settings'])
+    const { fetchImpl, requests } = meServer(() => Response.json(ME))
+
+    expect(await openSplitwise(ctx, {}, fetchImpl)).toBe(SETTINGS)
+
+    expect(requests).toHaveLength(0)
+    expect(shown).toEqual([
+      {
+        kind: 'select',
+        title: 'Splitwise · Not set up yet',
+        options: [
+          {
+            title: 'Settings',
+            value: SETTINGS,
+            description: 'Server, API key and session token',
+          },
+        ],
+        current: SETTINGS,
+      },
+    ])
+  })
+
+  test('checks the session with GET /api/me, then lists the items with Settings last', async () => {
+    const { ctx, shown } = fakeContext([undefined])
+    const { fetchImpl, requests } = meServer(() => Response.json(ME))
+
+    await openSplitwise(ctx, ENV, fetchImpl)
+
+    expect(requests[0]?.url).toBe('https://splitwise.test/api/me')
+    expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
+    expect(requests[0]?.redirect).toBe('error')
+    expect(shown[0]?.title).toBe('Splitwise')
+    expect(shown[0]?.options?.map((option) => option.title)).toEqual([
+      'Balances',
+      'Expenses',
+      'Settle up',
+      'Settlements',
+      'Settings',
+    ])
+  })
+
+  test.each([
+    [
+      'expired',
+      () => Response.json({}, { status: 401 }),
+      'Splitwise · Your session expired or was revoked.',
+    ],
+    [
+      'unreachable',
+      () => {
+        throw new TypeError('ECONNREFUSED')
+      },
+      'Splitwise · Could not reach the Token Splitwise server at https://splitwise.test.',
+    ],
+  ])(
+    'says why when the session is %s, with Settings first',
+    async (_name, respond, title) => {
+      const { ctx, shown, toasts } = fakeContext(['Settings'])
+
+      expect(await openSplitwise(ctx, ENV, meServer(respond).fetchImpl)).toBe(
+        SETTINGS
+      )
+
+      expect(shown[0]?.title).toBe(title)
+      expect(shown[0]?.options?.map((option) => option.title)).toEqual([
+        'Settings',
+      ])
+      expect(shown[0]?.current).toBe(SETTINGS)
+      expect(toasts).toEqual([])
+    }
+  )
+})
+
+describe('commands open the Settings screen', () => {
+  function registered(answers: (string | boolean | undefined)[]) {
+    const tui = fakeContext(answers)
+    let commands: readonly SlashCommand[] = []
+    const { env } = tempDataHome()
+    setupCommands(
+      {
+        ...tui.ctx,
+        keymap: { layer: (factory) => (commands = factory().commands) },
+      },
+      env,
+      meServer(() => Response.json(ME)).fetchImpl,
+      async () => undefined
+    )
+    const run = (name: string) =>
+      commands.find((command) => command.slash.name === name)?.run()
+    return { ...tui, run }
+  }
+
+  test.each([
+    ['splitwise', 'Settings'],
+    ['borrow', 'Open settings'],
+    ['lend', 'Open settings'],
+  ])('/%s without a session', async (name, option) => {
+    const { shown, run } = registered([option, undefined])
+
+    await run(name)
+
+    expect(shown).toHaveLength(2)
+    expect(shown[1]?.title).toBe('Token Splitwise settings')
+  })
 })

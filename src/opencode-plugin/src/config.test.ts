@@ -79,9 +79,9 @@ describe('loadConfig', () => {
   })
 
   test('is not configured without a URL, including an empty one', () => {
-    expect(reason(loadConfig({}, {}))).toBe('TOKEN_SPLITWISE_URL is not set')
+    expect(reason(loadConfig({}, {}))).toBe('no server URL is set')
     expect(reason(loadConfig({}, { TOKEN_SPLITWISE_URL: '' }))).toBe(
-      'TOKEN_SPLITWISE_URL is not set'
+      'no server URL is set'
     )
   })
 
@@ -174,7 +174,7 @@ describe('loadConfig', () => {
         )
       )
       expect(message).toContain(`unknown plugin option "${option}"`)
-      expect(message).toContain('read only from the environment')
+      expect(message).toContain('never read from opencode.json')
       expect(message).not.toContain(KEY)
     }
   )
@@ -188,7 +188,7 @@ describe('loadConfig', () => {
         )
       )
     ).toBe(
-      'unknown plugin option "dashboardUrl" (supported: serverUrl; TOKEN_SPLITWISE_SESSION_TOKEN and TOKEN_SPLITWISE_API_KEY are read only from the environment)'
+      'unknown plugin option "dashboardUrl" (supported: serverUrl; the session token and API key are never read from opencode.json: set them in /splitwise → Settings or the environment)'
     )
   })
 })

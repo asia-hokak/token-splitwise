@@ -383,6 +383,7 @@ describe('/splitwise', () => {
       'Expenses',
       'Settle up',
       'Settlements',
+      'Settings',
     ])
     expect(shown[1]).toEqual({
       kind: 'alert',

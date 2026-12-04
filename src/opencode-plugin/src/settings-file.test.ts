@@ -116,8 +116,8 @@ describe('readSettings', () => {
     ['not an object', [1], 'unsupported version'],
     ['a field of the wrong type', { version: 1, apiKey: 7 }, '"apiKey"'],
     [
-      'a session without an expiry',
-      { version: 1, session: { handle: 'alice' } },
+      'a session without a handle',
+      { version: 1, session: { expiresAt: '2027-02-01T00:00:00Z' } },
       '"session"',
     ],
   ])('ignores a file with %s and gives a reason', (_name, body, expected) => {

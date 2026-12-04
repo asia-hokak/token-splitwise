@@ -18,7 +18,8 @@ export interface SavedSettings {
   readonly url?: string
   readonly apiKey?: string
   readonly sessionToken?: string
-  readonly session?: { readonly handle: string; readonly expiresAt: string }
+  /** expiresAt only when the server gave one; GET /api/me does not. */
+  readonly session?: { readonly handle: string; readonly expiresAt?: string }
   /** The id of an API key this plugin created, so forgetting the settings can revoke it. */
   readonly createdKeyId?: string
 }
@@ -127,13 +128,13 @@ function parseSettings(body: unknown): SavedSettings | string {
   }
   const { session } = body
   if (session !== undefined) {
+    const { handle, expiresAt } = isRecord(session) ? session : {}
     if (
-      !isRecord(session) ||
-      typeof session.handle !== 'string' ||
-      typeof session.expiresAt !== 'string'
+      typeof handle !== 'string' ||
+      (expiresAt !== undefined && typeof expiresAt !== 'string')
     )
-      return 'its "session" needs a handle and an expiresAt'
-    settings.session = { handle: session.handle, expiresAt: session.expiresAt }
+      return 'its "session" needs a handle'
+    settings.session = { handle, ...(expiresAt !== undefined && { expiresAt }) }
   }
   return settings
 }

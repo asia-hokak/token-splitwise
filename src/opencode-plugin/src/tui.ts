@@ -1,19 +1,20 @@
-import type { ApiClient } from '@token-splitwise/sdk'
+import { type ApiClient, ApiError, unwrap } from '@token-splitwise/sdk'
 import { borrow } from './borrow'
 import {
   type Config,
   type ConfigResult,
   type Env,
-  SESSION_TOKEN_SOURCE,
   createApiClient,
   loadConfig,
+  serverFetch,
 } from './config'
-import { CommandError, failureMessage } from './errors'
+import { failureMessage } from './errors'
 import { isRecord } from './format'
 import { lend } from './lend'
 import { warnOnModelFallback } from './model-fallback'
 import { startNotifier } from './notifier'
 import { PROVIDER_ID, type ReloadResult, SETTINGS_RPC } from './server'
+import { type Apply, SETTINGS, SETTINGS_OPTION, openSettings } from './settings'
 import { readSettings } from './settings-file'
 import { splitwise } from './splitwise'
 
@@ -143,14 +144,17 @@ interface Saved {
   seenIds?: string[]
 }
 
-export type Command = (ui: Ui, client: ApiClient) => Promise<void>
+/** Resolves to SETTINGS when the user asked for the Settings screen. */
+export type Command = (
+  ui: Ui,
+  client: ApiClient
+) => Promise<typeof SETTINGS | undefined | void>
 
-const MISSING_SESSION_MESSAGE = `Set TOKEN_SPLITWISE_SESSION_TOKEN to a session token from ${SESSION_TOKEN_SOURCE}, then restart OpenCode.`
-const REQUEST_TIMEOUT_MS = 10_000
+const MISSING_SESSION_MESSAGE = 'Token Splitwise has no session token yet.'
 const KEY_REFUSED_MESSAGE =
-  "The server refused TOKEN_SPLITWISE_API_KEY (HTTP 401). Create a key in the dashboard's Settings → API keys, set it, then restart OpenCode."
+  'The server refused the Token Splitwise API key (HTTP 401). Set a new one in /splitwise → Settings.'
 const MISSING_KEY_MESSAGE =
-  'To use models shared with you, set TOKEN_SPLITWISE_API_KEY (dashboard Settings → API keys) and restart OpenCode.'
+  'To use models shared with you, add an API key in /splitwise → Settings.'
 
 export interface Background {
   restart(): Promise<void>
@@ -160,8 +164,9 @@ export interface Background {
 export default {
   id: PROVIDER_ID,
   setup(ctx: TuiContext) {
-    setupCommands(ctx, process.env, fetch)
-    return startBackground(ctx, process.env, fetch).stop
+    const background = startBackground(ctx, process.env, fetch)
+    setupCommands(ctx, process.env, fetch, () => applySettings(ctx, background))
+    return background.stop
   },
 }
 
@@ -266,10 +271,16 @@ function parseReloadResult(answer: unknown): ReloadResult | undefined {
 export function setupCommands(
   ctx: TuiContext,
   env: Env,
-  fetchImpl: typeof fetch
+  fetchImpl: typeof fetch,
+  apply: Apply
 ): void {
-  const run = (command: Command) => () =>
-    runCommand(ctx, env, fetchImpl, command)
+  const settingsAfter =
+    (open: () => Promise<typeof SETTINGS | undefined | void>) => async () => {
+      if ((await open()) === SETTINGS)
+        await openSettings(ctx, env, fetchImpl, apply)
+    }
+  const run = (command: Command) =>
+    settingsAfter(() => runCommand(ctx, env, fetchImpl, command))
   const commands: SlashCommand[] = [
     {
       id: 'token-splitwise.borrow',
@@ -287,42 +298,85 @@ export function setupCommands(
       id: 'token-splitwise.splitwise',
       title: 'Splitwise: balances, expenses and settle up',
       slash: { name: 'splitwise' },
-      run: run(splitwise),
+      run: settingsAfter(() => openSplitwise(ctx, env, fetchImpl)),
     },
   ]
   // "base" mode is inactive while the prompt has focus, so slash completion would miss the commands.
   ctx.keymap.layer(() => ({ mode: 'global', commands }))
 }
 
-/** Never rejects: every failure becomes one error toast. */
+/** Never rejects: every failure becomes one error toast. Without a session it offers the settings. */
 export async function runCommand(
   ctx: TuiContext,
   env: Env,
   fetchImpl: typeof fetch,
   command: Command
-): Promise<void> {
-  const { loaded, notes } = loadTuiConfig(ctx, env)
-  const explained = (message: string) => [message, ...notes].join(' ')
-  if (loaded.status === 'not_configured') {
-    showError(
-      ctx.ui,
-      explained(`Token Splitwise is not configured: ${loaded.reason}.`)
-    )
-    return
-  }
-  const { config } = loaded
-  if (config.sessionToken === undefined) {
-    showError(ctx.ui, explained(MISSING_SESSION_MESSAGE))
-    return
-  }
+): Promise<typeof SETTINGS | undefined | void> {
+  const connected = connect(ctx, env, fetchImpl)
   try {
-    await command(
-      ctx.ui,
-      createApiClient(config, serverFetch(config.apiBaseUrl, fetchImpl))
-    )
+    if (typeof connected === 'string')
+      return await offerSettings(ctx.ui, connected, {
+        title: 'Open settings',
+        value: SETTINGS,
+      })
+    return await command(ctx.ui, connected)
   } catch (error) {
     showError(ctx.ui, failureMessage(error))
   }
+}
+
+/** Always opens: without a working session, its only item is Settings. */
+export async function openSplitwise(
+  ctx: TuiContext,
+  env: Env,
+  fetchImpl: typeof fetch
+): Promise<typeof SETTINGS | undefined> {
+  const connected = connect(ctx, env, fetchImpl)
+  try {
+    if (typeof connected === 'string')
+      return await offerSettings(ctx.ui, 'Splitwise · Not set up yet')
+    const problem = await sessionProblem(connected)
+    if (problem !== undefined)
+      return await offerSettings(ctx.ui, `Splitwise · ${problem}`)
+    return await splitwise(ctx.ui, connected)
+  } catch (error) {
+    showError(ctx.ui, failureMessage(error))
+    return undefined
+  }
+}
+
+/** A client with a session, or the one line saying what is missing. */
+function connect(
+  ctx: TuiContext,
+  env: Env,
+  fetchImpl: typeof fetch
+): ApiClient | string {
+  const { loaded, notes } = loadTuiConfig(ctx, env)
+  if (notes.length > 0) showWarning(ctx.ui, notes.join(' '))
+  if (loaded.status === 'not_configured')
+    return `Token Splitwise is not set up: ${loaded.reason}.`
+  const { config } = loaded
+  if (config.sessionToken === undefined) return MISSING_SESSION_MESSAGE
+  return createApiClient(config, serverFetch(config.apiBaseUrl, fetchImpl))
+}
+
+async function sessionProblem(client: ApiClient): Promise<string | undefined> {
+  try {
+    await unwrap(client.GET('/me'))
+    return undefined
+  } catch (error) {
+    return error instanceof ApiError && error.status === 401
+      ? 'Your session expired or was revoked.'
+      : failureMessage(error)
+  }
+}
+
+function offerSettings(
+  ui: Ui,
+  title: string,
+  option: SelectOption<typeof SETTINGS> = SETTINGS_OPTION
+): Promise<typeof SETTINGS | undefined> {
+  return ui.dialog.select({ title, options: [option], current: SETTINGS })
 }
 
 function loadTuiConfig(
@@ -338,29 +392,6 @@ function loadTuiConfig(
       note === undefined ? [] : [`${note}.`]
     ),
   }
-}
-
-function serverFetch(baseUrl: string, fetchImpl: typeof fetch): typeof fetch {
-  const origin = new URL(baseUrl).origin
-  const guarded = async (input: RequestInfo | URL, init?: RequestInit) => {
-    try {
-      return await fetchImpl(input, {
-        ...init,
-        // A redirect could carry the session token or API key to another origin.
-        redirect: 'error',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      })
-    } catch (error) {
-      const timedOut = error instanceof Error && error.name === 'TimeoutError'
-      throw new CommandError(
-        timedOut
-          ? `The Token Splitwise server at ${origin} did not answer within ${REQUEST_TIMEOUT_MS / 1000} s.`
-          : `Could not reach the Token Splitwise server at ${origin}.`
-      )
-    }
-  }
-  // Bun's `typeof fetch` also requires `preconnect`, which openapi-fetch never calls.
-  return guarded as unknown as typeof fetch
 }
 
 /** The server half's console warnings reach no screen in OpenCode 2.4.1, so the TUI checks the key. */
@@ -387,7 +418,7 @@ export async function checkProxyKey(
     )
     if (response.status === 401) message = KEY_REFUSED_MESSAGE
   } catch {
-    message = `Token Splitwise couldn't reach ${new URL(proxyBaseUrl).origin} to load its models. Check TOKEN_SPLITWISE_URL and that the server is running, then restart OpenCode.`
+    message = `Token Splitwise couldn't reach ${new URL(proxyBaseUrl).origin}. Check the server in /splitwise → Settings and that it is running.`
   }
   if (message !== undefined)
     ui.toast.show({ title: 'Token Splitwise', message, variant: 'warning' })
