@@ -49,12 +49,55 @@ describe.skipIf(!BASE)("/borrow against the server", () => {
   });
 
   test(
+    "the server takes a share request for a provider the borrower can already use",
+    async () => {
+      const own = await friendsPair();
+      const { provider, share } = await lend(own, [PRICED_MODEL], { models: [PRICED_MODEL] });
+      expect(share.status).toBe("active");
+
+      const terms = { models: [PRICED_MODEL], ends_at: new Date(Date.now() + 7 * DAY_MS).toISOString(), usd_limit: usd(2_000_000_000n) };
+      const request = must(await sendShareRequest(own.borrower, provider.id, terms), 201, "ask while a share is active");
+      expect(request.status).toBe("pending");
+      expect((await getShare(own.borrower, share.id)).status).toBe("active");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "Ask for different terms on a usable share sends a request with its limits the lender sees, and the row then reads ready, requested",
+    async () => {
+      const own = await friendsPair();
+      const { provider } = await lend(own, [PRICED_MODEL], { models: [PRICED_MODEL], request_limit: 40, max_output_tokens: 512 });
+
+      const tui = await slash(own.borrower, "borrow", [provider.display_name, "Ask for different terms", "All models", "7 days", "3", "Send request", "", true]);
+      expect(selectOptions(tui.shown, "Shared with you").map((o) => o.footer)).toEqual(["ready, Ask"]);
+      expect(tui.shown.find((s) => s.kind === "confirm")?.message).toEndWith("up to $3.00, at most 40 requests, at most 512 output tokens per request?");
+      expect(tui.toasts.map((t) => t.title)).toEqual(["Request sent"]);
+
+      const incoming = must(
+        await call("GET", "/share-requests?direction=incoming&status=pending", { session: own.lender.session }),
+        200,
+        "list incoming requests",
+      ).items;
+      expect(incoming).toHaveLength(1);
+      expect(incoming[0].requester.id).toBe(own.borrower.id);
+      expect(incoming[0].terms).toMatchObject({ models: [PRICED_MODEL], request_limit: 40, max_output_tokens: 512 });
+      expect(nano(incoming[0].terms.usd_limit)).toBe(3_000_000_000n);
+
+      const again = await slash(own.borrower, "borrow", [provider.display_name, "Ask for different terms"]);
+      expect(selectOptions(again.shown, "Shared with you").map((o) => o.footer)).toEqual(["ready, requested"]);
+      expect(again.toasts.map((t) => t.message)).toEqual([`You already asked E2E ${own.lender.handle}. You will be notified of their decision.`]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "lists the shared provider as ready with its model named as /models shows it, and the unshared one as Ask",
     async () => {
-      const tui = await slash(pair.borrower, "borrow", [shared.display_name]);
+      const tui = await slash(pair.borrower, "borrow", [shared.display_name, "How to use it"]);
 
       const footers = Object.fromEntries(selectOptions(tui.shown, "Shared with you").map((o) => [o.title, o.footer]));
-      expect(footers).toEqual({ [shared.display_name]: "ready", [unshared.display_name]: "Ask" });
+      expect(footers).toEqual({ [shared.display_name]: "ready, Ask", [unshared.display_name]: "Ask" });
       const ready = tui.shown.at(-1);
       expect(ready?.kind).toBe("alert");
       expect(ready?.title).toBe(`${shared.display_name} is ready to use`);
