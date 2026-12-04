@@ -9,6 +9,7 @@ import {
   createMockProvider,
   expectRejected,
   friendsPair,
+  getShare,
   mockUpstream,
   must,
   nano,
@@ -27,8 +28,7 @@ describe.skipIf(!BASE)("/lend against the server", () => {
 
   const shares = async (): Promise<Json[]> =>
     must(await call("GET", "/shares?limit=100", { session: pair.lender.session }), 200, "list shares").items;
-  const shareStatus = async (id: string) =>
-    must(await call("GET", `/shares/${id}`, { session: pair.lender.session }), 200, "get share").status;
+  const shareStatus = async (id: string) => (await getShare(pair.lender, id)).status;
 
   const askFor = async (providerId: string, terms: Json): Promise<Json> =>
     must(
@@ -177,7 +177,7 @@ describe.skipIf(!BASE)("/lend against the server", () => {
         200,
         "accept counter",
       );
-      const share = must(await call("GET", `/shares/${accepted.share_id}`, { session: pair.borrower.session }), 200, "get share");
+      const share = await getShare(pair.borrower, accepted.share_id);
       expect(share.status).toBe("active");
       expect(share.terms.models).toEqual([COUNTER_MODEL]);
       expect(nano(share.terms.usd_limit)).toBe(1_250_000_000n);

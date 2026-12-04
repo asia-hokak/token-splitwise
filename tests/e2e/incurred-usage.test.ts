@@ -8,6 +8,7 @@ import {
   chat,
   expectFinal,
   friendsPair,
+  getShare,
   lend,
   mockUpstream,
   must,
@@ -114,7 +115,7 @@ describe.skipIf(!BASE)("usage incurred before a share stops", () => {
     async () => {
       const { p, lent } = await providerDeleted();
       for (const user of [p.lender, p.borrower]) {
-        expect(must(await call("GET", `/shares/${lent.share.id}`, { session: user.session }), 200, `get share as ${user.handle}`).status).toBe("revoked");
+        expect((await getShare(user, lent.share.id)).status).toBe("revoked");
       }
     },
     TEST_TIMEOUT_MS,

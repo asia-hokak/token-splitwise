@@ -8,13 +8,12 @@ import {
   TEST_TIMEOUT_MS,
   balances,
   borrowableRemaining,
-  call,
   expectNotCountedAsZero,
   expectStreamError,
   friendsPair,
+  getShare,
   lend,
   mockUpstream,
-  must,
   nano,
   newUsageEvent,
   once,
@@ -192,7 +191,7 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
 
       await poll(
         "the share's spent to be zero",
-        async () => must(await call("GET", `/shares/${limited.share.id}`, { session: pair.lender.session }), 200, "get share").spent,
+        async () => (await getShare(pair.lender, limited.share.id)).spent,
         (spent) => nano(spent) === 0n,
       );
       const priced = (await usageEvents(pair.borrower)).filter((e) => e.share_id === limited.share.id && e.cost !== undefined && nano(e.cost) !== 0n);

@@ -17,6 +17,7 @@ import {
   expectRejected,
   expectStreamError,
   friendsPair,
+  getShare,
   lend,
   mockUpstream,
   must,
@@ -54,12 +55,8 @@ function changeState(p: Pair, shareId: string, action: string): Promise<HttpResu
   return call("POST", `/shares/${shareId}/${action}`, { session: p.lender.session });
 }
 
-async function getShare(p: Pair, shareId: string): Promise<Json> {
-  return must(await call("GET", `/shares/${shareId}`, { session: p.lender.session }), 200, "get share");
-}
-
 async function shareStatus(p: Pair, shareId: string): Promise<string> {
-  return (await getShare(p, shareId)).status;
+  return (await getShare(p.lender, shareId)).status;
 }
 
 function patchShare(p: Pair, shareId: string, body: Json): Promise<HttpResult> {
@@ -304,7 +301,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
       const share = await poll(
         "share status exhausted",
-        async () => must(await call("GET", `/shares/${lent.share.id}`, { session: p.lender.session }), 200, "get share"),
+        () => getShare(p.lender, lent.share.id),
         (s) => s.status === "exhausted",
         5_000,
       );
@@ -323,7 +320,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       mock.setScenario(model, { status: 500 });
       expect((await chat(p.borrower.key, `${lent.share.id}/${model}`)).status).not.toBe(200);
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
-      expect((await getShare(p, lent.share.id)).requests_used).toBe(1);
+      expect((await getShare(p.lender, lent.share.id)).requests_used).toBe(1);
       const steps: [string, () => Promise<HttpResult>][] = [
         ["pause", () => changeState(p, lent.share.id, "pause")],
         ["resume", () => changeState(p, lent.share.id, "resume")],
@@ -332,7 +329,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const used: Record<string, number> = {};
       for (const [what, step] of steps) {
         must(await step(), 200, what);
-        used[what] = (await getShare(p, lent.share.id)).requests_used;
+        used[what] = (await getShare(p.lender, lent.share.id)).requests_used;
       }
       expect(used).toEqual({ pause: 1, resume: 1, "update terms": 1 });
     },
@@ -354,7 +351,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(1);
       await poll(
         "share status expired",
-        async () => must(await call("GET", `/shares/${lent.share.id}`, { session: p.lender.session }), 200, "get share"),
+        () => getShare(p.lender, lent.share.id),
         (s) => s.status === "expired",
         5_000,
       );
@@ -608,7 +605,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       expectRejected(await models.set([kept]), 409, "conflict");
       await poll(
         "the share to expire",
-        async () => must(await call("GET", `/shares/${expiring.id}`, { session: p.lender.session }), 200, "get share").status,
+        async () => (await getShare(p.lender, expiring.id)).status,
         (status) => status === "expired",
         15_000,
       );
@@ -711,11 +708,11 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const startsAt = new Date(Date.now() + HOUR_MS).toISOString();
       const window = scheduled ? { starts_at: startsAt, ends_at: new Date(Date.now() + 2 * HOUR_MS).toISOString() } : {};
       const lent = await lend(p, [model], { models: [model], ...window });
-      const before = await getShare(p, lent.share.id);
+      const before = await getShare(p.lender, lent.share.id);
       const res = await patchShare(p, lent.share.id, { ends_at: endsAt(startsAt) });
       expectRejected(res, 400, "validation_failed");
       expect(res.body.error.fields?.ends_at).toBeDefined();
-      expect(await getShare(p, lent.share.id)).toEqual(before);
+      expect(await getShare(p.lender, lent.share.id)).toEqual(before);
     },
     TEST_TIMEOUT_MS,
   );
@@ -728,11 +725,11 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const endsAt = status === "expired" ? Date.now() + 2_000 : Date.now() + HOUR_MS;
       const lent = await lend(p, [model], { models: [model], ends_at: new Date(endsAt).toISOString() });
       if (status === "revoked") must(await changeState(p, lent.share.id, "revoke"), 200, "revoke");
-      const before = await poll(`share status ${status}`, () => getShare(p, lent.share.id), (s) => s.status === status);
+      const before = await poll(`share status ${status}`, () => getShare(p.lender, lent.share.id), (s) => s.status === status);
       for (const body of [{ request_limit: 10 }, { ends_at: new Date(Date.now() + HOUR_MS).toISOString() }]) {
         expectRejected(await patchShare(p, lent.share.id, body), 409, "conflict");
       }
-      expect(await getShare(p, lent.share.id)).toEqual(before);
+      expect(await getShare(p.lender, lent.share.id)).toEqual(before);
     },
     TEST_TIMEOUT_MS,
   );

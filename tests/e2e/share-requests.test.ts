@@ -13,6 +13,7 @@ import {
   displayName,
   expectRejected,
   friendsPair,
+  getShare,
   listed,
   mockUpstream,
   must,
@@ -123,10 +124,6 @@ async function pendingIds(user: User, providerId: string, groupId?: string): Pro
 
 async function requestNotices(user: User): Promise<Json[]> {
   return (await listed(user, "/notifications")).filter((n) => n.kind === "share_request");
-}
-
-async function getShare(user: User, id: string): Promise<Json> {
-  return must(await call("GET", `/shares/${id}`, { session: user.session }), 200, "get share");
 }
 
 async function expectNoAccess(asked: Asked): Promise<void> {

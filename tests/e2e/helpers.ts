@@ -309,8 +309,12 @@ export async function abandonStream(p: Pair, share: Json, whileInFlight?: () => 
   return { event, spent: await spentOf(p.lender, share.id) };
 }
 
+export async function getShare(user: User, shareId: string): Promise<Json> {
+  return must(await call("GET", `/shares/${shareId}`, { session: user.session }), 200, "get share");
+}
+
 export async function spentOf(lender: User, shareId: string): Promise<bigint> {
-  return nano(must(await call("GET", `/shares/${shareId}`, { session: lender.session }), 200, "get share").spent);
+  return nano((await getShare(lender, shareId)).spent);
 }
 
 export async function borrowRows(user: User, providerId: string): Promise<{ usable: boolean; shareId?: string }[]> {
