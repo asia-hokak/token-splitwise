@@ -561,6 +561,64 @@ describe.skipIf(!BASE)("share enforcement", () => {
     TEST_TIMEOUT_MS,
   );
 
+  const providerModels = (p: Pair, providerId: string) => ({
+    set: (models: string[]) => call("PATCH", `/providers/${providerId}`, { session: p.lender.session, body: { models } }),
+    now: async () => must(await call("GET", `/providers/${providerId}`, { session: p.lender.session }), 200, "get provider").models.map((m: Json) => m.id).sort(),
+  });
+  const shareAction = async (p: Pair, shareId: string, action: string) =>
+    must(await call("POST", `/shares/${shareId}/${action}`, { session: p.lender.session }), 200, `${action} share`);
+
+  test(
+    "removing a provider model an active or paused share grants is 409 conflict and keeps the models; once the share is revoked it is 200, and a model no share grants is 200",
+    async () => {
+      const p = await pair();
+      const [granted, kept, ungranted] = ["e2e-enforce-granted", "e2e-enforce-also", "e2e-enforce-ungranted"];
+      const lent = await lend(p, [granted, kept, ungranted], { models: [granted] });
+      const models = providerModels(p, lent.provider.id);
+      must(await models.set([granted, kept]), 200, "remove the ungranted model");
+      expect(await models.now()).toEqual([kept, granted].sort());
+
+      expectRejected(await models.set([kept]), 409, "conflict");
+      expect(await models.now()).toEqual([kept, granted].sort());
+      await shareAction(p, lent.share.id, "pause");
+      expectRejected(await models.set([kept]), 409, "conflict");
+      expect(await models.now()).toEqual([kept, granted].sort());
+
+      await shareAction(p, lent.share.id, "revoke");
+      must(await models.set([kept]), 200, "remove the model once its share is revoked");
+      expect(await models.now()).toEqual([kept]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a scheduled share also blocks removing the model it grants; an expired share does not",
+    async () => {
+      const p = await pair();
+      const [granted, kept] = ["e2e-enforce-granted-later", "e2e-enforce-also-later"];
+      const { provider } = await createMockProvider(p.lender, [granted, kept]);
+      const models = providerModels(p, provider.id);
+      const inMs = (ms: number) => new Date(Date.now() + ms).toISOString();
+
+      const scheduled = await createShare(p.lender, provider.id, p.borrower, { models: [granted], starts_at: inMs(3_600_000), ends_at: inMs(7_200_000) });
+      expect(scheduled.status).toBe("scheduled");
+      expectRejected(await models.set([kept]), 409, "conflict");
+      await shareAction(p, scheduled.id, "revoke");
+
+      const expiring = await createShare(p.lender, provider.id, p.borrower, { models: [granted], ends_at: inMs(4_000) });
+      expectRejected(await models.set([kept]), 409, "conflict");
+      await poll(
+        "the share to expire",
+        async () => must(await call("GET", `/shares/${expiring.id}`, { session: p.lender.session }), 200, "get share").status,
+        (status) => status === "expired",
+        15_000,
+      );
+      must(await models.set([kept]), 200, "remove the model once its share expired");
+      expect(await models.now()).toEqual([kept]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   test(
     "narrowing a share's models: a removed model is 403 model_not_allowed before upstream, a kept one still works",
     async () => {
