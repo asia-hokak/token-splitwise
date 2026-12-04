@@ -26,8 +26,9 @@ var pricesRetrieved = time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
 // page's figures in USD per million tokens, in columns order; "-" is a figure the page leaves
 // blank, so that category stays unpriced.
 //
-// Reasoning is priced as output on every card: the proxy splits reasoning tokens out of the
-// completion count that each of these vendors bills at its output price.
+// Reasoning is priced as output on every card: the proxy derives reasoning tokens from the
+// completion or output token count of every wire API it speaks, which the vendor bills at its
+// output rate.
 type family struct {
 	source, version string
 	columns         []string         // a Category or a TokenUsage.Other key per figure
@@ -266,7 +267,8 @@ var families = []family{
 		models:  []makerModel{{id: "beam-free", tiers: []string{"0 0 0"}}},
 	},
 	{
-		// "Hy4 flash Free is free on OpenCode for a limited time."
+		// revisit: free only for a limited time ("Hy4 flash Free is free on OpenCode for a limited
+		// time.", https://opencode.ai/docs/console/models/).
 		source:  "https://opencode.ai/docs/console/models/",
 		version: "opencode-free; retrieved 2026-12-04",
 		columns: []string{"input", "cache_read", "output"},
