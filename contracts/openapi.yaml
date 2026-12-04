@@ -170,6 +170,40 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/User" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /me/preferences:
+    get:
+      tags: [auth]
+      operationId: getPreferences
+      description: |
+        The caller's display preferences. A user who never saved any gets both fields null.
+      responses:
+        "200":
+          description: The caller's preferences.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preferences" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [auth]
+      operationId: putPreferences
+      description: |
+        Replaces the caller's display preferences. The OpenCode plugin sends OpenCode's current
+        theme here so the dashboard can match it. The server stores `theme` as given and does
+        not check it against a list of known themes; a client that does not know the id uses
+        `mode` alone, or its own default. Send null to clear a field.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PreferencesUpdate" }
+      responses:
+        "200":
+          description: The saved preferences.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preferences" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /me/api-keys:
     get:
       tags: [auth]
@@ -1364,6 +1398,31 @@ components:
         handle: { $ref: "#/components/schemas/Handle" }
         display_name: { type: string, maxLength: 64 }
         created_at: { $ref: "#/components/schemas/Timestamp" }
+    ThemeId:
+      type: [string, "null"]
+      pattern: "^[a-z0-9][a-z0-9-]{0,31}$"
+      description: A colour theme id, such as OpenCode's `catppuccin` or `tokyonight`.
+    ThemeMode:
+      type: [string, "null"]
+      enum: [light, dark, null]
+      description: The mode the client resolved, never "system".
+    PreferencesUpdate:
+      type: object
+      required: [theme, mode]
+      additionalProperties: false
+      properties:
+        theme: { $ref: "#/components/schemas/ThemeId" }
+        mode: { $ref: "#/components/schemas/ThemeMode" }
+    Preferences:
+      type: object
+      required: [theme, mode, updated_at]
+      properties:
+        theme: { $ref: "#/components/schemas/ThemeId" }
+        mode: { $ref: "#/components/schemas/ThemeMode" }
+        updated_at:
+          type: [string, "null"]
+          format: date-time
+          description: Null until the first save.
     UserRef:
       type: object
       required: [id, handle, display_name]
