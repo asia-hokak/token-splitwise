@@ -3,6 +3,7 @@ import {
   BASE,
   type HttpResult,
   type Json,
+  QUIET_MS,
   TEST_TIMEOUT_MS,
   type User,
   balances,
@@ -121,6 +122,23 @@ describe.skipIf(!BASE)("settlement state machine", () => {
         expect(await expensesFor(user, proposed.id)).toEqual([]);
       }
       expect(await ledger(payer, recipient)).toEqual(before);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each<Decision>(["confirm", "reject"])(
+    "on %s, settlement notices go only to the other side: proposed to the recipient, decided to the proposer",
+    async (decision) => {
+      const { payer, recipient } = await friends();
+      const proposed = must(await propose(payer, recipient, "1.5"), 201, "propose settlement");
+      await awaitNotification(recipient, "settlement_proposed", proposed.id);
+      must(await decide(recipient, proposed.id, decision), 200, `recipient ${decision}s`);
+      await awaitNotification(payer, "settlement_decided", proposed.id);
+      await Bun.sleep(QUIET_MS);
+
+      const settlementKinds = async (user: User) => (await listed(user, "/notifications")).map((n) => n.kind).filter((kind) => kind.startsWith("settlement_"));
+      expect(await settlementKinds(recipient)).toEqual(["settlement_proposed"]);
+      expect(await settlementKinds(payer)).toEqual(["settlement_decided"]);
     },
     TEST_TIMEOUT_MS,
   );
