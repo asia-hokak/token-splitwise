@@ -124,6 +124,13 @@ describe.skipIf(!BASE)("input validation at the boundary", () => {
     expectStatus(res, 400);
   });
 
+  test("group create with a U+202E bidi override in the name is 400 naming the field", async () => {
+    const res = await call("POST", "/groups", { token: V.token, body: { name: `sec \u202e${rand()}` } });
+    expectStatus(res, 400);
+    expect(errorOf(res).code).toBe("validation_failed");
+    expect(res.body.error.fields.name).toBeString();
+  });
+
   test.each(BAD_MONEY)("settlement amount with %s is 400", async (_label, amount) => {
     expectStatus(await call("POST", "/settlements", { token: V.token, body: { ...settlementBody(), amount } }), 400);
   });
