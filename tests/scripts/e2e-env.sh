@@ -53,8 +53,9 @@ Command and working directory:
                       --internal Docker network (no route out): ts-test-dns-<id> runs
                       tests/scripts/dns-stub.go, ts-test-dns-<id>-server shares its network
                       namespace and resolves only through it; Postgres joins the network.
-                      TS_UPSTREAM_ALLOW_INSECURE_HOSTS is empty, so the mock upstream is not
-                      usable: run only tests/security/rebinding.test.ts in this mode.
+                      TS_UPSTREAM_ALLOW_INSECURE_HOSTS and TS_UPSTREAM_TEST_BASE_URL are empty, so
+                      the mock upstream is not usable: run only tests/security/rebinding.test.ts in
+                      this mode.
   --restart-with-new-key
                       run the command twice with TS_E2E_KEY_PHASE=before, then =after. In
                       between, the server is stopped and started again from the same binary on
@@ -86,6 +87,11 @@ Exported to the command:
   TS_E2E_MOCK_PORT        loopback port the mock upstream must listen on; the server allows
                           plain http to exactly 127.0.0.1:<port>. Use sharedMockUpstream()
                           from tests/mocks/upstream.ts. Unset with --dns-stub.
+  TS_E2E_UPSTREAM_TEST_BASE_URL
+                          http://127.0.0.1:<mock port>, the server's TS_UPSTREAM_TEST_BASE_URL: every
+                          provider without a stored base_url (anthropic, openai, opencode_go, and
+                          github_copilot or chatgpt_codex left at their default) is called there
+                          instead of its real API. Unset with --dns-stub.
   TS_E2E_DASHBOARD_MARKER random hex in the synthetic dashboard the server serves
                           (TS_DASHBOARD_DIR=<runtime>/dashboard, a single index.html with
                           <meta name="ts-e2e-dashboard" content="<marker>">), so a test can
@@ -107,7 +113,8 @@ Exported to the command:
 
 Server environment: only PATH, HOME, the TS_* settings generated here (a fresh random
 credential key, loopback ports, debug logging, no TLS unless --tls, the synthetic dashboard unless
---no-dashboard or --dashboard-dir, the mock upstream allowed over plain http unless --dns-stub,
+--no-dashboard or --dashboard-dir, the mock upstream allowed over plain http and used as the base of
+every provider without a stored base_url (TS_UPSTREAM_TEST_BASE_URL) unless --dns-stub,
 upstream limits TS_UPSTREAM_HEADER_TIMEOUT=$DEFAULT_HEADER_TIMEOUT, TS_UPSTREAM_IDLE_TIMEOUT=$DEFAULT_IDLE_TIMEOUT and
 TS_UPSTREAM_MAX_DURATION=$DEFAULT_MAX_DURATION unless set in your environment) and any other
 TS_* variable already in your environment that this script does not set itself, so a
@@ -469,6 +476,7 @@ start_server() {
       TS_TLS_KEY_FILE=$tls_key \
       TS_DASHBOARD_DIR=$dashboard_dir \
       TS_UPSTREAM_ALLOW_INSECURE_HOSTS=${mock_port:+127.0.0.1:$mock_port} \
+      TS_UPSTREAM_TEST_BASE_URL=${mock_port:+http://127.0.0.1:$mock_port} \
       TS_UPSTREAM_HEADER_TIMEOUT=$upstream_header_timeout \
       TS_UPSTREAM_IDLE_TIMEOUT=$upstream_idle_timeout \
       TS_UPSTREAM_MAX_DURATION=$upstream_max_duration \
@@ -506,7 +514,7 @@ else
   log "applied $FIXTURE: $psql_out"
 fi
 
-unset TS_E2E_MOCK_PORT TS_E2E_DASHBOARD_MARKER TS_E2E_NO_DASHBOARD TS_E2E_DNS_STUB_URL TS_E2E_KEY_PHASE TS_E2E_STATE_FILE \
+unset TS_E2E_MOCK_PORT TS_E2E_UPSTREAM_TEST_BASE_URL TS_E2E_DASHBOARD_MARKER TS_E2E_NO_DASHBOARD TS_E2E_DNS_STUB_URL TS_E2E_KEY_PHASE TS_E2E_STATE_FILE \
   TS_E2E_TRUSTED_PROXIES
 [[ -z $trusted_proxies ]] || export TS_E2E_TRUSTED_PROXIES=$trusted_proxies
 export TS_E2E_BASE_URL=$base_url TS_E2E_ALLOWED_ORIGIN=$ALLOWED_ORIGIN TS_E2E_DB_CONTAINER=$CONTAINER \
@@ -516,7 +524,7 @@ export TS_E2E_BASE_URL=$base_url TS_E2E_ALLOWED_ORIGIN=$ALLOWED_ORIGIN TS_E2E_DB
 if ((dns_stub)); then
   export TS_E2E_DNS_STUB_URL=http://$stub_ip:8053
 else
-  export TS_E2E_MOCK_PORT=$mock_port
+  export TS_E2E_MOCK_PORT=$mock_port TS_E2E_UPSTREAM_TEST_BASE_URL=http://127.0.0.1:$mock_port
 fi
 if ((https_public_url)); then export TS_E2E_HTTPS_PUBLIC_URL=1; else unset TS_E2E_HTTPS_PUBLIC_URL; fi
 if ((tls)); then export TS_E2E_TLS_CA=$tls_cert; else unset TS_E2E_TLS_CA; fi
