@@ -2825,6 +2825,22 @@ export interface operations {
                             provider_display_name: string;
                             /** @description true for your own provider, false for a share. */
                             own: boolean;
+                            /**
+                             * @description What the model accepts, from the server's built-in table of known models.
+                             *     Absent when the table does not know the model; a client then uses its own
+                             *     defaults. The table describes the model, not the share's limits: a share's
+                             *     max_output_tokens still caps a request.
+                             */
+                            capabilities?: {
+                                /** @description Accepts tool (function) calls. */
+                                tools: boolean;
+                                /** @description Accepts images in a message. */
+                                image_input: boolean;
+                                /** @description Largest prompt plus output, in tokens. */
+                                context_tokens: number;
+                                /** @description Largest output of one request, in tokens. */
+                                max_output_tokens: number;
+                            };
                         }[];
                     };
                 };

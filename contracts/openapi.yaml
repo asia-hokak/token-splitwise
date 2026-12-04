@@ -1117,6 +1117,20 @@ paths:
                         owned_by: { type: string, description: Handle of the provider's owner. }
                         provider_display_name: { type: string, description: The provider's display name. }
                         own: { type: boolean, description: "true for your own provider, false for a share." }
+                        capabilities:
+                          type: object
+                          description: |
+                            What the model accepts, from the server's built-in table of known models.
+                            Absent when the table does not know the model; a client then uses its own
+                            defaults. The table describes the model, not the share's limits: a share's
+                            max_output_tokens still caps a request.
+                          required: [tools, image_input, context_tokens, max_output_tokens]
+                          additionalProperties: false
+                          properties:
+                            tools: { type: boolean, description: "Accepts tool (function) calls." }
+                            image_input: { type: boolean, description: "Accepts images in a message." }
+                            context_tokens: { type: integer, minimum: 1, description: "Largest prompt plus output, in tokens." }
+                            max_output_tokens: { type: integer, minimum: 1, description: "Largest output of one request, in tokens." }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
   /v1/chat/completions:
