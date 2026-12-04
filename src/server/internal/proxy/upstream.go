@@ -94,6 +94,8 @@ type upstream struct {
 	Credential []byte
 	AccountID  []byte // chatgpt_codex only
 	WireAPI    string // opencode_go only: the model's wire API
+	// Test-only (TS_UPSTREAM_TEST_BASE_URL): replaces every defaultBaseURLs base; BaseURL still wins.
+	TestBaseURL string
 	// From newClient; never http.DefaultClient, which follows redirects.
 	Client *http.Client
 	// The longest silence allowed while reading a response body; 0 means none.
@@ -356,6 +358,9 @@ func (u upstream) endpoint(path string) (string, error) {
 		base = defaultBaseURLs[u.Kind]
 		if base == "" {
 			return "", errors.New("proxy: provider has no base URL")
+		}
+		if u.TestBaseURL != "" {
+			base = u.TestBaseURL
 		}
 	}
 	p, err := url.Parse(base)

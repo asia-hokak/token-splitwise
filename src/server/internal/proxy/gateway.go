@@ -50,6 +50,8 @@ type Deps struct {
 	HeaderTimeout time.Duration
 	IdleTimeout   time.Duration
 	MaxDuration   time.Duration
+	// Test-only: see upstream.TestBaseURL.
+	TestBaseURL string
 }
 
 const (
@@ -190,7 +192,7 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	defer cancel(nil)
 	unregister := h.registry.register(adm.ShareID, userID, cancel)
 	up := upstream{Kind: adm.ProviderKind, BaseURL: adm.BaseURL, Credential: adm.Credential, AccountID: adm.AccountID,
-		WireAPI: adm.WireAPI, Client: h.client, IdleTimeout: h.d.IdleTimeout, MaxDuration: h.d.MaxDuration}
+		WireAPI: adm.WireAPI, TestBaseURL: h.d.TestBaseURL, Client: h.client, IdleTimeout: h.d.IdleTimeout, MaxDuration: h.d.MaxDuration}
 	res, err := up.do(ctx, w, req)
 	unregister()
 	clear(adm.Credential)

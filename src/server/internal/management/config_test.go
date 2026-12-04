@@ -266,3 +266,45 @@ func TestWarnPlainHTTPPublicURL(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfigUpstreamTestBaseURL(t *testing.T) {
+	env := validEnv()
+	if c, err := loadConfig(getenvFrom(env)); err != nil || c.UpstreamTestBaseURL != "" {
+		t.Fatalf("unset: %q, %v; want none", c.UpstreamTestBaseURL, err)
+	}
+	env["TS_UPSTREAM_ALLOW_INSECURE_HOSTS"] = "127.0.0.1:18080,localhost:18081,[::1]:9,127.3.4.5:80"
+	for _, ok := range []string{"http://127.0.0.1:18080", "http://LOCALHOST:18081/base", "http://[::1]:9", "http://127.3.4.5"} {
+		env["TS_UPSTREAM_TEST_BASE_URL"] = ok
+		if c, err := loadConfig(getenvFrom(env)); err != nil || c.UpstreamTestBaseURL != ok {
+			t.Errorf("%s: %q, %v", ok, c.UpstreamTestBaseURL, err)
+		}
+	}
+
+	for _, tc := range []struct{ value, allow, why string }{
+		{"127.0.0.1:18080", "127.0.0.1:18080", "must be an absolute http or https URL"},
+		{"ftp://127.0.0.1:18080", "127.0.0.1:18080", "must be an absolute http or https URL"},
+		{"http://127.0.0.1:18080/?q=sentinel", "127.0.0.1:18080", "must be an absolute http or https URL"},
+		{"http://127.0.0.1:18080/#sentinel", "127.0.0.1:18080", "must be an absolute http or https URL"},
+		{"http://user:sentinel@127.0.0.1:18080", "127.0.0.1:18080", "must be an absolute http or https URL"},
+		{"http://127.0.0.1:18082", "127.0.0.1:18080", "must also be listed in TS_UPSTREAM_ALLOW_INSECURE_HOSTS"},
+		{"http://127.0.0.1:18080", "", "must also be listed in TS_UPSTREAM_ALLOW_INSECURE_HOSTS"},
+		{"https://127.0.0.1", "127.0.0.1:80", "must also be listed in TS_UPSTREAM_ALLOW_INSECURE_HOSTS"},
+		{"http://mock-upstream:8080", "mock-upstream:8080", "must be loopback"},
+		{"http://10.0.0.1:8080", "10.0.0.1:8080", "must be loopback"},
+		{"http://[::ffff:10.0.0.1]:8080", "[::ffff:10.0.0.1]:8080", "must be loopback"},
+		{"http://api.anthropic.com:443", "api.anthropic.com:443", "must be loopback"},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			env := validEnv()
+			env["TS_UPSTREAM_ALLOW_INSECURE_HOSTS"] = tc.allow
+			env["TS_UPSTREAM_TEST_BASE_URL"] = tc.value
+			_, err := loadConfig(getenvFrom(env))
+			if err == nil || !strings.Contains(err.Error(), "TS_UPSTREAM_TEST_BASE_URL: ") || !strings.Contains(err.Error(), tc.why) {
+				t.Fatalf("err = %v, want TS_UPSTREAM_TEST_BASE_URL %s", err, tc.why)
+			}
+			if strings.Contains(err.Error(), tc.value) || strings.Contains(err.Error(), "sentinel") {
+				t.Errorf("error %q contains the value", err)
+			}
+		})
+	}
+}

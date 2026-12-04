@@ -274,6 +274,7 @@ value, and so does `deploy/compose.yaml`; "Compose" means only `deploy/compose.y
 | `TS_UPSTREAM_MAX_DURATION` | no, default `60m` | server | Go duration that caps how long one proxied request may run, whatever the upstream sends |
 | `TS_TRUSTED_PROXIES` | no, default empty | server | IPs or CIDRs, comma-separated, whose `X-Forwarded-For` is believed. Set it only when a reverse proxy fronts the server; see `deploy/README.md` |
 | `TS_UPSTREAM_ALLOW_INSECURE_HOSTS` | no, tests only | server | Exact `host:port` list that may be reached over plain HTTP on a private address, for a local mock upstream. Never set in a shared deployment. |
+| `TS_UPSTREAM_TEST_BASE_URL` | no, tests only, never set | server | Loopback URL of a mock upstream that replaces every fixed or default provider base; its `host:port` must be in `TS_UPSTREAM_ALLOW_INSECURE_HOSTS`, else the server refuses to start. Never set in a shared deployment. |
 | `TS_CREDENTIAL_ENCRYPTION_KEY` | yes | server | Base64 of 32 bytes; encrypts stored upstream credentials, so losing it loses them |
 | `TS_LOG_LEVEL` | no, default `info` | server | `debug`, `info`, `warn` or `error` |
 | `TS_PERSIST_REQUEST_BODIES` | no, default `false` | server | Body persistence is not implemented; the server refuses to start with `true` |

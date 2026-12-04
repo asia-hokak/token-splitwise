@@ -41,6 +41,10 @@ func Run(ctx context.Context) error {
 		slog.Warn("test-only upstream exception is active: these hosts may be reached over plain http on private addresses; never use this in a shared deployment",
 			"variable", "TS_UPSTREAM_ALLOW_INSECURE_HOSTS", "hosts", cfg.UpstreamAllowInsecureHosts)
 	}
+	if cfg.UpstreamTestBaseURL != "" {
+		slog.Warn("test-only upstream base is active: every provider without a stored base_url is called here instead of its real API; never use this in a shared deployment",
+			"variable", "TS_UPSTREAM_TEST_BASE_URL", "base_url", cfg.UpstreamTestBaseURL)
+	}
 	warnPlainHTTPPublicURL(slog.Default(), cfg.PublicURL)
 
 	pool, err := storage.Open(ctx, cfg.DatabaseURL)
@@ -147,6 +151,7 @@ func wire(ctx context.Context, cfg config, pool *pgxpool.Pool, deps *handlerDeps
 		HeaderTimeout: cfg.UpstreamHeaderTimeout,
 		IdleTimeout:   cfg.UpstreamIdleTimeout,
 		MaxDuration:   cfg.UpstreamMaxDuration,
+		TestBaseURL:   cfg.UpstreamTestBaseURL,
 	})
 	resources.OnSharesStopped = cancelShares
 	routes = append(routes, proxyRoutes...)

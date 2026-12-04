@@ -162,20 +162,32 @@ func TestCodexTranslatesAStream(t *testing.T) {
 }
 
 func TestUpstreamBases(t *testing.T) {
+	const testBase = "http://127.0.0.1:9"
 	for _, tc := range []struct {
-		name, kind, wire, baseURL, want string
+		name, kind, wire, baseURL, testBaseURL, want string
 	}{
-		{"openai default", kindOpenAI, "", "", "https://api.openai.com/v1/chat/completions"},
-		{"anthropic fixed", kindAnthropic, "", "", "https://api.anthropic.com/v1/messages"},
-		{"copilot default", kindGitHubCopilot, "", "", "https://api.githubcopilot.com/chat/completions"},
-		{"copilot stored", kindGitHubCopilot, "", "https://copilot.example.githubcopilot.com", "https://copilot.example.githubcopilot.com/chat/completions"},
-		{"codex default", kindChatGPTCodex, "", "", "https://chatgpt.com/backend-api/codex/responses"},
-		{"go chat", kindOpenCodeGo, wireChatCompletions, "", "https://opencode.ai/inference/go/openai/v1/chat/completions"},
-		{"go responses", kindOpenCodeGo, wireResponses, "", "https://opencode.ai/inference/go/openai/v1/responses"},
-		{"go messages", kindOpenCodeGo, wireAnthropicMessages, "", "https://opencode.ai/inference/go/anthropic/v1/messages"},
+		{"openai default", kindOpenAI, "", "", "", "https://api.openai.com/v1/chat/completions"},
+		{"anthropic fixed", kindAnthropic, "", "", "", "https://api.anthropic.com/v1/messages"},
+		{"copilot default", kindGitHubCopilot, "", "", "", "https://api.githubcopilot.com/chat/completions"},
+		{"copilot stored", kindGitHubCopilot, "", "https://copilot.example.githubcopilot.com", "", "https://copilot.example.githubcopilot.com/chat/completions"},
+		{"codex default", kindChatGPTCodex, "", "", "", "https://chatgpt.com/backend-api/codex/responses"},
+		{"go chat", kindOpenCodeGo, wireChatCompletions, "", "", "https://opencode.ai/inference/go/openai/v1/chat/completions"},
+		{"go responses", kindOpenCodeGo, wireResponses, "", "", "https://opencode.ai/inference/go/openai/v1/responses"},
+		{"go messages", kindOpenCodeGo, wireAnthropicMessages, "", "", "https://opencode.ai/inference/go/anthropic/v1/messages"},
+
+		{"test base replaces openai", kindOpenAI, "", "", testBase, testBase + "/chat/completions"},
+		{"test base replaces anthropic", kindAnthropic, "", "", testBase, testBase + "/messages"},
+		{"test base replaces copilot default", kindGitHubCopilot, "", "", testBase, testBase + "/chat/completions"},
+		{"test base replaces codex default", kindChatGPTCodex, "", "", testBase, testBase + "/responses"},
+		{"test base replaces go chat", kindOpenCodeGo, wireChatCompletions, "", testBase, testBase + "/openai/v1/chat/completions"},
+		{"test base replaces go responses", kindOpenCodeGo, wireResponses, "", testBase, testBase + "/openai/v1/responses"},
+		{"test base replaces go messages", kindOpenCodeGo, wireAnthropicMessages, "", testBase, testBase + "/anthropic/v1/messages"},
+		{"stored copilot base wins", kindGitHubCopilot, "", "https://api.githubcopilot.com", testBase, "https://api.githubcopilot.com/chat/completions"},
+		{"stored codex base wins", kindChatGPTCodex, "", "https://chatgpt.com/backend-api/codex", testBase, "https://chatgpt.com/backend-api/codex/responses"},
+		{"stored compatible base wins", kindOpenAICompatible, "", "https://llm.example.test/v1", testBase, "https://llm.example.test/v1/chat/completions"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			u := upstream{Kind: tc.kind, WireAPI: tc.wire, BaseURL: tc.baseURL}
+			u := upstream{Kind: tc.kind, WireAPI: tc.wire, BaseURL: tc.baseURL, TestBaseURL: tc.testBaseURL}
 			_, path, err := u.route()
 			if err != nil {
 				t.Fatal(err)
@@ -185,6 +197,9 @@ func TestUpstreamBases(t *testing.T) {
 				t.Fatalf("endpoint = %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+	if _, err := (upstream{Kind: kindOpenAICompatible, TestBaseURL: testBase}).endpoint("chat/completions"); err == nil {
+		t.Fatal("an openai_compatible provider without a base_url got the test base")
 	}
 }
 
@@ -211,5 +226,20 @@ func TestUnroutableRequestsSendNothing(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+func TestGatewayPassesTheTestBaseToFixedBaseKinds(t *testing.T) {
+	g := newGateway(t)
+	srv, seen := wireMock(t)
+	fr := g.h.d.Resources.(*fakeResources)
+	fr.kind, fr.baseURL = kindAnthropic, ""
+	g.h.d.TestBaseURL = srv.URL
+
+	if rec := g.chat(g.shareID, modelPriced, false); rec.Code != http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	if up := <-seen; up.path != "/messages" {
+		t.Fatalf("path = %q", up.path)
 	}
 }

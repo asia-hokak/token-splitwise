@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,9 @@ type config struct {
 	UpstreamIdleTimeout        time.Duration
 	TrustedProxies             []netip.Prefix
 	UpstreamMaxDuration        time.Duration
+	// Test-only: replaces every fixed or default upstream base; a loopback host:port that
+	// UpstreamAllowInsecureHosts lists.
+	UpstreamTestBaseURL string
 }
 
 func (c config) tls() bool { return c.TLSCertFile != "" }
@@ -132,6 +136,14 @@ func loadConfig(getenv func(string) string) (config, error) {
 		}
 	}
 
+	if raw := getenv("TS_UPSTREAM_TEST_BASE_URL"); raw != "" {
+		if why := checkTestBaseURL(raw, c.UpstreamAllowInsecureHosts); why != "" {
+			bad("TS_UPSTREAM_TEST_BASE_URL", "test-only; "+why)
+		} else {
+			c.UpstreamTestBaseURL = raw
+		}
+	}
+
 	if raw := getenv("TS_TRUSTED_PROXIES"); strings.TrimSpace(raw) != "" {
 		for _, entry := range strings.Split(raw, ",") {
 			p, ok := parseTrustedProxy(strings.TrimSpace(entry))
@@ -170,6 +182,29 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, errors.Join(errs...)
 	}
 	return c, nil
+}
+
+// checkTestBaseURL keeps the base on this machine and inside the SSRF exemption, so it cannot
+// send any provider's traffic elsewhere. Never returns url.Parse errors: they contain the value.
+func checkTestBaseURL(raw string, allowInsecureHosts []string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Opaque != "" ||
+		u.User != nil || strings.ContainsAny(raw, "?#") {
+		return "must be an absolute http or https URL without credentials, query or fragment"
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	hp, err := resource.ParseHostPort(net.JoinHostPort(u.Hostname(), port))
+	if err != nil || !slices.Contains(allowInsecureHosts, hp) {
+		return "its host:port must also be listed in TS_UPSTREAM_ALLOW_INSECURE_HOSTS"
+	}
+	host := u.Hostname()
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().IsLoopback() || strings.EqualFold(host, "localhost") {
+		return ""
+	}
+	return "its host must be loopback (127.0.0.0/8, ::1 or localhost)"
 }
 
 func validPort(s string) bool {
