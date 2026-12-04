@@ -198,8 +198,8 @@ func TestSchemaConstraints(t *testing.T) {
 			account any
 			wire    any
 		}{
-			{"github_copilot", nil, true, nil, nil, nil},
-			{"github_copilot", "https://api.githubcopilot.com", true, nil, nil, nil},
+			{"github_copilot", nil, true, nil, nil, `{"m": "chat_completions"}`},
+			{"github_copilot", "https://api.githubcopilot.com", true, nil, nil, `{"m": "anthropic_messages"}`},
 			{"chatgpt_codex", "https://chatgpt.com/backend-api/codex", true, expires, account, nil},
 			{"opencode_go", nil, false, nil, nil, `{"m": "responses"}`},
 		}
@@ -226,16 +226,17 @@ func TestSchemaConstraints(t *testing.T) {
 		}{
 			{"go with a base_url", "opencode_go", "https://opencode.ai/inference/go", true, false, nil, nil, `{}`, "providers_base_url_by_kind"},
 			{"anthropic with a base_url", "anthropic", "https://api.anthropic.com", false, false, nil, nil, nil, "providers_base_url_by_kind"},
-			{"copilot not a subscription", "github_copilot", nil, false, true, nil, nil, nil, "providers_subscription_kinds"},
-			{"copilot with an api key", "github_copilot", nil, true, false, nil, nil, nil, "providers_credential_type_by_kind"},
+			{"copilot not a subscription", "github_copilot", nil, false, true, nil, nil, `{}`, "providers_subscription_kinds"},
+			{"copilot with an api key", "github_copilot", nil, true, false, nil, nil, `{}`, "providers_credential_type_by_kind"},
 			{"openai with oauth", "openai", nil, false, true, nil, nil, nil, "providers_credential_type_by_kind"},
 			{"codex without an expiry", "chatgpt_codex", nil, true, true, nil, account, nil, "providers_expiry_iff_codex"},
-			{"copilot with an expiry", "github_copilot", nil, true, true, expires, nil, nil, "providers_expiry_iff_codex"},
+			{"copilot with an expiry", "github_copilot", nil, true, true, expires, nil, `{}`, "providers_expiry_iff_codex"},
 			{"codex without an account id", "chatgpt_codex", nil, true, true, expires, nil, nil, "providers_account_id_iff_codex"},
 			{"go with an account id", "opencode_go", nil, true, false, nil, account, `{}`, "providers_account_id_iff_codex"},
-			{"go without wire apis", "opencode_go", nil, true, false, nil, nil, nil, "providers_wire_apis_iff_go"},
-			{"go with a wire api list", "opencode_go", nil, true, false, nil, nil, `[]`, "providers_wire_apis_iff_go"},
-			{"copilot with wire apis", "github_copilot", nil, true, true, nil, nil, `{}`, "providers_wire_apis_iff_go"},
+			{"go without wire apis", "opencode_go", nil, true, false, nil, nil, nil, "providers_wire_apis_by_kind"},
+			{"go with a wire api list", "opencode_go", nil, true, false, nil, nil, `[]`, "providers_wire_apis_by_kind"},
+			{"copilot without wire apis", "github_copilot", nil, true, true, nil, nil, nil, "providers_wire_apis_by_kind"},
+			{"codex with wire apis", "chatgpt_codex", nil, true, true, expires, account, `{}`, "providers_wire_apis_by_kind"},
 		} {
 			err := f.exec(insert, f.bob, c.kind, c.baseURL, c.subscription, credentialType(c.oauth), c.expires, c.account, c.wire)
 			if err == nil {

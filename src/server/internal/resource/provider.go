@@ -62,7 +62,7 @@ type provider struct {
 	Subscription    bool
 	CredentialSet   bool
 	CredentialType  string
-	// CredentialExpiresAt is set only for chatgpt_codex, WireAPIs only for opencode_go.
+	// CredentialExpiresAt is set only for chatgpt_codex, WireAPIs only for opencode_go and github_copilot.
 	CredentialExpiresAt *time.Time
 	WireAPIs            map[string]string
 	CreatedAt           time.Time
@@ -126,6 +126,8 @@ func isSubscriptionKind(kind string) bool {
 	return kind == kindGitHubCopilot || kind == kindChatGPTCodex || kind == kindOpenCodeGo
 }
 
+func hasWireAPIs(kind string) bool { return kind == kindOpenCodeGo || kind == kindGitHubCopilot }
+
 func credentialTypeOf(kind string) string {
 	if kind == kindGitHubCopilot || kind == kindChatGPTCodex {
 		return credentialOAuth
@@ -178,12 +180,12 @@ func checkKindFields(f fieldErrors, in providerCreate) {
 		}
 	}
 	switch {
-	case in.Kind == kindOpenCodeGo && in.WireAPIs == nil:
-		f.add("wire_apis", "required for opencode_go")
-	case in.Kind == kindOpenCodeGo:
+	case hasWireAPIs(in.Kind) && in.WireAPIs == nil:
+		f.add("wire_apis", "required for "+in.Kind)
+	case hasWireAPIs(in.Kind):
 		checkWireAPIs(f, in.WireAPIs, in.Models)
 	case in.WireAPIs != nil:
-		f.add("wire_apis", "allowed only for opencode_go")
+		f.add("wire_apis", "allowed only for opencode_go and github_copilot")
 	}
 }
 
@@ -210,11 +212,11 @@ func checkKindUpdate(f fieldErrors, kind string, in providerUpdate) {
 		}
 	}
 	switch {
-	case kind != kindOpenCodeGo && in.WireAPIs != nil:
-		f.add("wire_apis", "allowed only for opencode_go")
-	case kind == kindOpenCodeGo && (in.Models == nil) != (in.WireAPIs == nil):
+	case !hasWireAPIs(kind) && in.WireAPIs != nil:
+		f.add("wire_apis", "allowed only for opencode_go and github_copilot")
+	case hasWireAPIs(kind) && (in.Models == nil) != (in.WireAPIs == nil):
 		f.add("wire_apis", "required with models, and allowed only with them")
-	case kind == kindOpenCodeGo && in.Models != nil:
+	case hasWireAPIs(kind) && in.Models != nil:
 		checkWireAPIs(f, in.WireAPIs, in.Models)
 	}
 }

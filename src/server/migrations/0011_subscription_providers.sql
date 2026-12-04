@@ -3,9 +3,10 @@
 -- Each new kind is a subscription sign-in shared from OpenCode. credential_type says how the
 -- stored credential is sent; an oauth access token may expire (credential_expires_at, only for
 -- chatgpt_codex), and chatgpt_codex also needs its account id, sealed by the application like
--- the credential (with a different AAD) under credential_key_version. opencode_go maps each model
--- to a wire API. credential_problem_notified makes the owner's "Provider needs attention" notice
--- fire once until the credential is set again; its subject is the provider.
+-- the credential (with a different AAD) under credential_key_version. opencode_go and
+-- github_copilot map each model to a wire API. credential_problem_notified makes the owner's
+-- "Provider needs attention" notice fire once until the credential is set again; its subject is
+-- the provider.
 --
 -- base_url: openai_compatible requires one, github_copilot and chatgpt_codex may override their
 -- default, every other kind has a fixed upstream and stores none.
@@ -44,8 +45,8 @@ ALTER TABLE providers
     ADD CONSTRAINT providers_account_id_iff_codex CHECK (
         (credential_account_id_ciphertext IS NOT NULL) = (kind = 'chatgpt_codex')
         AND (credential_account_id_nonce IS NOT NULL) = (kind = 'chatgpt_codex')),
-    ADD CONSTRAINT providers_wire_apis_iff_go CHECK (
-        (wire_apis IS NOT NULL) = (kind = 'opencode_go')
+    ADD CONSTRAINT providers_wire_apis_by_kind CHECK (
+        (wire_apis IS NOT NULL) = (kind IN ('opencode_go', 'github_copilot'))
         AND (wire_apis IS NULL OR jsonb_typeof(wire_apis) = 'object'));
 
 ALTER TABLE rate_cards

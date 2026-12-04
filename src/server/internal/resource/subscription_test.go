@@ -18,6 +18,7 @@ func (f *fixture) subscriptionInput(kind string) providerCreate {
 	switch kind {
 	case kindGitHubCopilot:
 		in.CredentialType = credentialOAuth
+		in.WireAPIs = map[string]string{"model-a": "chat_completions", "model-b": "anthropic_messages"}
 	case kindChatGPTCodex:
 		expires := f.now.Add(time.Hour)
 		in.CredentialType, in.CredentialExpiresAt, in.CredentialAccountID = credentialOAuth, &expires, strp("synthetic-account")
@@ -91,6 +92,15 @@ func TestAdmitResolvesTheModelsWireAPI(t *testing.T) {
 	if a.WireAPI != "responses" || a.CredentialType != "api_key" || a.AccountID != nil {
 		t.Fatalf("admission = %q, %q, %q", a.WireAPI, a.CredentialType, a.AccountID)
 	}
+
+	copilot := f.subscriptionProvider(alice, kindGitHubCopilot, nil)
+	if a, err = f.s.Admit(f.ctx, alice, copilot.ID, "model-b", AdmitRequest{}); err != nil || a.WireAPI != "anthropic_messages" {
+		t.Fatalf("copilot admission = %q, %v", a.WireAPI, err)
+	}
+	claude := f.provider(alice, visibilityPrivate)
+	if a, err = f.s.Admit(f.ctx, alice, claude.ID, "model-a", AdmitRequest{}); err != nil || a.WireAPI != "" {
+		t.Fatalf("anthropic admission = %q, %v", a.WireAPI, err)
+	}
 }
 
 func TestCreateSubscriptionProviderValidation(t *testing.T) {
@@ -127,7 +137,10 @@ func TestCreateSubscriptionProviderValidation(t *testing.T) {
 		{"go with a model missing", kindOpenCodeGo, "wire_apis", func(in *providerCreate) { delete(in.WireAPIs, "model-b") }},
 		{"go with an extra model", kindOpenCodeGo, "wire_apis", func(in *providerCreate) { in.WireAPIs["model-c"] = "responses" }},
 		{"go with an unknown wire api", kindOpenCodeGo, "wire_apis", func(in *providerCreate) { in.WireAPIs["model-a"] = "completions" }},
-		{"copilot with wire apis", kindGitHubCopilot, "wire_apis", func(in *providerCreate) { in.WireAPIs = map[string]string{} }},
+		{"copilot without wire apis", kindGitHubCopilot, "wire_apis", func(in *providerCreate) { in.WireAPIs = nil }},
+		{"copilot with a model missing", kindGitHubCopilot, "wire_apis", func(in *providerCreate) { delete(in.WireAPIs, "model-a") }},
+		{"copilot with an unknown wire api", kindGitHubCopilot, "wire_apis", func(in *providerCreate) { in.WireAPIs["model-a"] = "messages" }},
+		{"codex with wire apis", kindChatGPTCodex, "wire_apis", func(in *providerCreate) { in.WireAPIs = map[string]string{} }},
 		{"go with a base url", kindOpenCodeGo, "base_url", func(in *providerCreate) { in.BaseURL = "https://opencode.ai/inference/go" }},
 		{"copilot on another host", kindGitHubCopilot, "base_url", func(in *providerCreate) { in.BaseURL = "https://example.com" }},
 		{"copilot on the bare domain", kindGitHubCopilot, "base_url", func(in *providerCreate) { in.BaseURL = "https://githubcopilot.com" }},
@@ -187,7 +200,7 @@ func TestSubscriptionProviderShape(t *testing.T) {
 	}{
 		{codex.ID, "oauth", []string{"credential_expires_at"}},
 		{goProvider.ID, "api_key", []string{"wire_apis"}},
-		{copilot.ID, "oauth", nil},
+		{copilot.ID, "oauth", []string{"wire_apis"}},
 		{claude.ID, "api_key", nil},
 	} {
 		out := f.want(http.StatusOK, alice, "GET", "/providers/"+tc.id, "")
@@ -208,6 +221,10 @@ func TestSubscriptionProviderShape(t *testing.T) {
 	out = f.want(http.StatusOK, alice, "GET", "/providers/"+goProvider.ID, "")
 	if w, _ := out["wire_apis"].(obj); w["model-a"] != "anthropic_messages" || w["model-b"] != "responses" || len(w) != 2 {
 		t.Fatalf("wire_apis = %v", out["wire_apis"])
+	}
+	out = f.want(http.StatusOK, alice, "GET", "/providers/"+copilot.ID, "")
+	if w, _ := out["wire_apis"].(obj); w["model-a"] != "chat_completions" || w["model-b"] != "anthropic_messages" || len(w) != 2 {
+		t.Fatalf("copilot wire_apis = %v", out["wire_apis"])
 	}
 
 	created := f.want(http.StatusCreated, alice, "POST", "/providers", fmt.Sprintf(`{"kind": "chatgpt_codex",
@@ -247,6 +264,12 @@ func TestUpdateSubscriptionProviderValidation(t *testing.T) {
 		{"go wire apis without models", goProvider.ID, "wire_apis", providerUpdate{WireAPIs: map[string]string{"model-a": "responses"}}},
 		{"go wire apis for other models", goProvider.ID, "wire_apis", providerUpdate{Models: []string{"model-a"},
 			WireAPIs: map[string]string{"model-b": "responses"}}},
+		{"copilot models without wire apis", copilot.ID, "wire_apis", providerUpdate{Models: []string{"model-a"}}},
+		{"copilot wire apis without models", copilot.ID, "wire_apis", providerUpdate{WireAPIs: map[string]string{"model-a": "responses", "model-b": "responses"}}},
+		{"copilot wire apis for other models", copilot.ID, "wire_apis", providerUpdate{Models: []string{"model-a"},
+			WireAPIs: map[string]string{"model-b": "responses"}}},
+		{"codex wire apis", codex.ID, "wire_apis", providerUpdate{Models: []string{"model-a"},
+			WireAPIs: map[string]string{"model-a": "responses"}}},
 		{"anthropic wire apis", claude.ID, "wire_apis", providerUpdate{Models: []string{"model-a"},
 			WireAPIs: map[string]string{"model-a": "responses"}}},
 	}
@@ -277,6 +300,11 @@ func TestUpdateSubscriptionProviderValidation(t *testing.T) {
 		WireAPIs: map[string]string{"model-a": "chat_completions", "model-c": "responses"}})
 	if err != nil || len(p.WireAPIs) != 2 || p.WireAPIs["model-a"] != "chat_completions" || p.WireAPIs["model-c"] != "responses" {
 		t.Fatalf("go models update = %v, %v", p.WireAPIs, err)
+	}
+	p, err = f.s.updateProvider(f.ctx, alice, copilot.ID, providerUpdate{Models: []string{"model-a"},
+		WireAPIs: map[string]string{"model-a": "responses"}})
+	if err != nil || len(p.WireAPIs) != 1 || p.WireAPIs["model-a"] != "responses" {
+		t.Fatalf("copilot models update = %v, %v", p.WireAPIs, err)
 	}
 	if _, err := f.s.updateProvider(f.ctx, alice, copilot.ID, providerUpdate{Credential: strp("synthetic-2")}); err != nil {
 		t.Fatalf("copilot new token: %v", err)

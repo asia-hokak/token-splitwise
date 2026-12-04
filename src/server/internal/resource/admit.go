@@ -34,7 +34,7 @@ type Admission struct {
 	CredentialType  string // api_key or oauth
 	Credential      []byte // decrypted: never log or persist it
 	AccountID       []byte // decrypted chatgpt_codex account id, nil otherwise: never log or persist it
-	WireAPI         string // the admitted model's wire API for opencode_go, "" otherwise
+	WireAPI         string // the admitted model's wire API for opencode_go and github_copilot, "" otherwise
 	MaxOutputTokens int
 	ReservedNano    int64 // pass to Settle or Release
 }
