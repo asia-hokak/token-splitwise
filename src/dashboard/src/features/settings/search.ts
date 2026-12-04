@@ -1,11 +1,17 @@
 // Imported by the route at module level, so it stays out of the lazy page chunk:
 // keep it free of feature imports.
-const tabs = ['profile', 'api-keys', 'friends', 'groups'] as const
-export type SettingsTab = (typeof tabs)[number]
+export const settingsTabs = [
+  { tab: 'profile', label: 'Profile' },
+  { tab: 'api-keys', label: 'API keys' },
+  { tab: 'friends', label: 'Friends' },
+  { tab: 'groups', label: 'Groups' },
+  { tab: 'appearance', label: 'Appearance' },
+] as const
+export type SettingsTab = (typeof settingsTabs)[number]['tab']
 
 export function validateSettingsSearch(search: Record<string, unknown>): {
   tab?: SettingsTab
 } {
-  const tab = tabs.find((value) => value === search.tab)
+  const tab = settingsTabs.find(({ tab }) => tab === search.tab)?.tab
   return tab ? { tab } : {}
 }

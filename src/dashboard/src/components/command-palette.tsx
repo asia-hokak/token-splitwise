@@ -7,7 +7,7 @@ import { useShortcut } from '@/hooks/use-shortcut'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useSidebar } from '@/components/ui/sidebar'
-import type { SettingsTab } from '@/features/settings/search'
+import { settingsTabs } from '@/features/settings/search'
 import { Keybind } from './keybind'
 import { navGroups } from './layout/data/sidebar-data'
 import { type Theme, palettes, useTheme } from './theme-provider'
@@ -22,13 +22,6 @@ type Item = {
   current?: boolean
   run: () => void
 }
-
-const settingsSections: { tab: SettingsTab; label: string }[] = [
-  { tab: 'profile', label: 'Profile' },
-  { tab: 'api-keys', label: 'API keys' },
-  { tab: 'friends', label: 'Friends' },
-  { tab: 'groups', label: 'Groups' },
-]
 
 const modes: { value: Theme; label: string }[] = [
   { value: 'light', label: 'Light mode' },
@@ -51,7 +44,7 @@ function usePaletteItems(): Item[] {
         shortcut: page.url === '/settings' ? 'settings' : undefined,
         run: () => void navigate({ to: page.url }),
       })),
-    ...settingsSections.map(({ tab, label }): Item => ({
+    ...settingsTabs.map(({ tab, label }): Item => ({
       id: `go-settings-${tab}`,
       group: 'go',
       label: `Settings › ${label}`,
