@@ -216,7 +216,7 @@ func readResponse(body io.Reader) (responsesResponse, error) {
 // stream need not repeat.
 func collectResponse(in *sseReader) (responsesResponse, error) {
 	items := map[int]responsesItem{}
-	read := 0
+	kept := 0
 	for {
 		data, err := in.next()
 		if errors.Is(err, io.EOF) {
@@ -225,12 +225,18 @@ func collectResponse(in *sseReader) (responsesResponse, error) {
 		if err != nil {
 			return responsesResponse{}, err
 		}
-		if read += len(data); read > maxResponseBytes {
-			return responsesResponse{}, fmt.Errorf("%w: response too large", errUpstream)
-		}
 		var ev responsesEvent
 		if json.Unmarshal(data, &ev) != nil {
 			return responsesResponse{}, fmt.Errorf("%w: stream event is not a JSON object", errUpstream)
+		}
+		// Only the events kept count against the cap: one delta per token passes it on a long
+		// answer, and each dropped event is bounded by maxEventBytes, all of them by the
+		// stream's idle and maximum-duration timeouts.
+		switch ev.Type {
+		case "response.output_item.done", "response.completed", "response.incomplete":
+			if kept += len(data); kept > maxResponseBytes {
+				return responsesResponse{}, fmt.Errorf("%w: response too large", errUpstream)
+			}
 		}
 		switch ev.Type {
 		case "response.output_item.done":
