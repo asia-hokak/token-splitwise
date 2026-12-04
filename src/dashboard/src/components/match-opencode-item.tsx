@@ -30,10 +30,12 @@ export function MatchOpenCodeItem() {
       >
         Match OpenCode
       </DropdownMenuCheckboxItem>
+      {/* Sized by the items, so a long status wraps instead of widening the
+          menu past a phone's edge. */}
       {matchOpenCode && (
         <p
           id={statusId}
-          className='ps-8 pe-2 pb-1.5 text-xs text-muted-foreground'
+          className='w-0 min-w-full ps-8 pe-2 pb-1.5 text-xs text-muted-foreground'
         >
           {following(openCode)}
         </p>
