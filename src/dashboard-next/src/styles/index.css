@@ -117,3 +117,11 @@
   font-weight: 100 900;
   font-style: normal;
 }
+
+/* Set for two frames while the theme switches (src/theme/theme.tsx), so
+   tinted surfaces change together. OpenCode injects a <style> for this. */
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
+}

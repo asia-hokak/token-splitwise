@@ -1,2 +1,2 @@
 [test]
-preload = ["./src/test/solid-jsx.ts", "./src/test/happydom.ts"]
+preload = ["./src/test/solid-jsx.ts", "./src/test/virtual-themes.ts", "./src/test/happydom.ts"]
