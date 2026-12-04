@@ -17,14 +17,11 @@ All commands below run from the repository root, where `.env` lives. Each `docke
 command names both files: `-f deploy/compose.yaml --env-file .env`. Without `--env-file`,
 Compose looks for `.env` in `deploy/` and refuses to start on the missing values.
 
-Before tagging a release, run `deploy/release-check.sh` on a clean checkout. It needs
-Docker with Compose, `go`, `bun`, `jq`, `curl`, `openssl` and `git`, and runs these gates
-in order: `clean-checkout`, `bun-install`, `bun-lint`, `bun-typecheck`, `bun-test`,
-`bun-build`, `bun-format-check`, `sdk-check-generated`, `black-box`, `go-fmt`, `go-vet`,
-`go-build`, `go-test-race`, `db-private`, `compose-services`, `pinned-images`, `image`,
-`compose`, `dashboard`, `backup-restore`, `tls`. Its containers, volume and image are
-throwaway: `backup-restore` wipes and restores its own stack's volume, never the
-operator's. The secret scan runs only in CI.
+Before a release, `deploy/release-check.sh` runs on a clean checkout; its gates and the
+tools it needs are listed in [docs/releasing.md](../docs/releasing.md#the-release-check).
+Its containers, volume and image are throwaway: `backup-restore` wipes and restores its own
+stack's volume, never the operator's. Only CI runs the secret scan (gitleaks), the
+dependency audits (`govulncheck`, `bun audit`) and the workflow lint (actionlint).
 
 ## First run
 
@@ -238,11 +235,12 @@ that bumps the pin. To bump one, pull the new tag, read its digest with
 `docker buildx imagetools inspect <image:tag>`, and replace the `@sha256:` part everywhere
 it appears: `deploy/Dockerfile` (the `FROM` lines and the `# syntax=` line),
 `deploy/compose.yaml`, `deploy/release-check.sh`, `.github/workflows/ci.yml` (including
-`rhysd/actionlint` in the `docker` job's workflow lint step), `PG_IMAGE` in
-`tests/scripts/e2e-env.sh`, and `docs/install.md`. The `pinned-images` gate
-fails on any of these left without a digest. Bumping `golang` also means setting the same
-x.y.z as `go-version` in both `setup-go` steps of `.github/workflows/ci.yml`, and the gate
-checks that they match. Bumping
+`rhysd/actionlint` in the `docker` job and `gitleaks` in the `secret-scan` job), `PG_IMAGE`
+in `tests/scripts/e2e-env.sh`, and `docs/install.md`. The `pinned-images` gate fails on any
+of these left without a digest. Bumping `golang` also means setting the same x.y.z as
+`go-version` in both `setup-go` steps of `.github/workflows/ci.yml`. Bumping `oven/bun`
+means the same x.y.z in both `bun-version` lines of `.github/workflows/ci.yml` and in
+`package.json`'s `packageManager`. The gate checks both. Bumping
 `postgres:18-alpine` within 18 brings minor and security releases only. A major PostgreSQL
 upgrade cannot reuse the data volume. Instead: dump, stop, point `deploy/compose.yaml` at the
 new major, start on a new empty volume, restore.

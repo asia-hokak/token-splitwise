@@ -35,32 +35,38 @@ On the release branch, in two commits:
    `src/opencode-plugin`, `src/sdk`), then run `bun install` so `bun.lock` records it.
 2. Add the version's section to `CHANGELOG.md`, then cherry-pick that commit onto `main`.
 
-## Checking and tagging
+## Checking, pushing and tagging
 
-Check a clean checkout of the release branch, and tag it there once every gate passes:
+Tag only a commit that passed CI as well as the release check: only CI runs `govulncheck`,
+`bun audit`, actionlint and gitleaks, which all need the network. Nothing pushes
+automatically; each push is a deliberate, manual step.
 
-```sh
-git worktree add --detach ../ts-release release/v0.1
-cd ../ts-release
-deploy/release-check.sh
-git tag -a v0.1.0 -m "v0.1.0"
-cd - && git worktree remove ../ts-release
-```
+1. Run the release check on a clean checkout of the release branch:
 
-`release-check.sh` runs every gate (Bun, Go, the black-box suites in `tests/`, image build,
-Compose smoke test) under a timeout and prints one PASS/FAIL line per gate; it exits non-zero on
-any failure. The black-box suites take most of the run, a few minutes. It needs Go, Bun, Docker
-with Compose v2, `openssl`, `curl` and `timeout`.
+   ```sh
+   git worktree add --detach ../ts-release release/v0.1
+   (cd ../ts-release && deploy/release-check.sh)
+   git worktree remove ../ts-release
+   ```
 
-## Pushing
+2. Push the branch: `git push origin release/v0.1`.
+3. Wait for CI on that push to pass on GitHub.
+4. Tag the commit CI passed: `git tag -a v0.1.0 -m "v0.1.0" release/v0.1`.
+5. Push the tag: `git push origin v0.1.0`.
 
-Nothing pushes automatically. Pushing the branch and the tag is a deliberate, manual step:
+### The release check
 
-```sh
-git push origin release/v0.1 v0.1.0
-```
+`deploy/release-check.sh` runs these gates in order, each under a timeout, and prints one
+`PASS`, `FAIL` or `SKIP` line per gate: `clean-checkout`, `bun-install`, `bun-lint`,
+`bun-typecheck`, `bun-test`, `bun-build`, `bun-format-check`, `sdk-check-generated`,
+`black-box`, `go-fmt`, `go-vet`, `go-build`, `go-test-race`, `db-private`,
+`compose-services`, `pinned-images`, `image`, `compose`, `dashboard`, `backup-restore`,
+`tls`. A failed `bun-install` skips the other Bun gates and `black-box`, and a failed
+`image` skips the four after it. It exits non-zero if any gate fails. It needs `bash`,
+`git`, `go` (with `gofmt`), `bun`, Docker with Compose v2, `jq`, `curl`, `openssl` and
+`timeout`.
 
 ## Patch releases
 
 Cherry-pick further fixes onto `release/v0.1`, bump the version to `0.1.1` with its CHANGELOG
-section, run the check again and tag `v0.1.1`.
+section, then check, push and tag `v0.1.1` as above.
