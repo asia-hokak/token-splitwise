@@ -13,7 +13,13 @@ export function RootLayout() {
     <ThemeProvider>
       <Outlet />
       <Suspense fallback={null}>
-        <Toaster />
+        {/* Bottom-right toasts covered right-aligned row actions. The offsets
+            are sonner's default gaps (24 and 16 px) below the 64 px header. */}
+        <Toaster
+          position='top-center'
+          offset={{ top: 88 }}
+          mobileOffset={{ top: 80 }}
+        />
       </Suspense>
     </ThemeProvider>
   )

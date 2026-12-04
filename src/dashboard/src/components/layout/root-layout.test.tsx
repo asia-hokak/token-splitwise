@@ -21,7 +21,7 @@ test('the root layout does not import sonner up front', async () => {
   expect(staticImport.test(source)).toBe(false)
 })
 
-test('a toast raised before the toaster loads still shows', async () => {
+test('a toast raised before the toaster loads shows at the top centre', async () => {
   const router = createRouter({
     routeTree: createRootRoute({
       component: RootLayout,
@@ -33,5 +33,8 @@ test('a toast raised before the toaster loads still shows', async () => {
 
   toast('Session expired')
 
-  await screen.findByText('Session expired')
+  const shown = await screen.findByText('Session expired')
+  const toaster = shown.closest('[data-sonner-toaster]')
+  expect(toaster?.getAttribute('data-y-position')).toBe('top')
+  expect(toaster?.getAttribute('data-x-position')).toBe('center')
 })
