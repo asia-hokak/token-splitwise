@@ -111,29 +111,43 @@ export async function startKeepFresh({
     })
   }
 
+  // Per login and counted in polls, so one failing provider never stops or delays the others.
+  const retries = new Map<string, { failures: number; due: number }>()
+  let poll = 0
+
   const tick = async (): Promise<boolean> => {
+    poll++
     const mine = saved.logins.filter(
       (login) => login.origin === origin && !hidden.has(login.provider)
     )
     if (mine.length === 0) return true
+    let credentials: ReturnType<typeof records>
     try {
-      const credentials = records(await opencode.credential.list())
-      for (const login of mine) {
-        const credential = credentials.find(
-          (item) => item.id === login.credential
-        )
-        if (credential !== undefined) await refresh(login, credential.value)
-      }
-      return true
+      credentials = records(await opencode.credential.list())
     } catch (error) {
-      // The status only: a message could carry a token.
-      console.debug(
-        `[token-splitwise] keep-fresh failed: ${
-          error instanceof ApiError ? `HTTP ${error.status}` : 'no answer'
-        }`
-      )
+      logFailure(error)
       return false
     }
+    for (const login of mine) {
+      const retry = retries.get(login.provider)
+      if (retry !== undefined && poll < retry.due) continue
+      const credential = credentials.find(
+        (item) => item.id === login.credential
+      )
+      if (credential === undefined) continue
+      try {
+        await refresh(login, credential.value)
+        retries.delete(login.provider)
+      } catch (error) {
+        logFailure(error)
+        const failures = (retry?.failures ?? 0) + 1
+        retries.set(login.provider, {
+          failures,
+          due: poll + Math.min(2 ** failures, MAX_BACKOFF),
+        })
+      }
+    }
+    return true
   }
 
   let failures = 0
@@ -142,6 +156,15 @@ export async function startKeepFresh({
     if (signal.aborted) return
     await sleep(POLL_MS * Math.min(2 ** failures, MAX_BACKOFF), signal)
   }
+}
+
+// The status only: a message could carry a token.
+function logFailure(error: unknown): void {
+  console.debug(
+    `[token-splitwise] keep-fresh failed: ${
+      error instanceof ApiError ? `HTTP ${error.status}` : 'no answer'
+    }`
+  )
 }
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
