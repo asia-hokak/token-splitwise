@@ -10,8 +10,10 @@ import {
 } from '@token-splitwise/sdk'
 import { CommandError } from './errors'
 import {
+  PAGE_LIMIT,
   UNKNOWN_AMOUNT,
   day,
+  firstPage,
   info,
   label,
   parseUsd,
@@ -19,6 +21,7 @@ import {
   selectWide,
   success,
   usd,
+  userName,
 } from './format'
 import { notificationText } from './notifier'
 import { SETTINGS, SETTINGS_OPTION } from './settings'
@@ -41,8 +44,6 @@ interface Debt {
 
 export const LIST_LIMIT = 50
 export const ACTIVITY_PAGES = 4
-// The contract's largest page: a settlement's group missing from it is named as one you left.
-const GROUPS_LIMIT = 100
 export const AWAITING_YOU = 'Waiting for your confirmation'
 const TITLE = 'Splitwise'
 
@@ -187,7 +188,7 @@ async function groupMember(
     unwrap(client.GET('/me')),
     unwrap(
       client.GET('/groups/{groupId}/members', {
-        params: { path: { groupId: group.id }, query: { limit: LIST_LIMIT } },
+        params: { path: { groupId: group.id }, query: { limit: PAGE_LIMIT } },
       })
     ),
   ])
@@ -197,10 +198,10 @@ async function groupMember(
     return undefined
   }
   return ui.dialog.select({
-    title: listTitle(`Pay whom in ${group.name}?`, page.next_cursor),
+    title: firstPage(`Pay whom in ${group.name}?`, page),
     options: others.map(({ user }) => ({
-      title: person(user),
-      value: { id: user.id, name: person(user) },
+      title: userName(user),
+      value: { id: user.id, name: userName(user) },
       description: `@${plain(user.handle)}`,
     })),
   })
@@ -212,9 +213,7 @@ async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
     unwrap(
       client.GET('/settlements', { params: { query: { limit: LIST_LIMIT } } })
     ),
-    unwrap(
-      client.GET('/groups', { params: { query: { limit: GROUPS_LIMIT } } })
-    ),
+    unwrap(client.GET('/groups', { params: { query: { limit: PAGE_LIMIT } } })),
   ])
   if (page.items.length === 0) {
     info(ui, 'Settlements', 'No settlements yet.')
