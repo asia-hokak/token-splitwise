@@ -75,10 +75,40 @@ function readMatch(): boolean | null {
 
 // The theme last followed from OpenCode, kept so theme-init.js can apply it
 // before the server answers.
+// The theme followed from OpenCode is cached as tui-<name> or gui-<name>, so a
+// desktop theme and a terminal theme of the same name stay apart. A bare name
+// was cached by the React dashboard without its source: it resolves as an
+// unknown source does.
+export function followedTheme(cached: string | null | undefined) {
+  if (cached == null || cached === MONO) return cached ?? null
+  if (cached.startsWith('tui-')) return hrefs.has(cached) ? cached : null
+  if (cached.startsWith('gui-')) {
+    const id = cached.slice(4)
+    return hrefs.has(id) && !id.startsWith('tui-') ? id : null
+  }
+  return openCodeThemeId(cached, null)
+}
+
+const cacheValue = (palette: string) =>
+  palette === MONO || palette.startsWith('tui-') ? palette : `gui-${palette}`
+
+// The id of the theme OpenCode reported: its terminal and desktop themes share
+// names but not colours, so the reporting front end picks; an unknown front
+// end gets the terminal theme if there is one.
+export function openCodeThemeId(
+  name: string,
+  source: 'tui' | 'gui' | null | undefined
+): string | null {
+  const terminal = `tui-${name}`
+  if (source !== 'gui' && hrefs.has(terminal)) return terminal
+  if (source !== 'tui' && !name.startsWith('tui-') && hrefs.has(name))
+    return name
+  return null
+}
+
 function readOpenCode(): OpenCodeTheme {
-  const stored = storage()?.getItem(OPENCODE_PALETTE_KEY)
+  const palette = followedTheme(storage()?.getItem(OPENCODE_PALETTE_KEY))
   const mode = storage()?.getItem(OPENCODE_MODE_KEY)
-  const palette = isTheme(stored) ? stored : null
   return {
     palette,
     mode: mode === 'light' || mode === 'dark' ? mode : null,
@@ -117,15 +147,28 @@ function apply(palette: string, mode: ResolvedMode) {
   const link = document.createElement('link')
   link.rel = 'stylesheet'
   link.href = href
-  const done = () => {
-    // A later switch won: this stylesheet is no longer wanted.
-    if (request !== latest) return link.remove()
-    current?.remove()
-    link.id = STYLESHEET_ID
-    switchTo()
-  }
-  link.addEventListener('load', done, { once: true })
-  link.addEventListener('error', done, { once: true })
+  link.addEventListener(
+    'load',
+    () => {
+      // A later switch won: this stylesheet is no longer wanted.
+      if (request !== latest) return link.remove()
+      current?.remove()
+      link.id = STYLESHEET_ID
+      switchTo()
+    },
+    { once: true }
+  )
+  // Mono for this page load; the stored choice stays for the next.
+  link.addEventListener(
+    'error',
+    () => {
+      link.remove()
+      if (request !== latest) return
+      current?.remove()
+      apply(MONO, mode)
+    },
+    { once: true }
+  )
   document.head.append(link)
 }
 
@@ -199,7 +242,10 @@ export function createTheme() {
     setMatchOpenCode,
     setOpenCode(reported: OpenCodeTheme) {
       if (reported.themeAvailable)
-        storeOrRemove(OPENCODE_PALETTE_KEY, reported.palette)
+        storeOrRemove(
+          OPENCODE_PALETTE_KEY,
+          reported.palette && cacheValue(reported.palette)
+        )
       storeOrRemove(OPENCODE_MODE_KEY, reported.mode)
       setOpenCodeState((current) =>
         reported.themeAvailable

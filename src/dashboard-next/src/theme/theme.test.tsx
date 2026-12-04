@@ -9,6 +9,8 @@ import {
   OPENCODE_PALETTE_KEY,
   PALETTE_KEY,
   createTheme,
+  followedTheme,
+  openCodeThemeId,
   themeOptions,
 } from './theme'
 
@@ -73,17 +75,32 @@ test('the theme list is Mono, then every terminal and desktop theme', () => {
 })
 
 const modes = ['light', 'dark', 'system', 'evil<script>', null]
+// File ids, ids the React dashboard stored, a GPL theme we leave out, junk.
 const palettes = [
   'mono',
   'tui-tokyonight',
   'oc-2',
+  'catppuccin',
   'tokyo-night',
   'zenburn',
   'evil<script>',
   null,
 ]
 const matches = ['on', 'off', null]
-const reported = [null, 'tui-opencode', 'dracula', 'nope']
+// Both prefixes, bare values the React dashboard cached, and misses.
+const reported = [
+  null,
+  'tui-opencode',
+  'tui-catppuccin',
+  'gui-catppuccin',
+  'gui-oc-2',
+  'gui-tui-nord',
+  'oc-2',
+  'catppuccin',
+  'tokyonight',
+  'mono',
+  'nope',
+]
 const reportedModes = [null, 'light', 'dark']
 
 describe('theme-init.js applies what the app would', () => {
@@ -129,6 +146,73 @@ describe('theme-init.js applies what the app would', () => {
                 })
               })
             }
+})
+
+test('ids the React dashboard stored keep their desktop theme', () => {
+  setSystemDark(false)
+  for (const id of ['oc-2', 'catppuccin', 'tokyonight', 'tokyo-night']) {
+    store({ [PALETTE_KEY]: id })
+    const expected = id === 'tokyo-night' ? 'tokyonight' : id
+    expect([runInit().theme, inContext((theme) => theme.palette())]).toEqual([
+      expected,
+      expected,
+    ])
+  }
+  store({ [PALETTE_KEY]: 'nord-but-not' })
+  expect([runInit().theme, inContext((theme) => theme.palette())]).toEqual([
+    null,
+    'mono',
+  ])
+})
+
+test('a cached OpenCode theme resolves by its source prefix', () => {
+  const cases: [string, string | null][] = [
+    ['tui-catppuccin', 'tui-catppuccin'],
+    ['gui-catppuccin', 'catppuccin'],
+    ['gui-tui-nord', null],
+    ['tui-oc-2', null],
+    // Bare: cached by the React dashboard, which did not know the source.
+    ['catppuccin', 'tui-catppuccin'],
+    ['tokyonight', 'tui-tokyonight'],
+    ['oc-2', 'oc-2'],
+    ['nope', null],
+  ]
+  for (const [cached, expected] of cases)
+    expect([cached, followedTheme(cached)]).toEqual([cached, expected])
+})
+
+test('the followed theme is cached with its source', () => {
+  const cached = (palette: string) => {
+    inContext((theme) =>
+      theme.setOpenCode({ palette, mode: null, themeAvailable: true })
+    )
+    return localStorage.getItem(OPENCODE_PALETTE_KEY)
+  }
+  expect(cached('tui-catppuccin')).toBe('tui-catppuccin')
+  expect(cached('catppuccin')).toBe('gui-catppuccin')
+  expect(cached('mono')).toBe('mono')
+})
+
+test('the reporting front end picks between same-named themes', () => {
+  expect(openCodeThemeId('catppuccin', 'tui')).toBe('tui-catppuccin')
+  expect(openCodeThemeId('catppuccin', 'gui')).toBe('catppuccin')
+  expect(openCodeThemeId('catppuccin', null)).toBe('tui-catppuccin')
+  expect(openCodeThemeId('opencode', 'gui')).toBeNull()
+  expect(openCodeThemeId('oc-2', 'tui')).toBeNull()
+  expect(openCodeThemeId('oc-2', null)).toBe('oc-2')
+})
+
+test('a theme stylesheet that fails to load leaves Mono for the page', () => {
+  setSystemDark(true)
+  store({ [PALETTE_KEY]: 'oc-2' })
+  expect(runInit().theme).toBe('oc-2')
+  const link = document.createElement('link')
+  link.id = 'theme-stylesheet'
+  document.head.append(link)
+  link.dispatchEvent(new Event('error'))
+  expect(document.documentElement.getAttribute('data-theme')).toBeNull()
+  expect(document.getElementById('theme-stylesheet') === null).toBe(true)
+  expect(localStorage.getItem(PALETTE_KEY)).toBe('oc-2')
 })
 
 test('an old palette id and blocked storage fall back safely', () => {
@@ -180,4 +264,21 @@ test('a theme OpenCode reports that we lack keeps the one followed so far', () =
   })
   expect(result).toEqual(['tui-nord', 'light'])
   expect(localStorage.getItem(OPENCODE_PALETTE_KEY)).toBe('tui-nord')
+})
+
+test('switching to a stylesheet that fails to load leaves Mono, stored choice kept', () => {
+  setSystemDark(true)
+  document.documentElement.setAttribute('data-theme', 'tui-nord')
+  const { theme, dispose } = createRoot((dispose) => ({
+    theme: createTheme(),
+    dispose,
+  }))
+  // happy-dom loads no stylesheets: the link fires "error" at once.
+  theme.setPalette('oc-2')
+  dispose()
+  expect(document.documentElement.getAttribute('data-theme')).toBeNull()
+  expect(document.head.querySelectorAll('link[rel="stylesheet"]').length).toBe(
+    0
+  )
+  expect(localStorage.getItem(PALETTE_KEY)).toBe('oc-2')
 })
