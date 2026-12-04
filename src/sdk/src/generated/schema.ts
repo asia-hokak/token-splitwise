@@ -100,7 +100,8 @@ export interface paths {
         /**
          * @description Changes the caller's password and revokes every other session; the current one stays.
          *     A wrong `current_password` is 400 `validation_failed` with `fields.current_password`.
-         *     Shares the login rate limit.
+         *     Shares the login rate limit: the same per-handle-and-address bucket, so failed
+         *     password changes and failed logins count together.
          */
         post: operations["changePassword"];
         delete?: never;
@@ -283,7 +284,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * @description Owner/admin removes a member, or a member leaves. Their group shares are revoked;
+         * @description Owner/admin removes a member, or a member leaves. Removing someone else needs the
+         *     owner, or an admin removing a plain member; otherwise 403 `forbidden`. Their group shares are revoked;
          *     balances remain. The owner cannot leave their own group (409 `conflict`); ownership
          *     cannot be transferred.
          */
@@ -1195,7 +1197,9 @@ export interface components {
          *       request: `<requester> asked to use <provider>.`, or for a group, `<requester> asked
          *       to use <provider> for the group "<group>". Accepting shares it with every member of
          *       that group.`
-         *     Every `share_created` and `share_changed` below has subject the share it is about.
+         *     Every `share_created` and `share_changed` below has subject the share it is about. The
+         *     grantee users are the share's user, or the members of its group at the time of the
+         *     notice other than the lender.
          *     - `share_created` "New share", to the grantee users: `<lender> shared <provider> with
          *       you.`, or `<lender> shared <provider> with you, starting <start>.` when `starts_at`
          *       is ahead, or `<lender> shared <provider> with you; ask for access with /borrow or on
