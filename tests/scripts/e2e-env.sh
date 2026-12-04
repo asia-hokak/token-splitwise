@@ -96,6 +96,8 @@ Exported to the command:
   TS_E2E_STATE_FILE       with --restart-with-new-key, a path in the runtime dir (not created) for
                           the before run to hand state to the after run; else unset
   TS_E2E_SERVER_LOG       path of the server log below, which the server writes to as it runs
+  XDG_DATA_HOME           a path in the runtime dir (not created), so the OpenCode plugin never
+                          reads or writes the settings file in your real home
 
 Server environment: only PATH, HOME, the TS_* settings generated here (a fresh random
 credential key, loopback ports, debug logging, no TLS unless --tls, the synthetic dashboard unless
@@ -494,7 +496,7 @@ unset TS_E2E_MOCK_PORT TS_E2E_DASHBOARD_MARKER TS_E2E_NO_DASHBOARD TS_E2E_DNS_ST
   TS_E2E_TRUSTED_PROXIES
 [[ -z $trusted_proxies ]] || export TS_E2E_TRUSTED_PROXIES=$trusted_proxies
 export TS_E2E_BASE_URL=$base_url TS_E2E_ALLOWED_ORIGIN=$ALLOWED_ORIGIN TS_E2E_DB_CONTAINER=$CONTAINER \
-  TS_E2E_SERVER_LOG=$LOG_FILE \
+  TS_E2E_SERVER_LOG=$LOG_FILE XDG_DATA_HOME=$RUNTIME_DIR/xdg-data \
   TS_E2E_UPSTREAM_HEADER_TIMEOUT_S=$header_timeout_s TS_E2E_UPSTREAM_IDLE_TIMEOUT_S=$idle_timeout_s \
   TS_E2E_UPSTREAM_MAX_DURATION_S=$max_duration_s
 if ((dns_stub)); then
