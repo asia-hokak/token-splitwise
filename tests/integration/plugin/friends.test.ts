@@ -29,14 +29,14 @@ describe.skipIf(!BASE)("/friends against the server", () => {
       expect(incoming.map((r) => [r.from.id, r.to.id, r.status])).toEqual([[a.id, b.id, "pending"]]);
 
       const accepted = await slash(b, "friends", ["Friend requests", aName, "Accept"]);
-      expect(accepted.shown[0].title).toBe("Friends · 1 incoming request");
+      expect(accepted.shown[0]?.title).toBe("Friends · 1 incoming request");
       expect(toasts(accepted.toasts)).toEqual([{ title: "Friend requests", message: `You and ${aName} are now friends.`, variant: "success" }]);
       expect(await friendIds(a)).toEqual([b.id]);
       expect(await friendIds(b)).toEqual([a.id]);
       expect(await listed(b, "/friend-requests?direction=incoming")).toEqual([]);
 
       const list = await slash(a, "friends", ["Friends", undefined]);
-      expect(list.shown[0].title).toBe("Friends");
+      expect(list.shown[0]?.title).toBe("Friends");
       expect(selectOptions(list.shown, "Friends · pick one to remove").map((o) => o.title)).toEqual([bName]);
     },
     TEST_TIMEOUT_MS,
@@ -54,7 +54,7 @@ describe.skipIf(!BASE)("/friends against the server", () => {
       [group] = groups;
 
       const added = await slash(a, "friends", ["Groups", GROUP, "Add a member", bName]);
-      expect(selectOptions(added.shown, GROUP)[0].title).toBe("Add a member");
+      expect(selectOptions(added.shown, GROUP)[0]?.title).toBe("Add a member");
       expect(toasts(added.toasts)).toEqual([{ title: GROUP, message: `Added ${bName}.`, variant: "success" }]);
       expect((await members()).sort()).toEqual([[a.id, "owner"], [b.id, "member"]].sort());
 
