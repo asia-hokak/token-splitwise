@@ -6,6 +6,8 @@ const HEADERS_TIMEOUT_MS = 10_000;
 const RECONNECT_CYCLES = 24;
 const BACKGROUND_EVENTS = 16;
 const CONCURRENT_STREAMS = 4;
+// The server hashes at most 4 passwords at once and refuses a registration that waits too long.
+const REGISTRATIONS_AT_ONCE = 4;
 
 type Stream = { status: number; text: string; frames: Frame[]; close: () => Promise<void> };
 
@@ -106,7 +108,10 @@ async function acceptedStreams(user: User, cursor: string, timeoutMs = 5_000): P
 
 async function users(count: number): Promise<User[]> {
   const created: User[] = [];
-  for (let i = 0; i < count; i++) created.push(await newUser());
+  while (created.length < count) {
+    const batch = Math.min(REGISTRATIONS_AT_ONCE, count - created.length);
+    created.push(...(await Promise.all(Array.from({ length: batch }, () => newUser()))));
+  }
   return created;
 }
 

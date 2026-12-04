@@ -90,7 +90,7 @@ describe.skipIf(!BASE)("usage incurred before a share stops", () => {
   test(
     "stays billable at the same amount after the share expires",
     async () => {
-      const endsAt = Date.now() + 5_000;
+      const endsAt = Date.now() + 2_000;
       const r = await incurThenStop({ ends_at: new Date(endsAt).toISOString() }, async (p, lent) => {
         // Expiry is wall-clock time; there is nothing to poll.
         await Bun.sleep(Math.max(0, endsAt + 1_000 - Date.now()));
