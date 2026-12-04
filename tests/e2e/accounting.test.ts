@@ -47,6 +47,7 @@ const MIXED_TOKENS = { input: 800, cache_read: 200, cache_write: 0, output: 400,
 const SMALL_USAGE: MockUsage = { prompt_tokens: 300, completion_tokens: 40 };
 const SLOW_MODEL = "e2e-order-slow";
 const FAST_MODEL = "e2e-order-fast";
+const FILTER_MODEL = "e2e-usage-filter";
 const NO_BALANCE = { total: 0n, you_owe: 0n, you_are_owed: 0n, entries: [] };
 
 describe.skipIf(!BASE)("accounting", () => {
@@ -600,6 +601,36 @@ describe.skipIf(!BASE)("accounting", () => {
       expect(ev.tokens).toMatchObject(MIXED_TOKENS);
       expect(ev.cost).toBeUndefined();
       await expectNotCountedAsZero(borrower, ev, before);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/usage role=borrower lists what you borrowed and role=lender what you lent, your own-provider use in both; role=any and no role list all",
+    async () => {
+      const [me, lender, borrower] = [await newUser(), await newUser(), await newUser()];
+      await befriend(me, lender);
+      await befriend(borrower, me);
+      const borrowed = await lend({ lender, borrower: me }, [FILTER_MODEL], { models: [FILTER_MODEL] });
+      const lentOut = await lend({ lender: me, borrower }, [FILTER_MODEL], { models: [FILTER_MODEL] });
+      const { provider: own } = await createMockProvider(me, [FILTER_MODEL]);
+      must(await chat(me.key, `${borrowed.share.id}/${FILTER_MODEL}`), 200, "borrow");
+      must(await chat(borrower.key, `${lentOut.share.id}/${FILTER_MODEL}`), 200, "lend");
+      must(await chat(me.key, `${own.id}/${FILTER_MODEL}`), 200, "own-provider use");
+      const label = (e: Json) => ({ [borrowed.share.id]: "borrowed", [lentOut.share.id]: "lent" })[e.share_id] ?? (e.own_resource ? "own" : e.id);
+      const labels = async (query: string) => (await listed(me, `/usage${query}`)).map(label).sort();
+      await poll("three usage events", () => labels(""), (l) => l.length === 3);
+      expect({
+        borrower: await labels("?role=borrower"),
+        lender: await labels("?role=lender"),
+        any: await labels("?role=any"),
+        none: await labels(""),
+      }).toEqual({
+        borrower: ["borrowed", "own"],
+        lender: ["lent", "own"],
+        any: ["borrowed", "lent", "own"],
+        none: ["borrowed", "lent", "own"],
+      });
     },
     TEST_TIMEOUT_MS,
   );
