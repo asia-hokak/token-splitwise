@@ -611,6 +611,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const calls = upstreamCalls(mock, lent.credential);
       expect(calls).toHaveLength(before + 1);
       expect((calls.at(-1)?.body as Json).max_tokens).toBe(expected);
+      expect(calls.at(-1)?.body).not.toHaveProperty("max_completion_tokens");
     },
     TEST_TIMEOUT_MS,
   );
