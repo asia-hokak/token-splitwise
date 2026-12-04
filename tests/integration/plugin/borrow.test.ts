@@ -67,7 +67,7 @@ describe.skipIf(!BASE)("/borrow against the server", () => {
     "Ask lists a model with no display name by its id alone, and with a USD limit creates a pending request the lender sees with the same terms",
     async () => {
       const asked = Date.now();
-      const tui = await slash(pair.borrower, "borrow", [unshared.display_name, "All models", "7 days", "2.50", "", true]);
+      const tui = await slash(pair.borrower, "borrow", [unshared.display_name, "All models", "7 days", "2.50", "Send request", "", true]);
       expect(tui.toasts.map((t) => t.title)).toEqual(["Request sent"]);
       expect(modelRows(tui.shown)).toEqual([{ title: ASK_MODEL, description: undefined }]);
 
@@ -102,7 +102,7 @@ describe.skipIf(!BASE)("/borrow against the server", () => {
       const share = await createShare(own.lender, provider.id, own.borrower, terms, "ask");
       expect(share.status).toBe("scheduled");
 
-      const tui = await slash(own.borrower, "borrow", [provider.display_name, "All models", "7 days", "", "", true]);
+      const tui = await slash(own.borrower, "borrow", [provider.display_name, "All models", "7 days", "", "Send request", "", true]);
       expect(selectOptions(tui.shown, "Shared with you").map((o) => o.footer)).toEqual(["scheduled, on request"]);
       expect(tui.toasts.map((t) => t.title)).toEqual(["Request sent"]);
 
@@ -163,7 +163,7 @@ describe.skipIf(!BASE)("/borrow against the server", () => {
       const own = await friendsPair();
       const { provider } = await createMockProvider(own.lender, [PRICED_MODEL]);
 
-      await slash(own.borrower, "borrow", [provider.display_name, "All models", "1 day", "", "  For the Friday demo  ", true]);
+      await slash(own.borrower, "borrow", [provider.display_name, "All models", "1 day", "", "Send request", "  For the Friday demo  ", true]);
 
       const incoming = must(
         await call("GET", "/share-requests?direction=incoming&status=pending", { session: own.lender.session }),
@@ -171,6 +171,43 @@ describe.skipIf(!BASE)("/borrow against the server", () => {
         "list incoming requests",
       ).items;
       expect(incoming.map((r: Json) => r.message)).toEqual(["For the Friday demo"]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+  test(
+    "Ask with Advanced terms creates a request the lender sees with that start, request limit and output cap",
+    async () => {
+      const own = await friendsPair();
+      const { provider } = await createMockProvider(own.lender, [PRICED_MODEL]);
+      const start = Math.floor((Date.now() + 2 * DAY_MS) / 60_000) * 60_000;
+      const typed = new Date(start).toISOString().slice(0, 16).replace("T", " ");
+
+      const tui = await slash(own.borrower, "borrow", [
+        provider.display_name,
+        "All models",
+        "7 days",
+        "",
+        "Advanced: start time, request limit, output cap",
+        typed,
+        "100",
+        "2000",
+        "",
+        true,
+      ]);
+      expect(tui.toasts.map((t) => t.title)).toEqual(["Request sent"]);
+
+      const incoming = must(
+        await call("GET", "/share-requests?direction=incoming&status=pending", { session: own.lender.session }),
+        200,
+        "list incoming requests",
+      ).items;
+      expect(incoming).toHaveLength(1);
+      const { terms } = incoming[0];
+      expect(Date.parse(terms.starts_at)).toBe(start);
+      expect(Date.parse(terms.ends_at)).toBe(start + 7 * DAY_MS);
+      expect(terms.request_limit).toBe(100);
+      expect(terms.max_output_tokens).toBe(2000);
+      expect(terms.usd_limit).toBeUndefined();
     },
     TEST_TIMEOUT_MS,
   );
