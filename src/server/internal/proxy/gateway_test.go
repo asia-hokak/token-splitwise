@@ -977,6 +977,45 @@ func TestGatewayUpstreamFailureIsGeneric(t *testing.T) {
 	}
 }
 
+func TestGatewayRejectedCredentialIsFinal(t *testing.T) {
+	for _, kind := range []string{kindOpenAICompatible, kindAnthropic} {
+		for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s %d stream=%v", kind, status, stream), func(t *testing.T) {
+					g := newGateway(t)
+					var hits atomic.Int32
+					upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+						hits.Add(1)
+						w.WriteHeader(status)
+						fmt.Fprintf(w, `{"error":{"message":%q}}`, upstreamSecret)
+					}))
+					t.Cleanup(upstream.Close)
+					fr := g.h.d.Resources.(*fakeResources)
+					fr.kind, fr.baseURL = kind, upstream.URL
+
+					rec := g.chat(g.shareID, modelPriced, stream)
+					if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "credential_rejected" || rec.Header().Get("x-should-retry") != "false" {
+						t.Fatalf("%d %s x-should-retry %q; want 502 credential_rejected with false", rec.Code, rec.Body.String(), rec.Header().Get("x-should-retry"))
+					}
+					if strings.Contains(rec.Body.String(), upstreamSecret) || strings.Contains(rec.Body.String(), fakeCredential) {
+						t.Fatalf("body %q", rec.Body.String())
+					}
+					if hits.Load() != 1 {
+						t.Fatalf("upstream hits = %d, want 1", hits.Load())
+					}
+					evs := g.events()
+					if len(evs) != 1 || evs[0].outcome != outcomeUpstreamError || evs[0].input == nil || *evs[0].input != 0 {
+						t.Fatalf("events = %+v, want one upstream_error event with zero usage", evs)
+					}
+					if spent, reserved := g.spentReserved(); spent != 0 || reserved != 0 {
+						t.Fatalf("spent %d reserved %d; want 0 and 0", spent, reserved)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestGatewayUpstreamRateLimitPassesRetryAfter(t *testing.T) {
 	g := newGateway(t)
 	for model, want := range map[string]string{modelLimited: "3600", modelLimitedBare: "1"} {
@@ -1342,6 +1381,7 @@ func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 		"pricing_unavailable":    "This model has no known price, so it can't be used on a share with a dollar limit; ask the lender to pick a priced model, or use another model.",
 		"upstream_error":         "The provider failed to answer.",
 		"credential_unavailable": "The lender's credential for this provider can't be used; ask them to re-enter it in the dashboard.",
+		"credential_rejected":    "The provider rejected the lender's credential; ask them to re-enter or reconnect it in the dashboard.",
 		"internal":               "The server hit an unexpected error; try again.",
 	}[code]; pinned && msg != want && msg != stopMessages[code] && (code != "limit_exhausted" || msg != msgCannotCover) {
 		t.Errorf("%s message = %q, want %q", code, msg, want)
@@ -1349,7 +1389,7 @@ func decodeErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	final, known := map[string]bool{
 		"validation_failed": true, "not_found": true, "share_paused": true, "share_revoked": true,
 		"share_expired": true, "share_scheduled": true, "share_requires_approval": true, "model_not_allowed": true,
-		"pricing_unavailable": true, "limit_exhausted": true, "credential_unavailable": true, "upstream_blocked": true,
+		"pricing_unavailable": true, "limit_exhausted": true, "credential_unavailable": true, "credential_rejected": true, "upstream_blocked": true,
 		"upstream_rate_limited": false, "rate_limited": false, "internal": false,
 	}[code]
 	if got := rec.Header().Get("x-should-retry"); code != "upstream_error" && (!known || final != (got == "false") || !final && got != "") {

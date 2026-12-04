@@ -263,7 +263,7 @@ func invalidBody(w http.ResponseWriter, message, detail string) {
 func fail(w http.ResponseWriter, status int, e v1Error) {
 	switch {
 	case status == http.StatusBadRequest, status == http.StatusPaymentRequired, status == http.StatusForbidden,
-		status == http.StatusNotFound, e.Code == "credential_unavailable", e.Code == "upstream_blocked":
+		status == http.StatusNotFound, e.Code == "credential_unavailable", e.Code == "credential_rejected", e.Code == "upstream_blocked":
 		w.Header().Set("x-should-retry", "false")
 	}
 	api.WriteJSON(w, status, map[string]v1Error{"error": e})
@@ -282,6 +282,9 @@ func writeError(w http.ResponseWriter, r *http.Request, res result, err error) {
 	case errors.Is(err, resource.ErrUnsafeDial):
 		fail(w, http.StatusBadGateway, v1Error{Code: "upstream_blocked",
 			Message: "This provider's address is not on the public internet, so it can't be called; ask its owner to correct it."})
+	case errors.Is(err, errCredentialRejected):
+		fail(w, http.StatusBadGateway, v1Error{Code: "credential_rejected",
+			Message: "The provider rejected the lender's credential; ask them to re-enter or reconnect it in the dashboard."})
 	case errors.Is(err, errUpstream), errors.Is(err, context.Canceled):
 		if mayHaveBilled(res) {
 			w.Header().Set("x-should-retry", "false")

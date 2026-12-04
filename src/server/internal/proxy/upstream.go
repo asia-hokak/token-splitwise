@@ -54,6 +54,7 @@ var (
 	// errUpstream maps to 502 upstream_error; its message never carries the upstream body.
 	errUpstream            = errors.New("upstream error")
 	errUpstreamRateLimited = errors.New("upstream rate limited")
+	errCredentialRejected  = errors.New("upstream rejected the credential")
 )
 
 // validationError means no upstream was contacted and nothing was written.
@@ -355,6 +356,9 @@ func (u upstream) send(ctx context.Context, res *result, endpoint string, body [
 				res.RetryAfter = min(n, 3600)
 			}
 			return nil, errUpstreamRateLimited
+		}
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return nil, errCredentialRejected
 		}
 		return nil, fmt.Errorf("%w: status %d", errUpstream, resp.StatusCode)
 	}
