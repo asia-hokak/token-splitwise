@@ -6,7 +6,6 @@
   "description": "Self-hosted LLM resource sharing and expense management platform",
   "workspaces": [
     "src/dashboard",
-    "src/dashboard-next",
     "src/opencode-plugin",
     "src/sdk"
   ],
