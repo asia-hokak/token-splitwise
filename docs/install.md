@@ -98,8 +98,9 @@ unset pw TS_TEST_DATABASE_URL TS_PUBLIC_URL TS_DATABASE_URL TS_CREDENTIAL_ENCRYP
 
 ## OpenCode plugin
 
-The plugin is written against OpenCode 2.4.1 and is not published. After `bun install`, list
-its directory under `plugins` in `opencode.json`:
+The plugin is written against OpenCode 2.4.1 and is not published; `/lend` → **Share a
+provider from OpenCode** needs OpenCode 2.4.4. After `bun install`, list its directory under
+`plugins` in `opencode.json`:
 
 ```json
 { "plugins": ["file:///absolute/path/to/token-splitwise/src/opencode-plugin"] }
@@ -126,8 +127,10 @@ Changes apply without restarting OpenCode, and a toast says how: "Provider updat
 model count; why the provider has no models; "Couldn't refresh the models; keeping the N you
 had" and why, when the server and API key are unchanged but the models can't be listed; or
 that the provider wasn't reloaded, which it retries within about 30 s. If the server half
-didn't answer, restart OpenCode. Forget saved settings revokes the API key this computer created
-(not a pasted one), signs the session out and deletes the settings file.
+didn't answer, restart OpenCode. Changing the server asks first, then removes the saved API key
+and session token, revokes the API key this computer created and signs that session out. Forget
+saved settings revokes the API key this computer created (not a pasted one), signs the session
+out and deletes the settings file.
 
 OpenCode returns provider settings, including the API key, to any client authenticated to the
 OpenCode server.
@@ -173,23 +176,24 @@ shows notifications and configuration warnings as toasts. `/borrow`, `/lend`, `/
 or the settings file. The provider rereads the settings every 30 seconds, so a saved change
 reaches the GUI within about 30 s without a restart.
 
-In the desktop app, notifications need a session token. When the window opens, a toast counts
-the unread ones, if any; then they arrive as toasts, several within half a second as one, as in
-the TUI. A share request also plays the app's notification sound, and raises a system
-notification while no app window has focus, as the app's notification settings allow. Those that
-arrived while the app was closed are counted, not shown one by one. Nothing is marked read.
-Notifications stop for the same reasons as in the TUI, with one warning toast, until another
-session token or server is saved. A configuration problem, such as no API key, an invalid
-setting, a refused key or an unreachable server, shows once as a warning toast, and again when
-the settings change.
+In the desktop app, notifications need a session token. When the first window opens, a toast
+counts the unread ones, if any; then they arrive as toasts, several within half a second as one,
+as in the TUI. For a share request the plugin also asks the app for attention; OpenCode then
+plays its notification sound and, while no app window has focus, raises a system notification,
+as its notification settings allow. Those that arrived while the app was closed are counted, not
+shown one by one. Nothing is marked read. Notifications stop for the same reasons as in the TUI,
+with one warning toast, until another session token or server is saved. A configuration problem,
+such as no API key, an invalid setting, a refused key or an unreachable server, shows once as a
+warning toast, and again when the settings change.
 
 With a session token set, the dashboard follows the theme and light or dark mode last reported
 by the TUI (its `/theme` choice) or the desktop app (its saved theme); it does not follow the web
 UI's.
 
-The desktop app's command palette (Ctrl+K or Ctrl+Shift+P; ⌘ on macOS) has **Open Token
-Splitwise dashboard**, which opens the server's dashboard in your browser. It has no shortcut;
-give it one in Settings › Shortcuts.
+The plugin adds **Open Token Splitwise dashboard** to the desktop app's command palette (in
+OpenCode, Ctrl+K or Ctrl+Shift+P; ⌘ on macOS). It opens the server's dashboard in your browser;
+without a server URL it shows a warning toast instead. The plugin gives it no shortcut; OpenCode
+lets you add one in Settings › Shortcuts.
 
 To give the OpenCode service the environment variables, run
 `opencode service set env <name> <value>` for each, or set them in the environment the service
@@ -198,12 +202,15 @@ and the service, or they use different settings files.
 
 ### Using it
 
-The provider `token-splitwise` offers the models `GET /v1/models` returns, a borrowed one as
-`token-splitwise/<share_id>/<model>`. Without the API key or with an invalid setting it is not
-added. With a session token but no API key, the TUI shows the toast "To use models shared with
-you, add an API key in /splitwise → Settings." when it starts and after each change in Settings;
-that check also warns if the server refuses the key or can't be reached. The desktop app shows
-the reason as a warning toast. The web UI shows no message: the shared models are just missing.
+The provider `token-splitwise` offers the models `GET /v1/models` returns, at most 200, a
+borrowed one as `token-splitwise/<share_id>/<model>`. Each is named
+`<model> · <owner>'s <provider>` (`<model> · Your <provider>` for your own), with the context
+and output limits, tool use and image input the server reports, or OpenCode's defaults where it
+reports none. Without the API key or with an invalid setting it is not added. With a session
+token but no API key, the TUI shows the toast "To use models shared with you, add an API key in
+/splitwise → Settings." when it starts and after each change in Settings; that check also warns
+if the server refuses the key or can't be reached. The desktop app shows the reason as a warning
+toast. The web UI shows no message: the shared models are just missing.
 
 If the model set for the agent or in `opencode.json` is a `token-splitwise` model missing from
 the list, OpenCode uses another model without saying so; the TUI then shows a warning toast,
@@ -211,10 +218,12 @@ once per session, naming both.
 
 | Command | Does |
 |---|---|
-| `/borrow` | Lists providers shared with you. A ready one names its models as `/models` shows them; for another, asks the owner for models, 1, 7 or 30 days, an optional USD limit, under Advanced an optional UTC start time (the days count from it), request limit and output cap (none for a ChatGPT Codex provider), and an optional message; an Ask on a share that needs a request starts from that share's terms, including its request limit and output cap. When the owner proposes different terms, shows them (a row that cannot fit them all ends with how many more there are) and accepts or declines them |
-| `/lend` | Shares a provider with a friend or group, modifies (models, period, USD limit), pauses, resumes or revokes a share, and accepts, declines or counters a request. Providers are registered on the dashboard, or from OpenCode (see below) |
+| `/borrow` | Lists providers shared with you. A ready one names its models as `/models` shows them; for another, asks the owner for models, 1, 7 or 30 days, an optional USD limit, under Advanced an optional UTC start time (the days count from it), request limit and output cap (none for a ChatGPT Codex provider), and an optional message; an Ask on a share that needs a request, or is paused, starts from that share's terms, including its request limit and output cap. When the owner proposes different terms, shows them (a row that cannot fit them all ends with how many more there are) and accepts or declines them |
+| `/lend` | Shares a provider with a friend or group for 1, 7 or 30 days with an optional USD limit, usable right away or on request; modifies (models, period, USD limit), pauses, resumes or revokes a share; and accepts or declines a request, or counters it with models, 1, 7 or 30 days and a USD limit. Providers are registered on the dashboard, or from OpenCode (see below) |
 | `/splitwise` | Shows balances, recent expenses and Activity (your recent notifications, without marking them read), records a payment to a friend or to a member of a group you owe, and confirms or rejects one to you. Settings is here too |
 | `/friends` | Accepts or declines a friend request, sends one by handle and removes a friend. Lists your groups and their members, adds a friend to a group, removes a member or leaves, and creates a group |
+
+A long list shows its first items and says so in its title; the dashboard has the rest.
 
 #### Sharing a provider from OpenCode
 
@@ -222,34 +231,40 @@ once per session, naming both.
 subscription sign-ins on the server, then continues as **Share a provider**. It lists, under
 **Ready to share**:
 
-- an Anthropic or OpenAI API key (OpenCode must use the official API), and a provider from your
-  own `opencode.json` with an `@ai-sdk/openai-compatible` package and an https `baseURL`;
-- **GitHub Copilot** signed in with OpenCode, each model on the API OpenCode uses for it. This
-  shares your GitHub sign-in until you revoke it on GitHub;
-- **ChatGPT (Codex)** signed in with OpenCode's ChatGPT browser or device login. Its token
-  expires within hours and only your OpenCode renews it: while OpenCode (the TUI) runs, the
-  plugin checks every minute and sends the server the renewed token, so borrowers can use it
-  only while your OpenCode runs. Codex shares have no output cap;
-- **OpenCode Go** with a Go key (or a service-account key) only, each model on its own API;
-  Google and non-chat models are left out.
+- an Anthropic or OpenAI API key on the official API (one with a custom base URL is not
+  shared), and a provider from your own `opencode.json` that OpenCode serves with its
+  OpenAI-compatible package, with an https `baseURL`;
+- **GitHub Copilot** signed in with OpenCode;
+- **ChatGPT (Codex)** signed in with OpenCode's ChatGPT browser or device login. OpenCode renews
+  its short-lived token; the plugin never does. While the TUI runs with a session token for that
+  server, the plugin checks every minute and sends the server the renewed token when it changes,
+  waiting up to 16 minutes after failures, so borrowers can use it only while your OpenCode
+  runs. Codex shares have no output cap;
+- **OpenCode Go** with a Go key only.
+
+For Copilot and Go, each model goes on the API OpenCode uses for it; models OpenCode serves
+through Google's package, and non-chat models, are left out.
 
 Each comes with its chat models, at most 100, all ticked; untick any to leave them out. The
 confirmation names the provider, kind, base URL, model count and visibility (private; change it
-on the dashboard). For an API key it says where the key will be stored encrypted; for a
-subscription it says your subscription login will be shared and that your provider's terms may
-not allow sharing an account. If the server already has a provider with the same kind, name and
-base URL, it offers that one instead and sends no key; for Codex, keep-fresh then sends that
-provider your current sign-in.
+on the dashboard). For an Anthropic, OpenAI or OpenAI-compatible key it says the key will be
+stored encrypted on the server; for Copilot, Codex or Go it says your subscription login will be
+shared and your provider's terms may not allow sharing an account, plus, for Codex, that
+borrowers can use it only while your OpenCode keeps the login fresh, and for Copilot, that it
+shares your GitHub sign-in until you revoke it on GitHub. If the server already has a provider
+with the same kind, name and base URL, it offers that one instead and sends no key; for Codex,
+the plugin then sends that provider your current sign-in while the TUI runs.
 
 Under **Not shared from OpenCode** it lists, with the reason, an OpenCode account sign-in (add
-a Go key instead), ChatGPT token sharing, Claude and other sign-ins, a provider without an https
-base URL or without a key OpenCode shows, and keys OpenCode reads from environment variables
-itself, such as `ANTHROPIC_API_KEY`: add those on the dashboard. A key in `opencode.json`, also
-as `{env:NAME}`, or saved with `opencode auth login` is offered. Other OpenCode providers, such
-as DeepSeek, are not listed. Keys and tokens are read through OpenCode's own API, never from its
-files, and are not shown, logged or saved by the plugin: only the access token goes to the
-server, never a refresh token or account details beyond the ChatGPT account id Codex needs. This
-is TUI-only: the desktop app has no `/lend`, and keeps no Codex sign-in fresh.
+a Go key instead), ChatGPT token sharing, Claude and other sign-ins, and a provider without an
+https base URL or without a key OpenCode shows. Its last row, **Env var keys**, says to add on
+the dashboard the keys OpenCode reads from environment variables itself, such as
+`ANTHROPIC_API_KEY`. A key OpenCode shows, from `opencode.json` or saved with
+`opencode auth login`, is offered. Other OpenCode providers, such as DeepSeek, are not listed.
+Keys and tokens are read through OpenCode's own API, never from its files, and are not shown,
+logged or saved by the plugin: only the access token goes to the server, never a refresh token
+or account details beyond the ChatGPT account id Codex needs. This is TUI-only: the desktop app
+has no `/lend`, and keeps no Codex sign-in fresh.
 
 Without a server or a session token, or with an invalid setting, `/borrow`, `/lend` and
 `/friends` show no error: they open a menu titled with what is missing ("Token Splitwise is not
@@ -257,14 +272,15 @@ set up:" and the reason, or "Token Splitwise has no session token yet.") whose o
 Settings. `/splitwise` always opens; until the server accepts the session token, its only item
 is Settings. Any other failure of a command shows one error toast saying why.
 
-Notifications need a session token: with a server set but no token, a warning toast says
-"Token Splitwise notifications are off" when the TUI starts and after each change in Settings.
-They arrive as toasts, several within half a second as one. The first start toasts the number
-of unread ones; later starts toast those that arrived while OpenCode was closed. Nothing is
-marked read. A dropped stream, a server error, a 408 or a 429 reconnects with backoff. Any other
-4xx stops notifications with one warning toast saying why: the session token expired or was
-revoked (401, 403), the server has no event stream (404, 405), or another HTTP status. They
-start again after any change in Settings, or when OpenCode restarts.
+Notifications need a session token: with a server set but no token, a warning toast says "Token
+Splitwise notifications are off" when the TUI starts and after each change in Settings. They
+arrive as toasts, several within half a second as one. The first start toasts the number of
+unread ones; later starts toast those that arrived while OpenCode was closed. Changing the
+server or session token counts as a first start. Nothing is marked read. A dropped stream, a
+server error, a 408 or a 429 reconnects with backoff. Any other 4xx stops notifications with one
+warning toast saying why: the session token expired or was revoked (401, 403), the server has no
+event stream (404, 405), or another HTTP status. They start again after any change in Settings,
+or when OpenCode restarts.
 
 ## Environment variables
 

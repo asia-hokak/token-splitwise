@@ -3,10 +3,11 @@
 Share your LLM API access with friends, and split the bill like Splitwise.
 
 You add the upstream providers you are allowed to use (an Anthropic, OpenAI or other
-OpenAI-compatible key) and share them with friends or groups, with limits on requests, dollars and time.
+OpenAI-compatible key, or a GitHub Copilot, ChatGPT (Codex) or OpenCode Go subscription shared
+from OpenCode) and share them with friends or groups, with limits on requests, dollars and time.
 Borrowers use the shared models from OpenCode or any OpenAI-compatible client. The server
-forwards each request, enforces the limits and records the cost in USD, so everyone can
-settle up later.
+forwards each request, enforces the limits and records the cost in USD, so everyone can settle
+up later.
 
 Your provider keys are encrypted on the server and never shown to borrowers.
 
@@ -53,8 +54,9 @@ Open `TS_PUBLIC_URL` in a browser and sign up.
 
 ## 3. Use it from OpenCode
 
-The plugin works with OpenCode 2.4.1 and is not published yet. Run `bun install` once in this
-repository, then add the plugin to your `opencode.json`:
+The plugin works with OpenCode 2.4.1 (sharing a provider from OpenCode needs 2.4.4) and is not
+published yet. Run `bun install` once in this repository, then add the plugin to your
+`opencode.json`:
 
 ```json
 { "plugins": ["file:///absolute/path/to/token-splitwise/src/opencode-plugin"] }
@@ -70,8 +72,9 @@ In the OpenCode TUI, run `/splitwise` and choose **Settings**:
 
 The values apply without a restart. The environment variables `TOKEN_SPLITWISE_URL`,
 `TOKEN_SPLITWISE_API_KEY` and `TOKEN_SPLITWISE_SESSION_TOKEN` still work and win over saved
-values, but need a restart. The OpenCode desktop app and web UI get the shared models only;
-the commands below are TUI-only. See [docs/install.md](docs/install.md#opencode-plugin).
+values, but need a restart. The OpenCode web UI gets the shared models only; the desktop app
+also shows notifications as toasts and has an **Open Token Splitwise dashboard** command. The
+commands below are TUI-only. See [docs/install.md](docs/install.md#opencode-plugin).
 
 Then in OpenCode:
 
@@ -79,8 +82,9 @@ Then in OpenCode:
 |---|---|
 | `/models` | borrowed models appear as `token-splitwise/<share>/<model>` |
 | `/borrow` | see what is shared with you, or ask for access |
-| `/lend` | share a provider, pause or revoke a share, answer requests |
-| `/splitwise` | balances, recent expenses, record or confirm a payment |
+| `/lend` | share a provider (also from OpenCode), modify, pause or revoke a share, answer requests |
+| `/splitwise` | balances, expenses, activity, record or confirm a payment |
+| `/friends` | friend requests, friends and groups |
 
 Notifications (new shares, requests, limits almost used, payments) show up as toasts.
 
