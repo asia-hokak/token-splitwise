@@ -86,7 +86,7 @@ export function sessionCookie(res: HttpResult) {
   const raw = res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`));
   if (!raw) return undefined;
   const [pair, ...attrs] = raw.split(";").map((part) => part.trim());
-  return { value: pair.slice(SESSION_COOKIE.length + 1), attrs: attrs.map((a) => a.toLowerCase()) };
+  return { value: pair!.slice(SESSION_COOKIE.length + 1), attrs: attrs.map((a) => a.toLowerCase()) };
 }
 
 export async function meStatus(session: Session): Promise<number> {

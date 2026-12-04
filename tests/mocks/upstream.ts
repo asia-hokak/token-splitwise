@@ -222,13 +222,13 @@ function eventQueue(kind: string) {
         pending.push({ model, rec });
         return;
       }
-      const [w] = waiters.splice(i, 1);
+      const w = waiters.splice(i, 1)[0]!;
       clearTimeout(w.timer);
       w.resolve(rec);
     },
     wait(model: string, timeoutMs: number): Promise<RecordedRequest> {
       const i = pending.findIndex((p) => p.model === model);
-      if (i !== -1) return Promise.resolve(pending.splice(i, 1)[0].rec);
+      if (i !== -1) return Promise.resolve(pending.splice(i, 1)[0]!.rec);
       return new Promise((resolve, reject) => {
         const w: Waiter = {
           model,
