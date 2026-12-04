@@ -138,7 +138,8 @@ function SelectField(props: {
         placement='bottom-start'
         options={props.options}
         current={props.options.find((option) => option.id === props.value)}
-        value={(option) => option.id}
+        // Kobalte shows the placeholder for the key '' ("No group").
+        value={(option) => option.id || 'none'}
         label={(option) => option.label}
         placeholder={props.placeholder}
         disabled={props.disabled}

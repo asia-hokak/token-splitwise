@@ -28,9 +28,11 @@ export function GroupFilter(props: {
           groups.isError ? `${id}-label ${id}-error` : `${id}-label`
         }
         appearance='large'
+        class='w-full!'
         options={options()}
         current={options().find((option) => option.id === props.value)}
-        value={(option) => option.id ?? ''}
+        // Kobalte shows a blank placeholder for the key ''.
+        value={(option) => option.id ?? 'all'}
         label={(option) => option.name}
         disabled={!groups.data}
         onSelect={(option) => option && props.onChange(option.id)}
