@@ -11,7 +11,8 @@ RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lock
 
 COPY src/sdk/ ./src/sdk/
 COPY src/dashboard/ ./src/dashboard/
-RUN bun run --cwd src/dashboard build
+# --bun runs Vite on Bun even where Node is installed; its output differs under Node.
+RUN bun --bun run --cwd src/dashboard build
 
 FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS server
 WORKDIR /build/server

@@ -16,8 +16,9 @@ Usage: tests/scripts/dashboard-csp-smoke.sh [--dist <dir>] <server-worktree>
 Loads the real dashboard in headless Firefox under the server's real Content-Security-Policy
 and fails on any CSP violation, console error or request to a non-loopback host.
 
-Builds <server-worktree>/src/dashboard (bun run --cwd src/dashboard build) unless --dist names
-an already built one, starts $FIREFOX headless with a fresh profile, then runs
+Builds <server-worktree>/src/dashboard as deploy/Dockerfile does, with Vite forced onto Bun
+(bun --bun run --cwd src/dashboard build), unless --dist names an already built one, starts
+$FIREFOX headless with a fresh profile, then runs
   tests/scripts/e2e-env.sh --dashboard-dir <dist> <server-worktree> -- bun $DRIVER
 which drives Firefox over WebDriver BiDi: sign-in, every main route, one dialog, one toast.
 The routes and steps are listed at the top of $DRIVER.
@@ -120,7 +121,8 @@ FIREFOX_LOG=$ROOT/tmp/logs/csp-$run_id-firefox.log
 if [[ -z $dist ]]; then
   log "building the dashboard in $worktree/src/dashboard"
   build_start=$SECONDS
-  bun run --cwd "$worktree/src/dashboard" build >&2 || die "dashboard build failed"
+  # deploy/Dockerfile's command, so the smoke loads the bytes the image ships.
+  bun --bun run --cwd "$worktree/src/dashboard" build >&2 || die "dashboard build failed"
   dist=$worktree/src/dashboard/dist
   log "build took $((SECONDS - build_start))s"
 fi
