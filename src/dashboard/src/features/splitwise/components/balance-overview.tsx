@@ -9,6 +9,7 @@ import {
   Users,
   Wallet,
 } from 'lucide-react'
+import { useFriendOptions } from '@/hooks/use-options'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -77,10 +78,18 @@ function StatCard({
 
 function BalanceRow({ entry }: { entry: BalanceEntry }) {
   const { setDialog } = useSplitwise()
+  const friends = useFriendOptions().data
   const { counterparty, net } = entry
   const name = counterparty.display_name ?? counterparty.id
   const sign = signOf(net)
   const Icon = counterparty.type === 'group' ? Users : User
+  // Plain "Friend" until the list loads, so a row never flickers or guesses.
+  const kind =
+    counterparty.type === 'group'
+      ? 'Group'
+      : friends && !friends.some(({ user }) => user.id === counterparty.id)
+        ? 'Former friend'
+        : 'Friend'
   const summary =
     sign === null
       ? 'Balance unavailable'
@@ -96,7 +105,7 @@ function BalanceRow({ entry }: { entry: BalanceEntry }) {
       <div className='min-w-40 flex-1'>
         <p className='font-medium wrap-anywhere'>{name}</p>
         <p className='text-xs text-muted-foreground'>
-          {counterparty.type === 'group' ? 'Group' : 'Friend'} · {summary}
+          {kind} · {summary}
         </p>
       </div>
       <Money value={net} signed />

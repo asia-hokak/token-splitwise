@@ -160,6 +160,34 @@ describe('Splitwise balances', () => {
     expect(within(bob).queryByRole('button') === null).toBe(true)
   })
 
+  test('labels a user who is no longer a friend as a former friend', async () => {
+    serve()
+    renderSplitwise()
+
+    const label = async (name: string) =>
+      (await screen.findByText(name, { selector: 'p' }))
+        .closest('li')!
+        .querySelector('p.text-xs')?.textContent
+    await waitFor(async () =>
+      expect(await label('Cy')).toBe('Former friend · You owe')
+    )
+    expect(await label('Ana')).toBe('Friend · You owe')
+  })
+
+  test('keeps "Friend" while the friend list is unavailable', async () => {
+    serve({ 'GET /api/friends': () => apiError(500, 'Down.') })
+    const { queryClient } = renderSplitwise()
+
+    const cy = (await screen.findByText('Cy', { selector: 'p' })).closest('li')!
+    expect(cy.querySelector('p.text-xs')?.textContent).toBe('Friend · You owe')
+    await waitFor(() =>
+      expect(queryClient.getQueryState(['friends', 'options'])?.status).toBe(
+        'error'
+      )
+    )
+    expect(cy.querySelector('p.text-xs')?.textContent).toBe('Friend · You owe')
+  })
+
   test('splits balances into Friends and Groups, totals unchanged', async () => {
     serve()
     renderSplitwise()
