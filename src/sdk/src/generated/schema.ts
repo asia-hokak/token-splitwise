@@ -263,7 +263,7 @@ export interface paths {
         };
         get: operations["listGroupMembers"];
         put?: never;
-        /** @description Owner or admin adds one of their friends. */
+        /** @description Owner or admin adds one of their friends, as a `member`. No endpoint grants `admin` yet. */
         post: operations["addGroupMember"];
         delete?: never;
         options?: never;
@@ -416,7 +416,11 @@ export interface paths {
         };
         get: operations["listShareRequests"];
         put?: never;
-        /** @description Ask the owner of a visible provider for access. The owner is notified. */
+        /**
+         * @description Ask the owner of a visible provider for access. With `group_id`, the provider must be
+         *     visible to you through that group, or it is 404. The owner is notified with
+         *     `share_request`.
+         */
         post: operations["createShareRequest"];
         delete?: never;
         options?: never;
@@ -435,8 +439,9 @@ export interface paths {
         put?: never;
         /**
          * @description Owner accepts the request as proposed, or requester accepts the owner's counter-proposal.
-         *     Creates the share; access becomes active only now. The other party is notified with
-         *     `share_request_decided`.
+         *     Creates a new share with `approval_mode: auto` and the agreed terms; access becomes
+         *     active only now. An `ask` share the requester already holds stays as it is. The other
+         *     party is notified with `share_request_decided`.
          */
         post: operations["acceptShareRequest"];
         delete?: never;
@@ -875,7 +880,10 @@ export interface components {
         /** @enum {string} */
         ProviderKind: "anthropic" | "openai" | "openai_compatible";
         /**
-         * @description Who can see the provider exists. Seeing it never grants usage.
+         * @description Who can see the provider exists. Seeing it never grants usage. `private`: only the
+         *     owner. `friends`: also the owner's friends. `groups`: also members of the groups in
+         *     `visible_group_ids`, not other friends. Whatever the value, anyone holding a share on
+         *     it that is not revoked or expired sees it.
          * @enum {string}
          */
         ProviderVisibility: "private" | "friends" | "groups";
@@ -901,6 +909,7 @@ export interface components {
             credential: string;
             models: string[];
             visibility: components["schemas"]["ProviderVisibility"];
+            /** @description Required and non-empty when `visibility` is `groups`, otherwise empty or omitted. Each id is a group the owner belongs to. */
             visible_group_ids?: components["schemas"]["Id"][];
             /**
              * @description The credential is a subscription plan, not pay-per-use API access. Usage through it
@@ -915,6 +924,7 @@ export interface components {
             credential?: string;
             models?: string[];
             visibility?: components["schemas"]["ProviderVisibility"];
+            /** @description Omitted keeps the list while `visibility` stays `groups`; changing `visibility` away from `groups` clears it. See ProviderCreate. */
             visible_group_ids?: components["schemas"]["Id"][];
             /** @description See ProviderCreate. */
             subscription?: boolean;
@@ -956,7 +966,10 @@ export interface components {
          * @enum {string}
          */
         ApprovalMode: "auto" | "ask";
-        /** @enum {string} */
+        /**
+         * @description `scheduled` becomes `active` at `starts_at`, within a few seconds.
+         * @enum {string}
+         */
         ShareStatus: "scheduled" | "active" | "paused" | "expired" | "revoked" | "exhausted";
         ShareCreate: components["schemas"]["ShareTermsFields"] & {
             provider_id: components["schemas"]["Id"];
@@ -989,6 +1002,7 @@ export interface components {
              *     reservation of one that ended unresolved. Requests still in flight are not included.
              */
             spent: components["schemas"]["Money"];
+            /** @description Requests admitted on this share, counted at admission whether or not they later succeed; never reset. */
             requests_used: number;
             created_at: components["schemas"]["Timestamp"];
         };
@@ -1000,10 +1014,11 @@ export interface components {
                 models: components["schemas"]["Model"][];
             };
             owner: components["schemas"]["UserRef"];
-            /** @description The friendship or group that makes it visible. */
+            /** @description What makes it visible: with `group_id`, that group; otherwise the group of a group share, or your friendship with the owner (`type: user`, the owner's id) when a direct share or `friends` visibility makes it visible, or else a group in `visible_group_ids` you belong to. */
             via: components["schemas"]["Grantee"];
             /** @description True only when an active share covers you now. */
             usable: boolean;
+            /** @description Your newest share on this provider that is not revoked or expired (in that group, with `group_id`), or an older one when only it is usable now. Absent when you hold none. */
             share?: components["schemas"]["Share"];
             /** @description USD left on the share after `spent` and the reservations of requests in flight; never negative; absent when uncapped or not shared. */
             remaining?: components["schemas"]["Money"];
@@ -1159,6 +1174,11 @@ export interface components {
          *       reached", `share_expired` "Share expired". The lender's body is `<borrower>'s share
          *       of your <provider> <event>.`, or `The share of your <provider> <event>.` for a group
          *       share; a grantee's body is `Your share of <provider> from <lender> <event>.`
+         *     - `share_request` "Share request", to the provider's owner, with subject the share
+         *       request: `<requester> asked to use <provider>.`, or for a group, `<requester> asked
+         *       to use <provider> for the group "<group>". Accepting shares it with every member of
+         *       that group.`
+         *     Every `share_created` and `share_changed` below has subject the share it is about.
          *     - `share_created` "New share", to the grantee users: `<lender> shared <provider> with
          *       you.`, or `<lender> shared <provider> with you, starting <start>.` when `starts_at`
          *       is ahead, or `<lender> shared <provider> with you; ask for access with /borrow or on
@@ -1237,7 +1257,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Does not exist or is not visible to you (the two are indistinguishable). */
+        /** @description Does not exist or is not visible to you (the two are indistinguishable). The code is always `not_found`. */
         NotFound: {
             headers: {
                 [name: string]: unknown;
@@ -2191,6 +2211,7 @@ export interface operations {
     listBorrowable: {
         parameters: {
             query?: {
+                /** @description Only what this group makes visible. 404 if you are not a member. */
                 group_id?: components["schemas"]["Id"];
                 limit?: components["parameters"]["Limit"];
                 cursor?: components["parameters"]["Cursor"];

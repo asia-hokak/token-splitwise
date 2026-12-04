@@ -411,7 +411,7 @@ paths:
     post:
       tags: [groups]
       operationId: addGroupMember
-      description: Owner or admin adds one of their friends.
+      description: Owner or admin adds one of their friends, as a `member`. No endpoint grants `admin` yet.
       parameters: [{ $ref: "#/components/parameters/GroupId" }]
       requestBody:
         required: true
@@ -652,6 +652,7 @@ paths:
       parameters:
         - name: group_id
           in: query
+          description: Only what this group makes visible. 404 if you are not a member.
           schema: { $ref: "#/components/schemas/Id" }
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -701,7 +702,10 @@ paths:
     post:
       tags: [share-requests]
       operationId: createShareRequest
-      description: Ask the owner of a visible provider for access. The owner is notified.
+      description: |
+        Ask the owner of a visible provider for access. With `group_id`, the provider must be
+        visible to you through that group, or it is 404. The owner is notified with
+        `share_request`.
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       requestBody:
         required: true
@@ -725,8 +729,9 @@ paths:
       operationId: acceptShareRequest
       description: |
         Owner accepts the request as proposed, or requester accepts the owner's counter-proposal.
-        Creates the share; access becomes active only now. The other party is notified with
-        `share_request_decided`.
+        Creates a new share with `approval_mode: auto` and the agreed terms; access becomes
+        active only now. An `ask` share the requester already holds stays as it is. The other
+        party is notified with `share_request_decided`.
       parameters: [{ $ref: "#/components/parameters/RequestId" }]
       responses:
         "200":
@@ -1207,7 +1212,7 @@ components:
       description: Authenticated but not permitted.
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
     NotFound:
-      description: Does not exist or is not visible to you (the two are indistinguishable).
+      description: Does not exist or is not visible to you (the two are indistinguishable). The code is always `not_found`.
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
     Conflict:
       description: State does not allow this transition, or a duplicate.
@@ -1416,7 +1421,11 @@ components:
       enum: [anthropic, openai, openai_compatible]
     ProviderVisibility:
       type: string
-      description: Who can see the provider exists. Seeing it never grants usage.
+      description: |
+        Who can see the provider exists. Seeing it never grants usage. `private`: only the
+        owner. `friends`: also the owner's friends. `groups`: also members of the groups in
+        `visible_group_ids`, not other friends. Whatever the value, anyone holding a share on
+        it that is not revoked or expired sees it.
       enum: [private, friends, groups]
     Model:
       type: object
@@ -1446,7 +1455,11 @@ components:
         credential: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
         models: { type: array, minItems: 1, maxItems: 100, items: { type: string, minLength: 1, maxLength: 128 } }
         visibility: { $ref: "#/components/schemas/ProviderVisibility" }
-        visible_group_ids: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/Id" } }
+        visible_group_ids:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/Id" }
+          description: Required and non-empty when `visibility` is `groups`, otherwise empty or omitted. Each id is a group the owner belongs to.
         subscription:
           type: boolean
           description: |
@@ -1462,7 +1475,11 @@ components:
         credential: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
         models: { type: array, minItems: 1, maxItems: 100, items: { type: string, minLength: 1, maxLength: 128 } }
         visibility: { $ref: "#/components/schemas/ProviderVisibility" }
-        visible_group_ids: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/Id" } }
+        visible_group_ids:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/Id" }
+          description: Omitted keeps the list while `visibility` stays `groups`; changing `visibility` away from `groups` clears it. See ProviderCreate.
         subscription: { type: boolean, description: See ProviderCreate. }
     Provider:
       type: object
@@ -1509,7 +1526,10 @@ components:
       type: string
       description: "`auto`: grantees may use it immediately. `ask`: each grantee must request access first."
       enum: [auto, ask]
-    ShareStatus: { type: string, enum: [scheduled, active, paused, expired, revoked, exhausted] }
+    ShareStatus:
+      type: string
+      description: "`scheduled` becomes `active` at `starts_at`, within a few seconds."
+      enum: [scheduled, active, paused, expired, revoked, exhausted]
     ShareCreate:
       unevaluatedProperties: false
       allOf:
@@ -1557,7 +1577,7 @@ components:
           description: |
             Charged to the share by finished requests: their priced cost, or the whole
             reservation of one that ended unresolved. Requests still in flight are not included.
-        requests_used: { type: integer, minimum: 0 }
+        requests_used: { type: integer, minimum: 0, description: "Requests admitted on this share, counted at admission whether or not they later succeed; never reset." }
         created_at: { $ref: "#/components/schemas/Timestamp" }
     Borrowable:
       type: object
@@ -1572,9 +1592,9 @@ components:
             display_name: { type: string }
             models: { type: array, items: { $ref: "#/components/schemas/Model" } }
         owner: { $ref: "#/components/schemas/UserRef" }
-        via: { $ref: "#/components/schemas/Grantee", description: The friendship or group that makes it visible. }
+        via: { $ref: "#/components/schemas/Grantee", description: "What makes it visible: with `group_id`, that group; otherwise the group of a group share, or your friendship with the owner (`type: user`, the owner's id) when a direct share or `friends` visibility makes it visible, or else a group in `visible_group_ids` you belong to." }
         usable: { type: boolean, description: True only when an active share covers you now. }
-        share: { $ref: "#/components/schemas/Share" }
+        share: { $ref: "#/components/schemas/Share", description: "Your newest share on this provider that is not revoked or expired (in that group, with `group_id`), or an older one when only it is usable now. Absent when you hold none." }
         remaining: { $ref: "#/components/schemas/Money", description: USD left on the share after `spent` and the reservations of requests in flight; never negative; absent when uncapped or not shared. }
         pending_request_id: { $ref: "#/components/schemas/Id" }
     ShareRequestStatus:
@@ -1744,6 +1764,11 @@ components:
           reached", `share_expired` "Share expired". The lender's body is `<borrower>'s share
           of your <provider> <event>.`, or `The share of your <provider> <event>.` for a group
           share; a grantee's body is `Your share of <provider> from <lender> <event>.`
+        - `share_request` "Share request", to the provider's owner, with subject the share
+          request: `<requester> asked to use <provider>.`, or for a group, `<requester> asked
+          to use <provider> for the group "<group>". Accepting shares it with every member of
+          that group.`
+        Every `share_created` and `share_changed` below has subject the share it is about.
         - `share_created` "New share", to the grantee users: `<lender> shared <provider> with
           you.`, or `<lender> shared <provider> with you, starting <start>.` when `starts_at`
           is ahead, or `<lender> shared <provider> with you; ask for access with /borrow or on
