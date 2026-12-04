@@ -23,7 +23,7 @@ const (
 	tokenLen = 4 + 43
 
 	// sessionTTL is fixed: sessions are not extended on use.
-	sessionTTL = 14 * 24 * time.Hour
+	sessionTTL = 60 * 24 * time.Hour
 
 	maxSessions = 50
 )

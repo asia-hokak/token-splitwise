@@ -159,6 +159,9 @@ func TestRegisterAndLogin(t *testing.T) {
 	if ttl := time.Until(sess.ExpiresAt); ttl < sessionTTL-time.Minute || ttl > sessionTTL+time.Minute {
 		t.Fatalf("session ttl = %v, want about %v", ttl, sessionTTL)
 	}
+	if ttl, want := time.Until(sess.ExpiresAt), 60*24*time.Hour; ttl < want-time.Minute || ttl > want+time.Minute {
+		t.Fatalf("session ttl = %v, want about 60 days", ttl)
+	}
 	uid, sid, err := f.svc.AuthenticateSession(f.ctx, sess.Token)
 	if err != nil || uid != u.ID || sid != sess.ID {
 		t.Fatalf("AuthenticateSession = %q, %q, %v", uid, sid, err)
