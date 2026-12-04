@@ -459,7 +459,7 @@ func TestCredentialProblemNotifiesTheOwnerOnce(t *testing.T) {
 // reportProblem is the proxy's report that the credential admission a used failed.
 func (f *fixture) reportProblem(a Admission, expired bool) {
 	f.t.Helper()
-	if err := f.s.CredentialProblem(f.ctx, a.ProviderID, expired); err != nil {
+	if err := f.s.CredentialProblem(f.ctx, a.ProviderID, a.CredentialNonce, expired); err != nil {
 		f.t.Fatal(err)
 	}
 }

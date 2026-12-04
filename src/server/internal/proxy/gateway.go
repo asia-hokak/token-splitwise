@@ -28,7 +28,7 @@ type Resources interface {
 	Admit(ctx context.Context, userID, id, model string, req resource.AdmitRequest) (resource.Admission, error)
 	Release(ctx context.Context, shareID string, reservedNano int64) error
 	UsableModels(ctx context.Context, userID string) ([]resource.UsableModel, error)
-	CredentialProblem(ctx context.Context, providerID string, expired bool) error
+	CredentialProblem(ctx context.Context, providerID string, credentialNonce []byte, expired bool) error
 }
 
 type UsageRecorder interface {
@@ -182,7 +182,7 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeAdmitError(w, r, err)
 		if errors.Is(err, resource.ErrCredentialExpired) && adm.ProviderID != "" {
-			h.credentialProblem(r.Context(), adm.ProviderID, true)
+			h.credentialProblem(r.Context(), adm, true)
 		}
 		return
 	}
@@ -215,17 +215,17 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if errors.Is(err, errCredentialRejected) {
-		h.credentialProblem(r.Context(), adm.ProviderID, false)
+		h.credentialProblem(r.Context(), adm, false)
 	}
 }
 
 // credentialProblem tells the owner; resource sends it once per credential.
-func (h *handler) credentialProblem(reqCtx context.Context, providerID string, expired bool) {
+func (h *handler) credentialProblem(reqCtx context.Context, adm resource.Admission, expired bool) {
 	ctx, cancel := detached(reqCtx)
 	defer cancel()
-	if err := h.d.Resources.CredentialProblem(ctx, providerID, expired); err != nil {
+	if err := h.d.Resources.CredentialProblem(ctx, adm.ProviderID, adm.CredentialNonce, expired); err != nil {
 		slog.ErrorContext(ctx, "proxy: credential problem notice failed", "request_id", api.RequestID(ctx),
-			"provider_id", providerID, "error", err)
+			"provider_id", adm.ProviderID, "error", err)
 	}
 }
 

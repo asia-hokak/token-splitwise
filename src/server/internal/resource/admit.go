@@ -34,6 +34,7 @@ type Admission struct {
 	CredentialType  string // api_key or oauth
 	Credential      []byte // decrypted: never log or persist it
 	AccountID       []byte // decrypted chatgpt_codex account id, nil otherwise: never log or persist it
+	CredentialNonce []byte // identifies the stored credential this admission read, for CredentialProblem
 	WireAPI         string // the admitted model's wire API for opencode_go and github_copilot, "" otherwise
 	MaxOutputTokens int
 	ReservedNano    int64 // pass to Settle or Release
@@ -69,7 +70,7 @@ func (s *Service) Admit(ctx context.Context, userID, id, model string, req Admit
 		err = ErrShareExpired
 	}
 	if errors.Is(err, ErrCredentialExpired) {
-		return Admission{ProviderID: a.ProviderID}, err // for CredentialProblem
+		return Admission{ProviderID: a.ProviderID, CredentialNonce: a.CredentialNonce}, err // for CredentialProblem
 	}
 	if err != nil {
 		return Admission{}, err
@@ -168,12 +169,12 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 	case requestLimit != nil && requestsUsed >= *requestLimit:
 		return Admission{}, ErrLimitExhausted
 	case expired(credentialExpiresAt, now):
-		return Admission{ProviderID: providerID}, ErrCredentialExpired
+		return Admission{ProviderID: providerID, CredentialNonce: cred.nonce}, ErrCredentialExpired
 	}
 
 	a := Admission{ShareID: id, ProviderID: providerID, ProviderKind: kind, BaseURL: baseURL,
 		LenderID: p.lender, GroupID: p.group, Subscription: subscription, CredentialType: credentialType,
-		WireAPI: wireAPI, MaxOutputTokens: effectiveMaxOutput(req.MaxOutputTokens, maxOutput)}
+		CredentialNonce: cred.nonce, WireAPI: wireAPI, MaxOutputTokens: effectiveMaxOutput(req.MaxOutputTokens, maxOutput)}
 	if usdLimit != nil {
 		outputCap, unbounded := a.MaxOutputTokens, false
 		if kind == kindChatGPTCodex { // its upstream takes no output limit
@@ -260,8 +261,9 @@ func (s *Service) admitOwn(ctx context.Context, tx pgx.Tx, userID, id, model str
 	if !modelAllowed {
 		return Admission{}, ErrModelNotAllowed
 	}
+	a.CredentialNonce = cred.nonce
 	if expired(expiresAt, s.clock()) {
-		return Admission{ProviderID: id}, ErrCredentialExpired
+		return Admission{ProviderID: id, CredentialNonce: cred.nonce}, ErrCredentialExpired
 	}
 	if a.Credential, a.AccountID, err = s.openCredential(ctx, id, cred); err != nil {
 		return Admission{}, err

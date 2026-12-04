@@ -53,7 +53,7 @@ func TestGatewayExpiredCredentialSendsNothingAndNotifies(t *testing.T) {
 			if spent, reserved := g.spentReserved(); spent != 0 || reserved != 0 {
 				t.Fatalf("spent %d reserved %d; want 0 and 0", spent, reserved)
 			}
-			if got := g.problems(); len(got) != 1 || got[0] != (credentialProblem{g.provider, true, nil}) {
+			if got := g.problems(); len(got) != 1 || got[0] != (credentialProblem{g.provider, fakeNonce, true, nil}) {
 				t.Fatalf("credential problems = %+v, want one expiry of %s with a live context", got, g.provider)
 			}
 		})
@@ -68,7 +68,7 @@ func TestGatewayRejectedCredentialNotifiesEachTime(t *testing.T) {
 			t.Fatalf("%d %s", rec.Code, rec.Body.String())
 		}
 	}
-	want := credentialProblem{g.provider, false, nil}
+	want := credentialProblem{g.provider, fakeNonce, false, nil}
 	if got := g.problems(); len(got) != 2 || got[0] != want || got[1] != want {
 		t.Fatalf("credential problems = %+v, want two refusals of %s", got, g.provider)
 	}

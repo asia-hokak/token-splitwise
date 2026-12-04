@@ -266,14 +266,17 @@ type fakeResources struct {
 
 type credentialProblem struct {
 	providerID string
+	nonce      string
 	expired    bool
 	ctxErr     error
 }
 
-func (f *fakeResources) CredentialProblem(ctx context.Context, providerID string, expired bool) error {
+const fakeNonce = "synthetic-nonce"
+
+func (f *fakeResources) CredentialProblem(ctx context.Context, providerID string, credentialNonce []byte, expired bool) error {
 	f.g.mu.Lock()
 	defer f.g.mu.Unlock()
-	f.problems = append(f.problems, credentialProblem{providerID, expired, ctx.Err()})
+	f.problems = append(f.problems, credentialProblem{providerID, string(credentialNonce), expired, ctx.Err()})
 	return f.problemErr
 }
 
@@ -286,13 +289,13 @@ func (f *fakeResources) Admit(ctx context.Context, userID, id, model string, req
 		onAdmit()
 	}
 	if errors.Is(err, resource.ErrCredentialExpired) {
-		return resource.Admission{ProviderID: g.provider}, err
+		return resource.Admission{ProviderID: g.provider, CredentialNonce: []byte(fakeNonce)}, err
 	}
 	if err != nil {
 		return resource.Admission{}, err
 	}
 	a := resource.Admission{ProviderID: g.provider, ProviderKind: f.kind, BaseURL: f.baseURL,
-		LenderID: g.lender, Credential: []byte(fakeCredential), MaxOutputTokens: 16}
+		LenderID: g.lender, Credential: []byte(fakeCredential), CredentialNonce: []byte(fakeNonce), MaxOutputTokens: 16}
 	if err := g.pool.QueryRow(ctx, `SELECT subscription FROM providers WHERE id = $1`, g.provider).Scan(&a.Subscription); err != nil {
 		return resource.Admission{}, err
 	}

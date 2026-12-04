@@ -623,15 +623,17 @@ func declineOpenRequests(ctx context.Context, tx pgx.Tx, providerID string) erro
 
 // CredentialProblem tells the provider's owner that its credential was refused (expired=false) or
 // has expired, once per credential: only a PATCH that sets the credential re-arms it.
-func (s *Service) CredentialProblem(ctx context.Context, providerID string, expired bool) error {
+// credentialNonce is the failing admission's Admission.CredentialNonce. Every seal draws a fresh
+// nonce, so a request admitted before the owner stored a new credential reports nothing.
+func (s *Service) CredentialProblem(ctx context.Context, providerID string, credentialNonce []byte, expired bool) error {
 	if !isID(providerID) {
 		return ErrNotFound
 	}
 	return storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var ownerID, name string
 		err := tx.QueryRow(ctx, `UPDATE providers SET credential_problem_notified = true
-			WHERE id = $1 AND deleted_at IS NULL AND NOT credential_problem_notified
-			RETURNING owner_id::text, display_name`, providerID).Scan(&ownerID, &name)
+			WHERE id = $1 AND deleted_at IS NULL AND NOT credential_problem_notified AND credential_nonce = $2
+			RETURNING owner_id::text, display_name`, providerID, credentialNonce).Scan(&ownerID, &name)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
