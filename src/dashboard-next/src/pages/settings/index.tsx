@@ -1,0 +1,47 @@
+import { For } from 'solid-js'
+import { useSearchParams } from '@solidjs/router'
+import { Page } from '@/components/page'
+import { Tabs } from '@/vendor/opencode-ui/src/navigation/tabs/tabs'
+import { Appearance } from './appearance'
+
+export const settingsTabs = [
+  { tab: 'profile', label: 'Profile' },
+  { tab: 'api-keys', label: 'API keys' },
+  { tab: 'friends', label: 'Friends' },
+  { tab: 'groups', label: 'Groups' },
+  { tab: 'appearance', label: 'Appearance' },
+] as const
+type SettingsTab = (typeof settingsTabs)[number]['tab']
+
+// The tab lives in ?tab=, and choosing one pushes a history entry, so Back
+// returns to the previous tab. An unknown value shows the first tab.
+export default function SettingsPage() {
+  const [search, setSearch] = useSearchParams<{ tab?: string }>()
+  const tab = (): SettingsTab =>
+    settingsTabs.find(({ tab }) => tab === search.tab)?.tab ?? 'profile'
+
+  return (
+    <Page title='Settings'>
+      <Tabs
+        variant='line'
+        value={tab()}
+        onChange={(value) => setSearch({ tab: value })}
+      >
+        <Tabs.List>
+          <For each={settingsTabs}>
+            {({ tab, label }) => (
+              <Tabs.Trigger value={tab}>{label}</Tabs.Trigger>
+            )}
+          </For>
+        </Tabs.List>
+        <Tabs.Content value='profile' class='pt-4' />
+        <Tabs.Content value='api-keys' class='pt-4' />
+        <Tabs.Content value='friends' class='pt-4' />
+        <Tabs.Content value='groups' class='pt-4' />
+        <Tabs.Content value='appearance' class='pt-4'>
+          <Appearance />
+        </Tabs.Content>
+      </Tabs>
+    </Page>
+  )
+}
