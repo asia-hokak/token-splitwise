@@ -417,9 +417,11 @@ func TestCredentialProblemNotifiesTheOwnerOnce(t *testing.T) {
 	}
 	problem := func(expired bool) {
 		t.Helper()
-		if err := f.s.CredentialProblem(f.ctx, p.ID, expired); err != nil {
+		a, err := f.s.Admit(f.ctx, alice, p.ID, "model-a", AdmitRequest{})
+		if err != nil {
 			t.Fatal(err)
 		}
+		f.reportProblem(a, expired)
 	}
 	const refused = "Provider needs attention: Claude refused its stored credential. Re-enter or reconnect it."
 	const lapsed = "Provider needs attention: Claude's sign-in expired. Open OpenCode to renew it."
@@ -452,6 +454,69 @@ func TestCredentialProblemNotifiesTheOwnerOnce(t *testing.T) {
 	if got := notices(); got != refused+" | "+lapsed {
 		t.Fatalf("after a new credential: %q", got)
 	}
+}
+
+// reportProblem is the proxy's report that the credential admission a used failed.
+func (f *fixture) reportProblem(a Admission, expired bool) {
+	f.t.Helper()
+	if err := f.s.CredentialProblem(f.ctx, a.ProviderID, expired); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// A request admitted with the old credential can fail after the owner stored a new one; that
+// failure must neither notify about the new credential nor use up its one notice.
+func TestCredentialProblemIgnoresAReplacedCredential(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	admit := func(user, id string, wantErr error) Admission {
+		t.Helper()
+		a, err := f.s.Admit(f.ctx, user, id, "model-a", AdmitRequest{})
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("Admit = %v, want %v", err, wantErr)
+		}
+		return a
+	}
+	check := func(providerID, want string, wantNotified bool) {
+		t.Helper()
+		if got := f.notices(alice, providerID, "provider_credential_problem"); got != want {
+			t.Fatalf("notices = %q, want %q", got, want)
+		}
+		var notified bool
+		if err := f.pool.QueryRow(f.ctx, `SELECT credential_problem_notified FROM providers WHERE id = $1`,
+			providerID).Scan(&notified); err != nil || notified != wantNotified {
+			t.Fatalf("credential_problem_notified = %v, %v; want %v", notified, err, wantNotified)
+		}
+	}
+
+	claude := f.provider(alice, visibilityPrivate)
+	old := admit(alice, claude.ID, nil)
+	if _, err := f.s.updateProvider(f.ctx, alice, claude.ID, providerUpdate{Credential: strp("synthetic-credential-2")}); err != nil {
+		t.Fatal(err)
+	}
+	f.reportProblem(old, false)
+	check(claude.ID, "", false)
+	current := admit(alice, claude.ID, nil)
+	f.reportProblem(current, false)
+	f.reportProblem(current, false)
+	check(claude.ID, "Provider needs attention: Claude refused its stored credential. Re-enter or reconnect it.", true)
+
+	codex := f.codexProvider(alice, f.now)
+	sh := f.share(alice, codex.ID, toUser(bob), approvalAuto, f.terms())
+	old = admit(bob, sh.ID, ErrCredentialExpired)
+	renewed := f.now.Add(time.Hour)
+	if _, err := f.s.updateProvider(f.ctx, alice, codex.ID, providerUpdate{Credential: strp("synthetic-credential-2"),
+		CredentialExpiresAt: &renewed}); err != nil {
+		t.Fatal(err)
+	}
+	f.reportProblem(old, true)
+	check(codex.ID, "", false)
+	f.exec(`UPDATE providers SET credential_expires_at = $2 WHERE id = $1`, codex.ID, f.now)
+	current = admit(bob, sh.ID, ErrCredentialExpired)
+	f.reportProblem(current, true)
+	f.reportProblem(current, true)
+	check(codex.ID, "Provider needs attention: Plan's sign-in expired. Open OpenCode to renew it.", true)
 }
 
 func TestAdmitReservesCodexOutputUpToTheModelsMaximumOrTheWholeHeadroom(t *testing.T) {
