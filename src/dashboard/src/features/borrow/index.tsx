@@ -20,9 +20,8 @@ export function Borrow() {
   // A group the caller has left drops out of the options; keeping it would
   // filter to its empty result while the select shows every group.
   const groups = useGroupOptions()
-  const groupId = groups.data?.some((group) => group.id === chosenGroupId)
-    ? chosenGroupId
-    : null
+  const chosenGroup = groups.data?.find((group) => group.id === chosenGroupId)
+  const groupId = chosenGroup ? chosenGroupId : null
   const borrowable = useBorrowable(groupId)
   const queryClient = useQueryClient()
   // A 404 for the filtered group means we left it; refetching the groups
@@ -78,11 +77,19 @@ export function Borrow() {
             loadingLabel='Loading shared providers…'
             errorTitle="Couldn't load shared providers."
             empty={
-              <EmptyState
-                icon={Share2}
-                title='Nothing is shared with you yet'
-                description='When friends or groups make a provider visible to you, it appears here and you can ask for access.'
-              />
+              groupId ? (
+                <EmptyState
+                  icon={Share2}
+                  title={`Nothing is shared in ${chosenGroup?.name ?? 'this group'} yet`}
+                  description='Choose All friends and groups to see everything shared with you.'
+                />
+              ) : (
+                <EmptyState
+                  icon={Share2}
+                  title='Nothing is shared with you yet'
+                  description='When friends or groups make a provider visible to you, it appears here and you can ask for access.'
+                />
+              )
             }
           >
             {(items) => <BorrowableTable data={items} />}

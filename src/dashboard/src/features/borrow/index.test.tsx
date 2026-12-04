@@ -188,6 +188,29 @@ describe('Borrow page', () => {
     renderPage(<Borrow />)
     await screen.findByText('Nothing is shared with you yet')
     await screen.findByText('No requests yet')
+    screen.getByText(
+      'When friends or groups make a provider visible to you, it appears here and you can ask for access.'
+    )
+  })
+
+  test('an empty group filter names the group and points back to everything', async () => {
+    serve({
+      borrow: (query) => page(query.get('group_id') ? [] : [usable]),
+    })
+    renderPage(<Borrow />)
+
+    await sharedTable()
+    const filter = screen.getByLabelText('Shared through')
+    await waitFor(() => expect(filter.hasAttribute('disabled')).toBe(false))
+    fireEvent.change(filter, { target: { value: 'g_lab' } })
+
+    await screen.findByText('Nothing is shared in Lab yet')
+    screen.getByText(
+      'Choose All friends and groups to see everything shared with you.'
+    )
+    expect(screen.queryByText('Nothing is shared with you yet') === null).toBe(
+      true
+    )
   })
 
   test('shows the error and retries on request', async () => {
@@ -660,7 +683,7 @@ describe('Borrow page', () => {
     const filter = screen.getByLabelText('Shared through') as HTMLSelectElement
     await waitFor(() => expect(filter.hasAttribute('disabled')).toBe(false))
     fireEvent.change(filter, { target: { value: 'g_lab' } })
-    await screen.findByText('Nothing is shared with you yet')
+    await screen.findByText('Nothing is shared in Lab yet')
 
     left = true
     const before = groupIds.length
