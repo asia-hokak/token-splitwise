@@ -501,8 +501,11 @@ func (s *Service) updateShare(ctx context.Context, lenderID, id string, in share
 				return err
 			}
 		}
-		return notifyGrantees(ctx, tx, partiesOf(cur), "share_changed", "Share updated",
-			fmt.Sprintf("%s changed the terms of your share of %s.", cur.Lender.DisplayName, cur.Provider.DisplayName))
+		body := fmt.Sprintf("%s changed the terms of your share of %s.", cur.Lender.DisplayName, cur.Provider.DisplayName)
+		if cur.ApprovalMode == approvalAuto && mode == approvalAsk {
+			body = fmt.Sprintf("%s now approves each request for %s; %s", cur.Lender.DisplayName, cur.Provider.DisplayName, askForAccess)
+		}
+		return notifyGrantees(ctx, tx, partiesOf(cur), "share_changed", "Share updated", body)
 	})
 	if err != nil {
 		return share{}, err

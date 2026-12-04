@@ -556,6 +556,45 @@ func (f *fixture) waitForLockWaiter() {
 	f.t.Fatal("no transaction started waiting for the provider lock")
 }
 
+func TestShareUpdatedToAsk(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
+	f.exec(`UPDATE users SET display_name = initcap(handle) WHERE id IN ($1, $2, $3)`, alice, bob, carol)
+	f.befriend(alice, bob)
+	g := f.group("Night Shift", alice, bob, carol)
+	p := f.provider(alice, visibilityFriends)
+	f.exec(`UPDATE providers SET display_name = 'Mock OpenAI' WHERE id = $1`, p.ID)
+	update := func(id string, in shareUpdate) {
+		t.Helper()
+		if _, err := f.s.updateShare(f.ctx, alice, id, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(user, shareID string, w ...string) {
+		t.Helper()
+		if got, w := f.notices(user, shareID, "share_changed"), strings.Join(w, " | "); got != w {
+			t.Fatalf("notices = %q, want %q", got, w)
+		}
+	}
+	ask, auto := approvalAsk, approvalAuto
+	const toAsk = "Share updated: Alice now approves each request for Mock OpenAI; ask for access with /borrow or on the Borrow page."
+	const changed = "Share updated: Alice changed the terms of your share of Mock OpenAI."
+
+	direct := f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms())
+	update(direct.ID, shareUpdate{ApprovalMode: &ask})
+	update(direct.ID, shareUpdate{ApprovalMode: &ask, SetRequestLimit: true, RequestLimit: intp(5)})
+	update(direct.ID, shareUpdate{ApprovalMode: &auto})
+	update(direct.ID, shareUpdate{SetRequestLimit: true, RequestLimit: intp(6)})
+	want(bob, direct.ID, toAsk, changed, changed, changed)
+
+	group := f.share(alice, p.ID, toGroup(g), approvalAuto, f.terms())
+	update(group.ID, shareUpdate{ApprovalMode: &ask})
+	for _, u := range []string{bob, carol} {
+		want(u, group.ID, toAsk+` The share is with the group "Night Shift".`)
+	}
+	want(alice, group.ID)
+}
+
 func TestShareChangedBodies(t *testing.T) {
 	f := newFixture(t)
 	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
