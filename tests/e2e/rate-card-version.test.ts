@@ -6,13 +6,20 @@ import {
   TEST_TIMEOUT_MS,
   balances,
   borrowPriced,
+  call,
+  expectFinal,
   friendsPair,
   lend,
   listed,
+  mockUpstream,
+  must,
   nano,
   netWith,
+  once,
   randomHex,
+  upstreamCalls,
   usageEvents,
+  usd,
 } from "./helpers";
 
 const DB_CONTAINER = process.env.TS_E2E_DB_CONTAINER;
@@ -121,14 +128,18 @@ const TIERS = JSON.stringify({
 });
 
 describe.skipIf(!BASE || !DB_CONTAINER)("a prompt-tiered rate card", () => {
+  const loadTieredCard = once(async () =>
+    psql(
+      `INSERT INTO rate_cards (provider_kind, model, version, source, effective_from, prompt_tiers)
+VALUES ('openai_compatible', :'model', '${TIERED_VERSION}', '${SOURCE}', '2000-01-01T00:00:00Z', '${TIERS}'::jsonb);`,
+      TIERED_MODEL,
+    ),
+  );
+
   test(
     "prices each request wholly at the tier its prompt, cache reads included, falls in and names that tier",
     async () => {
-      psql(
-        `INSERT INTO rate_cards (provider_kind, model, version, source, effective_from, prompt_tiers)
-VALUES ('openai_compatible', :'model', '${TIERED_VERSION}', '${SOURCE}', '2000-01-01T00:00:00Z', '${TIERS}'::jsonb);`,
-        TIERED_MODEL,
-      );
+      await loadTieredCard();
       const { lender, borrower } = await friendsPair();
       const { share } = await lend({ lender, borrower }, [TIERED_MODEL], { models: [TIERED_MODEL] });
 
@@ -141,6 +152,33 @@ VALUES ('openai_compatible', :'model', '${TIERED_VERSION}', '${SOURCE}', '2000-0
       const over = await borrowPriced(borrower, share.id, { prompt_tokens: 1001, cached_tokens: 400, completion_tokens: 10 }, TIERED_MODEL);
       expect(nano(over.cost)).toBe(18_210n);
       expect(over.pricing).toEqual({ source: SOURCE, version: `${TIERED_VERSION}; tier >1000` });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "reserves a prompt that could be over the tier bound at the higher tier's output rate against a USD limit",
+    async () => {
+      await loadTieredCard();
+      const maxTokens = 1000;
+      const messages = [{ role: "user", content: "x".repeat(2000) }];
+      // The server bounds the prompt by the bytes of every non-control field: over 1,000, so the higher tier.
+      const reservation = BigInt(JSON.stringify(messages).length) * 10n + BigInt(maxTokens) * 20n;
+      (await mockUpstream()).setScenario(TIERED_MODEL, { usage: { prompt_tokens: 10, completion_tokens: 1 } });
+      const ask = async (limit: bigint) => {
+        const pair = await friendsPair();
+        const { share, credential } = await lend(pair, [TIERED_MODEL], { models: [TIERED_MODEL], usd_limit: usd(limit) });
+        const res = await call("POST", "/v1/chat/completions", {
+          key: pair.borrower.key,
+          body: { model: `${share.id}/${TIERED_MODEL}`, max_tokens: maxTokens, messages },
+        });
+        return { res, credential };
+      };
+
+      const refused = await ask(reservation - 1n);
+      expectFinal(refused.res, 402, "limit_exhausted");
+      expect(upstreamCalls(await mockUpstream(), refused.credential)).toHaveLength(0);
+      must((await ask(reservation)).res, 200, "chat within the reservation");
     },
     TEST_TIMEOUT_MS,
   );
