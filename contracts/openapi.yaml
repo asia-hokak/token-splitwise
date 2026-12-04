@@ -2044,7 +2044,7 @@ components:
           type: object
           required: [type, id]
           properties:
-            type: { type: string, enum: [friend_request, share, share_request, settlement] }
+            type: { type: string, enum: [friend_request, share, share_request, settlement, provider] }
             id: { $ref: "#/components/schemas/Id" }
         created_at: { $ref: "#/components/schemas/Timestamp" }
         read_at: { $ref: "#/components/schemas/Timestamp" }

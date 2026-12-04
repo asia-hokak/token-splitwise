@@ -1380,7 +1380,7 @@ export interface components {
             body?: string;
             subject?: {
                 /** @enum {string} */
-                type: "friend_request" | "share" | "share_request" | "settlement";
+                type: "friend_request" | "share" | "share_request" | "settlement" | "provider";
                 id: components["schemas"]["Id"];
             };
             created_at: components["schemas"]["Timestamp"];
