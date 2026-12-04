@@ -183,7 +183,9 @@ function renderSection(fetchPage: (cursor: string | null) => Promise<Page>) {
   })
   render(
     <QueryClientProvider client={client}>
-      <Section />
+      <main id='content' tabIndex={-1}>
+        <Section />
+      </main>
     </QueryClientProvider>
   )
 }
@@ -229,5 +231,22 @@ describe('PagedSection', () => {
     expect(screen.queryByRole('button', { name: 'Load more' }) === null).toBe(
       true
     )
+    await waitFor(() => expect(document.activeElement?.id).toBe('content'))
+  })
+
+  test('after Try again recovers, focus lands on the page content, not body', async () => {
+    let fail = true
+    renderSection(() =>
+      fail
+        ? Promise.reject(new ApiError(500, 'internal', 'internal server error'))
+        : Promise.resolve({ items: ['a'] })
+    )
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    fail = false
+    retry.focus()
+    fireEvent.click(retry)
+
+    await screen.findByRole('list', { name: 'Items' })
+    await waitFor(() => expect(document.activeElement?.id).toBe('content'))
   })
 })

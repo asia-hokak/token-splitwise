@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type {
   InfiniteData,
   UseInfiniteQueryResult,
@@ -101,50 +102,74 @@ export function PagedSection<T>({
   empty,
   children,
 }: PagedSectionProps<T>) {
-  if (query.isPending) {
-    return <LoadingState label={loadingLabel} layout={loadingLayout} />
+  const region = useRef<HTMLDivElement>(null)
+  const refocus = useRef(false)
+  // Try again and Load more unmount once their fetch succeeds, which would
+  // drop keyboard focus to <body>. Use the same fallback as useReturnFocus:
+  // the nearest focusable container (a tab panel, or <main id='content'>).
+  useEffect(() => {
+    if (!refocus.current || query.isFetching) return
+    refocus.current = false
+    if (document.activeElement !== document.body) return
+    region.current
+      ?.closest<HTMLElement>('[tabindex]')
+      ?.focus({ preventScroll: true })
+  })
+  const keepingFocus = (fetch: () => Promise<unknown>) => () => {
+    refocus.current = true
+    void fetch()
   }
-  if (!query.data) {
-    const retryCanWork =
-      !isUnauthorized(query.error) &&
-      !isStatus(query.error, 403) &&
-      !isStatus(query.error, 404)
+
+  function content() {
+    if (query.isPending) {
+      return <LoadingState label={loadingLabel} layout={loadingLayout} />
+    }
+    if (!query.data) {
+      const retryCanWork =
+        !isUnauthorized(query.error) &&
+        !isStatus(query.error, 403) &&
+        !isStatus(query.error, 404)
+      return (
+        <ErrorState
+          title={errorTitle}
+          description={errorMessage(query.error)}
+          onRetry={retryCanWork ? keepingFocus(query.refetch) : undefined}
+          retrying={query.isFetching}
+        />
+      )
+    }
+
+    const items = query.data.pages.flatMap((page) => page.items)
+    if (items.length === 0) return empty
+
     return (
-      <ErrorState
-        title={errorTitle}
-        description={errorMessage(query.error)}
-        onRetry={retryCanWork ? () => void query.refetch() : undefined}
-        retrying={query.isFetching}
-      />
+      <div className='flex flex-col gap-2'>
+        {children(items)}
+        {query.isFetchNextPageError && (
+          <p role='alert' className='text-destructive'>
+            {errorMessage(query.error)}
+          </p>
+        )}
+        {query.hasNextPage && (
+          <Button
+            variant='outline'
+            className='self-start'
+            aria-disabled={query.isFetchingNextPage}
+            onClick={
+              query.isFetchingNextPage
+                ? undefined
+                : keepingFocus(query.fetchNextPage)
+            }
+          >
+            {query.isFetchingNextPage && (
+              <LoaderCircle aria-hidden className='animate-spin' />
+            )}
+            Load more
+          </Button>
+        )}
+      </div>
     )
   }
 
-  const items = query.data.pages.flatMap((page) => page.items)
-  if (items.length === 0) return empty
-
-  return (
-    <div className='flex flex-col gap-2'>
-      {children(items)}
-      {query.isFetchNextPageError && (
-        <p role='alert' className='text-destructive'>
-          {errorMessage(query.error)}
-        </p>
-      )}
-      {query.hasNextPage && (
-        <Button
-          variant='outline'
-          className='self-start'
-          aria-disabled={query.isFetchingNextPage}
-          onClick={() => {
-            if (!query.isFetchingNextPage) void query.fetchNextPage()
-          }}
-        >
-          {query.isFetchingNextPage && (
-            <LoaderCircle aria-hidden className='animate-spin' />
-          )}
-          Load more
-        </Button>
-      )}
-    </div>
-  )
+  return <div ref={region}>{content()}</div>
 }
