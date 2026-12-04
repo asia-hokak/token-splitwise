@@ -850,6 +850,7 @@ func TestPasswordRoutesAllowOneKDFPerClientIP(t *testing.T) {
 }
 
 func TestConcurrentRegistersFromOneIP(t *testing.T) {
+	setKDFWait(t, time.Minute)
 	h := newHTTPFixture(t)
 	recs := make([]*httptest.ResponseRecorder, 5)
 	var wg sync.WaitGroup
