@@ -148,7 +148,7 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 	case status == statusExhausted:
 		return Admission{}, ErrLimitExhausted
 	case now.Before(startsAt):
-		return Admission{}, ErrShareScheduled
+		return Admission{}, &ShareScheduledError{StartsAt: startsAt}
 	case mode == approvalAsk:
 		return Admission{}, ErrShareRequiresApproval
 	case !modelAllowed:

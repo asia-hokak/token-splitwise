@@ -30,6 +30,12 @@ var (
 	ErrCredentialUnavailable = errors.New("resource: the provider's credential cannot be decrypted")
 )
 
+// ShareScheduledError is ErrShareScheduled with the time the share starts.
+type ShareScheduledError struct{ StartsAt time.Time }
+
+func (e *ShareScheduledError) Error() string { return ErrShareScheduled.Error() }
+func (e *ShareScheduledError) Unwrap() error { return ErrShareScheduled }
+
 type validationError = api.ValidationError
 
 type fieldErrors map[string]string

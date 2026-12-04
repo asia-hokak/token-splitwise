@@ -784,6 +784,28 @@ func TestGatewayRejections(t *testing.T) {
 	}
 }
 
+func TestGatewayScheduledAndAskMessages(t *testing.T) {
+	g := newGateway(t)
+	start := time.Date(2099, 12, 5, 17, 0, 30, 0, time.FixedZone("UTC+8", 8*3600))
+	for _, tc := range []struct {
+		err        error
+		code, want string
+	}{
+		{&resource.ShareScheduledError{StartsAt: start}, "share_scheduled", "This share starts at 2099-12-05 09:00 UTC."},
+		{resource.ErrShareRequiresApproval, "share_requires_approval",
+			"This share needs the lender's approval; ask for access with /borrow in OpenCode or on the dashboard's Borrow page."},
+	} {
+		g.mu.Lock()
+		g.admitErr = tc.err
+		g.mu.Unlock()
+		rec := g.chat(g.shareID, modelPriced, false)
+		e, _ := decode(t, rec.Body.String())["error"].(map[string]any)
+		if rec.Code != http.StatusForbidden || decodeErrorCode(t, rec) != tc.code || e["message"] != tc.want {
+			t.Errorf("%v: got %d %s, want 403 %s %q", tc.err, rec.Code, rec.Body.String(), tc.code, tc.want)
+		}
+	}
+}
+
 func TestGatewayInternalErrorIsWordedForV1(t *testing.T) {
 	g := newGateway(t)
 	g.mu.Lock()

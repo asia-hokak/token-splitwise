@@ -107,8 +107,12 @@ func TestAdmitRejections(t *testing.T) {
 			}
 		})
 	}
+	_, err := f.s.Admit(f.ctx, bob, future.ID, "model-a", priced(1))
+	if se := (*ShareScheduledError)(nil); !errors.As(err, &se) || !se.StartsAt.Equal(*future.Terms.StartsAt) {
+		t.Fatalf("not started: err = %v, want a ShareScheduledError at %v", err, future.Terms.StartsAt)
+	}
 	f.unfriend(alice, bob)
-	_, err := f.s.Admit(f.ctx, bob, unfriended.ID, "model-a", priced(1))
+	_, err = f.s.Admit(f.ctx, bob, unfriended.ID, "model-a", priced(1))
 	wantErr(t, err, ErrShareRevoked)
 
 	if f.shareStatus(pastEnd.ID) != statusExpired {
