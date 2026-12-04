@@ -1175,6 +1175,86 @@ This codebase contains a modified portion of code from the TC39 Temporal proposa
     SUCH DAMAGE.
 ```
 
+#### Licences the NOTICE files above name by URL
+
+Kobalte's and React Spectrum's `NOTICE.txt`, both reproduced above, each name
+the licences of Modernizr, vue-test-utils-next and jest-dom only by URL. Each
+licence is reproduced below at a pinned commit. Each is included because the
+NOTICE files reproduced above name it; whether the derived snippet reaches the
+dashboard bundle has not been checked.
+
+Modernizr: the NOTICE files name `feature-detects/css/flexgap.js` at
+https://github.com/Modernizr/Modernizr commit 7efb9d0edd66815fb115fdce95fabaf019ce8db5
+and link the licence on `master`. Below is `LICENSE` at that same commit; there
+the file is the single line below, which names the MIT License without its text:
+
+https://raw.githubusercontent.com/Modernizr/Modernizr/7efb9d0edd66815fb115fdce95fabaf019ce8db5/LICENSE:
+
+```text
+/*! Modernizr 3.11.0 | MIT  */
+```
+
+vue-test-utils-next: the NOTICE files name `src/utils/isElementVisible.ts` and
+link the licence on `master` of https://github.com/vuejs/vue-test-utils-next.
+That repository now redirects to https://github.com/vuejs/test-utils, whose
+`master` redirects to `main`. Below is `LICENSE` at the commit `main` pointed
+to on 2026-12-04, 7693a98c176e08b6f4c7f9b8dc7b06460f34cec2:
+
+https://raw.githubusercontent.com/vuejs/test-utils/7693a98c176e08b6f4c7f9b8dc7b06460f34cec2/LICENSE:
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2021-present vuejs
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+jest-dom: the NOTICE files name `src/to-be-visible.js` and link the licence on
+`main` of https://github.com/testing-library/jest-dom. Below is `LICENSE` at the
+commit `main` pointed to on 2026-12-04, 657f78feb109c014964bf33c9cac88b788a7021a:
+
+https://raw.githubusercontent.com/testing-library/jest-dom/657f78feb109c014964bf33c9cac88b788a7021a/LICENSE:
+
+```text
+The MIT License (MIT)
+Copyright (c) 2017 Kent C. Dodds
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### Kobalte utils
 
 - `@kobalte/utils` 0.9.3 (MIT)
