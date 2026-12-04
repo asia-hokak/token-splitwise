@@ -421,14 +421,13 @@ Both carry the Apache License 2.0, whose text is:
 ### Upstream not identified
 
 These themes ship without an upstream notice because no upstream project was
-identified for them: `amoled`, `cursor`, `material`, `matrix`, `mercury`,
-`monokai`, `vercel`. `oc-2`, `opencode`, `opencode-classic` and `orng` are
-OpenCode's own and are covered by its licence above.
+identified for them: `amoled`, `cursor`, `dune`, `eink`, `espresso`,
+`material`, `matrix`, `mercury`, `monokai`, `sakura`, `vercel`. OpenCode
+ships them under its MIT licence above. `oc-2`, `opencode`, `opencode-classic`
+and `orng` are OpenCode's own and are covered by its licence above.
 
 ### Left out of the Solid dashboard
 
 - `modus` (desktop): https://github.com/protesilaos/modus-themes is GPL-3.0.
 - `zenburn` (desktop and terminal): https://github.com/jnurmine/Zenburn
   states GNU GPL in its `README.md`.
-- `dune`, `espresso`, `sakura` and `eink` (desktop, new in v2.4.4): no
-  upstream identified with confidence, so the licence is unclear.

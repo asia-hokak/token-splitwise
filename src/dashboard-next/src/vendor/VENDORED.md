@@ -37,11 +37,11 @@ imports (`popover.css`, `checkbox.css`, `tabs.css`).
   `parseTheme` (`index.ts:68-78`), is reproduced in the dashboard's theme build:
   `"theme" in source ? migrateV1NewDesigns(source) : parseThemeDocument(source, name)`, with
   new-designs on, which is the TUI's default (`config/index.tsx:416`, `useNewDesigns`).
-- **Themes whose licence is unclear or copyleft**, listed in THIRD_PARTY_NOTICES.md:
-  - Desktop: `dune`, `espresso`, `sakura` and `eink` (upstream not identified with confidence), and
-    `modus` (GPL-3.0) and `zenburn` (GPL).
-  - Terminal: `zenburn` (GPL), and `lucent-orng`, whose backgrounds resolve to fully transparent, so
-    it has no colour to show.
+- **Themes with a known copyleft licence**, listed in THIRD_PARTY_NOTICES.md: `modus` (GPL-3.0,
+  desktop) and `zenburn` (GPL, desktop and terminal). Every other theme OpenCode ships is included
+  under its MIT licence.
+- **The terminal theme `lucent-orng`**: its backgrounds resolve to fully transparent, so it has no
+  colour to show.
 - **Tests, labs and other locales:** all `*.test.ts`, `*.lab.tsx`, and every i18n locale but `en`.
 
 ## Files
@@ -194,6 +194,9 @@ imports (`popover.css`, `checkbox.css`, `tabs.css`).
 | `opencode-ui/src/theme/themes/cursor.json` | `packages/ui/src/theme/themes/cursor.json` | `060e03b672f85362894c89c70a6de526a7e4f50694447174b127dcd84813c463` |
 | `opencode-ui/src/theme/themes/cyberdream.json` | `packages/ui/src/theme/themes/cyberdream.json` | `22302a566ecd65524d7bb4e7d5a88699be63d9f434931059392340e7c9af370d` |
 | `opencode-ui/src/theme/themes/dracula.json` | `packages/ui/src/theme/themes/dracula.json` | `9c516d7921f679ed0f8afee9dede95e5876a08edb8451ae25946802974199ef2` |
+| `opencode-ui/src/theme/themes/dune.json` | `packages/ui/src/theme/themes/dune.json` | `fad2789dfdd9f6b18af1e61fd531617fd87e5c74cd2b82b08d847f7906175da1` |
+| `opencode-ui/src/theme/themes/eink.json` | `packages/ui/src/theme/themes/eink.json` | `acdc607f01d534f25d1c37cb75824af52db2b0f5eeaf2bf854259810e23a2435` |
+| `opencode-ui/src/theme/themes/espresso.json` | `packages/ui/src/theme/themes/espresso.json` | `ebed9b08b0bd30da868ce18567a794c200679fd898088bae6ebf811ca34183ba` |
 | `opencode-ui/src/theme/themes/everforest.json` | `packages/ui/src/theme/themes/everforest.json` | `0a0b93c09bcc56694d48e8b95a684d73d8965251d113498cb860bf4469fa5008` |
 | `opencode-ui/src/theme/themes/flexoki.json` | `packages/ui/src/theme/themes/flexoki.json` | `dbe718d93fe7ca339fbe0efff16d77c9e85ce86db3f7f1c1b0176833c69801b2` |
 | `opencode-ui/src/theme/themes/github.json` | `packages/ui/src/theme/themes/github.json` | `37fbc8e16b9dc4f35f077d1e2d35dcfe046d6d2a5dc53b350480fe35b3cede20` |
@@ -215,6 +218,7 @@ imports (`popover.css`, `checkbox.css`, `tabs.css`).
 | `opencode-ui/src/theme/themes/palenight.json` | `packages/ui/src/theme/themes/palenight.json` | `198668cc937a520f6b7bfbfe6197b00bc72aceecf7375d637c1956d71999e388` |
 | `opencode-ui/src/theme/themes/poimandres.json` | `packages/ui/src/theme/themes/poimandres.json` | `8cb525112fd0c1b575ceb313c9661f8229ff0cbc8fda1e9b1c55bcc62c0da7e0` |
 | `opencode-ui/src/theme/themes/rosepine.json` | `packages/ui/src/theme/themes/rosepine.json` | `d0b2e8cd8231202ac94b21e257a45062b0689a837434b9b39cc39b44628f6fc6` |
+| `opencode-ui/src/theme/themes/sakura.json` | `packages/ui/src/theme/themes/sakura.json` | `edc48156332435873986141f46b35f64115b2dc3a074a05613356cd33c6fce2a` |
 | `opencode-ui/src/theme/themes/shadesofpurple.json` | `packages/ui/src/theme/themes/shadesofpurple.json` | `a42656fdc4c682b38b231a3741824c7455a213104dd4ac827c1371466026d86f` |
 | `opencode-ui/src/theme/themes/solarized.json` | `packages/ui/src/theme/themes/solarized.json` | `01b2b63619f2fc67b45c193fc672a9215c446f768c25ca49a964d75ccb847b51` |
 | `opencode-ui/src/theme/themes/synthwave84.json` | `packages/ui/src/theme/themes/synthwave84.json` | `ec0ddbbb735d842aa7b52e010138e6ac86b94ab86503f27b953c71f4a0b42e65` |
