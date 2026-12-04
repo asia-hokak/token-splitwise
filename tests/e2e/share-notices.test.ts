@@ -16,10 +16,12 @@ import {
   poll,
   randomHex,
   type Json,
+  type ShareTerms,
   type User,
 } from "./helpers";
 
 const REVOKED = "Share revoked";
+const ASK_HOW = "; ask for access with /borrow or on the Borrow page.";
 
 async function shareNotices(user: User, shareId: string, kind: string): Promise<Json[]> {
   return (await listed(user, "/notifications"))
@@ -38,7 +40,7 @@ async function expectTold(shareId: string, told: [User, Json[]][], kind = "share
   expect(await read()).toEqual(told.map(([, notices]) => notices));
 }
 
-async function groupWithLendingMember(slug: string) {
+async function groupWithLendingMember(slug: string, terms: Partial<ShareTerms> = {}, approvalMode: "auto" | "ask" = "auto") {
   const [owner, lender, member] = [await newUser(), await newUser(), await newUser()];
   await Promise.all([befriend(lender, owner), befriend(member, owner)]);
   const group = must(await call("POST", "/groups", { session: owner.session, body: { name: `e2e "notices" ${randomHex(3)}` } }), 201, "create group");
@@ -47,7 +49,7 @@ async function groupWithLendingMember(slug: string) {
   }
   const model = `e2e-notice-${slug}`;
   const { provider } = await createMockProvider(lender, [model]);
-  const share = await createShare(lender, provider.id, { groupId: group.id }, { models: [model] });
+  const share = await createShare(lender, provider.id, { groupId: group.id }, { models: [model], ...terms }, approvalMode);
   const body = `${await displayName(lender)} is no longer in the group, so your share of ${provider.display_name} ended.`;
   const suffix = ` The share is with the group "${group.name}".`;
   return { owner, lender, member, group, share, suffix, provider: provider.display_name as string, noLongerInGroup: { title: REVOKED, body: body + suffix } };
@@ -209,10 +211,18 @@ describe.skipIf(!BASE)("share_changed notices", () => {
 
 describe.skipIf(!BASE)("share_created notices", () => {
   // Contract: `share_created` "New share", to the grantee users: `<lender> shared <provider> with you.`
-  const newShare = async (lender: User, share: Json, suffix = "") => ({
+  const newShare = async (lender: User, share: Json, suffix = "", ending = ".") => ({
     title: "New share",
-    body: `${await displayName(lender)} shared ${share.provider.display_name} with you.${suffix}`,
+    body: `${await displayName(lender)} shared ${share.provider.display_name} with you${ending}${suffix}`,
   });
+  const startsAt = new Date(Math.ceil(Date.now() / 60_000) * 60_000 + 3_600_000);
+  const scheduled = { starts_at: startsAt.toISOString(), ends_at: new Date(startsAt.getTime() + 3_600_000).toISOString() };
+  const starting = `, starting ${startsAt.toISOString().slice(0, 16).replace("T", " ")} UTC.`;
+  const VARIANTS: [string, Partial<ShareTerms>, "auto" | "ask", string][] = [
+    ["a scheduled share says when it starts", scheduled, "auto", starting],
+    ["an ask share says how to ask for access", {}, "ask", ASK_HOW],
+    ["a scheduled ask share says how to ask for access, not when it starts", scheduled, "ask", ASK_HOW],
+  ];
 
   test(
     "a direct share tells the borrower, and the lender gets nothing",
@@ -234,4 +244,22 @@ describe.skipIf(!BASE)("share_created notices", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  for (const [what, terms, approvalMode, ending] of VARIANTS) {
+    test(
+      `${what}, to the borrower and to every other group member, and the lender gets nothing`,
+      async () => {
+        const p = await friendsPair();
+        const model = "e2e-notice-created-variant";
+        const { provider } = await createMockProvider(p.lender, [model]);
+        const share = await createShare(p.lender, provider.id, p.borrower, { models: [model], ...terms }, approvalMode);
+        await expectTold(share.id, [[p.borrower, [await newShare(p.lender, share, "", ending)]], [p.lender, []]], "share_created");
+
+        const g = await groupWithLendingMember("created-variant", terms, approvalMode);
+        const told = await newShare(g.lender, g.share, g.suffix, ending);
+        await expectTold(g.share.id, [[g.owner, [told]], [g.member, [told]], [g.lender, []]], "share_created");
+      },
+      TEST_TIMEOUT_MS,
+    );
+  }
 });
