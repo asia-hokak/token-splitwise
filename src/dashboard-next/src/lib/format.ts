@@ -106,4 +106,7 @@ export const providerKindLabels: Record<
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   openai_compatible: 'OpenAI-compatible',
+  github_copilot: 'GitHub Copilot',
+  chatgpt_codex: 'ChatGPT (Codex)',
+  opencode_go: 'OpenCode Go',
 }
