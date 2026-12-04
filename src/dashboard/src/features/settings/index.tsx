@@ -25,9 +25,9 @@ export function Settings({ tab = 'profile' }: { tab?: SettingsTab }) {
 
       <Main className='flex max-w-180 flex-1 flex-col gap-4 sm:gap-6'>
         <Tabs key={tab} defaultValue={tab} className='gap-4'>
-          <TabsList>
+          <TabsList className='max-sm:w-full'>
             {settingsTabs.map(({ tab: value, label }) => (
-              <TabsTrigger key={value} value={value}>
+              <TabsTrigger key={value} value={value} className='max-sm:px-1'>
                 {label}
               </TabsTrigger>
             ))}
