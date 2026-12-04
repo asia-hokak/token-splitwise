@@ -94,6 +94,15 @@ func TestPromptInputAndCacheCountsCacheReadsAndBothCacheWrites(t *testing.T) {
 	}
 }
 
+// OpenAI's input_tokens_details.cache_write_tokens is a breakdown of input_tokens.
+func TestPromptInputAndCacheCountsOpenAICacheWrites(t *testing.T) {
+	u := TokenUsage{Input: 1, Output: 1_000, Reasoning: 1_000,
+		Other: map[string]int64{OtherCacheWrite30m: 10, OtherCacheWrite12h: 100, OtherWebSearchRequests: 1_000}}
+	if n, ok := PromptTokens(&u, PromptInputAndCache); !ok || n != 111 {
+		t.Fatalf("PromptTokens = %d, %v; want 111", n, ok)
+	}
+}
+
 func TestPriceTieredUnresolvedWithoutAPromptCount(t *testing.T) {
 	if v := Price(nil, tieredCard(100_000)); v.Resolution != UnresolvedUsage || v.Cost != nil || v.Tier != "" {
 		t.Fatalf("nil usage: %+v", v)

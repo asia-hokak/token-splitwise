@@ -100,8 +100,9 @@ type PromptTier struct {
 // PromptCounting names the vendor rule for which tokens make up a request's prompt.
 type PromptCounting string
 
+// The prompt is every input token, cache reads and cache writes of any duration included.
 // Anthropic: "A request’s prompt length counts all of its input tokens, including cache
-// reads and cache writes." Cache writes of either duration count.
+// reads and cache writes."
 const PromptInputAndCache PromptCounting = "input_and_cache"
 
 // PromptTokens is false for an unknown rule or a count beyond int64.
@@ -110,7 +111,8 @@ func PromptTokens(u *TokenUsage, rule PromptCounting) (int64, bool) {
 		return 0, false
 	}
 	var n int64
-	for _, c := range []int64{u.Input, u.CacheRead, u.CacheWrite, u.Other[OtherCacheWrite1h]} {
+	for _, c := range []int64{u.Input, u.CacheRead, u.CacheWrite,
+		u.Other[OtherCacheWrite1h], u.Other[OtherCacheWrite30m], u.Other[OtherCacheWrite12h]} {
 		if c > math.MaxInt64-n {
 			return 0, false
 		}

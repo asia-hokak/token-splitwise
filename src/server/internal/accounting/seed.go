@@ -4,8 +4,10 @@ import "time"
 
 // Shared with the proxy adapters that fill TokenUsage.Other.
 const (
-	// CacheWrite holds 5-minute cache writes only; 1-hour writes are priced differently.
+	// CacheWrite holds 5-minute cache writes only; longer-lived writes are priced differently.
 	OtherCacheWrite1h      = "cache_write_1h"
+	OtherCacheWrite30m     = "cache_write_30m"
+	OtherCacheWrite12h     = "cache_write_12h"
 	OtherWebSearchRequests = "web_search_requests"
 )
 
