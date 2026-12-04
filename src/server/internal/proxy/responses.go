@@ -22,10 +22,12 @@ import (
 // v2.4.4). OpenCode skips a custom base, which may not decode zstd; a stored base here is
 // always on chatgpt.com.
 //
-// One encoder, so idle encoder state is kept for one body rather than one per CPU; concurrent
-// EncodeAll calls wait their turn.
+// Up to 4 bodies encode at once, so one user's large bodies don't hold up every other Codex
+// request. A fixed count rather than one per CPU, as the container's memory limit doesn't grow
+// with the host's CPUs: an encoder that has seen a body over 128 KiB keeps about 17.6 MiB, so 4
+// keep about 70 MiB.
 var zstdEncoder = func() *zstd.Encoder {
-	e, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1))
+	e, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(4))
 	if err != nil {
 		panic(err)
 	}
