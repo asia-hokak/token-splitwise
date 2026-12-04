@@ -381,7 +381,7 @@ func (u upstream) endpoint(path string) (string, error) {
 }
 
 // A non-2xx body is discarded so it can never reach the client or a log.
-func (u upstream) send(ctx context.Context, res *result, endpoint string, body []byte, setAuth func(http.Header)) (*http.Response, error) {
+func (u upstream) send(ctx context.Context, res *result, endpoint string, body []byte, setHeaders func(http.Header)) (*http.Response, error) {
 	var wrote atomic.Bool
 	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
 		if info.Err == nil {
@@ -402,7 +402,7 @@ func (u upstream) send(ctx context.Context, res *result, endpoint string, body [
 		return nil, fmt.Errorf("%w: cannot build request", errUpstream)
 	}
 	hr.Header.Set("Content-Type", "application/json")
-	setAuth(hr.Header)
+	setHeaders(hr.Header)
 	u.setKindHeaders(hr.Header)
 	resp, err := u.Client.Do(hr)
 	// WroteRequest(nil) runs before the transport reports the write done, and the header

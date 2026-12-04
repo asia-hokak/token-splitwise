@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/klauspost/compress/zstd"
 )
 
 const fakeAccountID = "test-account"
@@ -346,6 +348,105 @@ func TestOnlyCodexStreamsANonStreamRequest(t *testing.T) {
 			}
 			if up := <-seen; !strings.HasSuffix(up.path, "/responses") || up.body["stream"] != nil {
 				t.Fatalf("upstream got %s with stream %v", up.path, up.body["stream"])
+			}
+		})
+	}
+}
+
+func chatWithContent(t *testing.T, n int) parsedRequest {
+	t.Helper()
+	return chatRequest(t, `{"model":"s/m","messages":[{"role":"user","content":"`+strings.Repeat("a", n)+`"}]}`, "m", 64)
+}
+
+// OpenCode zstd-encodes Codex bodies because the backend rejects uncompressed ones over about 1 MiB.
+func TestCodexZstdEncodesBodiesOverOneMiB(t *testing.T) {
+	const threshold = 1 << 20
+	sized := func(t *testing.T, size int) parsedRequest {
+		base, err := responsesRequestBody(chatWithContent(t, 1), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return chatWithContent(t, size-len(base)+1)
+	}
+	dec, err := zstd.NewReader(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dec.Close()
+	for _, tc := range []struct {
+		name       string
+		size       int
+		storedBase bool
+		compressed bool
+	}{
+		{"small", 200, false, false},
+		{"at the threshold", threshold, false, false},
+		{"one byte over", threshold + 1, false, true},
+		{"large", 3 * threshold, false, true},
+		{"large to a stored base", 3 * threshold, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, seen := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) { streamResponse(t, w, responsesCompleted, false) })
+			u := subscriptionUpstream(kindChatGPTCodex, "", "")
+			if tc.storedBase {
+				u.BaseURL = srv.URL
+			} else {
+				u.TestBaseURL = srv.URL
+			}
+			req := sized(t, tc.size)
+			want, err := responsesRequestBody(req, true)
+			if err != nil || len(want) != tc.size {
+				t.Fatalf("built a %d-byte body (%v), want %d", len(want), err, tc.size)
+			}
+			rec := httptest.NewRecorder()
+			if res, err := u.do(context.Background(), rec, req); err != nil || res.Outcome != outcomeCompleted {
+				t.Fatalf("err %v, result %+v", err, res)
+			}
+			up := <-seen
+			got := up.raw
+			if tc.compressed {
+				if enc := up.header.Values("Content-Encoding"); !slices.Equal(enc, []string{"zstd"}) {
+					t.Fatalf("Content-Encoding = %q, want zstd", enc)
+				}
+				if len(got) >= len(want) {
+					t.Errorf("sent %d bytes for a %d-byte body", len(got), len(want))
+				}
+				if got, err = dec.DecodeAll(got, nil); err != nil {
+					t.Fatal(err)
+				}
+			} else if enc := up.header.Values("Content-Encoding"); len(enc) != 0 {
+				t.Fatalf("Content-Encoding = %q, want none", enc)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("upstream got %d bytes that differ from the %d-byte body", len(got), len(want))
+			}
+			if decode(t, rec.Body.String())["object"] != "chat.completion" {
+				t.Fatalf("client got %s", rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestOtherKindsNeverCompress(t *testing.T) {
+	for _, tc := range []struct{ kind, wire string }{
+		{kindOpenAI, ""}, {kindOpenAICompatible, ""}, {kindAnthropic, ""},
+		{kindGitHubCopilot, wireChatCompletions}, {kindGitHubCopilot, wireResponses}, {kindGitHubCopilot, wireAnthropicMessages},
+		{kindOpenCodeGo, wireChatCompletions}, {kindOpenCodeGo, wireResponses}, {kindOpenCodeGo, wireAnthropicMessages},
+	} {
+		t.Run(tc.kind+" "+tc.wire, func(t *testing.T) {
+			srv, seen := wireMock(t)
+			u := subscriptionUpstream(tc.kind, tc.wire, "")
+			if tc.kind == kindOpenAICompatible {
+				u.BaseURL = srv.URL
+			} else {
+				u.TestBaseURL = srv.URL
+			}
+			if _, err := u.do(context.Background(), httptest.NewRecorder(), chatWithContent(t, 2<<20)); err != nil {
+				t.Fatal(err)
+			}
+			up := <-seen
+			if enc := up.header.Values("Content-Encoding"); len(enc) != 0 || up.body == nil || len(up.raw) < 2<<20 {
+				t.Fatalf("Content-Encoding %q, %d bytes, JSON %v", enc, len(up.raw), up.body != nil)
 			}
 		})
 	}

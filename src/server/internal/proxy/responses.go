@@ -13,7 +13,23 @@ import (
 	"time"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/klauspost/compress/zstd"
 )
+
+// OpenCode zstd-encodes Codex requests because the backend rejects uncompressed bodies over
+// about 1 MiB. It skips a custom base, which may not decode zstd; a stored base here is always
+// on chatgpt.com.
+const codexZstdAbove = 1 << 20
+
+// One encoder, so idle encoder state is kept for one body rather than one per CPU; concurrent
+// EncodeAll calls wait their turn.
+var zstdEncoder = func() *zstd.Encoder {
+	e, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		panic(err)
+	}
+	return e
+}()
 
 func (u upstream) doResponses(ctx context.Context, w http.ResponseWriter, req parsedRequest, endpoint string) (result, error) {
 	codex := u.Kind == kindChatGPTCodex
@@ -21,9 +37,16 @@ func (u upstream) doResponses(ctx context.Context, w http.ResponseWriter, req pa
 	if err != nil {
 		return result{}, err
 	}
+	zstdEncoded := codex && len(body) > codexZstdAbove
+	if zstdEncoded {
+		body = zstdEncoder.EncodeAll(body, nil)
+	}
 	var res result
 	resp, err := u.send(ctx, &res, endpoint, body, func(h http.Header) {
 		h.Set("Authorization", "Bearer "+string(u.Credential))
+		if zstdEncoded {
+			h.Set("Content-Encoding", "zstd")
+		}
 	})
 	if err != nil {
 		return failed(ctx, res, err)
