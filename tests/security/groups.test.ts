@@ -5,6 +5,7 @@ import {
   call,
   createGroup,
   createProvider,
+  errorOf,
   expectNotFound,
   expectStatus,
   inOneDay,
@@ -75,6 +76,16 @@ describe.skipIf(!BASE)("group isolation", () => {
   test("member B cannot remove owner A from G1 (403) and A stays a member", async () => {
     expectStatus(await call("DELETE", `/groups/${g1}/members/${A.id}`, { token: B.token }), 403);
     expect(await memberIds(A, g1)).toContain(A.id);
+  });
+
+  test('owner A cannot leave G1 (409 conflict: "The owner cannot leave their own group"), and G1 and its members are unchanged', async () => {
+    const members = async () => (await listItems(A, `/groups/${g1}/members`)).map((m) => `${m.user.id}:${m.role}`).sort();
+    const before = await members();
+    const res = await call("DELETE", `/groups/${g1}/members/${A.id}`, { token: A.token });
+    expectStatus(res, 409);
+    expect(errorOf(res).code).toBe("conflict");
+    expect((await call("GET", `/groups/${g1}`, { token: A.token })).body).toMatchObject({ name: g1Name, my_role: "owner" });
+    expect(await members()).toEqual(before);
   });
 
   const shareTo = (groupId: string) => ({
