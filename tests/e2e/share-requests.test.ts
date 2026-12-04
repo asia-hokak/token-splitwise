@@ -35,18 +35,22 @@ type Asked = { p: Pair; lent: Lent; request: Json; groupName?: string };
 
 async function ask(forGroup = false): Promise<Asked> {
   const p = await friendsPair();
-  const lent = await createMockProvider(p.lender, [ASKED_MODEL, COUNTER_MODEL]);
   const group = forGroup ? await groupOf(p) : undefined;
+  const visibility = group ? { visibility: "groups", visible_group_ids: [group.id] } : {};
+  const lent = await createMockProvider(p.lender, [ASKED_MODEL, COUNTER_MODEL], visibility);
   return { p, lent, request: await requestAccess(p, lent.provider.id, group?.id), groupName: group?.name };
 }
 
-async function requestAccess({ borrower }: Pair, providerId: string, groupId?: string): Promise<Json> {
-  const res = await call("POST", "/share-requests", {
+function sendRequest({ borrower }: Pair, providerId: string, groupId?: string) {
+  return call("POST", "/share-requests", {
     session: borrower.session,
     headers: { "idempotency-key": crypto.randomUUID() },
     body: { provider_id: providerId, group_id: groupId, terms: ASKED },
   });
-  return must(res, 201, "ask for access");
+}
+
+async function requestAccess(p: Pair, providerId: string, groupId?: string): Promise<Json> {
+  return must(await sendRequest(p, providerId, groupId), 201, "ask for access");
 }
 
 async function groupOf({ lender, borrower }: Pair): Promise<Json> {
@@ -170,6 +174,17 @@ describe.skipIf(!BASE)("share requests", () => {
       expectRejected(await decide(p.borrower, asked.request.id, "accept"), 409);
       expect((await sharesOn(asked)).map((s) => s.id)).toEqual([share.id]);
       await expectTold(asked, [notice(asked, "requester", "accepted your counter-proposal")], [counterNotice(asked)]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a group request for a provider the group does not make visible is 404 not_found, even when friendship does",
+    async () => {
+      const p = await friendsPair();
+      const lent = await createMockProvider(p.lender, [ASKED_MODEL]);
+      const group = await groupOf(p);
+      expectRejected(await sendRequest(p, lent.provider.id, group.id), 404, "not_found");
     },
     TEST_TIMEOUT_MS,
   );
