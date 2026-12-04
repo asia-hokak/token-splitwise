@@ -94,6 +94,7 @@ export function startThemeSync({
     await send({
       theme: themeName(env),
       mode: current === 'dark' || current === 'light' ? current : null,
+      source: 'tui',
     })
     if (!stopped) timer = setTimeout(() => void poll(), pollMs)
   }
@@ -137,7 +138,8 @@ export function themeReporter(
           createApiClient(config, serverFetch(config.apiBaseUrl, fetchImpl))
         ),
       }
-    await session.send(body)
+    // Only the desktop app calls this RPC, so the source is set here rather than trusted from it.
+    await session.send({ ...body, source: 'gui' })
     return {}
   }
 }

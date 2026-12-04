@@ -602,7 +602,11 @@ describe('setupProvider', () => {
     expect(puts).toHaveLength(1)
     expect(puts[0]?.url).toBe('https://splitwise.test/api/me/preferences')
     expect(puts[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
-    expect(await puts[0]?.json()).toEqual({ theme: 'nord', mode: 'dark' })
+    expect(await puts[0]?.json()).toEqual({
+      theme: 'nord',
+      mode: 'dark',
+      source: 'gui',
+    })
   })
 
   test('the theme RPC sends nothing without a session token', async () => {

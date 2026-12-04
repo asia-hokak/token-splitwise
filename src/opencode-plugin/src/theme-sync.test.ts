@@ -127,7 +127,7 @@ describe('startThemeSync', () => {
     return { stop, requests, bodies }
   }
 
-  test('sends {theme, mode} once at start and not again while unchanged', async () => {
+  test('sends {theme, mode, source: "tui"} once at start and not again while unchanged', async () => {
     const { env } = configDir('{"theme":{"name":"nord"}}')
     const { stop, requests, bodies } = sync(env, () => 'dark')
 
@@ -139,7 +139,9 @@ describe('startThemeSync', () => {
     expect(requests[0]?.method).toBe('PUT')
     expect(requests[0]?.url).toBe('https://splitwise.test/api/me/preferences')
     expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
-    expect(await bodies()).toEqual([{ theme: 'nord', mode: 'dark' }])
+    expect(await bodies()).toEqual([
+      { theme: 'nord', mode: 'dark', source: 'tui' },
+    ])
   })
 
   test('sends again after the theme or the mode changes', async () => {
@@ -157,10 +159,10 @@ describe('startThemeSync', () => {
     stop()
 
     expect(await bodies()).toEqual([
-      { theme: 'nord', mode: 'dark' },
-      { theme: 'catppuccin', mode: 'dark' },
-      { theme: 'catppuccin', mode: 'light' },
-      { theme: 'catppuccin', mode: null },
+      { theme: 'nord', mode: 'dark', source: 'tui' },
+      { theme: 'catppuccin', mode: 'dark', source: 'tui' },
+      { theme: 'catppuccin', mode: 'light', source: 'tui' },
+      { theme: 'catppuccin', mode: null, source: 'tui' },
     ])
   })
 
@@ -213,8 +215,8 @@ describe('startThemeSync', () => {
 
         expect(requests).toHaveLength(2)
         expect(await bodies()).toEqual([
-          { theme: 'nord', mode: 'dark' },
-          { theme: 'catppuccin', mode: 'dark' },
+          { theme: 'nord', mode: 'dark', source: 'tui' },
+          { theme: 'catppuccin', mode: 'dark', source: 'tui' },
         ])
         expect(debug).toHaveBeenCalledTimes(1)
       } finally {
@@ -300,7 +302,7 @@ describe('themeReporter', () => {
     expect(requests[0]?.method).toBe('PUT')
     expect(requests[0]?.url).toBe('https://splitwise.test/api/me/preferences')
     expect(requests[0]?.headers.get('Authorization')).toBe(`Bearer ${SESSION}`)
-    expect(await requests[0]?.json()).toEqual(NORD)
+    expect(await requests[0]?.json()).toEqual({ ...NORD, source: 'gui' })
   })
 
   test('makes no PUT for the 30 s resend of a value the server saved', async () => {
@@ -329,10 +331,11 @@ describe('themeReporter', () => {
     }
   })
 
-  test('drops a report the API would not accept', async () => {
+  test('drops a report the API would not accept, or one naming its own source', async () => {
     const { report, requests } = reporter(() => config)
     await report({ theme: 'nord', mode: 'system' })
     await report('nord')
+    await report({ ...NORD, source: 'tui' })
     expect(requests).toHaveLength(0)
   })
 
@@ -401,6 +404,44 @@ describe('themeReporter', () => {
     await Promise.all([report(NORD), report(DRACULA)])
     expect(
       await Promise.all(requests.map((request) => request.json()))
-    ).toEqual([NORD, DRACULA])
+    ).toEqual([
+      { ...NORD, source: 'gui' },
+      { ...DRACULA, source: 'gui' },
+    ])
+  })
+
+  test('and the TUI sync, reporting the same theme, each PUT once per change and not on every tick', async () => {
+    const { dir, env } = configDir('{"theme":{"name":"nord"}}')
+    const { fetchImpl, requests } = stubFetch(() => Response.json({}))
+    const report = themeReporter(() => config, fetchImpl)
+    const stop = startThemeSync({
+      client: createApiClient(config, fetchImpl),
+      env,
+      mode: () => 'dark',
+      pollMs: 5,
+    })
+    const resend = async () => {
+      for (let tick = 0; tick < 3; tick++) {
+        await report(NORD)
+        await Bun.sleep(10)
+      }
+    }
+    try {
+      await waitFor(() => requests.length === 1)
+      await resend()
+      writeFileSync(join(dir, 'cli.json'), '{"theme":{"name":"dracula"}}')
+      await waitFor(() => requests.length === 3)
+      await resend()
+    } finally {
+      stop()
+    }
+
+    expect(
+      await Promise.all(requests.map((request) => request.json()))
+    ).toEqual([
+      { theme: 'nord', mode: 'dark', source: 'tui' },
+      { theme: 'nord', mode: 'dark', source: 'gui' },
+      { theme: 'dracula', mode: 'dark', source: 'tui' },
+    ])
   })
 })

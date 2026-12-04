@@ -625,6 +625,7 @@ describe('startBackground', () => {
     expect(await preferences()[0]?.json()).toEqual({
       theme: 'opencode',
       mode: 'dark',
+      source: 'tui',
     })
   })
 
