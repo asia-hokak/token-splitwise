@@ -2,6 +2,7 @@ import { For } from 'solid-js'
 import { useSearchParams } from '@solidjs/router'
 import { Page } from '@/components/page'
 import { Tabs } from '@/vendor/opencode-ui/src/navigation/tabs/tabs'
+import { ApiKeysSection, ConnectOpenCodeCard } from './api-keys'
 import { Appearance } from './appearance'
 import { ProfileCard, SecurityCard } from './profile'
 
@@ -40,7 +41,10 @@ export default function SettingsPage() {
           <ProfileCard />
           <SecurityCard />
         </Tabs.Content>
-        <Tabs.Content value='api-keys' class='pt-4' />
+        <Tabs.Content value='api-keys' class='flex flex-col gap-4 pt-4'>
+          <ConnectOpenCodeCard />
+          <ApiKeysSection />
+        </Tabs.Content>
         <Tabs.Content value='friends' class='pt-4' />
         <Tabs.Content value='groups' class='pt-4' />
         <Tabs.Content value='appearance' class='pt-4'>
