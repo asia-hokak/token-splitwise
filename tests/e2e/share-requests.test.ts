@@ -116,6 +116,11 @@ async function modelIds(user: User): Promise<string[]> {
   return must(await call("GET", "/v1/models", { key: user.key }), 200, "list models").data.map((m: Json) => m.id);
 }
 
+async function pendingIds(user: User, providerId: string, groupId?: string): Promise<(string | undefined)[]> {
+  const rows = await listed(user, groupId ? `/borrow?group_id=${groupId}` : "/borrow");
+  return rows.filter((b) => b.provider.id === providerId).map((b) => b.pending_request_id);
+}
+
 async function requestNotices(user: User): Promise<Json[]> {
   return (await listed(user, "/notifications")).filter((n) => n.kind === "share_request");
 }
@@ -179,6 +184,43 @@ describe.skipIf(!BASE)("share requests", () => {
       const before = await sharingState(p, lent);
       expectRejected(await send(models), 400, "validation_failed");
       expect(await sharingState(p, lent)).toEqual(before);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.each([
+    ["the owner accepts it", false, "lender", "accept"],
+    ["the owner declines it", false, "lender", "decline"],
+    ["the requester accepts the counter", true, "borrower", "accept"],
+    ["the requester declines the counter", true, "borrower", "decline"],
+  ] as const)(
+    "/borrow's pending_request_id is absent with no request, names the request while pending or countered, and is gone once %s",
+    async (_, counter, decider, action) => {
+      const p = await friendsPair();
+      const lent = await createMockProvider(p.lender, [ASKED_MODEL, COUNTER_MODEL]);
+      expect(await pendingIds(p.borrower, lent.provider.id)).toEqual([undefined]);
+      const request = await requestAccess(p, lent.provider.id);
+      expect(await pendingIds(p.borrower, lent.provider.id)).toEqual([request.id]);
+      if (counter) {
+        must(await decide(p.lender, request.id, "counter", COUNTERED), 200, "counter");
+        expect(await pendingIds(p.borrower, lent.provider.id)).toEqual([request.id]);
+      }
+      must(await decide(p[decider], request.id, action), 200, action);
+      expect(await pendingIds(p.borrower, lent.provider.id)).toEqual([undefined]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "with a request for yourself and a newer one for group G, /borrow names yours and /borrow?group_id=G names the group's",
+    async () => {
+      const p = await friendsPair();
+      const group = await groupOf(p);
+      const lent = await createMockProvider(p.lender, [ASKED_MODEL], { visibility: "groups", visible_group_ids: [group.id] });
+      const mine = await requestAccess(p, lent.provider.id);
+      const forGroup = await requestAccess(p, lent.provider.id, group.id);
+      expect(await pendingIds(p.borrower, lent.provider.id)).toEqual([mine.id]);
+      expect(await pendingIds(p.borrower, lent.provider.id, group.id)).toEqual([forGroup.id]);
     },
     TEST_TIMEOUT_MS,
   );
