@@ -78,6 +78,11 @@ export function fakeContext(answers: (string | boolean | undefined)[] = []) {
     ui,
     keymap: { layer: () => {} },
     storage: { store: (_key, { initial }) => [initial, async () => {}] },
+    client: { config: { get: async () => [] } },
+    data: {
+      on: () => () => {},
+      location: { agent: { list: () => [] }, model: { list: () => [] } },
+    },
   }
   return { ctx, shown, toasts }
 }

@@ -8,12 +8,13 @@ import {
 } from './config'
 import { CommandError, failureMessage } from './errors'
 import { lend } from './lend'
+import { warnOnModelFallback } from './model-fallback'
 import { startNotifier } from './notifier'
 import { PROVIDER_ID } from './server'
 import { splitwise } from './splitwise'
 
-// Hand-typed slice of @opencode/plugin/tui 2.4.1 (Context.ui, keymap, storage), for the
-// same reason as the slice in server.ts.
+// Hand-typed slice of @opencode/plugin/tui 2.4.1 (Context.ui, keymap, storage, client, data),
+// for the same reason as the slice in server.ts.
 export interface SelectOption<Value> {
   readonly title: string
   readonly value: Value
@@ -53,8 +54,39 @@ export interface Ui {
       readonly message: string
       readonly variant?: 'info' | 'success' | 'warning' | 'error'
       readonly duration?: number
+      readonly sessionID?: string
     }): void
   }
+}
+
+export interface ModelRef {
+  readonly providerID: string
+  readonly id: string
+}
+
+export interface CatalogModel extends ModelRef {
+  readonly name: string
+}
+
+export type ConfigEntry =
+  | {
+      readonly type: 'document'
+      readonly info: {
+        readonly model?:
+          string | { readonly providerID: string; readonly model: string }
+      }
+    }
+  | { readonly type: 'directory' }
+
+export interface TuiEvents {
+  'session.step.started': {
+    readonly data: {
+      readonly sessionID: string
+      readonly agent: string
+      readonly model: ModelRef
+    }
+  }
+  'config.updated': unknown
 }
 
 export interface SlashCommand {
@@ -81,6 +113,23 @@ export interface TuiContext {
       options: { readonly initial: Value }
     ): readonly [Value, (mutation: (draft: Value) => void) => Promise<void>]
   }
+  readonly client: {
+    readonly config: { get(): Promise<readonly ConfigEntry[]> }
+  }
+  readonly data: {
+    on<Type extends keyof TuiEvents>(
+      type: Type,
+      handler: (event: TuiEvents[Type]) => void
+    ): () => void
+    readonly location: {
+      readonly agent: {
+        list():
+          | readonly { readonly id: string; readonly model?: ModelRef }[]
+          | undefined
+      }
+      readonly model: { list(): readonly CatalogModel[] | undefined }
+    }
+  }
 }
 
 interface Saved {
@@ -100,6 +149,7 @@ export default {
     const loaded = loadConfig(ctx.options)
     if (loaded.status === 'not_configured') return
     const [saved, save] = ctx.storage.store<Saved>('notifier', { initial: {} })
+    const stopWarning = warnOnModelFallback(ctx)
     const controller = new AbortController()
     const stopped = startNotifier({
       config: loaded.config,
@@ -113,6 +163,7 @@ export default {
         }),
     })
     return () => {
+      stopWarning()
       controller.abort()
       return stopped
     }
