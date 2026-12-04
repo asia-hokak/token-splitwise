@@ -50,9 +50,9 @@ func TestVerifyPasswordRejectsUnparseableHash(t *testing.T) {
 	}
 }
 
-func shortKDFWait(t *testing.T) {
+func setKDFWait(t *testing.T, d time.Duration) {
 	old := kdfWait
-	kdfWait = 50 * time.Millisecond
+	kdfWait = d
 	t.Cleanup(func() { kdfWait = old })
 }
 
@@ -61,7 +61,7 @@ func kdfService(slots int) *Service {
 }
 
 func TestKDFWaitIsBounded(t *testing.T) {
-	shortKDFWait(t)
+	setKDFWait(t, 50*time.Millisecond)
 	s := kdfService(1)
 	if err := s.acquireKDF(context.Background(), "192.0.2.1"); err != nil {
 		t.Fatal(err)
@@ -80,6 +80,7 @@ func TestKDFWaitIsBounded(t *testing.T) {
 }
 
 func TestKDFOneSlotPerClientIP(t *testing.T) {
+	setKDFWait(t, time.Minute)
 	s := kdfService(maxConcurrentKDF)
 	ctx := context.Background()
 	if err := s.acquireKDF(ctx, "192.0.2.1"); err != nil {
@@ -105,7 +106,7 @@ func TestKDFOneSlotPerClientIP(t *testing.T) {
 	s.releaseKDF("192.0.2.1")
 	s.releaseKDF("192.0.2.2")
 
-	shortKDFWait(t)
+	setKDFWait(t, 50*time.Millisecond)
 	if err := s.acquireKDF(ctx, "192.0.2.1"); err != nil {
 		t.Fatal(err)
 	}

@@ -765,7 +765,7 @@ func TestChangePasswordHTTP(t *testing.T) {
 func TestPasswordRoutesRefuseWhenKDFBusy(t *testing.T) {
 	h := newHTTPFixture(t)
 	p := h.signUp("alice")
-	shortKDFWait(t)
+	setKDFWait(t, 50*time.Millisecond)
 	for range maxConcurrentKDF {
 		h.svc.kdfSlots <- struct{}{}
 	}
@@ -797,6 +797,7 @@ func wantServerBusy(t *testing.T, rec *httptest.ResponseRecorder) {
 }
 
 func TestPasswordRoutesAllowOneKDFPerClientIP(t *testing.T) {
+	setKDFWait(t, time.Minute)
 	h := newHTTPFixture(t)
 	p := h.signUp("alice")
 	call := func(ip string, p principal, path, body string) *httptest.ResponseRecorder {
@@ -823,7 +824,7 @@ func TestPasswordRoutesAllowOneKDFPerClientIP(t *testing.T) {
 	h.svc.releaseKDF("192.0.2.1")
 	want(t, <-waiting, http.StatusOK)
 
-	shortKDFWait(t)
+	setKDFWait(t, 50*time.Millisecond)
 	if err := h.svc.acquireKDF(h.ctx, "192.0.2.1"); err != nil {
 		t.Fatal(err)
 	}
