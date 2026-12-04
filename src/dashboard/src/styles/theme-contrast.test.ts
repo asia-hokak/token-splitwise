@@ -145,13 +145,17 @@ describe('theme token contrast', () => {
     expect(variants.size).toBe(10)
   })
 
-  test('every theme block keeps its exact selector list', () => {
+  // Order matters: [data-theme='catppuccin'] and :root tie on specificity, so
+  // Latte has to come after :root to win.
+  test('every theme block keeps its exact selector list and order', () => {
     const selectorLists = [...variants.keys()].map((name) =>
       name.split(',').map((selector) => selector.trim())
     )
     expect(selectorLists).toEqual([
       [':root'],
       ['.dark'],
+      ["[data-theme='catppuccin']"],
+      ["[data-theme='catppuccin'].dark"],
       [
         "[data-theme='catppuccin-frappe']",
         "[data-theme='catppuccin-frappe'].dark",
@@ -160,8 +164,6 @@ describe('theme token contrast', () => {
         "[data-theme='catppuccin-macchiato']",
         "[data-theme='catppuccin-macchiato'].dark",
       ],
-      ["[data-theme='mono']"],
-      ["[data-theme='mono'].dark"],
       ["[data-theme='one-dark']", "[data-theme='one-dark'].dark"],
       ["[data-theme='nord']", "[data-theme='nord'].dark"],
       ["[data-theme='dracula']", "[data-theme='dracula'].dark"],
