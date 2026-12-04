@@ -4,6 +4,7 @@ import {
   TEST_TIMEOUT_MS,
   befriend,
   call,
+  createGroup,
   createMockProvider,
   createShare,
   expectStreamError,
@@ -29,10 +30,7 @@ type GroupShare = Awaited<ReturnType<typeof groupShare>>;
 async function groupShare(slug: string) {
   const [owner, a, b] = [await newUser(), await newUser(), await newUser()];
   await Promise.all([befriend(a, owner), befriend(b, owner)]);
-  const group = must(await call("POST", "/groups", { session: owner.session, body: { name: `e2e ${slug}` } }), 201, "create group");
-  for (const member of [a, b]) {
-    must(await call("POST", `/groups/${group.id}/members`, { session: owner.session, body: { user_id: member.id } }), 201, "add member");
-  }
+  const group = await createGroup(owner, [a, b], `e2e ${slug}`);
   const models = { a: `e2e-mcancel-${slug}-a`, b: `e2e-mcancel-${slug}-b` };
   const lent = await createMockProvider(owner, [models.a, models.b]);
   const share = await createShare(owner, lent.provider.id, { groupId: group.id }, { models: [models.a, models.b] });

@@ -168,6 +168,16 @@ export async function befriend(from: User, to: User): Promise<Json> {
   return must(await call("POST", `/friend-requests/${request.id}/accept`, { session: to.session }), 200, "accept friend request");
 }
 
+export async function addMember(owner: User, groupId: string, member: User): Promise<void> {
+  must(await call("POST", `/groups/${groupId}/members`, { session: owner.session, body: { user_id: member.id } }), 201, "add member");
+}
+
+export async function createGroup(owner: User, members: User[], name: string): Promise<Json> {
+  const group = must(await call("POST", "/groups", { session: owner.session, body: { name } }), 201, "create group");
+  for (const member of members) await addMember(owner, group.id, member);
+  return group;
+}
+
 export type Lent = { provider: Json; credential: string };
 
 // A unique credential per provider lets tests count that provider's upstream calls.

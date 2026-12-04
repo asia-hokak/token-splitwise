@@ -4,6 +4,7 @@ import {
   TEST_TIMEOUT_MS,
   befriend,
   call,
+  createGroup,
   createMockProvider,
   createShare,
   displayName,
@@ -28,10 +29,7 @@ describe.skipIf(!BASE)("what friends and fellow group members see", () => {
     await befriend(friend, owner);
     await befriend(host, owner);
     await befriend(host, member);
-    groupId = must(await call("POST", "/groups", { session: host.session, body: { name: "e2e visibility" } }), 201, "create group").id;
-    for (const user of [owner, member]) {
-      must(await call("POST", `/groups/${groupId}/members`, { session: host.session, body: { user_id: user.id } }), 201, "add member");
-    }
+    groupId = (await createGroup(host, [owner, member], "e2e visibility")).id;
   }, TEST_TIMEOUT_MS);
 
   const provider = async (fields: Json) => (await createMockProvider(owner, [MODEL], fields)).provider.id as string;
@@ -111,7 +109,7 @@ describe.skipIf(!BASE)("what friends and fellow group members see", () => {
     "creating a groups provider needs a non-empty visible_group_ids of groups the owner belongs to",
     async () => {
       const mock = await mockUpstream();
-      const foreignGroupId = must(await call("POST", "/groups", { session: friend.session, body: { name: "e2e foreign" } }), 201, "create group").id;
+      const foreignGroupId = (await createGroup(friend, [], "e2e foreign")).id;
       for (const ids of [undefined, [], [foreignGroupId]]) {
         const res = await call("POST", "/providers", {
           session: owner.session,
@@ -145,10 +143,9 @@ describe.skipIf(!BASE)("what friends and fellow group members see", () => {
     TEST_TIMEOUT_MS,
   );
 
-  const foreignGroup = async () => must(await call("POST", "/groups", { session: friend.session, body: { name: "e2e foreign" } }), 201, "create group").id;
+  const foreignGroup = async () => (await createGroup(friend, [], "e2e foreign")).id;
   const formerGroup = async (remover: User) => {
-    const id = must(await call("POST", "/groups", { session: host.session, body: { name: "e2e former" } }), 201, "create group").id;
-    must(await call("POST", `/groups/${id}/members`, { session: host.session, body: { user_id: owner.id } }), 201, "add owner");
+    const { id } = await createGroup(host, [owner], "e2e former");
     must(await call("DELETE", `/groups/${id}/members/${owner.id}`, { session: remover.session }), 204, "take owner out");
     return id;
   };

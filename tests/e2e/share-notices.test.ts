@@ -3,9 +3,11 @@ import {
   BASE,
   QUIET_MS,
   TEST_TIMEOUT_MS,
+  addMember,
   befriend,
   call,
   chat,
+  createGroup,
   createMockProvider,
   createShare,
   displayName,
@@ -49,10 +51,7 @@ async function expectTold(shareId: string, told: [User, Json[]][], kind = "share
 async function groupWithLendingMember(slug: string, terms: Partial<ShareTerms> = {}, approvalMode: "auto" | "ask" = "auto") {
   const [owner, lender, member] = [await newUser(), await newUser(), await newUser()];
   await Promise.all([befriend(lender, owner), befriend(member, owner)]);
-  const group = must(await call("POST", "/groups", { session: owner.session, body: { name: `e2e "notices" ${randomHex(3)}` } }), 201, "create group");
-  for (const user of [lender, member]) {
-    must(await call("POST", `/groups/${group.id}/members`, { session: owner.session, body: { user_id: user.id } }), 201, "add member");
-  }
+  const group = await createGroup(owner, [lender, member], `e2e "notices" ${randomHex(3)}`);
   const model = `e2e-notice-${slug}`;
   const { provider } = await createMockProvider(lender, [model]);
   const share = await createShare(lender, provider.id, { groupId: group.id }, { models: [model], ...terms }, approvalMode);
@@ -313,10 +312,7 @@ describe.skipIf(!BASE)("share_created notices", () => {
       const [owner, lender, member, leaver, removed, outsider, later] = await Promise.all(Array.from({ length: 7 }, () => newUser()));
       await Promise.all([lender, member, leaver, removed, later].map((user) => befriend(user, owner)));
       await befriend(outsider, lender);
-      const group = must(await call("POST", "/groups", { session: owner.session, body: { name: `e2e notices ${randomHex(3)}` } }), 201, "create group");
-      const addMember = async (user: User) =>
-        must(await call("POST", `/groups/${group.id}/members`, { session: owner.session, body: { user_id: user.id } }), 201, "add member");
-      for (const user of [lender, member, leaver, removed]) await addMember(user);
+      const group = await createGroup(owner, [lender, member, leaver, removed], `e2e notices ${randomHex(3)}`);
       must(await call("DELETE", `/groups/${group.id}/members/${leaver.id}`, { session: leaver.session }), 204, "member leaves");
       must(await call("DELETE", `/groups/${group.id}/members/${removed.id}`, { session: owner.session }), 204, "owner removes a member");
 
@@ -328,7 +324,7 @@ describe.skipIf(!BASE)("share_created notices", () => {
       const created = await newShare(lender, share, suffix);
       await expectTold(share.id, [[owner, [created]], [member, [created]], ...untold([lender, outsider, leaver, removed, later])], "share_created");
 
-      await addMember(later);
+      await addMember(owner, group.id, later);
       must(await call("PATCH", `/shares/${share.id}`, { session: lender.session, body: { request_limit: 10 } }), 200, "lender updates the share");
       const updated = { title: UPDATED, body: yourShare("changed the terms of")(await displayName(lender), provider.display_name) + suffix };
       await expectTold(share.id, [[owner, [updated]], [member, [updated]], [later, [updated]], ...untold([lender, outsider, leaver, removed])]);

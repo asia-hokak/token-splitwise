@@ -8,6 +8,7 @@ import {
   borrowRows,
   call,
   chat,
+  createGroup,
   createMockProvider,
   createShare,
   displayName,
@@ -59,12 +60,8 @@ async function requestAccess(p: Pair, providerId: string, groupId?: string): Pro
   return must(await sendRequest(p, providerId, groupId), 201, "ask for access");
 }
 
-async function groupOf({ lender, borrower }: Pair): Promise<Json> {
-  const name = `e2e ask ${randomHex(3)}`;
-  const group = must(await call("POST", "/groups", { session: lender.session, body: { name } }), 201, "create group");
-  const member = { session: lender.session, body: { user_id: borrower.id } };
-  must(await call("POST", `/groups/${group.id}/members`, member), 201, "add member");
-  return group;
+function groupOf({ lender, borrower }: Pair): Promise<Json> {
+  return createGroup(lender, [borrower], `e2e ask ${randomHex(3)}`);
 }
 
 async function askAndCounter(): Promise<Asked> {

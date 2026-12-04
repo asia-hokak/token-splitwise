@@ -5,8 +5,8 @@ import {
   QUIET_MS,
   TEST_TIMEOUT_MS,
   befriend,
-  call,
   chat,
+  createGroup,
   createMockProvider,
   createShare,
   displayName,
@@ -162,10 +162,7 @@ describe.skipIf(!BASE)("share limit and expiry notifications", () => {
     async () => {
       const [lender, member, other, outsider] = [await newUser(), await newUser(), await newUser(), await newUser()];
       await Promise.all([member, other, outsider].map((u) => befriend(u, lender)));
-      const group = must(await call("POST", "/groups", { session: lender.session, body: { name: "e2e limit notes" } }), 201, "create group");
-      for (const u of [member, other]) {
-        must(await call("POST", `/groups/${group.id}/members`, { session: lender.session, body: { user_id: u.id } }), 201, "add member");
-      }
+      const group = await createGroup(lender, [member, other], "e2e limit notes");
       const model = "e2e-limitnote-group";
       const { provider } = await createMockProvider(lender, [model]);
       const share = await createShare(lender, provider.id, { groupId: group.id }, { models: [model], request_limit: 1 });

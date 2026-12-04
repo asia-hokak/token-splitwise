@@ -13,6 +13,7 @@ import {
   befriend,
   call,
   chat,
+  createGroup,
   createMockProvider,
   createShare,
   expectRejected,
@@ -234,13 +235,7 @@ describe.skipIf(!BASE)("accounting", () => {
 
   async function directAndGroupDebt() {
     const { lender: owner, borrower: member } = await friendsPair();
-    const [g1, g2] = await Promise.all(
-      [1, 2].map(async (i) => {
-        const group = must(await call("POST", "/groups", { session: owner.session, body: { name: `e2e g${i}` } }), 201, "create group");
-        must(await call("POST", `/groups/${group.id}/members`, { session: owner.session, body: { user_id: member.id } }), 201, "add member");
-        return group.id as string;
-      }),
-    );
+    const [g1, g2] = await Promise.all([1, 2].map(async (i) => (await createGroup(owner, [member], `e2e g${i}`)).id as string));
     const { provider } = await createMockProvider(owner, [PRICED_MODEL]);
     const direct = await createShare(owner, provider.id, member, { models: [PRICED_MODEL] });
     const viaG1 = await createShare(owner, provider.id, { groupId: g1 }, { models: [PRICED_MODEL] });
@@ -327,10 +322,7 @@ describe.skipIf(!BASE)("accounting", () => {
       const { lender: owner, borrower: member } = await friendsPair();
       const bystander = await newUser();
       await befriend(bystander, owner);
-      const group = must(await call("POST", "/groups", { session: owner.session, body: { name: "e2e g3" } }), 201, "create group");
-      for (const user of [member, bystander]) {
-        must(await call("POST", `/groups/${group.id}/members`, { session: owner.session, body: { user_id: user.id } }), 201, "add member");
-      }
+      const group = await createGroup(owner, [member, bystander], "e2e g3");
       const { provider } = await createMockProvider(owner, [PRICED_MODEL]);
       const share = await createShare(owner, provider.id, { groupId: group.id }, { models: [PRICED_MODEL] });
       const cost = await borrowPriced(member, share.id, MIXED_USAGE);
@@ -395,10 +387,7 @@ describe.skipIf(!BASE)("accounting", () => {
       const [host, owner, member] = [await newUser(), await newUser(), await newUser()];
       await befriend(host, owner);
       await befriend(host, member);
-      const group = must(await call("POST", "/groups", { session: host.session, body: { name: "e2e scope" } }), 201, "create group");
-      for (const user of [owner, member]) {
-        must(await call("POST", `/groups/${group.id}/members`, { session: host.session, body: { user_id: user.id } }), 201, "add member");
-      }
+      const group = await createGroup(host, [owner, member], "e2e scope");
       const { provider } = await createMockProvider(owner, [PRICED_MODEL]);
       const share = await createShare(owner, provider.id, { groupId: group.id }, { models: [PRICED_MODEL] });
       const cost = await borrowPriced(member, share.id, SMALL_USAGE);
@@ -434,10 +423,8 @@ describe.skipIf(!BASE)("accounting", () => {
       "a friend and group-mate, under the group_id of another group they are not in",
       async () => {
         const { borrower: payer, lender: payee } = await friendsPair();
-        const group = async (name: string) => must(await call("POST", "/groups", { session: payer.session, body: { name } }), 201, "create group").id;
-        const shared = await group("e2e shared");
-        must(await call("POST", `/groups/${shared}/members`, { session: payer.session, body: { user_id: payee.id } }), 201, "add member");
-        return { payer, payee, group_id: await group("e2e without payee") };
+        await createGroup(payer, [payee], "e2e shared");
+        return { payer, payee, group_id: (await createGroup(payer, [], "e2e without payee")).id };
       },
     ],
   ])(
