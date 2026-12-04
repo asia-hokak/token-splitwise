@@ -1196,6 +1196,130 @@ describe('/borrow', () => {
     expect(Object.keys(body.terms)).toEqual(['ends_at', 'models', 'usd_limit'])
   })
 
+  test('Ask on an ask share sends its request limit and output cap when Advanced is skipped', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'Claude Sonnet 4.5',
+      '7 days',
+      '$10.00',
+      'Send request',
+      '',
+      true,
+    ])
+    const terms = {
+      ...share().terms,
+      request_limit: 100,
+      max_output_tokens: 2000,
+    }
+    const { fetchImpl, requests } = server([
+      item({ share: share({ approval_mode: 'ask', terms }) }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    const body = await posts(requests)[0]!.json()
+    expect(Object.keys(body.terms)).toEqual([
+      'ends_at',
+      'models',
+      'usd_limit',
+      'request_limit',
+      'max_output_tokens',
+    ])
+    expect(body.terms).toMatchObject({
+      request_limit: 100,
+      max_output_tokens: 2000,
+    })
+    expect(
+      shown.find((dialog) => dialog.kind === 'confirm')?.message
+    ).toEndWith(
+      'up to $10.00, at most 100 requests, at most 2000 output tokens per request?'
+    )
+  })
+
+  test('Ask on an ask share without request or output limits sends the same body as before', async () => {
+    const { ctx } = fakeContext([
+      'Bob Anthropic',
+      'Claude Sonnet 4.5',
+      '7 days',
+      '$10.00',
+      'Send request',
+      '',
+      true,
+    ])
+    const { fetchImpl, requests } = server([
+      item({ share: share({ approval_mode: 'ask' }) }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    const body = await posts(requests)[0]!.json()
+    expect(Object.keys(body)).toEqual(['provider_id', 'terms'])
+    expect(Object.keys(body.terms)).toEqual(['ends_at', 'models', 'usd_limit'])
+  })
+
+  test("Advanced on a scheduled ask share starts from the share's start, request limit and output cap", async () => {
+    const start = Math.floor((Date.now() + 3 * DAY_MS) / 60_000) * 60_000
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'Claude Sonnet 4.5',
+      '7 days',
+      '$10.00',
+      ADVANCED,
+      utcMinute(start),
+      '100',
+      '',
+      '',
+      true,
+    ])
+    const terms = {
+      ...share().terms,
+      starts_at: new Date(start).toISOString(),
+      request_limit: 100,
+      max_output_tokens: 2000,
+    }
+    const { fetchImpl, requests } = server([
+      item({
+        share: share({ status: 'scheduled', approval_mode: 'ask', terms }),
+      }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(
+      shown.slice(5, 8).map(({ title, value }) => ({ title, value }))
+    ).toEqual([
+      { title: 'Start time (optional)', value: utcMinute(start) },
+      { title: 'Request limit (optional)', value: '100' },
+      { title: 'Output cap (optional)', value: '2000' },
+    ])
+    const sent = (await posts(requests)[0]!.json()).terms
+    expect(sent).toMatchObject({
+      starts_at: new Date(start).toISOString(),
+      request_limit: 100,
+    })
+    expect(sent).not.toHaveProperty('max_output_tokens')
+  })
+
+  test('Advanced does not offer a share start that has passed', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'Claude Sonnet 4.5',
+      '7 days',
+      '$10.00',
+      ADVANCED,
+      undefined,
+    ])
+    const terms = { ...share().terms, starts_at: '2026-01-01T00:00:00Z' }
+    const { fetchImpl } = server([
+      item({ share: share({ approval_mode: 'ask', terms }) }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(shown[5]).toMatchObject({ title: 'Start time (optional)' })
+    expect(shown[5]).not.toHaveProperty('value')
+  })
+
   test('Advanced sends a start time, request limit and output cap, the period counted from the start', async () => {
     const start = Math.floor((Date.now() + 2 * DAY_MS) / 60_000) * 60_000
     const end = start + 7 * DAY_MS

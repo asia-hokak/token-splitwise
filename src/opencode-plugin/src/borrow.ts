@@ -284,14 +284,16 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
     item.via.type === 'group'
       ? { id: item.via.id, name: plain(item.via.display_name, item.via.id) }
       : undefined
+  const shared =
+    item.share?.approval_mode === 'ask' || item.share?.status === 'paused'
+      ? item.share.terms
+      : undefined
   const terms = await pickTerms(
     ui,
     item.provider.models,
     `Ask ${owner} for access to ${providerName(item)}`,
     'Most you may spend on this share. Leave blank to ask without a cap.',
-    item.share?.approval_mode === 'ask' || item.share?.status === 'paused'
-      ? item.share.terms
-      : undefined
+    shared
   )
   if (terms === undefined) return
   const more = await ui.dialog.select({
@@ -302,7 +304,17 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
     ],
   })
   if (more === undefined) return
-  const asked = more ? await advancedTerms(ui, terms) : terms
+  const asked = more
+    ? await advancedTerms(ui, terms, shared)
+    : {
+        ...terms,
+        ...(shared?.request_limit !== undefined && {
+          request_limit: shared.request_limit,
+        }),
+        ...(shared?.max_output_tokens !== undefined && {
+          max_output_tokens: shared.max_output_tokens,
+        }),
+      }
   if (asked === undefined) return
   const typed = await ui.dialog.prompt({
     title: 'Message (optional)',
@@ -340,8 +352,10 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
 
 async function advancedTerms(
   ui: Ui,
-  terms: ShareTerms
+  terms: ShareTerms,
+  shared: ShareTerms | undefined
 ): Promise<ShareTerms | undefined> {
+  const sharedStart = Date.parse(shared?.starts_at ?? '')
   const start = await promptValid(
     ui,
     {
@@ -349,6 +363,12 @@ async function advancedTerms(
       description:
         'In UTC, as YYYY-MM-DD HH:MM. Leave blank to start when accepted.',
       placeholder: 'YYYY-MM-DD HH:MM',
+      ...(sharedStart > Date.now() && {
+        value: new Date(sharedStart)
+          .toISOString()
+          .slice(0, 16)
+          .replace('T', ' '),
+      }),
     },
     parseStart
   )
@@ -359,6 +379,9 @@ async function advancedTerms(
       title: 'Request limit (optional)',
       description: 'Most requests you may send. Leave blank for no limit.',
       placeholder: '100',
+      ...(shared?.request_limit !== undefined && {
+        value: String(shared.request_limit),
+      }),
     },
     (text) => parseWhole(text, MAX_REQUEST_LIMIT)
   )
@@ -369,6 +392,9 @@ async function advancedTerms(
       title: 'Output cap (optional)',
       description: 'Most output tokens per request. Leave blank for no cap.',
       placeholder: '4096',
+      ...(shared?.max_output_tokens !== undefined && {
+        value: String(shared.max_output_tokens),
+      }),
     },
     (text) => parseWhole(text, MAX_OUTPUT_TOKENS)
   )
@@ -389,7 +415,12 @@ async function advancedTerms(
 /** undefined when cancelled, null when left blank. */
 async function promptValid(
   ui: Ui,
-  prompt: { title: string; description: string; placeholder: string },
+  prompt: {
+    title: string
+    description: string
+    placeholder: string
+    value?: string
+  },
   parse: (text: string) => number | string
 ): Promise<number | null | undefined> {
   let typed: string | undefined
