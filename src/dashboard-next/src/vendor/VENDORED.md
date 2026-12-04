@@ -12,7 +12,6 @@ the workspace's tests. No vendored file is edited. Code that adapts them lives o
 |---|---|---|
 | `opencode-ui/` | `packages/ui/` | Components, styles and the desktop theme resolver and themes, plus the bun test JSX preload |
 | `opencode-util/` | `packages/util/` | `uuid.ts`, imported by the dialog stack |
-| `opencode-theme/` | `packages/theme/` | The terminal theme resolver (`migrateV1NewDesigns`, `parseThemeDocument`, `resolveThemeDocument`) |
 | `opencode-tui-themes/` | `packages/tui/src/theme/` | The terminal theme files |
 
 The `opencode-ui/` set is the transitive import closure of the components the dashboard uses: button,
@@ -32,6 +31,9 @@ imports (`popover.css`, `checkbox.css`, `tabs.css`).
 - **Fonts:** `assets/fonts/Inter.ttf` is replaced by `@fontsource-variable/inter` 5.3.0, which is the
   same Inter 4 family as woff2 subsets. OpenMono and JetBrains Mono are left out: the mono stack
   falls through to the system monospace font.
+- **The terminal theme resolver:** `packages/theme/src/tui`. It needs `@opentui/core` and `effect`,
+  which this repository does not install, so it runs only from an OpenCode clone when OpenCode is
+  bumped; its output is committed as `themes/tui-resolved.json` (see "Terminal themes").
 - **The TUI glue:** `packages/tui/src/theme/index.ts`, `v1.ts`, `resolve.ts` and `color.ts`. They
   run only inside the terminal resolver, from an OpenCode clone (see "Terminal themes").
 - **Themes with a known copyleft licence**, listed in THIRD_PARTY_NOTICES.md: `modus` (GPL-3.0,
@@ -67,10 +69,7 @@ imports (`popover.css`, `checkbox.css`, `tabs.css`).
   `autoImportJSX: true` added.
 - **Type checking.** The workspace uses packages/ui's compiler flags (`strict`, `noUnusedLocals`,
   `isolatedModules`). The vendored code does not pass `noUncheckedIndexedAccess` or
-  `verbatimModuleSyntax`, so the dashboard does not use them either. `opencode-theme/` is left out
-  of type checking: it needs `@opentui/core` and `effect`, which this repository does not install.
-  It is the reviewed copy of the terminal resolver, which runs only from an OpenCode clone (see
-  "Terminal themes").
+  `verbatimModuleSyntax`, so the dashboard does not use them either.
 
 ## Desktop themes
 
@@ -158,18 +157,6 @@ toasts share. Overlays, shadows and the scrim copy oc-2's values (`OPENCODE_CONS
 
 | File (under `vendor/`) | Upstream path at v2.4.4 | sha256 |
 |---|---|---|
-| `opencode-theme/LICENSE` | `LICENSE` | `625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b` |
-| `opencode-theme/src/tui/color.ts` | `packages/theme/src/tui/color.ts` | `883431527552c07dc0e2e792ae89e866a04672c989c2b1ed3dc5c470ba5e0c8c` |
-| `opencode-theme/src/tui/expand.ts` | `packages/theme/src/tui/expand.ts` | `81bb29439e3e321d6ff396c8ebe7c696054f297678cba497d8a73d3928cbffcc` |
-| `opencode-theme/src/tui/index.ts` | `packages/theme/src/tui/index.ts` | `aafadc2ac488bf97b30e06b62ef92d5f5ee0de602508896383964a835e705468` |
-| `opencode-theme/src/tui/resolve.ts` | `packages/theme/src/tui/resolve.ts` | `8f2f4c5bd7dd92e56956647b176722dda0253ef7ae7933a0d25ebfabed9540dc` |
-| `opencode-theme/src/tui/schema.ts` | `packages/theme/src/tui/schema.ts` | `8c738b1bfcb7f4f799be353f2d2c067d4dc65659c837647ec34675748c06dd76` |
-| `opencode-theme/src/tui/select.ts` | `packages/theme/src/tui/select.ts` | `9ddc24b4e03043457355320a2dbea5c5e891838593b3496ff5f3eb7b0f1ea1e3` |
-| `opencode-theme/src/tui/syntax.ts` | `packages/theme/src/tui/syntax.ts` | `3d990f713a959589112afd276cd5b3805f48b6e403ffb1b44c510e2a2325ac8d` |
-| `opencode-theme/src/tui/types.ts` | `packages/theme/src/tui/types.ts` | `8bfba88c046c78b13f147a67f7adc4dd85448d9748a9f753bcb1ced6a1b439a7` |
-| `opencode-theme/src/tui/v1-migrate-new-designs.ts` | `packages/theme/src/tui/v1-migrate-new-designs.ts` | `ea4d9427fcc5c2e9e2f50211ea3139e72250cea81f5e34938893dc1aa385634f` |
-| `opencode-theme/src/tui/v1-migrate.ts` | `packages/theme/src/tui/v1-migrate.ts` | `bbadfad45369d7aeea02f8db9dfc751b297cd00b45e2f1661a080f54223aa061` |
-| `opencode-theme/src/tui/v1.ts` | `packages/theme/src/tui/v1.ts` | `16c2f0d6e91f3eeb90249b141705f211a13d8e6c0e270388ca40687745cb43ce` |
 | `opencode-tui-themes/LICENSE` | `LICENSE` | `625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b` |
 | `opencode-tui-themes/assets/aura.json` | `packages/tui/src/theme/assets/aura.json` | `3877fc874509286f934bc99d053ed158279623fae8747f61e588a342fc1ffa59` |
 | `opencode-tui-themes/assets/ayu.json` | `packages/tui/src/theme/assets/ayu.json` | `c6f22767ad334e1b1b071fb4027a707b869a36a13627dee28961b49ef7a379df` |

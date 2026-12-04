@@ -17,8 +17,8 @@ Files that derive from it:
 The Solid dashboard (`src/dashboard-next/`) vendors OpenCode's source files
 verbatim from tag v2.4.4, commit 5b84793faccfc258d866080ae3d9bdc3586c6ae9: UI
 components, styles, the desktop theme resolver and themes (`packages/ui`),
-`packages/util/src/uuid.ts`, the terminal theme resolver (`packages/theme`) and
-the terminal theme files (`packages/tui/src/theme/assets`). They are under
+`packages/util/src/uuid.ts` and the terminal theme files
+(`packages/tui/src/theme/assets`). They are under
 `src/dashboard-next/src/vendor/`, each directory with its `LICENSE`, and
 `VENDORED.md` there lists every file. The licence text at v2.4.4 is identical
 to the one below.
