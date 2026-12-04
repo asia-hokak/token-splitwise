@@ -2,12 +2,16 @@ package resource
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
 
 func strp(s string) *string { return &s }
@@ -446,5 +450,51 @@ func TestCredentialProblemNotifiesTheOwnerOnce(t *testing.T) {
 	problem(true)
 	if got := notices(); got != refused+" | "+lapsed {
 		t.Fatalf("after a new credential: %q", got)
+	}
+}
+
+func TestAdmitReservesCodexOutputUpToTheModelsMaximumOrTheWholeHeadroom(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	f.s.capabilities = func(kind, model string) (accounting.ModelCapabilities, bool) {
+		if model == "model-a" {
+			return accounting.ModelCapabilities{MaxOutputTokens: 128_000}, true
+		}
+		return accounting.ModelCapabilities{}, false
+	}
+	var asked int
+	estimate := func(nanos int64) AdmitRequest {
+		return AdmitRequest{MaxOutputTokens: 100, Estimate: func(_ context.Context, _ storage.Querier, _ string, maxOutput int) (accounting.Money, bool) {
+			asked = maxOutput
+			return accounting.FromNanos(nanos), true
+		}}
+	}
+	terms := f.terms("model-a", "model-b")
+	terms.USDLimit = usd("1")
+	codex := f.share(alice, f.subscriptionProvider(alice, kindChatGPTCodex, nil).ID, toUser(bob), approvalAuto, terms)
+	copilot := f.share(alice, f.subscriptionProvider(alice, kindGitHubCopilot, nil).ID, toUser(bob), approvalAuto, terms)
+
+	a, err := f.s.Admit(f.ctx, bob, codex.ID, "model-a", estimate(100_000_000))
+	if err != nil || asked != 128_000 || a.ReservedNano != 100_000_000 {
+		t.Fatalf("known model: asked %d, reserved %d, %v; want the model's 128,000 and the estimate", asked, a.ReservedNano, err)
+	}
+	if err := f.s.Release(f.ctx, codex.ID, a.ReservedNano); err != nil {
+		t.Fatal(err)
+	}
+
+	f.exec(`UPDATE shares SET spent_nano = 400000000 WHERE id = $1`, codex.ID)
+	_, err = f.s.Admit(f.ctx, bob, codex.ID, "model-b", estimate(600_000_001))
+	wantErr(t, err, ErrLimitCannotCover)
+	a, err = f.s.Admit(f.ctx, bob, codex.ID, "model-b", estimate(100_000_000))
+	if err != nil || asked != 0 || a.ReservedNano != 600_000_000 {
+		t.Fatalf("unknown model: asked %d, reserved %d, %v; want the prompt alone priced and the whole 0.6 USD left reserved", asked, a.ReservedNano, err)
+	}
+	_, err = f.s.Admit(f.ctx, bob, codex.ID, "model-a", estimate(1))
+	wantErr(t, err, ErrLimitExhausted)
+
+	a, err = f.s.Admit(f.ctx, bob, copilot.ID, "model-a", estimate(100_000_000))
+	if err != nil || asked != 100 || a.ReservedNano != 100_000_000 {
+		t.Fatalf("copilot: asked %d, reserved %d, %v; want the request's 100 and the estimate", asked, a.ReservedNano, err)
 	}
 }

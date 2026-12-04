@@ -175,10 +175,15 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 		LenderID: p.lender, GroupID: p.group, Subscription: subscription, CredentialType: credentialType,
 		WireAPI: wireAPI, MaxOutputTokens: effectiveMaxOutput(req.MaxOutputTokens, maxOutput)}
 	if usdLimit != nil {
+		outputCap, unbounded := a.MaxOutputTokens, false
+		if kind == kindChatGPTCodex { // its upstream takes no output limit
+			c, ok := s.capabilities(kind, model)
+			outputCap, unbounded = int(c.MaxOutputTokens), !ok || c.MaxOutputTokens <= 0
+		}
 		var reserve accounting.Money
 		priced := false
 		if req.Estimate != nil {
-			reserve, priced = req.Estimate(ctx, tx, kind, a.MaxOutputTokens)
+			reserve, priced = req.Estimate(ctx, tx, kind, outputCap)
 		}
 		if !priced {
 			return Admission{}, ErrPricingUnavailable
@@ -187,6 +192,9 @@ func (s *Service) admitShare(ctx context.Context, tx pgx.Tx, userID, id, model s
 		committed, err := accounting.FromNanos(spent).Add(accounting.FromNanos(reserved))
 		if err != nil {
 			return Admission{}, ErrLimitExhausted
+		}
+		if unbounded {
+			a.ReservedNano = max(a.ReservedNano, *usdLimit-committed.Nanos())
 		}
 		if total, err := committed.Add(accounting.FromNanos(a.ReservedNano)); err != nil || total.Nanos() > *usdLimit {
 			if committed.Nanos() >= *usdLimit {

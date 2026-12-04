@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
 	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 	"github.com/asia-hokak/token-splitwise/server/internal/storage"
 )
@@ -64,6 +65,8 @@ type Service struct {
 	guard  *Guard
 	now    func() time.Time
 
+	capabilities func(kind, model string) (accounting.ModelCapabilities, bool)
+
 	// unreadable holds providers whose stored credential the current key cannot open, so listing
 	// them never decrypts. Filled by CheckCredentials and failed admissions.
 	unreadableMu sync.Mutex
@@ -80,7 +83,8 @@ func New(pool *pgxpool.Pool, sealer *Sealer, guard *Guard) *Service {
 	if pool == nil || sealer == nil || guard == nil {
 		panic("resource.New: pool, sealer and guard are required")
 	}
-	return &Service{pool: pool, sealer: sealer, guard: guard, now: time.Now, unreadable: map[string]bool{}}
+	return &Service{pool: pool, sealer: sealer, guard: guard, now: time.Now,
+		capabilities: accounting.KnownCapabilities, unreadable: map[string]bool{}}
 }
 
 // Truncated to PostgreSQL's precision so stored and in-memory times compare equal.
