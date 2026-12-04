@@ -335,21 +335,21 @@ async function answerCounter(
   const owner = userName(item.owner)
   const provider = providerName(item)
   const group = groupName(request)
-  const decision = await selectWide(
-    ui,
-    {
-      title: `${owner} proposed different terms${forGroup(group)}`,
-      options: [
-        { title: 'Accept', value: 'accept', description: termsText(terms) },
-        {
-          title: 'Decline',
-          value: 'decline',
-          description: 'close the request',
-        },
-      ] as const,
-    },
-    'xlarge'
-  )
+  const decision = await selectWide(ui, {
+    title: `${owner} proposed different terms${forGroup(group)}`,
+    options: [
+      {
+        title: 'Accept',
+        value: 'accept',
+        description: termParts(terms).join(' · '),
+      },
+      {
+        title: 'Decline',
+        value: 'decline',
+        description: 'close the request',
+      },
+    ] as const,
+  })
   if (decision === undefined) return
   const accept = decision === 'accept'
   const confirmed = await ui.dialog.confirm({
@@ -411,9 +411,15 @@ async function answerCounter(
 }
 
 function termsText(terms: ShareTerms): string {
+  const [models, period, ...caps] = termParts(terms)
+  return [`${models} ${period}`, ...caps].join(', ')
+}
+
+function termParts(terms: ShareTerms): string[] {
   const from = terms.starts_at && day(terms.starts_at)
   return [
-    `${terms.models.map((model) => plain(model)).join(', ')}${from ? ` from ${from}` : ''} until ${day(terms.ends_at)}`,
+    terms.models.map((model) => plain(model)).join(', '),
+    `${from ? `from ${from} ` : ''}until ${day(terms.ends_at)}`,
     terms.usd_limit ? `up to ${usd(terms.usd_limit)}` : 'with no USD cap',
     ...(terms.request_limit === undefined
       ? []
@@ -423,7 +429,7 @@ function termsText(terms: ShareTerms): string {
       : [
           `at most ${count(terms.max_output_tokens, 'output token')} per request`,
         ]),
-  ].join(', ')
+  ]
 }
 
 function limits(item: Borrowable, share: Share): string[] {

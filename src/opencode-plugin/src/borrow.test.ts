@@ -401,7 +401,7 @@ describe('/borrow', () => {
     ).toEqual([
       {
         title: 'Accept',
-        description: 'gpt-5 until 2026-12-31 00:00 UTC, up to $3.00',
+        description: 'gpt-5 · until 2026-12-31 00:00 UTC · up to $3.00',
       },
       { title: 'Decline', description: 'close the request' },
     ])
@@ -426,6 +426,9 @@ describe('/borrow', () => {
 
     expect(shown[1]?.title).toBe(
       'Bob proposed different terms for group Beta team'
+    )
+    expect(shown[1]?.options?.[0]?.description).toBe(
+      'gpt-5, gpt-5-mini · from 2026-12-20 09:30 UTC until 2026-12-31 00:00 UTC'
     )
     expect(shown[2]).toEqual({
       kind: 'confirm',
