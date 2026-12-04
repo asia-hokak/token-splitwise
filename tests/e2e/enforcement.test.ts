@@ -540,7 +540,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const mock = await mockUpstream();
       const model = "e2e-enforce-provider";
       const lent = await lend(p, [model], { models: [model] });
-      expectFinal(await chat(p.borrower.key, `${lent.provider.id}/${model}`), 404);
+      expectFinal(await chat(p.borrower.key, `${lent.provider.id}/${model}`), 404, "not_found");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(0);
     },
     TEST_TIMEOUT_MS,
@@ -555,7 +555,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const other = await newUser();
       await befriend(other, p.lender);
       const lent = await lend({ lender: p.lender, borrower: other }, [model], { models: [model] });
-      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 404);
+      expectFinal(await chat(p.borrower.key, `${lent.share.id}/${model}`), 404, "not_found");
       expect(upstreamCalls(mock, lent.credential)).toHaveLength(0);
     },
     TEST_TIMEOUT_MS,
@@ -597,7 +597,7 @@ describe.skipIf(!BASE)("share enforcement", () => {
       const p = await pair();
       const mock = await mockUpstream();
       const requests = mock.requests.length;
-      expectFinal(await chat(p.borrower.key, `e2e_unknown_${randomHex()}/e2e-enforce-unknown`), 404);
+      expectFinal(await chat(p.borrower.key, `e2e_unknown_${randomHex()}/e2e-enforce-unknown`), 404, "not_found");
       expect(mock.requests).toHaveLength(requests);
     },
     TEST_TIMEOUT_MS,

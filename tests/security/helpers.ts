@@ -78,6 +78,11 @@ export function expectStatus(res: Res, ...expected: number[]): void {
   }
 }
 
+export function expectNotFound(res: Res): void {
+  expectStatus(res, 404);
+  expect(errorOf(res).code).toBe("not_found");
+}
+
 export function errorOf(res: Res): { status: number; code: unknown; message: unknown } {
   return { status: res.status, code: res.body?.error?.code, message: res.body?.error?.message };
 }

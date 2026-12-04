@@ -1,7 +1,7 @@
 // Contract (/v1): the server never logs request or response bodies, credentials, passwords, session tokens or API keys.
 import { describe, expect, test } from "bun:test";
 import { readFileSync, statSync } from "node:fs";
-import { BASE, befriend, call, createApiKey, createShare, expectStatus, rand, registerUser, type User } from "./helpers";
+import { BASE, befriend, call, createApiKey, createShare, expectNotFound, expectStatus, rand, registerUser, type User } from "./helpers";
 import { sharedMockUpstream } from "../mocks/upstream";
 
 const SERVER_LOG = process.env.TS_E2E_SERVER_LOG;
@@ -132,7 +132,7 @@ describe.skipIf(!BASE || !SERVER_LOG)("the server log at debug level", () => {
     expect(await streamText(streamed)).toContain(m["stream reply"]);
 
     const unknownModel = `sec_unknown_${rand()}/${M_OK}`;
-    expectStatus(await call("POST", "/v1/chat/completions", { token: key, body: chatBody(unknownModel, m["unknown-model prompt"]) }), 404);
+    expectNotFound(await call("POST", "/v1/chat/completions", { token: key, body: chatBody(unknownModel, m["unknown-model prompt"]) }));
     const truncated = JSON.stringify(chatBody(okModel, m["malformed-body prompt"])).slice(0, -3);
     expectStatus(
       await call("POST", "/v1/chat/completions", { token: key, rawBody: truncated, headers: { "content-type": "application/json" } }),

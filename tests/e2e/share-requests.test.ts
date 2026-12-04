@@ -116,7 +116,7 @@ async function expectNoAccess(asked: Asked): Promise<void> {
   expect(await sharesOn(asked)).toEqual([]);
   expect(await modelIds(p.borrower)).toEqual([]);
   for (const model of [ASKED_MODEL, COUNTER_MODEL]) {
-    expectRejected(await chat(p.borrower.key, `${lent.provider.id}/${model}`), 404);
+    expectRejected(await chat(p.borrower.key, `${lent.provider.id}/${model}`), 404, "not_found");
   }
   expect(upstreamCalls(mock, lent.credential)).toEqual([]);
 }

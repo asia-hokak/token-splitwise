@@ -208,7 +208,9 @@ describe.skipIf(!BASE)("input validation at the boundary", () => {
   test.each(idRoutes.flatMap(([method, route]) => badIds.map((id) => [method, route(id)] as const)))(
     "%s %s is 400 or 404",
     async (method, path) => {
-      expectStatus(await call(method, path, { token: V.token }), 400, 404);
+      const res = await call(method, path, { token: V.token });
+      expectStatus(res, 400, 404);
+      if (res.status === 404) expect(errorOf(res).code).toBe("not_found");
     },
   );
 });

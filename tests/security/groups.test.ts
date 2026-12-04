@@ -5,6 +5,7 @@ import {
   call,
   createGroup,
   createProvider,
+  expectNotFound,
   expectStatus,
   inOneDay,
   listIds,
@@ -39,11 +40,11 @@ describe.skipIf(!BASE)("group isolation", () => {
     (await listItems(owner, `/groups/${groupId}/members`)).map((m) => m.user.id);
 
   test("B cannot GET G2 (404)", async () => {
-    expectStatus(await call("GET", `/groups/${g2}`, { token: B.token }), 404);
+    expectNotFound(await call("GET", `/groups/${g2}`, { token: B.token }));
   });
 
   test("B cannot list G2's members (404)", async () => {
-    expectStatus(await call("GET", `/groups/${g2}/members`, { token: B.token }), 404);
+    expectNotFound(await call("GET", `/groups/${g2}/members`, { token: B.token }));
   });
 
   test("B's GET /groups never contains G2", async () => {
@@ -52,16 +53,16 @@ describe.skipIf(!BASE)("group isolation", () => {
   });
 
   test("B cannot add itself to G2 (404) and is not a member afterwards", async () => {
-    expectStatus(await call("POST", `/groups/${g2}/members`, { token: B.token, body: { user_id: B.id } }), 404);
+    expectNotFound(await call("POST", `/groups/${g2}/members`, { token: B.token, body: { user_id: B.id } }));
     expect(await memberIds(C, g2)).not.toContain(B.id);
   });
 
   test("B cannot PATCH G2 (404)", async () => {
-    expectStatus(await call("PATCH", `/groups/${g2}`, { token: B.token, body: { name: "sec pwned" } }), 404);
+    expectNotFound(await call("PATCH", `/groups/${g2}`, { token: B.token, body: { name: "sec pwned" } }));
   });
 
   test("B cannot remove D from G2 (404) and D stays a member", async () => {
-    expectStatus(await call("DELETE", `/groups/${g2}/members/${D.id}`, { token: B.token }), 404);
+    expectNotFound(await call("DELETE", `/groups/${g2}/members/${D.id}`, { token: B.token }));
     expect(await memberIds(C, g2)).toContain(D.id);
   });
 
@@ -86,7 +87,7 @@ describe.skipIf(!BASE)("group isolation", () => {
   });
 
   test("B cannot share its provider with G2 (404)", async () => {
-    expectStatus(await call("POST", "/shares", shareTo(g2)), 404);
+    expectNotFound(await call("POST", "/shares", shareTo(g2)));
   });
 
   test("member D sees the G2-only provider in /borrow (control)", async () => {
@@ -106,6 +107,6 @@ describe.skipIf(!BASE)("group isolation", () => {
       token: B.token,
       body: { provider_id: g2OnlyProviderId, terms: { ends_at: inOneDay(), models: [MODEL] } },
     });
-    expectStatus(res, 404);
+    expectNotFound(res);
   });
 });

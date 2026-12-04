@@ -5,6 +5,7 @@ import {
   call,
   createApiKey,
   errorOf,
+  expectNotFound,
   expectStatus,
   inOneDay,
   listIds,
@@ -124,8 +125,7 @@ describe.skipIf(!BASE)("proxy authorization against the mock upstream", () => {
     ready();
     const before = mockSaw(M_OK);
     const res = await chat(keyB, model());
-    expectStatus(res, 404);
-    expect(errorOf(res).code).toBeString();
+    expectNotFound(res);
     expect(res.headers.get("x-should-retry")).toBe("false");
     expect(mockSaw(M_OK)).toBe(before);
   });

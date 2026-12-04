@@ -575,6 +575,7 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
         async () => {
           const sent = c.prepare ? await c.prepare(value) : value;
           const body = must(await c.send(sent), c.ok, c.key);
+          if (c.ok === 404) expect(body.error?.code).toBe("not_found");
           if (c.echo) expect(c.echo(body)).toEqual(sent);
         },
         TEST_TIMEOUT_MS,
@@ -583,7 +584,8 @@ describe.skipIf(!BASE)("contract bounds against the server", () => {
     if (c.values.beyond !== undefined) {
       test(`${c.key}: ${label(c.values.beyond)}, one ${isLower(c.key) ? "below" : "past"} the limit, is 400 while the limit itself is ${c.ok}`, async () => {
         const prepare = c.prepare ?? (async (v: Json) => v);
-        must(await c.send(await prepare(c.values.at[0])), c.ok, `${c.key} at the limit (control)`);
+        const control = must(await c.send(await prepare(c.values.at[0])), c.ok, `${c.key} at the limit (control)`);
+        if (c.ok === 404) expect(control.error?.code).toBe("not_found");
         const rejected = must(await c.send(await prepare(c.values.beyond)), 400, c.key);
         if (c.field) expect(rejected.error).toMatchObject({ code: "validation_failed", fields: { [c.field]: expect.any(String) } });
       }, TEST_TIMEOUT_MS);

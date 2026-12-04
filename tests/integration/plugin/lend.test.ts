@@ -140,7 +140,7 @@ describe.skipIf(!BASE)("/lend against the server", () => {
 
       expect((await outgoing(request.id))?.status).toBe("declined");
       expect((await shares()).filter((s) => s.provider.id === provider.id)).toEqual([]);
-      expectRejected(await chat(pair.borrower.key, `${provider.id}/${ASK_MODEL}`), 404);
+      expectRejected(await chat(pair.borrower.key, `${provider.id}/${ASK_MODEL}`), 404, "not_found");
       expect(upstreamCalls(mock, credential)).toEqual([]);
     },
     TEST_TIMEOUT_MS,

@@ -49,7 +49,7 @@ describe.skipIf(!BASE)("bearer client", () => {
         me.client.DELETE("/me/api-keys/{keyId}", { params: { path: { keyId: `missing_${randomHex()}` } } }),
       );
       expect(error.status).toBe(404);
-      expect(error.code).not.toBe("http_404");
+      expect(error.code).toBe("not_found");
       expect(envelope).toMatchObject({ error: { code: error.code, message: error.message } });
     },
     TEST_TIMEOUT_MS,

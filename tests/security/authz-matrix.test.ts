@@ -6,6 +6,7 @@ import {
   createApiKey,
   createProvider,
   createShare,
+  expectNotFound,
   expectStatus,
   inOneDay,
   listIds,
@@ -76,34 +77,34 @@ describe.skipIf(!BASE)("object authorization between users", () => {
   }
 
   test("B cannot GET A's provider (404)", async () => {
-    expectStatus(await call("GET", `/providers/${targetProvider.id}`, { token: B.token }), 404);
+    expectNotFound(await call("GET", `/providers/${targetProvider.id}`, { token: B.token }));
   });
 
   test("B cannot PATCH A's provider (404) and it stays unchanged", async () => {
-    expectStatus(await call("PATCH", `/providers/${targetProvider.id}`, { token: B.token, body: { display_name: "sec pwned" } }), 404);
+    expectNotFound(await call("PATCH", `/providers/${targetProvider.id}`, { token: B.token, body: { display_name: "sec pwned" } }));
     const after = await call("GET", `/providers/${targetProvider.id}`, { token: A.token });
     expectStatus(after, 200);
     expect(after.body.display_name).toBe(targetProvider.display_name);
   });
 
   test("B cannot DELETE A's provider (404) and it still exists", async () => {
-    expectStatus(await call("DELETE", `/providers/${targetProvider.id}`, { token: B.token }), 404);
+    expectNotFound(await call("DELETE", `/providers/${targetProvider.id}`, { token: B.token }));
     expectStatus(await call("GET", `/providers/${targetProvider.id}`, { token: A.token }), 200);
   });
 
   test("B, not a grantee, cannot GET A's share to C (404)", async () => {
-    expectStatus(await call("GET", `/shares/${shareToC.id}`, { token: B.token }), 404);
+    expectNotFound(await call("GET", `/shares/${shareToC.id}`, { token: B.token }));
   });
 
   test("B cannot PATCH A's share to C (404) and its terms stay unchanged", async () => {
     const res = await call("PATCH", `/shares/${shareToC.id}`, { token: B.token, body: { models: ["sec-other"] } });
-    expectStatus(res, 404);
+    expectNotFound(res);
     const after = await call("GET", `/shares/${shareToC.id}`, { token: A.token });
     expect(after.body.terms.models).toEqual([MODEL]);
   });
 
   test.each(["pause", "resume", "revoke"])("B cannot %s A's share to C (404) and it stays active", async (action) => {
-    expectStatus(await call("POST", `/shares/${shareToC.id}/${action}`, { token: B.token }), 404);
+    expectNotFound(await call("POST", `/shares/${shareToC.id}/${action}`, { token: B.token }));
     expect(await shareStatus()).toBe("active");
   });
 
@@ -113,13 +114,13 @@ describe.skipIf(!BASE)("object authorization between users", () => {
 
   test("grantee C cannot PATCH the lender's share (404) and its terms stay unchanged", async () => {
     const res = await call("PATCH", `/shares/${shareToC.id}`, { token: C.token, body: { ends_at: inOneDay(), models: ["sec-other"] } });
-    expectStatus(res, 404);
+    expectNotFound(res);
     const after = await call("GET", `/shares/${shareToC.id}`, { token: A.token });
     expect(after.body.terms.models).toEqual([MODEL]);
   });
 
   test.each(["pause", "revoke"])("grantee C cannot %s the lender's share (404) and it stays active", async (action) => {
-    expectStatus(await call("POST", `/shares/${shareToC.id}/${action}`, { token: C.token }), 404);
+    expectNotFound(await call("POST", `/shares/${shareToC.id}/${action}`, { token: C.token }));
     expect(await shareStatus()).toBe("active");
   });
 
@@ -131,7 +132,7 @@ describe.skipIf(!BASE)("object authorization between users", () => {
   });
 
   test.each(["accept", "decline"])("B cannot %s the share request between C and A (404) and it stays pending", async (decision) => {
-    expectStatus(await call("POST", `/share-requests/${shareRequestId}/${decision}`, { token: B.token }), 404);
+    expectNotFound(await call("POST", `/share-requests/${shareRequestId}/${decision}`, { token: B.token }));
     expect(await shareRequestStatus()).toBe("pending");
   });
 
@@ -140,12 +141,12 @@ describe.skipIf(!BASE)("object authorization between users", () => {
       token: B.token,
       body: { ends_at: inOneDay(), models: [MODEL] },
     });
-    expectStatus(res, 404);
+    expectNotFound(res);
     expect(await shareRequestStatus()).toBe("pending");
   });
 
   test.each(["confirm", "reject"])("B cannot %s A's settlement to C (404) and it stays pending", async (decision) => {
-    expectStatus(await call("POST", `/settlements/${pendingSettlementId}/${decision}`, { token: B.token }), 404);
+    expectNotFound(await call("POST", `/settlements/${pendingSettlementId}/${decision}`, { token: B.token }));
     expect(await settlementStatus()).toBe("pending");
   });
 
@@ -195,7 +196,7 @@ describe.skipIf(!BASE)("proxy API keys are per user", () => {
   });
 
   test("B cannot DELETE A's API key (404) and A's key still authenticates /v1/models", async () => {
-    expectStatus(await call("DELETE", `/me/api-keys/${key.id}`, { token: intruder.token }), 404);
+    expectNotFound(await call("DELETE", `/me/api-keys/${key.id}`, { token: intruder.token }));
     expectStatus(await call("GET", "/v1/models", { token: key.secret }), 200);
   });
 

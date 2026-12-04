@@ -65,6 +65,7 @@ async function checked(method: string, pathTemplate: string, status: number, ini
     }
     const { problems, body } = conformance(deref(documented), res, mediaType, payload);
     if (res.status !== status) problems.unshift(`expected HTTP ${status}`);
+    if (documented.$ref === "#/components/responses/NotFound" && body?.error?.code !== "not_found") problems.push("NotFound code is not not_found");
     if (problems.length) {
       throw new Error(
         `${label} -> HTTP ${res.status} does not conform to ${where} responses["${res.status}"]:\n  ` +
