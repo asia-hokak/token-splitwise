@@ -3,6 +3,7 @@ import { Icon } from '@opencode/ui/icon'
 import { IconButton } from '@opencode/ui/icon-button'
 import { A } from '@solidjs/router'
 import { copyText } from '@/lib/copy'
+import { isolate } from '@/lib/format'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
 import {
   Dialog,
@@ -28,7 +29,7 @@ export function UseDialog(props: {
         <DialogTitleGroup
           title={
             <span class='wrap-anywhere'>
-              Use {props.provider.display_name} in OpenCode
+              Use <bdi>{props.provider.display_name}</bdi> in OpenCode
             </span>
           }
           description='Run /models in OpenCode and pick one of these, or set the model id yourself. Usage counts against this share and is billed to you.'
@@ -42,7 +43,8 @@ export function UseDialog(props: {
               return (
                 <li class='flex flex-col gap-1'>
                   <p class='text-[13px] font-medium wrap-anywhere text-v2-text-text-base'>
-                    {`${model} · ${props.share.lender.handle}'s ${props.provider.display_name}`}
+                    <bdi>{model}</bdi> · {props.share.lender.handle}'s{' '}
+                    <bdi>{props.provider.display_name}</bdi>
                   </p>
                   <div class='flex items-center gap-2'>
                     <code class='min-w-0 flex-1 rounded-[6px] bg-v2-background-bg-layer-02 px-2 py-1 font-mono text-[12px] wrap-anywhere text-v2-text-text-base'>
@@ -50,7 +52,7 @@ export function UseDialog(props: {
                     </code>
                     <IconButton
                       variant='ghost'
-                      aria-label={`Copy ${id}`}
+                      aria-label={`Copy ${isolate(id)}`}
                       icon={<Icon name='copy' />}
                       onClick={() => void copyText(id, 'Model id', 'id')}
                     />

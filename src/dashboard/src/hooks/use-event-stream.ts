@@ -2,6 +2,7 @@ import { onCleanup } from 'solid-js'
 import { useQueryClient } from '@tanstack/solid-query'
 import { type components, parseEvent } from '@token-splitwise/sdk'
 import { apiBaseUrl, isUnauthorized } from '@/lib/api'
+import { isolate } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { meQueryOptions } from '@/lib/session'
 
@@ -96,8 +97,8 @@ export function useEventStream() {
       invalidate('notifications')
       affectedQueries[notification.kind].forEach(invalidate)
       notify({
-        title: notification.title,
-        description: notification.body,
+        title: isolate(notification.title),
+        description: notification.body && isolate(notification.body),
         duration: 10_000,
       })
     }

@@ -4,6 +4,7 @@ import { ListRow, RowList } from '@/components/list-row'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states'
 import { describeError, toastError } from '@/lib/errors'
+import { isolate } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -74,8 +75,15 @@ export function GroupsSection() {
                     <ListRow
                       title={group.name}
                       meta={
-                        memberCount(group.member_count) +
-                        (group.description ? ` · ${group.description}` : '')
+                        <>
+                          {memberCount(group.member_count)}
+                          {group.description && (
+                            <>
+                              {' · '}
+                              <bdi>{group.description}</bdi>
+                            </>
+                          )}
+                        </>
                       }
                       status={
                         <span>
@@ -86,7 +94,7 @@ export function GroupsSection() {
                       action={
                         <Button
                           variant='outline'
-                          aria-label={`Open ${group.name}`}
+                          aria-label={`Open ${isolate(group.name)}`}
                           onClick={() => setSelectedId(group.id)}
                         >
                           Open

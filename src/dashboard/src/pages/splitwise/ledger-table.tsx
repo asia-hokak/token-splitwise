@@ -9,6 +9,7 @@ import {
 } from 'solid-js'
 import { Icon } from '@opencode/ui/icon'
 import { useGroupOptions } from '@/hooks/use-options'
+import { isolate } from '@/lib/format'
 
 export type LedgerColumn<T> = {
   header: JSX.Element
@@ -152,7 +153,7 @@ export function GroupLabel(props: { groupId: string | undefined }) {
   const label = () => {
     if (!props.groupId || !groups.data) return undefined
     const name = groups.data.find((group) => group.id === props.groupId)?.name
-    return name ? `Group: ${name}` : "A group you're not in"
+    return name ? `Group: ${isolate(name)}` : "A group you're not in"
   }
   return (
     <Show when={label()}>{(text) => <LedgerNote>{text()}</LedgerNote>}</Show>

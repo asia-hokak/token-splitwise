@@ -5,6 +5,7 @@ import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states'
 import { useGroupOptions } from '@/hooks/use-options'
 import { isStatus } from '@/lib/api'
+import { isolate } from '@/lib/format'
 import { pagedItems } from '@/lib/paging'
 import { BorrowableList } from './borrowable-list'
 import { GroupFilter } from './group-filter'
@@ -61,7 +62,7 @@ export default function BorrowPage() {
             groupId() ? (
               <EmptyState
                 icon='share'
-                title={`Nothing is shared in ${chosenGroup()?.name ?? 'this group'} yet`}
+                title={`Nothing is shared in ${isolate(chosenGroup()?.name ?? 'this group')} yet`}
                 description='Choose All friends and groups to see everything shared with you.'
               />
             ) : (

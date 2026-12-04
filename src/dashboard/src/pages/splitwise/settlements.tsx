@@ -6,7 +6,7 @@ import { PagedSection } from '@/components/paged-section'
 import { StatusBadge, type StatusDisplay } from '@/components/share-status'
 import { EmptyState } from '@/components/states'
 import { useMe } from '@/hooks/use-me'
-import { formatExactUsd } from '@/lib/format'
+import { formatExactUsd, isolate } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -42,9 +42,17 @@ function useDecide() {
     const confirming = decision === 'confirm'
     void confirm(dialog, {
       title: confirming ? 'Confirm payment' : 'Reject payment',
-      description: confirming
-        ? `Confirm that ${from} paid you ${amount}? Your balance with ${from} moves by ${amount}.`
-        : `Reject ${from}'s ${amount} payment? Balances stay as they are.`,
+      description: confirming ? (
+        <>
+          Confirm that <bdi>{from}</bdi> paid you {amount}? Your balance with{' '}
+          <bdi>{from}</bdi> moves by {amount}.
+        </>
+      ) : (
+        <>
+          Reject <bdi>{from}</bdi>'s {amount} payment? Balances stay as they
+          are.
+        </>
+      ),
       confirmLabel: confirming ? 'Confirm payment' : 'Reject payment',
       danger: !confirming,
       onConfirm: async () => {
@@ -52,8 +60,8 @@ function useDecide() {
         notify({
           variant: 'success',
           title: confirming
-            ? `Confirmed ${from}'s ${amount} payment.`
-            : `Rejected ${from}'s ${amount} payment.`,
+            ? `Confirmed ${isolate(from)}'s ${amount} payment.`
+            : `Rejected ${isolate(from)}'s ${amount} payment.`,
         })
       },
     })
@@ -86,7 +94,7 @@ function Actions(props: { settlement: Settlement; meId: string | undefined }) {
         </Match>
         <Match when={true}>
           <span class='inline-block w-max max-w-56 text-[12px] wrap-anywhere whitespace-normal text-v2-text-text-muted'>
-            Waiting for {props.settlement.to.display_name}
+            Waiting for <bdi>{props.settlement.to.display_name}</bdi>
           </span>
         </Match>
       </Switch>
@@ -103,8 +111,8 @@ function SettlementsLedger(props: { rows: Settlement[] }) {
       grow: true,
       cell: (row) => (
         <LedgerEntry class='lg:max-w-96'>
-          {nameFor(row.from, meId())} paid{' '}
-          {row.to.id === meId() ? 'you' : row.to.display_name}
+          <bdi>{nameFor(row.from, meId())}</bdi> paid{' '}
+          {row.to.id === meId() ? 'you' : <bdi>{row.to.display_name}</bdi>}
           <GroupLabel groupId={row.group_id} />
           <Show when={row.note}>
             {(note) => (

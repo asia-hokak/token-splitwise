@@ -12,7 +12,7 @@ import {
 import { showDialog } from './focus'
 
 export type ConfirmOptions = {
-  title: string
+  title: JSX.Element
   description?: JSX.Element
   // Rendered under the description, e.g. a ShareTermsSummary.
   body?: JSX.Element

@@ -6,7 +6,7 @@ import { PagedSection } from '@/components/paged-section'
 import { StatusBadge } from '@/components/share-status'
 import { EmptyState } from '@/components/states'
 import { useMe } from '@/hooks/use-me'
-import { formatCompactCount, formatCount } from '@/lib/format'
+import { formatCompactCount, formatCount, isolate } from '@/lib/format'
 import { Popover } from '@/vendor/opencode-ui/src/components/popover'
 import { FilterSelect } from './filter-select'
 import {
@@ -151,9 +151,9 @@ function Pricing(props: { usage: UsageEvent }) {
 function describe(usage: UsageEvent, meId: string | undefined) {
   if (usage.own_resource) return 'Your own provider · no debt'
   if (usage.lender.id === meId) {
-    return `${usage.borrower.display_name} used your provider`
+    return `${isolate(usage.borrower.display_name)} used your provider`
   }
-  return `${nameFor(usage.borrower, meId)} used ${usage.lender.display_name}’s provider`
+  return `${isolate(nameFor(usage.borrower, meId))} used ${isolate(usage.lender.display_name)}’s provider`
 }
 
 function UsageLedger(props: { rows: UsageEvent[] }) {
@@ -165,7 +165,7 @@ function UsageLedger(props: { rows: UsageEvent[] }) {
       grow: true,
       cell: (usage) => (
         <LedgerEntry>
-          <span class='font-medium'>{usage.model}</span>
+          <bdi class='font-medium'>{usage.model}</bdi>
           <LedgerNote>{describe(usage, meId())}</LedgerNote>
           <GroupLabel groupId={usage.group_id} />
           <Show when={usage.outcome && usage.outcome !== 'completed'}>
@@ -182,7 +182,7 @@ function UsageLedger(props: { rows: UsageEvent[] }) {
       cell: (usage) => (
         <Tokens
           tokens={usage.tokens}
-          label={`${usage.model}, ${describe(usage, meId())}`}
+          label={`${isolate(usage.model)}, ${describe(usage, meId())}`}
         />
       ),
     },

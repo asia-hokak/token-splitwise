@@ -5,7 +5,7 @@ import { dotted } from '@/components/dotted'
 import { ListRow, RowList } from '@/components/list-row'
 import { ShareRequestStatus } from '@/components/share-status'
 import { ShareTermsSummary, formatLimits } from '@/components/share-terms'
-import { formatPeriod } from '@/lib/format'
+import { formatPeriod, isolate } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -19,7 +19,7 @@ function RequestRow(props: {
   const respond = useRespondToCounterOffer()
   const { request } = props
   const owner = request.owner.display_name
-  const name = () => props.providerName ?? `${owner}'s provider`
+  const name = () => props.providerName ?? `${isolate(owner)}'s provider`
   const counter = () =>
     request.status === 'countered' ? request.counter_terms : undefined
 
@@ -27,14 +27,25 @@ function RequestRow(props: {
     const accept = decision === 'accept'
     const terms = counter()
     void confirm(dialog, {
-      title: accept
-        ? `Accept ${owner}'s counter-offer for ${name()}?`
-        : `Decline ${owner}'s counter-offer for ${name()}?`,
-      description: accept
-        ? request.group
-          ? `Access starts on these terms for the whole group ${request.group.name}: every member can use ${name()}. Usage you incur is billable to you.`
-          : 'Access starts on these terms. Usage you incur is billable to you.'
-        : 'The request closes. You can ask again with different terms.',
+      title: (
+        <>
+          {accept ? 'Accept' : 'Decline'} <bdi>{owner}</bdi>'s counter-offer for{' '}
+          <bdi>{name()}</bdi>?
+        </>
+      ),
+      description: accept ? (
+        request.group ? (
+          <>
+            Access starts on these terms for the whole group{' '}
+            <bdi>{request.group.name}</bdi>: every member can use{' '}
+            <bdi>{name()}</bdi>. Usage you incur is billable to you.
+          </>
+        ) : (
+          'Access starts on these terms. Usage you incur is billable to you.'
+        )
+      ) : (
+        'The request closes. You can ask again with different terms.'
+      ),
       body: accept && terms ? <ShareTermsSummary terms={terms} /> : undefined,
       confirmLabel: accept ? 'Accept counter-offer' : 'Decline counter-offer',
       danger: !accept,
@@ -42,7 +53,7 @@ function RequestRow(props: {
         await respond.mutateAsync({ requestId: request.id, decision })
         notify({
           variant: 'success',
-          title: `${accept ? 'Accepted' : 'Declined'} ${owner}'s counter-offer.`,
+          title: `${accept ? 'Accepted' : 'Declined'} ${isolate(owner)}'s counter-offer.`,
         })
       },
     })
@@ -54,9 +65,13 @@ function RequestRow(props: {
       meta={dotted([
         props.providerName === undefined && 'Name unavailable',
         <>
-          Asked {owner} on <DateOnly value={request.created_at} />
+          Asked <bdi>{owner}</bdi> on <DateOnly value={request.created_at} />
         </>,
-        request.group && `for group ${request.group.name}`,
+        request.group && (
+          <>
+            for group <bdi>{request.group.name}</bdi>
+          </>
+        ),
         formatLimits(request.terms),
         formatPeriod(request.terms),
       ])}
@@ -65,7 +80,7 @@ function RequestRow(props: {
         <Show when={counter()}>
           <Button
             variant='contrast'
-            aria-label={`Review counter-offer for ${name()}`}
+            aria-label={`Review counter-offer for ${isolate(name())}`}
             onClick={() => decide('accept')}
           >
             Review counter-offer

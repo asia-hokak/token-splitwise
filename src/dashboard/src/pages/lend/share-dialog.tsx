@@ -13,7 +13,7 @@ import {
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key'
 import { useFriendOptions, useGroupOptions } from '@/hooks/use-options'
 import { errorMessage } from '@/lib/errors'
-import { blocksOutputCap } from '@/lib/format'
+import { blocksOutputCap, isolate } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -115,7 +115,7 @@ export function ShareDialog(props: { share: Share | null }) {
     choices.granteeType === 'user'
       ? (friends.data ?? []).map(({ user }) => ({
           id: user.id,
-          label: `${user.display_name} (@${user.handle})`,
+          label: `${isolate(user.display_name)} (@${user.handle})`,
         }))
       : (groups.data ?? []).map((group) => ({
           id: group.id,
@@ -189,9 +189,15 @@ export function ShareDialog(props: { share: Share | null }) {
               : 'Share a provider'
           }
           description={
-            share
-              ? `Shared with ${share.grantee.display_name ?? 'a grantee'}. Tighter limits apply to new requests immediately.`
-              : 'Choose who can use it, for how long and up to what limit.'
+            share ? (
+              <>
+                Shared with{' '}
+                <bdi>{share.grantee.display_name ?? 'a grantee'}</bdi>. Tighter
+                limits apply to new requests immediately.
+              </>
+            ) : (
+              'Choose who can use it, for how long and up to what limit.'
+            )
           }
         />
       </DialogHeader>

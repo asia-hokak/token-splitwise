@@ -9,7 +9,7 @@ import { PagedSection } from '@/components/paged-section'
 import { ShareStatus } from '@/components/share-status'
 import { EmptyState } from '@/components/states'
 import { errorMessage, toastError } from '@/lib/errors'
-import { formatCount, formatCountOf, formatPeriod } from '@/lib/format'
+import { formatCount, formatCountOf, formatPeriod, isolate } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -93,7 +93,7 @@ function ShareRow(props: { share: Share }) {
   const changeState = useChangeShareState()
   const share = () => props.share
   const name = () =>
-    `${share().provider.display_name} for ${granteeName(share())}`
+    `${isolate(share().provider.display_name)} for ${isolate(granteeName(share()))}`
   const toggle = () =>
     stateActions(share().status).find(
       (action): action is 'pause' | 'resume' => action !== 'revoke'
@@ -103,7 +103,12 @@ function ShareRow(props: { share: Share }) {
     const current = share()
     const grantee = current.grantee.display_name ?? 'this grantee'
     const revoked = await confirm(dialog, {
-      title: `Revoke ${grantee}'s access to ${current.provider.display_name}?`,
+      title: (
+        <>
+          Revoke <bdi>{grantee}</bdi>'s access to{' '}
+          <bdi>{current.provider.display_name}</bdi>?
+        </>
+      ),
       description:
         'Revoking is permanent and cancels their active requests. Usage already incurred stays billable.',
       confirmLabel: 'Revoke share',
@@ -113,7 +118,10 @@ function ShareRow(props: { share: Share }) {
       },
     })
     if (revoked)
-      notify({ variant: 'success', title: `Share with ${grantee} revoked.` })
+      notify({
+        variant: 'success',
+        title: `Share with ${isolate(grantee)} revoked.`,
+      })
   }
 
   const menu = (): RowMenuItem[] => [
@@ -139,7 +147,12 @@ function ShareRow(props: { share: Share }) {
 
   return (
     <ListRow
-      title={name()}
+      title={
+        <>
+          <bdi>{share().provider.display_name}</bdi> for{' '}
+          <bdi>{granteeName(share())}</bdi>
+        </>
+      }
       meta={dotted([
         share().grantee.type === 'group' ? 'Group' : 'Friend',
         <>

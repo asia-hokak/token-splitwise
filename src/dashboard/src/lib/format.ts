@@ -108,3 +108,10 @@ export function blocksOutputCap(
 ) {
   return kind === 'chatgpt_codex'
 }
+
+// For someone else's text inside a string, where <bdi> can't go (attributes,
+// toasts, option labels): U+2068 FIRST STRONG ISOLATE and U+2069 POP
+// DIRECTIONAL ISOLATE keep a bidi override in it from reordering our text.
+export function isolate(text: string) {
+  return `\u2068${text}\u2069`
+}

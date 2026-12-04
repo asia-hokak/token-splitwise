@@ -6,6 +6,7 @@ import { ListRow, RowList } from '@/components/list-row'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states'
 import { errorMessage, toastError } from '@/lib/errors'
+import { isolate } from '@/lib/format'
 import { pagedItems } from '@/lib/paging'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { type Notification, useMarkRead, useNotifications } from './queries'
@@ -28,7 +29,7 @@ function NotificationItem(props: {
       meta={
         <>
           <Show when={props.notification.body}>
-            {props.notification.title} ·{' '}
+            <bdi>{props.notification.title}</bdi> ·{' '}
           </Show>
           <DateTime value={props.notification.created_at} />
         </>
@@ -50,7 +51,7 @@ function NotificationItem(props: {
             data-mark-read={props.notification.id}
             variant='ghost'
             icon={<Icon name='check' />}
-            aria-label={`Mark “${props.notification.title}” as read`}
+            aria-label={`Mark “${isolate(props.notification.title)}” as read`}
             aria-describedby={describedBy()}
             disabled={props.marking}
             onClick={() => props.onMarkRead()}

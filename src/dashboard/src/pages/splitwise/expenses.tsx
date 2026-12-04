@@ -5,6 +5,7 @@ import { Money } from '@/components/money'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states'
 import { useMe } from '@/hooks/use-me'
+import { isolate } from '@/lib/format'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { FilterSelect } from './filter-select'
 import {
@@ -35,12 +36,12 @@ function parseFilter(value: string): ExpenseFilter {
 function describe(expense: Expense, meId: string | undefined) {
   const { debtor, creditor, kind } = expense
   if (kind === 'settlement') {
-    const recipient = debtor.id === meId ? 'you' : debtor.display_name
-    return `${nameFor(creditor, meId)} paid ${recipient}`
+    const recipient = debtor.id === meId ? 'you' : isolate(debtor.display_name)
+    return `${isolate(nameFor(creditor, meId))} paid ${recipient}`
   }
-  if (debtor.id === meId) return `You owe ${creditor.display_name}`
-  const owed = creditor.id === meId ? 'you' : creditor.display_name
-  return `${debtor.display_name} owes ${owed}`
+  if (debtor.id === meId) return `You owe ${isolate(creditor.display_name)}`
+  const owed = creditor.id === meId ? 'you' : isolate(creditor.display_name)
+  return `${isolate(debtor.display_name)} owes ${owed}`
 }
 
 function amountForMe(expense: Expense, meId: string | undefined) {
@@ -97,7 +98,7 @@ export function Expenses() {
   const options = () => [
     { value: 'all', label: 'All expenses' },
     ...(balances.data?.entries ?? []).map(({ counterparty }) => {
-      const name = counterparty.display_name ?? counterparty.id
+      const name = isolate(counterparty.display_name ?? counterparty.id)
       return {
         value: `${counterparty.type}:${counterparty.id}`,
         label:

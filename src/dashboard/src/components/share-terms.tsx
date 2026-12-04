@@ -43,7 +43,14 @@ export function ShareTermsSummary(props: { terms: ShareTerms }) {
           : 'No cap'}
       </dd>
       <dt class='text-v2-text-text-muted'>Models</dt>
-      <dd class='wrap-anywhere'>{props.terms.models.join(', ')}</dd>
+      <dd class='wrap-anywhere'>
+        {props.terms.models.map((model, index) => (
+          <>
+            {index > 0 && ', '}
+            <bdi>{model}</bdi>
+          </>
+        ))}
+      </dd>
     </dl>
   )
 }

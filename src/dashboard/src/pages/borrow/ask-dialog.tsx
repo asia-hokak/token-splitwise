@@ -11,7 +11,7 @@ import { TextField } from '@/components/text-field'
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key'
 import { isStatus } from '@/lib/api'
 import { errorMessage } from '@/lib/errors'
-import { blocksOutputCap } from '@/lib/format'
+import { blocksOutputCap, isolate } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -107,13 +107,13 @@ export function AskDialog(props: { borrowable: Borrowable }) {
       await ask.mutateAsync({ body, idempotencyKey: keyFor(body) })
       notify({
         variant: 'success',
-        title: `Request sent to ${owner.display_name}.`,
+        title: `Request sent to ${isolate(owner.display_name)}.`,
       })
       dialog.close()
     } catch (error) {
       setRootError(
         isStatus(error, 404)
-          ? `${owner.display_name} no longer shares ${provider.display_name} with you. Close this and refresh.`
+          ? `${isolate(owner.display_name)} no longer shares ${isolate(provider.display_name)} with you. Close this and refresh.`
           : errorMessage(error)
       )
     }
@@ -125,18 +125,27 @@ export function AskDialog(props: { borrowable: Borrowable }) {
         <DialogTitleGroup
           title={
             <span class='wrap-anywhere'>
-              Ask {owner.display_name} for {provider.display_name}
+              Ask <bdi>{owner.display_name}</bdi> for{' '}
+              <bdi>{provider.display_name}</bdi>
             </span>
           }
-          description={`Propose the terms you need. ${
-            current
-              ? `Your current share stays active; the new one starts only after ${owner.display_name} accepts.`
-              : `Access starts only after ${owner.display_name} accepts.`
-          }${
-            group
-              ? ` If accepted, the share goes to the whole group ${group.name}, not only to you: every member can use ${provider.display_name}.`
-              : ''
-          }`}
+          description={
+            <>
+              Propose the terms you need.{' '}
+              {current
+                ? 'Your current share stays active; the new one starts only after'
+                : 'Access starts only after'}{' '}
+              <bdi>{owner.display_name}</bdi> accepts.
+              {group && (
+                <>
+                  {' '}
+                  If accepted, the share goes to the whole group{' '}
+                  <bdi>{group.name}</bdi>, not only to you: every member can use{' '}
+                  <bdi>{provider.display_name}</bdi>.
+                </>
+              )}
+            </>
+          }
         />
       </DialogHeader>
       <form

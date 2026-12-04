@@ -19,6 +19,7 @@ import {
 } from '@/hooks/use-options'
 import { isStatus } from '@/lib/api'
 import { errorMessage } from '@/lib/errors'
+import { isolate } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { z } from '@/lib/zod'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
@@ -239,7 +240,7 @@ function SettleUpDialog(props: { defaults: SettleUpDefaults }) {
   const payeeOptions = (): Option[] => [
     ...(people() ?? []).map((user) => ({
       id: user.id,
-      label: `${user.display_name} (@${user.handle})`,
+      label: `${isolate(user.display_name)} (@${user.handle})`,
     })),
     ...(preset() ? [preset() as Option] : []),
   ]
@@ -308,7 +309,7 @@ function SettleUpDialog(props: { defaults: SettleUpDefaults }) {
       dialog.close()
       notify({
         variant: 'success',
-        title: `Payment to ${settlement.to.display_name} recorded. It counts once they confirm it.`,
+        title: `Payment to ${isolate(settlement.to.display_name)} recorded. It counts once they confirm it.`,
       })
     } catch (error) {
       const placed: Errors = {}
@@ -324,7 +325,7 @@ function SettleUpDialog(props: { defaults: SettleUpDefaults }) {
       } else {
         setRootError(
           isStatus(error, 404)
-            ? `You can't pay ${payeeName(current.toUserId)} in this scope. Choose another group${current.groupId ? ', or No group' : ''}.`
+            ? `You can't pay ${isolate(payeeName(current.toUserId))} in this scope. Choose another group${current.groupId ? ', or No group' : ''}.`
             : errorMessage(error)
         )
       }

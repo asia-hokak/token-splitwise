@@ -9,7 +9,7 @@ import { PagedSection } from '@/components/paged-section'
 import { ShareRequestStatus } from '@/components/share-status'
 import { ShareTermsSummary, formatLimits } from '@/components/share-terms'
 import { EmptyState } from '@/components/states'
-import { formatPeriod } from '@/lib/format'
+import { formatPeriod, isolate } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -35,15 +35,27 @@ function RequestRow(props: {
   const request = () => props.request
   const requester = () => request().requester.display_name
   const providerName = () => props.provider?.display_name ?? 'your provider'
-  const about = () => `request from ${requester()} for ${providerName()}`
+  const about = () =>
+    `request from ${isolate(requester())} for ${isolate(providerName())}`
 
   async function confirmAccept() {
     const { id, group, terms } = request()
     const accepted = await confirm(dialog, {
-      title: `Accept ${requester()}'s request for ${providerName()}?`,
-      description: group
-        ? `Access starts now on these terms. The share goes to the whole group ${group.name}: every member can use ${providerName()}, not only ${requester()}.`
-        : 'Access starts now on these terms.',
+      title: (
+        <>
+          Accept <bdi>{requester()}</bdi>'s request for{' '}
+          <bdi>{providerName()}</bdi>?
+        </>
+      ),
+      description: group ? (
+        <>
+          Access starts now on these terms. The share goes to the whole group{' '}
+          <bdi>{group.name}</bdi>: every member can use{' '}
+          <bdi>{providerName()}</bdi>, not only <bdi>{requester()}</bdi>.
+        </>
+      ) : (
+        'Access starts now on these terms.'
+      ),
       body: <ShareTermsSummary terms={terms} />,
       confirmLabel: 'Accept request',
       onConfirm: async () => {
@@ -54,15 +66,20 @@ function RequestRow(props: {
     notify({
       variant: 'success',
       title: group
-        ? `Every member of ${group.name} can now use ${providerName()}.`
-        : `${requester()} can now use ${providerName()}.`,
+        ? `Every member of ${isolate(group.name)} can now use ${isolate(providerName())}.`
+        : `${isolate(requester())} can now use ${isolate(providerName())}.`,
     })
   }
 
   async function confirmDecline() {
     const { id } = request()
     const declined = await confirm(dialog, {
-      title: `Decline ${requester()}'s request for ${providerName()}?`,
+      title: (
+        <>
+          Decline <bdi>{requester()}</bdi>'s request for{' '}
+          <bdi>{providerName()}</bdi>?
+        </>
+      ),
       description: 'They are notified and can send a new request later.',
       confirmLabel: 'Decline request',
       danger: true,
@@ -79,18 +96,26 @@ function RequestRow(props: {
       subject={about()}
       meta={dotted([
         `@${request().requester.handle}`,
-        request().group && `for group ${request().group?.name}`,
+        request().group && (
+          <>
+            for group <bdi>{request().group?.name}</bdi>
+          </>
+        ),
         props.provider ? (
-          <span class='text-v2-text-text-base'>
+          <bdi class='text-v2-text-text-base'>
             {props.provider.display_name}
-          </span>
+          </bdi>
         ) : (
           'Name unavailable'
         ),
         formatLimits(request().terms),
         formatPeriod(request().terms),
         <DateOnly value={request().created_at} />,
-        request().message ? `“${request().message}”` : undefined,
+        request().message ? (
+          <>
+            “<bdi>{request().message}</bdi>”
+          </>
+        ) : undefined,
       ])}
       status={<ShareRequestStatus status={request().status} />}
       action={

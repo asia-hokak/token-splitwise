@@ -3,6 +3,7 @@ import { unwrap } from '@token-splitwise/sdk'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states'
 import { api } from '@/lib/api'
+import { isolate } from '@/lib/format'
 import { usePagedQuery } from '@/lib/paging'
 import { Popover } from '@/vendor/opencode-ui/src/components/popover'
 
@@ -51,7 +52,7 @@ function MemberList(props: { groupId: string }) {
 
 // The popover mounts its body, and so fetches the members, only while open.
 export function GroupMembers(props: { groupId: string; name: string }) {
-  const label = () => `Members of ${props.name}`
+  const label = () => `Members of ${isolate(props.name)}`
   return (
     <Popover
       placement='bottom-start'

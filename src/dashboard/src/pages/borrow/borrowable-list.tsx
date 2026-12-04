@@ -8,6 +8,7 @@ import {
   formatCount,
   formatCountOf,
   formatPeriod,
+  isolate,
   providerKindLabels,
 } from '@/lib/format'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
@@ -27,7 +28,7 @@ function PrimaryAction(props: { borrowable: Borrowable }) {
     return (
       <Button
         variant='outline'
-        aria-label={`Ask ${owner.display_name} for ${provider.display_name}`}
+        aria-label={`Ask ${isolate(owner.display_name)} for ${isolate(provider.display_name)}`}
         onClick={() =>
           void showDialog(dialog, () => (
             <AskDialog borrowable={props.borrowable} />
@@ -42,7 +43,7 @@ function PrimaryAction(props: { borrowable: Borrowable }) {
     return (
       <Button
         variant='outline'
-        aria-label={`Use ${provider.display_name}`}
+        aria-label={`Use ${isolate(provider.display_name)}`}
         onClick={() =>
           void showDialog(dialog, () => (
             <UseDialog provider={provider} share={share} />
@@ -62,7 +63,13 @@ function Via(props: { via: Borrowable['via'] }) {
   const name = props.via.display_name
   return (
     <>
-      {name ? `via group ${name}` : 'via a group'}{' '}
+      {name ? (
+        <>
+          via group <bdi>{name}</bdi>
+        </>
+      ) : (
+        'via a group'
+      )}{' '}
       <GroupMembers groupId={props.via.id} name={name ?? 'A group'} />
     </>
   )
@@ -70,18 +77,26 @@ function Via(props: { via: Borrowable['via'] }) {
 
 function models(list: Borrowable['provider']['models']) {
   const hidden = list.length - MODELS_SHOWN
-  const shown = list
-    .slice(0, MODELS_SHOWN)
-    .map((model) => model.display_name ?? model.id)
-    .join(', ')
-  return hidden > 0 ? `${shown} +${hidden} more` : shown
+  return (
+    <>
+      {list.slice(0, MODELS_SHOWN).map((model, index) => (
+        <>
+          {index > 0 && ', '}
+          <bdi>{model.display_name ?? model.id}</bdi>
+        </>
+      ))}
+      {hidden > 0 && ` +${hidden} more`}
+    </>
+  )
 }
 
 function meta({ provider, owner, via, remaining, share }: Borrowable) {
   const requestLimit = share?.terms.request_limit
   return dotted([
     providerKindLabels[provider.kind],
-    `${owner.display_name} @${owner.handle}`,
+    <>
+      <bdi>{owner.display_name}</bdi> @{owner.handle}
+    </>,
     <Via via={via} />,
     models(provider.models),
     share &&

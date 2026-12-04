@@ -16,7 +16,7 @@ import { useMe } from '@/hooks/use-me'
 import { useFriendOptions } from '@/hooks/use-options'
 import { isStatus } from '@/lib/api'
 import { describeError, errorMessage, toastError } from '@/lib/errors'
-import { signOf } from '@/lib/format'
+import { isolate, signOf } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { pagedItems } from '@/lib/paging'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
@@ -81,14 +81,19 @@ function AddMemberForm(props: { groupId: string; memberIds: Set<string> }) {
     const name = candidates().find((user) => user.id === id)?.display_name
     try {
       await addMember.mutateAsync(id)
-      notify({ variant: 'success', title: `Added ${name ?? 'member'}.` })
+      notify({
+        variant: 'success',
+        title: `Added ${name ? isolate(name) : 'member'}.`,
+      })
       setUserId('')
       setGeneration((n) => n + 1)
     } catch (failure) {
       if (isStatus(failure, 409)) {
-        setError(`${name} is already a member.`)
+        setError(`${isolate(name ?? '')} is already a member.`)
       } else if (isStatus(failure, 404)) {
-        setError(`${name} is no longer your friend, so you can't add them.`)
+        setError(
+          `${isolate(name ?? '')} is no longer your friend, so you can't add them.`
+        )
       } else {
         toastError(failure, describeError(failure))
       }
@@ -114,7 +119,9 @@ function AddMemberForm(props: { groupId: string; memberIds: Set<string> }) {
               options={candidates()}
               current={candidates().find((user) => user.id === userId())}
               value={(user) => user.id}
-              label={(user) => `${user.display_name} (@${user.handle})`}
+              label={(user) =>
+                `${isolate(user.display_name)} (@${user.handle})`
+              }
               onSelect={(user) => {
                 setUserId(user?.id ?? '')
                 setError(undefined)
@@ -163,7 +170,7 @@ function MembersList(props: {
         empty={<EmptyState title='No members' />}
       >
         {(items) => (
-          <RowList label={`Members of ${props.group.name}`}>
+          <RowList label={`Members of ${isolate(props.group.name)}`}>
             <For each={items()}>
               {(member) => {
                 const action = () =>
@@ -295,7 +302,7 @@ function GroupProviders(props: { groupId: string }) {
                     {item.provider.display_name}
                   </p>
                   <p class='text-[12px] wrap-anywhere text-v2-text-text-muted'>
-                    {`${item.owner.display_name} (@${item.owner.handle})`}
+                    <bdi>{item.owner.display_name}</bdi> (@{item.owner.handle})
                   </p>
                 </div>
                 <StatusBadge display={accessStatus(item)} />
@@ -335,10 +342,20 @@ export function GroupDetail(props: { groupId: string; onBack: () => void }) {
   function remove(current: Group, member: GroupMember, leaving: boolean) {
     const name = member.user.display_name
     const left = confirm(dialog, {
-      title: leaving ? `Leave ${current.name}?` : `Remove ${name}?`,
-      description: leaving
-        ? 'Your shares in this group are revoked. Your balances stay.'
-        : `Shares @${member.user.handle} made in ${current.name} are revoked. Their balances stay.`,
+      title: (
+        <>
+          {leaving ? 'Leave' : 'Remove'}{' '}
+          <bdi>{leaving ? current.name : name}</bdi>?
+        </>
+      ),
+      description: leaving ? (
+        'Your shares in this group are revoked. Your balances stay.'
+      ) : (
+        <>
+          Shares @{member.user.handle} made in <bdi>{current.name}</bdi> are
+          revoked. Their balances stay.
+        </>
+      ),
       confirmLabel: leaving ? 'Leave group' : 'Remove member',
       danger: true,
       onConfirm: async () => {
@@ -351,13 +368,15 @@ export function GroupDetail(props: { groupId: string; onBack: () => void }) {
           notify({
             variant: 'success',
             title: gone
-              ? `You're no longer in ${current.name}.`
-              : `You left ${current.name}.`,
+              ? `You're no longer in ${isolate(current.name)}.`
+              : `You left ${isolate(current.name)}.`,
           })
         } else {
           notify({
             variant: 'success',
-            title: gone ? `${name} was already removed.` : `Removed ${name}.`,
+            title: gone
+              ? `${isolate(name)} was already removed.`
+              : `Removed ${isolate(name)}.`,
           })
         }
       },
@@ -402,7 +421,7 @@ export function GroupDetail(props: { groupId: string; onBack: () => void }) {
               <Card
                 title={
                   <>
-                    {current().name}
+                    <bdi>{current().name}</bdi>
                     <RoleBadge role={current().my_role} />
                   </>
                 }

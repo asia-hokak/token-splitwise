@@ -9,6 +9,7 @@ import { createAuthForm } from '@/features/auth/auth-form'
 import { useMe } from '@/hooks/use-me'
 import { isStatus } from '@/lib/api'
 import { describeError, toastError } from '@/lib/errors'
+import { isolate } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { z } from '@/lib/zod'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
@@ -122,8 +123,8 @@ function IncomingRequestRow(props: { request: FriendRequest }) {
         variant: 'success',
         title:
           decision === 'accept'
-            ? `You and ${name()} are now friends.`
-            : `Declined ${name()}'s request.`,
+            ? `You and ${isolate(name())} are now friends.`
+            : `Declined ${isolate(name())}'s request.`,
       })
     } catch (error) {
       toastError(error, describeError(error))
@@ -143,7 +144,7 @@ function IncomingRequestRow(props: { request: FriendRequest }) {
         <Button
           variant='contrast'
           disabled={respond.isPending}
-          aria-label={`Accept ${name()}'s request`}
+          aria-label={`Accept ${isolate(name())}'s request`}
           onClick={() => void decide('accept')}
         >
           Accept
@@ -244,7 +245,11 @@ export function FriendsList() {
   function remove(friend: Friend) {
     const name = friend.user.display_name
     void confirm(dialog, {
-      title: `Remove ${name}?`,
+      title: (
+        <>
+          Remove <bdi>{name}</bdi>?
+        </>
+      ),
       description: `This revokes direct shares between you and @${friend.user.handle} in both directions. Your balance with them stays.`,
       confirmLabel: 'Remove friend',
       danger: true,
@@ -254,8 +259,8 @@ export function FriendsList() {
           variant: 'success',
           title:
             result === 'gone'
-              ? `${name} was already removed.`
-              : `Removed ${name}.`,
+              ? `${isolate(name)} was already removed.`
+              : `Removed ${isolate(name)}.`,
         })
       },
     })

@@ -8,7 +8,7 @@ import {
   validateShareTerms,
 } from '@/components/share-terms-form'
 import { errorMessage } from '@/lib/errors'
-import { blocksOutputCap } from '@/lib/format'
+import { blocksOutputCap, isolate } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { useDialog } from '@/vendor/opencode-ui/src/context/dialog'
@@ -70,7 +70,7 @@ export function CounterDialog(props: {
       })
       notify({
         variant: 'success',
-        title: `Counter-offer sent to ${requester}.`,
+        title: `Counter-offer sent to ${isolate(requester)}.`,
       })
       dialog.close()
     } catch (error) {
@@ -82,12 +82,26 @@ export function CounterDialog(props: {
     <Dialog size='large'>
       <DialogHeader>
         <DialogTitleGroup
-          title={`Counter ${requester}'s request for ${providerName}`}
-          description={`Propose different terms. Access starts only after ${requester} accepts them.${
-            props.request.group
-              ? ` The share then goes to the whole group ${props.request.group.name}, and every member can use it.`
-              : ''
-          }`}
+          title={
+            <>
+              Counter <bdi>{requester}</bdi>'s request for{' '}
+              <bdi>{providerName}</bdi>
+            </>
+          }
+          description={
+            <>
+              Propose different terms. Access starts only after{' '}
+              <bdi>{requester}</bdi> accepts them.
+              {props.request.group && (
+                <>
+                  {' '}
+                  The share then goes to the whole group{' '}
+                  <bdi>{props.request.group.name}</bdi>, and every member can
+                  use it.
+                </>
+              )}
+            </>
+          }
         />
       </DialogHeader>
       <form
