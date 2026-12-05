@@ -648,6 +648,34 @@ describe('setupProvider', () => {
     })
   })
 
+  test('serves the RPC before the first GET /v1/models answers, as OpenCode calls it before setup settles', async () => {
+    const { ctx, rpc, latest } = fakeContext()
+    let answerFirst: (response: Response) => void = () => {}
+    let listed = 0
+    const { fetchImpl, requests } = stubFetch((request) => {
+      if (request.method === 'PUT') return Response.json({})
+      if (++listed > 1) return modelList(['s1/model-a', 's2/model-b'])
+      return new Promise((resolve) => (answerFirst = resolve))
+    })
+    const started = setup(ctx, ENV, fetchImpl, 60_000)
+    await waitFor(() => listed === 1)
+
+    expect(await rpc.theme?.({ theme: 'nord', mode: 'dark' })).toEqual({})
+    expect(await rpc.dashboard?.({})).toEqual({
+      url: 'https://splitwise.test/',
+    })
+    expect((await rpc.toasts?.({}))?.toasts).toEqual([])
+    expect(requests.filter((r) => r.method === 'PUT')).toHaveLength(1)
+    const reloaded = rpc.reload?.()
+    await Bun.sleep(10)
+    expect(listed).toBe(1)
+
+    answerFirst(modelList(['s1/model-a']))
+    await started
+    expect(await reloaded).toEqual({ status: 'ready', models: 2 })
+    expect(latest()[0]?.models).toHaveLength(2)
+  })
+
   test('the theme RPC sends nothing without a session token', async () => {
     const { ctx, rpc } = fakeContext()
     const { fetchImpl, requests } = stubFetch(() => modelList([]))
