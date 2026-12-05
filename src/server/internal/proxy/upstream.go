@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -21,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
+	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 )
 
 const (
@@ -380,7 +383,7 @@ func (u upstream) endpoint(path string) (string, error) {
 	return p.JoinPath(path).String(), nil
 }
 
-// A non-2xx body is discarded so it can never reach the client or a log.
+// A non-2xx body never reaches the client; only its error code and type may reach a log.
 func (u upstream) send(ctx context.Context, res *result, endpoint string, body []byte, setHeaders func(http.Header)) (*http.Response, error) {
 	var wrote atomic.Bool
 	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
@@ -420,6 +423,7 @@ func (u upstream) send(ctx context.Context, res *result, endpoint string, body [
 	res.UpstreamStatus = resp.StatusCode
 	resp.Body = newIdleBody(resp.Body, u.IdleTimeout, cancel)
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		logUpstreamError(ctx, resp.StatusCode, resp.Body)
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusTooManyRequests {
@@ -434,6 +438,33 @@ func (u upstream) send(ctx context.Context, res *result, endpoint string, body [
 		return nil, fmt.Errorf("%w: status %d", errUpstream, resp.StatusCode)
 	}
 	return resp, nil
+}
+
+var errorIdentifier = regexp.MustCompile(`^[a-z0-9_.-]{1,64}$`)
+
+// Only the code and type are logged, each only as an identifier: a message may echo a secret or
+// the prompt.
+func logUpstreamError(ctx context.Context, status int, body io.Reader) {
+	attrs := []any{"request_id", api.RequestID(ctx), "upstream_status", status}
+	prefix, _ := io.ReadAll(io.LimitReader(body, 8<<10))
+	var e struct {
+		Error struct {
+			Code json.RawMessage `json:"code"`
+			Type json.RawMessage `json:"type"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(prefix, &e) == nil {
+		for _, f := range []struct {
+			key string
+			raw json.RawMessage
+		}{{"upstream_error_code", e.Error.Code}, {"upstream_error_type", e.Error.Type}} {
+			var v string
+			if json.Unmarshal(f.raw, &v) == nil && errorIdentifier.MatchString(v) {
+				attrs = append(attrs, f.key, v)
+			}
+		}
+	}
+	slog.WarnContext(ctx, "proxy: upstream error status", attrs...)
 }
 
 // The values OpenCode sends for these subscriptions, except a User-Agent of our own.
