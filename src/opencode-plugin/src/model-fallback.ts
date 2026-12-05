@@ -1,6 +1,6 @@
 import { type ApiClient, unwrap } from '@token-splitwise/sdk'
 import { MAX_MODEL_ID_LENGTH } from './borrow'
-import { PROVIDER_ID } from './constants'
+import { PROVIDER_IDS } from './constants'
 import { listAll, plain, userName } from './format'
 import type { ModelRef, TuiContext } from './tui'
 
@@ -58,7 +58,8 @@ function missingModel(
     model
   const catalog = ctx.data.location.model.list()
   if (
-    wanted?.providerID !== PROVIDER_ID ||
+    wanted === undefined ||
+    !PROVIDER_IDS.includes(wanted.providerID) ||
     catalog === undefined ||
     catalog.some((item) => sameModel(item, wanted)) ||
     sameModel(used, wanted)

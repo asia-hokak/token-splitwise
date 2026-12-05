@@ -278,7 +278,7 @@ describe('setupProvider', () => {
     expect(JSON.stringify(added)).not.toContain(OTHER_KEY)
   })
 
-  test('scopes the model.request hook to token-splitwise', async () => {
+  test('scopes the model.request hook to the own and the borrowed provider', async () => {
     const { ctx, hooks, modelRequest } = fakeContext()
     const { fetchImpl } = stubFetch(() => modelList(['s1/model-a']))
 
@@ -286,7 +286,14 @@ describe('setupProvider', () => {
 
     expect(hooks.map(({ name, options }) => ({ name, options }))).toEqual([
       { name: 'model.request', options: { providerID: 'token-splitwise' } },
+      {
+        name: 'model.request',
+        options: { providerID: 'token-splitwise-borrowed' },
+      },
     ])
+    expect(modelRequest('token-splitwise-borrowed').authorization).toBe(
+      `Bearer ${KEY}`
+    )
     expect(modelRequest('openai')).toEqual({ 'x-other': 'kept' })
   })
 
@@ -310,10 +317,10 @@ describe('setupProvider', () => {
     saveSettings(env, { url: 'https://saved.test', apiKey: KEY })
     await waitFor(() => latest().length === 1)
     expect(modelRequest('token-splitwise').authorization).toBe(`Bearer ${KEY}`)
-    expect(hooks).toHaveLength(1)
+    expect(hooks).toHaveLength(2)
   })
 
-  test('names own and borrowed models after their owner and provider', async () => {
+  test('names own and borrowed models after their owner and provider, under separate providers', async () => {
     const { ctx, added } = fakeContext()
     const { fetchImpl } = stubFetch(() =>
       Response.json({
@@ -341,8 +348,23 @@ describe('setupProvider', () => {
 
     expect(added[0]?.models.map((model) => [model.id, model.name])).toEqual([
       ['01JD/claude-sonnet-4-5', 'claude-sonnet-4-5 · Your Anthropic'],
+    ])
+    expect(added[1]?.models.map((model) => [model.id, model.name])).toEqual([
       ['share_1/gpt-5', "gpt-5 · bob's Team OpenAI"],
     ])
+    // Its own provider puts the borrowed models under their own heading in /models.
+    expect(added[1]?.info).toEqual({
+      id: 'token-splitwise-borrowed',
+      name: 'Borrowed (Token Splitwise)',
+      activation: 'enabled',
+      package: '@opencode/ai/providers/openai-compatible',
+      settings: {
+        baseURL: 'https://splitwise.test/v1',
+        provider: 'token-splitwise-borrowed',
+      },
+    })
+    expect(added[1]?.models[0]?.providerID).toBe('token-splitwise-borrowed')
+    expect(added[0]?.models[0]?.providerID).toBe('token-splitwise')
   })
 
   describe('twin shares', () => {
@@ -367,7 +389,9 @@ describe('setupProvider', () => {
     const serve = (data: object[]) =>
       stubFetch(() => Response.json({ object: 'list', data }))
     const names = (added: Added[]) =>
-      added[0]?.models.map((model) => [model.id, model.name])
+      added
+        .find(({ info }) => info.id === 'token-splitwise-borrowed')
+        ?.models.map((model) => [model.id, model.name])
     const END = '2026-12-31T00:00:00Z'
 
     test("names twin shares of one lender's provider apart by end date, from the model list alone", async () => {
@@ -628,17 +652,18 @@ describe('setupProvider', () => {
       })
     )
 
+    // Each fold adds the own provider and, with a share listed, the borrowed one.
     await setup(ctx, ENV, fetchImpl, 1)
     await waitFor(() => requests.length >= 4)
-    expect(added).toHaveLength(1)
+    expect(added).toHaveLength(2)
 
     provider = 'Team OpenAI'
-    await waitFor(() => added.length === 2)
+    await waitFor(() => added.length === 4)
     const requestsBefore = requests.length
     await waitFor(() => requests.length >= requestsBefore + 3)
 
-    expect(added).toHaveLength(2)
-    expect(added[1]?.models.map((model) => [model.id, model.name])).toEqual([
+    expect(added).toHaveLength(4)
+    expect(added[3]?.models.map((model) => [model.id, model.name])).toEqual([
       ['s1/gpt-5', "gpt-5 · bob's Team OpenAI"],
     ])
   })
@@ -1443,7 +1468,7 @@ describe('model capabilities', () => {
 })
 
 describe('parseModelList', () => {
-  const listed = (id: string, name = id) => ({
+  const listed = (id: string, name = id, borrowed = false) => ({
     id,
     name,
     capabilities: {
@@ -1452,6 +1477,7 @@ describe('parseModelList', () => {
       context_tokens: 200_000,
       max_output_tokens: 32_000,
     },
+    ...(borrowed && { borrowed: true as const }),
   })
 
   test('skips invalid and duplicate ids and counts them', () => {
@@ -1514,8 +1540,8 @@ describe('parseModelList', () => {
     expect(result).toEqual({
       ok: true,
       models: [
-        listed('s1/gpt-5', `gpt-5 · bob's Evil [2J${'x'.repeat(55)}…`),
-        listed('s2/gpt-5', `gpt-5 · ${'a'.repeat(31)}…'s OpenAI`),
+        listed('s1/gpt-5', `gpt-5 · bob's Evil [2J${'x'.repeat(55)}…`, true),
+        listed('s2/gpt-5', `gpt-5 · ${'a'.repeat(31)}…'s OpenAI`, true),
       ],
       skipped: 0,
     })
@@ -1538,7 +1564,7 @@ describe('parseModelList', () => {
     ]
     expect(parseModelList({ object: 'list', data })).toEqual({
       ok: true,
-      models: data.map(({ id }) => listed(id)),
+      models: data.map(({ id, own }) => listed(id, id, own === false)),
       skipped: 0,
     })
   })

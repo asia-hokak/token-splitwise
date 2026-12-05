@@ -1,4 +1,10 @@
 export const PROVIDER_ID = 'token-splitwise'
+// Models shared with the user get their own provider, so /models shows them under their own heading.
+export const BORROWED_PROVIDER_ID = 'token-splitwise-borrowed'
+export const PROVIDER_IDS: readonly string[] = [
+  PROVIDER_ID,
+  BORROWED_PROVIDER_ID,
+]
 export const MODELS_REFRESH_MS = 30_000
 export const MAX_PROMPT_LENGTH = 1000
 export const RESPONSES_PACKAGE =

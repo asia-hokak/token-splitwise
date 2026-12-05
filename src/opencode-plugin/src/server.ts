@@ -1,7 +1,9 @@
 import { type Env, loadConfig } from './config'
 import {
+  BORROWED_PROVIDER_ID,
   MODELS_REFRESH_MS,
   PROVIDER_ID,
+  PROVIDER_IDS,
   RESPONSES_PACKAGE,
   type ReloadResult,
   SETTINGS_RPC,
@@ -113,6 +115,7 @@ interface ListedModel {
   readonly name: string
   readonly capabilities: Capabilities
   readonly responses?: true
+  readonly borrowed?: true
 }
 
 type ModelList =
@@ -161,19 +164,18 @@ export async function setupProvider(
   // Registered once, when a key first appears; it reads the live target, so a changed key
   // needs no provider reload and a removed one sends nothing.
   const authorize = () => {
-    authorizing ??= ctx.session
-      .hook(
-        'model.request',
-        (event) => {
-          if (target !== undefined)
-            event.headers.authorization = `Bearer ${target.apiKey}`
-        },
-        { providerID: PROVIDER_ID }
+    const sign = (event: { headers: Record<string, string> }) => {
+      if (target !== undefined)
+        event.headers.authorization = `Bearer ${target.apiKey}`
+    }
+    authorizing ??= Promise.all(
+      PROVIDER_IDS.map((providerID) =>
+        ctx.session.hook('model.request', sign, { providerID })
       )
-      .catch((error: unknown) => {
-        authorizing = undefined
-        throw error
-      })
+    ).catch((error: unknown) => {
+      authorizing = undefined
+      throw error
+    })
     return authorizing
   }
 
@@ -258,16 +260,24 @@ export async function setupProvider(
     if (target !== undefined) await authorize()
     await ctx.provider.transform((editor) => {
       if (target === undefined) return
-      editor.add({
-        info: {
-          id: PROVIDER_ID,
-          name: 'Token Splitwise',
-          activation: 'enabled',
-          package: '@opencode/ai/providers/openai-compatible',
-          settings: { baseURL: target.proxyBaseUrl, provider: PROVIDER_ID },
-        },
-        models: current.map(toModelInfo),
+      const baseURL = target.proxyBaseUrl
+      const info = (id: string, name: string): ProviderInfo => ({
+        id,
+        name,
+        activation: 'enabled',
+        package: '@opencode/ai/providers/openai-compatible',
+        settings: { baseURL, provider: id },
       })
+      editor.add({
+        info: info(PROVIDER_ID, 'Token Splitwise'),
+        models: current.filter((model) => !model.borrowed).map(toModelInfo),
+      })
+      const borrowed = current.filter((model) => model.borrowed)
+      if (borrowed.length > 0)
+        editor.add({
+          info: info(BORROWED_PROVIDER_ID, 'Borrowed (Token Splitwise)'),
+          models: borrowed.map(toModelInfo),
+        })
     })
     registered = true
   })()
@@ -432,6 +442,7 @@ export function parseModelList(body: unknown): ModelList {
       name,
       capabilities: modelCapabilities(item.capabilities),
       ...(item.api === 'responses' && { responses: true }),
+      ...(item.own === false && { borrowed: true }),
     })
     if (item.own === false && item.id.includes('/') && name !== item.id)
       twins.set(name, [
@@ -496,11 +507,12 @@ function toModelInfo({
   name,
   capabilities,
   responses,
+  borrowed,
 }: ListedModel): ModelInfo {
   return {
     id,
     modelID: id,
-    providerID: PROVIDER_ID,
+    providerID: borrowed ? BORROWED_PROVIDER_ID : PROVIDER_ID,
     name,
     capabilities: {
       tools: capabilities.tools,

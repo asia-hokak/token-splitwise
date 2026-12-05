@@ -1,6 +1,6 @@
 import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
 import { MAX_MODEL_ID_LENGTH } from './borrow'
-import { PROVIDER_ID, RESPONSES_PACKAGE } from './constants'
+import { PROVIDER_IDS, RESPONSES_PACKAGE } from './constants'
 import { CommandError, failureMessage } from './errors'
 import { count, info, isRecord, plain, selectWide, success } from './format'
 import { type Login, rememberLogin } from './logins'
@@ -316,7 +316,7 @@ function candidates(
   const modelList = records(models)
   const rows = records(providers).flatMap((provider) => {
     const id = text(provider.id)
-    if (id === undefined || id === PROVIDER_ID) return []
+    if (id === undefined || PROVIDER_IDS.includes(id)) return []
     const credential = stored.get(text(provider.integrationID) ?? id)
     const kind = kindOf(provider, credential?.value)
     return kind === undefined

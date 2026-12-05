@@ -125,6 +125,18 @@ test('warns once per session when OpenCode runs another model than the configure
   expect(toasts.map((toast) => toast.sessionID)).toEqual(['ses_1', 'ses_2'])
 })
 
+test('warns about a configured model of the borrowed provider too', async () => {
+  const { toasts, step } = watch({
+    config: [
+      configFile({ providerID: 'token-splitwise-borrowed', model: SCHEDULED }),
+    ],
+  })
+
+  await step('ses_1')
+
+  expect(toasts.map((toast) => toast.sessionID)).toEqual(['ses_1'])
+})
+
 test('takes the configured model from the last config document that sets one', async () => {
   const { toasts, step } = watch({
     config: [

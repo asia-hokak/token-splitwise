@@ -112,6 +112,10 @@ const PROVIDERS = [
     baseURL: `${ORIGIN}/v1`,
     apiKey: KEY,
   }),
+  custom('token-splitwise-borrowed', 'Borrowed (Token Splitwise)', {
+    baseURL: `${ORIGIN}/v1`,
+    apiKey: KEY,
+  }),
   custom('custom-literal', 'Team GLM', {
     baseURL: 'https://llm.example.test/v1',
     apiKey: LITERAL_KEY,
