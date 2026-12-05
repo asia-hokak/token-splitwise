@@ -433,9 +433,9 @@ export interface paths {
          * @description Providers visible to you through friends and groups, with whether you may use them now.
          *     Visibility alone does not grant usage: `usable` is true only with an active share.
          *     A provider gets one item per share of it that is usable now, so two usable shares of
-         *     one provider are two items, each with its own `share` and `remaining`; usable items come
-         *     first, newest share first. A provider with no usable share gets one item, as described
-         *     under `share`.
+         *     one provider are two items, each with its own `share` and `remaining`. A provider with no
+         *     usable share gets one item, as described under `share`. The whole list, across pages, has
+         *     the usable items first, newest share first, then the others, newest provider first.
          */
         get: operations["listBorrowable"];
         put?: never;
