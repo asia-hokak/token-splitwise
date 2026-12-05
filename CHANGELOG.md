@@ -451,6 +451,20 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Dashboard:** empty, error and loading states sit where the first row would, in the rows'
   own shape. Try again shows a spinner while it retries, and is offered only where a retry can
   work: not for a 401, 403 or 404.
+- **Server, OpenCode plugin, Dashboard:** `/borrow` lists every share of a provider you can
+  use now as its own item, newest first, each with its own remaining USD, instead of one item
+  per provider; a provider with no usable share keeps its single item. `/v1/models` items
+  carry the share's `ends_at` and `usd_limit`. When one lender gives you two or more shares of
+  the same provider, OpenCode's model picker tells them apart with ` · until <date>`, the
+  limit, or the share's last four characters, and the dashboard names each Borrow row's
+  actions with its end date. The Settings group page shows each share's limit and period.
+- **Server:** a grantee who holds another share of the same provider from the same lender
+  reads which share a limit, expiry, pause, resume or revoke notice is about:
+  `Your share of <provider> from <lender> until <end> expired.`. Other notices are unchanged.
+- **OpenCode plugin:** destructive confirms in the TUI are a choice with Cancel first and
+  selected, so Enter no longer removes a friend, leaves a group, revokes a share, declines a
+  counter-offer, or changes or forgets the saved settings. The desktop app's confirms start
+  on Cancel. Declining a friend or share request and rejecting a payment now ask first.
 
 ### Removed
 
