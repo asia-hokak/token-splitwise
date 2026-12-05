@@ -226,6 +226,15 @@ func checkKindUpdate(f fieldErrors, kind string, in providerUpdate) {
 	}
 }
 
+// checkProviderModels refuses bidi controls in a provider's model ids only: shares and
+// requests name models of a provider, which may include ids stored before the rule.
+func checkProviderModels(f fieldErrors, models []string) {
+	checkModels(f, models)
+	if slices.ContainsFunc(models, api.HasBidiControl) {
+		f.add("models", api.BidiControlMessage)
+	}
+}
+
 func checkModels(f fieldErrors, models []string) {
 	if len(models) < 1 || len(models) > maxModels {
 		f.add("models", fmt.Sprintf("must list 1 to %d models", maxModels))
@@ -329,7 +338,7 @@ func (s *Service) createProvider(ctx context.Context, ownerID string, in provide
 	if !validCredential(in.Credential) {
 		f.add("credential", "must be 1 to 4096 characters")
 	}
-	checkModels(f, in.Models)
+	checkProviderModels(f, in.Models)
 	groups := checkVisibility(f, in.Visibility, in.VisibleGroupIDs)
 	baseURL := s.checkBaseURL(ctx, f, in.Kind, in.BaseURL) // DNS happens outside the transaction
 	if err := f.err(); err != nil {
@@ -451,7 +460,7 @@ func (s *Service) updateProvider(ctx context.Context, ownerID, id string, in pro
 		f.add("credential", "must be 1 to 4096 characters")
 	}
 	if in.Models != nil {
-		checkModels(f, in.Models)
+		checkProviderModels(f, in.Models)
 	}
 	if err := f.err(); err != nil {
 		return provider{}, err
