@@ -67,10 +67,11 @@ interface Recipient {
   readonly name: string
 }
 
+/** Without a context (the desktop window) there is no OpenCode credential list to share from. */
 export async function lend(
   ui: Ui,
   client: ApiClient,
-  context: CommandContext
+  context?: CommandContext
 ): Promise<void> {
   const [providers, shares, requests] = await Promise.all([
     listAll((query) => unwrap(client.GET('/providers', { params: { query } }))),
@@ -101,11 +102,15 @@ export async function lend(
         value: 'share' as const,
         description: count(providers.items.length, 'provider'),
       },
-      {
-        title: 'Share a provider from OpenCode',
-        value: 'opencode' as const,
-        description: 'API key or sign-in',
-      },
+      ...(context === undefined
+        ? []
+        : [
+            {
+              title: 'Share a provider from OpenCode',
+              value: 'opencode' as const,
+              description: 'API key or sign-in',
+            },
+          ]),
       {
         title: 'Your shares',
         value: 'shares' as const,
@@ -119,7 +124,7 @@ export async function lend(
     ],
   })
   if (choice === 'share') await shareProvider(ui, client, providers)
-  if (choice === 'opencode') {
+  if (choice === 'opencode' && context !== undefined) {
     const picked = await fromOpenCode(ui, client, context, providers.items)
     if (
       picked !== undefined &&

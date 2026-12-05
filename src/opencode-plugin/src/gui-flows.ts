@@ -10,7 +10,7 @@ import { MAX_PROMPT_LENGTH, type SETTINGS_RPC } from './server'
 import { SETTINGS } from './settings'
 import { readSettings } from './settings-file'
 import { splitwise } from './splitwise'
-import type { CommandContext, Ui } from './tui'
+import type { Ui } from './tui'
 
 export const MAX_FLOWS = 4
 export const FLOW_IDLE_MS = 10 * 60_000
@@ -74,44 +74,17 @@ const DETAIL_SEPARATOR = ' · '
 
 // Rejects the open dialog of a cancelled or expired flow, so the flow unwinds; never shown.
 const CLOSED = new Error('flow closed')
-const TUI_ONLY = new Error('only the TUI has this')
 
-type Run = (
-  ui: Ui,
-  client: ApiClient,
-  context: CommandContext
-) => Promise<unknown>
+type Run = (ui: Ui, client: ApiClient) => Promise<unknown>
 
 const COMMANDS: Record<FlowCommand, Run> = {
   borrow: (ui, client) => borrow(ui, client),
-  lend: (ui, client, context) => lend(ui, client, context),
+  lend: (ui, client) => lend(ui, client),
   splitwise: async (ui, client) => {
     if ((await splitwise(ui, client)) === SETTINGS)
       toast(ui, SETTINGS_IN_TUI, 'info')
   },
   friends: (ui, client) => friends(ui, client),
-}
-
-// The server half has neither OpenCode's credential list nor TUI storage, so Lend's "Share a
-// provider from OpenCode" ends with its own error toast here.
-const tuiOnly = async (): Promise<never> => {
-  throw TUI_ONLY
-}
-const NO_TUI: Pick<CommandContext, 'opencode' | 'storage'> = {
-  opencode: {
-    config: { get: tuiOnly },
-    credential: { list: tuiOnly },
-    provider: { list: tuiOnly },
-    model: { list: tuiOnly },
-    rpc: () => {
-      throw TUI_ONLY
-    },
-  },
-  storage: {
-    store: () => {
-      throw TUI_ONLY
-    },
-  },
 }
 
 interface Pending {
@@ -293,11 +266,7 @@ export function createFlows(
       config,
       serverFetch(config.apiBaseUrl, guarded as unknown as typeof fetch)
     )
-    await COMMANDS[command](ui, client, {
-      origin: new URL(config.apiBaseUrl).origin,
-      owner: '',
-      ...NO_TUI,
-    })
+    await COMMANDS[command](ui, client)
   }
 
   return {

@@ -517,27 +517,13 @@ describe('GUI flows: the other commands start', () => {
     expect(requests).toHaveLength(0)
   })
 
-  test('lend starts; its share-from-OpenCode row ends with an error toast, as it needs the TUI', async () => {
-    const { fetchImpl, requests } = stubFetch(() => page([]))
-    const { start, answer } = flowsFor(fetchImpl)
+  test('lend does not offer to share a provider from OpenCode, which needs the TUI', async () => {
+    const { fetchImpl } = stubFetch(() => page([]))
+    const { start } = flowsFor(fetchImpl)
 
     const menu = step(await start('lend'))
-    expect(menu.step.kind === 'select' && menu.step.options[1]?.title).toBe(
-      'Share a provider from OpenCode'
-    )
-    const before = requests.length
-
-    expect(await answer(menu.flow, menu.seq, 1)).toEqual({
-      done: true,
-      toasts: [
-        {
-          title: 'Token Splitwise',
-          message:
-            'OpenCode did not list its providers. Add the provider on the dashboard instead.',
-          variant: 'error',
-        },
-      ],
-    })
-    expect(requests).toHaveLength(before)
+    expect(
+      menu.step.kind === 'select' && menu.step.options.map((o) => o.title)
+    ).toEqual(['Share a provider', 'Your shares', 'Requests for access'])
   })
 })
