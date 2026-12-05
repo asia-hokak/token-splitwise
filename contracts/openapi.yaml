@@ -1991,10 +1991,11 @@ components:
         ends with ` The share is with the group "<group>".`. When a grantee user also holds, at
         the time of the notice, another share of the same provider from the same lender that is
         not revoked or expired, that user's body for `share_limit_near`, `share_limit_reached`,
-        `share_expired` and the paused, resumed and revoked `share_changed` names the share as
-        `your share of <provider> until <end>` (`Your share of …` at the start), `<end>` being
-        its `ends_at` as `YYYY-MM-DD HH:MM UTC`; the lender's bodies and every other body are
-        unchanged. Titles and bodies, with
+        `share_expired` and the paused, resumed and revoked `share_changed` adds ` until <end>`
+        right after `your share of <provider>`, or after `from <lender>` where the body names the
+        lender there (`Your share of <provider> from <lender> until <end> expired.`), `<end>`
+        being the share's `ends_at` as `YYYY-MM-DD HH:MM UTC`. A share counts by its stored
+        status. The lender's bodies and every other body are unchanged. Titles and bodies, with
         `<limit>` being `USD` or `request` and `<event>` being `is close to its <limit> limit`,
         `reached its <limit> limit` or `expired`:
         - `share_limit_near` "Share limit almost used", `share_limit_reached` "Share limit
