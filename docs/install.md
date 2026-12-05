@@ -170,11 +170,11 @@ app once, as a configuration warning. The web UI shows none.
 
 ### Desktop app and web UI
 
-The OpenCode web UI loads only the provider: the shared models work there. The desktop app also
-shows notifications and configuration warnings as toasts. `/borrow`, `/lend`, `/splitwise` and
-`/friends` are TUI-only in both. Set the plugin up in the TUI, or with the environment variables
-or the settings file. The provider rereads the settings every 30 seconds, so a saved change
-reaches the GUI within about 30 s without a restart.
+The OpenCode web UI loads only the provider: the shared models work there, and the commands are
+TUI-only. The desktop app also shows notifications and configuration warnings as toasts, and has
+the commands (see below). Set the plugin up in the TUI, or with the environment variables or the
+settings file. The provider rereads the settings every 30 seconds, so a saved change reaches the
+GUI within about 30 s without a restart.
 
 In the desktop app, notifications need a session token. When the first window opens, a toast
 counts the unread ones, if any; then they arrive as toasts, several within half a second as one,
@@ -194,6 +194,18 @@ The plugin adds **Open Token Splitwise dashboard** to the desktop app's command 
 OpenCode, Ctrl+K or Ctrl+Shift+P; ⌘ on macOS). It opens the server's dashboard in your browser;
 without a server URL it shows a warning toast instead. The plugin gives it no shortcut; OpenCode
 lets you add one in Settings › Shortcuts.
+
+The palette also lists **Borrow**, **Lend**, **Splitwise** and **Friends** under **Token
+Splitwise**, and the composer offers them as `/borrow`, `/lend`, `/splitwise` and `/friends`.
+They are the TUI's commands, shown in OpenCode's own dialogs. One runs at a time per window:
+another one only shows a toast while it runs. A dialog left unanswered for 10 minutes ends its
+command. Without a server or a session token, or with an invalid setting, they show a warning
+toast instead of the Settings menu. Settings, and Lend's **Share a provider from OpenCode**,
+stay in the TUI.
+
+The commands' dialogs run in the plugin's server half over OpenCode's local RPC, which OpenCode
+protects with its server password. Any client authenticated to that OpenCode server can drive
+them, as it could already run tools and shell through OpenCode.
 
 To give the OpenCode service the environment variables, run
 `opencode service set env <name> <value>` for each, or set them in the environment the service
@@ -263,8 +275,8 @@ the dashboard the keys OpenCode reads from environment variables itself, such as
 `opencode auth login`, is offered. Other OpenCode providers, such as DeepSeek, are not listed.
 Keys and tokens are read through OpenCode's own API, never from its files, and are not shown,
 logged or saved by the plugin: only the access token goes to the server, never a refresh token
-or account details beyond the ChatGPT account id Codex needs. This is TUI-only: the desktop app
-has no `/lend`, and keeps no Codex sign-in fresh.
+or account details beyond the ChatGPT account id Codex needs. This is TUI-only: the desktop
+app's Lend can't share a provider from OpenCode, and it keeps no Codex sign-in fresh.
 
 Without a server or a session token, or with an invalid setting, `/borrow`, `/lend` and
 `/friends` show no error: they open a menu titled with what is missing ("Token Splitwise is not
