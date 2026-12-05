@@ -9,6 +9,7 @@ import {
   loadConfig,
   serverFetch,
 } from './config'
+import { PROVIDER_ID, type ReloadResult, SETTINGS_RPC } from './constants'
 import { failureMessage } from './errors'
 import { followTerminalWidth, isRecord, toast } from './format'
 import { friends } from './friends'
@@ -16,7 +17,6 @@ import { startKeepFresh } from './keep-fresh'
 import { lend } from './lend'
 import { warnOnModelFallback } from './model-fallback'
 import { startNotifier } from './notifier'
-import { PROVIDER_ID, type ReloadResult, SETTINGS_RPC } from './server'
 import { type Apply, SETTINGS, SETTINGS_OPTION, openSettings } from './settings'
 import { readSettings } from './settings-file'
 import { splitwise } from './splitwise'

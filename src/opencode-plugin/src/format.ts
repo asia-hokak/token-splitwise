@@ -245,3 +245,14 @@ export function success(ui: Ui, title: string, message: string): void {
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
+
+// Bounds follow the database: provider display names <= 64 chars, handles <= 32.
+export function modelName(item: Record<string, unknown>, id: string): string {
+  const provider = plain(item.provider_display_name, '', 64)
+  const model = id.slice(id.indexOf('/') + 1)
+  if (provider === '' || model === '' || typeof item.own !== 'boolean')
+    return id
+  if (item.own) return `${model} · Your ${provider}`
+  const owner = plain(item.owned_by, '', 32)
+  return owner === '' ? id : `${model} · ${owner}'s ${provider}`
+}

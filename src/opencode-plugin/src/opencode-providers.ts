@@ -1,9 +1,9 @@
 import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
 import { MAX_MODEL_ID_LENGTH } from './borrow'
+import { PROVIDER_ID } from './constants'
 import { CommandError, failureMessage } from './errors'
 import { count, info, isRecord, plain, selectWide, success } from './format'
 import { type Login, rememberLogin } from './keep-fresh'
-import { PROVIDER_ID } from './server'
 import type { CommandContext, Ui } from './tui'
 
 type Provider = components['schemas']['Provider']

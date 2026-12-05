@@ -1,7 +1,7 @@
 import { type ApiClient, unwrap } from '@token-splitwise/sdk'
 import { MAX_MODEL_ID_LENGTH } from './borrow'
+import { PROVIDER_ID } from './constants'
 import { listAll, plain, userName } from './format'
-import { PROVIDER_ID } from './server'
 import type { ModelRef, TuiContext } from './tui'
 
 // A model id is at most 256 characters; a catalog name adds an owner and a provider name.

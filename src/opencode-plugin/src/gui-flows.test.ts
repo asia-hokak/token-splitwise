@@ -2,8 +2,8 @@ import type { components } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { MAX_PROMPT_LENGTH } from './constants'
 import { type FlowReply, MAX_FLOWS, createFlows } from './gui-flows'
-import { MAX_PROMPT_LENGTH } from './server'
 import {
   KEY,
   SESSION,

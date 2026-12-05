@@ -12,9 +12,9 @@ import {
   serverFetch,
   sessionTokenProblem,
 } from './config'
+import type { ReloadResult } from './constants'
 import { CommandError, failureMessage } from './errors'
 import { type Variant, count, day, plain, selectWide, toast } from './format'
-import type { ReloadResult } from './server'
 import {
   type SavedSettings,
   deleteSettings,

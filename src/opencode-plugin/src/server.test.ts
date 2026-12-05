@@ -8,6 +8,7 @@ import {
   test,
 } from 'bun:test'
 import { chmodSync } from 'node:fs'
+import { SETTINGS_RPC } from './constants'
 import { type Feed, type GuiToast, createFeed } from './gui-feed'
 import plugin, {
   MAX_MODELS,
@@ -15,7 +16,6 @@ import plugin, {
   type PluginContext,
   type ProviderEditor,
   type ProviderInfo,
-  SETTINGS_RPC,
   parseModelList,
   setupProvider,
 } from './server'

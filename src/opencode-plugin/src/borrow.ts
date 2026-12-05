@@ -4,6 +4,7 @@ import {
   type components,
   unwrap,
 } from '@token-splitwise/sdk'
+import { MODELS_REFRESH_MS } from './constants'
 import { CommandError } from './errors'
 import {
   PAGE_LIMIT,
@@ -13,6 +14,7 @@ import {
   info,
   label,
   listAll,
+  modelName,
   modelSummary,
   num,
   parseUsd,
@@ -22,7 +24,6 @@ import {
   usd,
   userName,
 } from './format'
-import { MODELS_REFRESH_MS, modelName } from './server'
 import type { SelectOption, Ui } from './tui'
 
 type Borrowable = components['schemas']['Borrowable']

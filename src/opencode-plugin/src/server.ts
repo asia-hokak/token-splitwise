@@ -1,14 +1,17 @@
 import { type Env, loadConfig } from './config'
-import { isRecord, plain } from './format'
+import {
+  MODELS_REFRESH_MS,
+  PROVIDER_ID,
+  type ReloadResult,
+  SETTINGS_RPC,
+} from './constants'
+import { isRecord, modelName } from './format'
 import { type Feed, type GuiToast, createFeed, sharedFeed } from './gui-feed'
 import { type FlowReply, createFlows } from './gui-flows'
 import { readSettings } from './settings-file'
 import { themeReporter } from './theme-sync'
 
-export const PROVIDER_ID = 'token-splitwise'
 export const MAX_MODELS = 200
-export const MODELS_REFRESH_MS = 30_000
-export const MAX_PROMPT_LENGTH = 1000
 const MODELS_TIMEOUT_MS = 5_000
 // No "#": OpenCode parses `provider/model#variant`, so a "#" would split the id.
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$/
@@ -65,108 +68,6 @@ export interface PluginContext {
     }>
   }
 }
-
-export interface ReloadResult {
-  readonly status:
-    'ready' | 'no_key' | 'not_configured' | 'reload_failed' | 'refresh_failed'
-  readonly models: number
-  readonly reason?: string
-}
-
-// The TUI half calls reload after saving settings. The desktop app's window (src/gui.cjs) calls
-// theme, reads toasts, asks for the dashboard URL and steps through the commands' dialogs
-// (gui-flows.ts), so that only this process holds the session token.
-export const SETTINGS_RPC = {
-  id: PROVIDER_ID,
-  methods: {
-    reload: {
-      input: { type: 'object', additionalProperties: false },
-      output: {
-        type: 'object',
-        properties: {
-          status: {
-            type: 'string',
-            enum: [
-              'ready',
-              'no_key',
-              'not_configured',
-              'reload_failed',
-              'refresh_failed',
-            ],
-          },
-          models: { type: 'integer', minimum: 0 },
-          reason: { type: 'string' },
-        },
-        required: ['status', 'models'],
-        additionalProperties: false,
-      },
-    },
-    theme: {
-      input: { type: 'object' },
-      output: { type: 'object', additionalProperties: false },
-    },
-    toasts: {
-      input: {
-        type: 'object',
-        properties: { after: { type: 'integer', minimum: 0 } },
-        additionalProperties: false,
-      },
-      output: { type: 'object' },
-    },
-    dashboard: {
-      input: { type: 'object', additionalProperties: false },
-      output: {
-        type: 'object',
-        properties: { url: { type: 'string' } },
-        additionalProperties: false,
-      },
-    },
-    flowStart: {
-      input: {
-        type: 'object',
-        properties: {
-          command: {
-            type: 'string',
-            enum: ['borrow', 'lend', 'splitwise', 'friends'],
-          },
-        },
-        required: ['command'],
-        additionalProperties: false,
-      },
-      output: { type: 'object' },
-    },
-    flowAnswer: {
-      input: {
-        type: 'object',
-        properties: {
-          flow: { type: 'string', minLength: 1, maxLength: 36 },
-          seq: { type: 'integer', minimum: 1 },
-          answer: {
-            anyOf: [
-              { type: 'integer', minimum: 0 },
-              { type: 'boolean' },
-              { type: 'string', maxLength: MAX_PROMPT_LENGTH },
-              { type: 'null' },
-            ],
-          },
-        },
-        required: ['flow', 'seq', 'answer'],
-        additionalProperties: false,
-      },
-      output: { type: 'object' },
-    },
-    flowCancel: {
-      input: {
-        type: 'object',
-        properties: { flow: { type: 'string', minLength: 1, maxLength: 36 } },
-        required: ['flow'],
-        additionalProperties: false,
-      },
-      output: { type: 'object', additionalProperties: false },
-    },
-  },
-  events: { toast: { schema: { type: 'object' } } },
-} as const
 
 interface Target {
   readonly proxyBaseUrl: string
@@ -472,17 +373,6 @@ export function parseModelList(body: unknown): ModelList {
     models: [...models.values()],
     skipped: body.data.length - models.size,
   }
-}
-
-// Bounds follow the database: provider display names <= 64 chars, handles <= 32.
-export function modelName(item: Record<string, unknown>, id: string): string {
-  const provider = plain(item.provider_display_name, '', 64)
-  const model = id.slice(id.indexOf('/') + 1)
-  if (provider === '' || model === '' || typeof item.own !== 'boolean')
-    return id
-  if (item.own) return `${model} · Your ${provider}`
-  const owner = plain(item.owned_by, '', 32)
-  return owner === '' ? id : `${model} · ${owner}'s ${provider}`
 }
 
 function modelCapabilities(value: unknown): Capabilities {

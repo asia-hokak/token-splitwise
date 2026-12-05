@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
-import type { ReloadResult } from './server'
+import type { ReloadResult } from './constants'
 import { openSettings } from './settings'
 import { readSettings, saveSettings } from './settings-file'
 import {
