@@ -39,6 +39,10 @@ const (
 	maxCredentialSize = 4096
 	maxDisplayName    = 64
 	maxAccountID      = 256
+
+	// Allows for clock skew between the client and the server.
+	credentialExpirySkew = 5 * time.Minute
+	maxCredentialExpiry  = 30 * 24 * time.Hour
 )
 
 var wireAPIs = []string{"chat_completions", "responses", "anthropic_messages"}
@@ -158,8 +162,14 @@ func checkWireAPIs(f fieldErrors, wire map[string]string, models []string) {
 	}
 }
 
+func checkCredentialExpiry(f fieldErrors, at, now time.Time) {
+	if at.Before(now.Add(-credentialExpirySkew)) || at.After(now.Add(maxCredentialExpiry)) {
+		f.add("credential_expires_at", "must be within 5 minutes before now and 30 days after")
+	}
+}
+
 // checkKindFields checks the create fields whose rules depend on the kind.
-func checkKindFields(f fieldErrors, in providerCreate) {
+func checkKindFields(f fieldErrors, in providerCreate, now time.Time) {
 	switch {
 	case in.CredentialType != "" && in.CredentialType != credentialAPIKey && in.CredentialType != credentialOAuth:
 		f.add("credential_type", "must be api_key or oauth")
@@ -172,6 +182,8 @@ func checkKindFields(f fieldErrors, in providerCreate) {
 	if in.Kind == kindChatGPTCodex {
 		if in.CredentialExpiresAt == nil {
 			f.add("credential_expires_at", "required for chatgpt_codex")
+		} else {
+			checkCredentialExpiry(f, *in.CredentialExpiresAt, now)
 		}
 		if in.CredentialAccountID == nil || !validAccountID(*in.CredentialAccountID) {
 			f.add("credential_account_id", fmt.Sprintf("required for chatgpt_codex: 1 to %d characters", maxAccountID))
@@ -195,13 +207,15 @@ func checkKindFields(f fieldErrors, in providerCreate) {
 }
 
 // checkKindUpdate is checkKindFields for a PATCH of a provider of the given kind.
-func checkKindUpdate(f fieldErrors, kind string, in providerUpdate) {
+func checkKindUpdate(f fieldErrors, kind string, in providerUpdate, now time.Time) {
 	if in.Subscription != nil && !*in.Subscription && isSubscriptionKind(kind) {
 		f.add("subscription", "must be true for "+kind)
 	}
 	if kind == kindChatGPTCodex {
 		if (in.Credential == nil) != (in.CredentialExpiresAt == nil) {
 			f.add("credential_expires_at", "required with credential, and allowed only with it")
+		} else if in.CredentialExpiresAt != nil {
+			checkCredentialExpiry(f, *in.CredentialExpiresAt, now)
 		}
 		if in.CredentialAccountID != nil && in.Credential == nil {
 			f.add("credential_account_id", "allowed only with credential")
@@ -330,7 +344,7 @@ func (s *Service) createProvider(ctx context.Context, ownerID string, in provide
 	f := fieldErrors{}
 	switch in.Kind {
 	case kindAnthropic, kindOpenAI, kindOpenAICompatible, kindGitHubCopilot, kindChatGPTCodex, kindOpenCodeGo:
-		checkKindFields(f, in)
+		checkKindFields(f, in, s.clock())
 	default:
 		f.add("kind", "must be anthropic, openai, openai_compatible, github_copilot, chatgpt_codex or opencode_go")
 	}
@@ -484,7 +498,7 @@ func (s *Service) updateProvider(ctx context.Context, ownerID, id string, in pro
 			groupIDs = cur.VisibleGroupIDs
 		}
 		groups := checkVisibility(f, visibility, groupIDs)
-		checkKindUpdate(f, cur.Kind, in)
+		checkKindUpdate(f, cur.Kind, in, s.clock())
 		if err := f.err(); err != nil {
 			return err
 		}
