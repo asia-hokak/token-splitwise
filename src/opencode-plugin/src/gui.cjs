@@ -125,6 +125,11 @@ const FLOW_COMMANDS = [
 ]
 const BUSY = 'A Token Splitwise dialog is already open.'
 const STOPPED = 'The Token Splitwise dialog stopped. Run the command again.'
+const REFUSED =
+  "Token Splitwise couldn't use that answer. Run the command again."
+// MAX_PROMPT_LENGTH of constants.ts, in code points as the RPC schema counts. The host's TextInput
+// takes no maxlength, so a longer value marks the field invalid and is never sent.
+const MAX_PROMPT_LENGTH = 1000
 
 const isFlowToast = (value) =>
   typeof value === 'object' &&
@@ -151,6 +156,10 @@ function textDialog(ctx, step) {
         dialog.close()
       }
       const [value, setValue] = createSignal(step.value ?? '')
+      const tooLong = () => [...value()].length > MAX_PROMPT_LENGTH
+      const submit = () => {
+        if (!tooLong()) answer(value())
+      }
       const button = (label, variant, run, autofocus) =>
         createComponent(Button, {
           variant,
@@ -184,7 +193,10 @@ function textDialog(ctx, step) {
               return value()
             },
             onInput: setValue,
-            onSubmit: () => answer(value()),
+            onSubmit: submit,
+            get invalid() {
+              return tooLong()
+            },
             label: step.title,
             placeholder: step.placeholder,
             size: 'large',
@@ -196,7 +208,14 @@ function textDialog(ctx, step) {
         get footer() {
           return [
             button('Cancel', 'ghost', () => answer(null)),
-            button('Submit', 'contrast', () => answer(value())),
+            createComponent(Button, {
+              variant: 'contrast',
+              onClick: submit,
+              get disabled() {
+                return tooLong()
+              },
+              children: 'Submit',
+            }),
           ]
         },
       })
@@ -272,9 +291,15 @@ async function runFlow(ctx, command, flows) {
       if (flow.cancelled) return
       reply = await rpc.flowAnswer({ flow: reply.flow, seq: reply.seq, answer })
     }
-  } catch {
+  } catch (error) {
+    // A refusal leaves the flow open on the server half, so it is cancelled like any failure.
     if (!flow.cancelled)
-      show(ctx, { title: TITLE, message: STOPPED, variant: 'error' })
+      show(
+        ctx,
+        error?.type === 'refused'
+          ? { title: TITLE, message: REFUSED, variant: 'warning' }
+          : { title: TITLE, message: STOPPED, variant: 'error' }
+      )
     cancelFlow(ctx, flow)
   } finally {
     if (flows.current === flow) flows.current = undefined

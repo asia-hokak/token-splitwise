@@ -81,6 +81,13 @@ const TOO_MANY =
 const STOPPED = 'Token Splitwise stopped. Run the command again.'
 const DETAIL_SEPARATOR = ' · '
 
+/** A malformed or out-of-turn request from the window; its message never repeats the request. */
+export class FlowRefused extends Error {
+  constructor() {
+    super('Token Splitwise refused that request.')
+  }
+}
+
 // Rejects the open dialog and aborts the reads of a cancelled or expired flow, so the flow
 // unwinds; never shown. A write already sent runs to its result toast.
 const CLOSED = new Error('flow closed')
@@ -228,10 +235,12 @@ export function createFlows(
         ask(
           flow,
           compact({ kind: 'prompt', title, description, placeholder, value }),
+          // Counted in code points, as the RPC schema's maxLength counts.
           (answer) =>
             answer === null
               ? { value: undefined }
-              : typeof answer === 'string' && answer.length <= MAX_PROMPT_LENGTH
+              : typeof answer === 'string' &&
+                  [...answer].length <= MAX_PROMPT_LENGTH
                 ? { value: answer }
                 : undefined
         ),
@@ -329,7 +338,7 @@ export function createFlows(
     async start(input, signal) {
       const command = isRecord(input) ? input.command : undefined
       if (typeof command !== 'string' || !Object.hasOwn(COMMANDS, command))
-        throw new Error('flow command refused')
+        throw new FlowRefused()
       if (stopped) return { done: true, toasts: [notice(STOPPED)] }
       if (everyFlow.size >= maxFlows)
         return { done: true, toasts: [notice(TOO_MANY)] }
@@ -360,14 +369,13 @@ export function createFlows(
 
     async answer(input, signal) {
       if (!isRecord(input) || typeof input.flow !== 'string')
-        throw new Error('flow answer refused')
+        throw new FlowRefused()
       const flow = live.get(input.flow)
       if (flow === undefined) return { done: true, toasts: [notice(GONE)] }
       const pending = flow.pending
       const read =
         input.seq === flow.seq ? pending?.read(input.answer) : undefined
-      if (pending === undefined || read === undefined)
-        throw new Error('flow answer refused')
+      if (pending === undefined || read === undefined) throw new FlowRefused()
       flow.pending = undefined
       clearTimeout(flow.timer)
       const reply = nextReply(flow)

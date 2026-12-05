@@ -7,7 +7,7 @@ import {
 } from './constants'
 import { isRecord, modelName } from './format'
 import { type Feed, type GuiToast, createFeed, sharedFeed } from './gui-feed'
-import { type FlowReply, createFlows } from './gui-flows'
+import { FlowRefused, type FlowReply, createFlows } from './gui-flows'
 import { readSettings } from './settings-file'
 import { themeReporter } from './theme-sync'
 
@@ -45,9 +45,10 @@ export interface ProviderEditor {
   add(input: { info: ProviderInfo; models: readonly ModelInfo[] }): void
 }
 
-/** OpenCode aborts `signal` when the caller goes away. */
-interface RpcCall {
+/** OpenCode aborts `signal` when the caller goes away; `error` builds a declared error to throw. */
+export interface RpcCall {
   readonly signal: AbortSignal
+  error(type: 'refused', message: string, data: null): unknown
 }
 
 export interface PluginContext {
@@ -269,8 +270,10 @@ export async function setupProvider(
           ? { url: `${new URL(loaded.config.apiBaseUrl).origin}/` }
           : {}
       },
-      flowStart: (input, call) => flows.start(input, call?.signal),
-      flowAnswer: (input, call) => flows.answer(input, call?.signal),
+      flowStart: (input, call) =>
+        refusing(flows.start(input, call?.signal), call),
+      flowAnswer: (input, call) =>
+        refusing(flows.answer(input, call?.signal), call),
       flowCancel: (input) => flows.cancel(input),
     })
     emit = (toast) => registration.events.emit('toast', toast)
@@ -294,6 +297,18 @@ export async function setupProvider(
     detach()
     flows.close()
   }
+}
+
+// OpenCode answers any other throw as rpc.internal, so a refusal must go through the factory.
+function refusing<Reply>(
+  reply: Promise<Reply>,
+  call: RpcCall | undefined
+): Promise<Reply> {
+  return reply.catch((error: unknown) => {
+    throw error instanceof FlowRefused && call !== undefined
+      ? call.error('refused', error.message, null)
+      : error
+  })
 }
 
 function sameTarget(a: Target | undefined, b: Target | undefined): boolean {

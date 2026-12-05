@@ -9,6 +9,10 @@ export interface ReloadResult {
   readonly reason?: string
 }
 
+// OpenCode 2.4.1 checks a declared error's data against its schema, and undefined fails every
+// JSON schema, so a refusal carries null.
+const REFUSED_ERROR = { type: 'null' } as const
+
 // The TUI half calls reload after saving settings. The desktop app's window (src/gui.cjs) calls
 // theme, reads toasts, asks for the dashboard URL and steps through the commands' dialogs
 // (gui-flows.ts), so that only this process holds the session token.
@@ -70,6 +74,7 @@ export const SETTINGS_RPC = {
         additionalProperties: false,
       },
       output: { type: 'object' },
+      errors: { refused: REFUSED_ERROR },
     },
     flowAnswer: {
       input: {
@@ -90,6 +95,7 @@ export const SETTINGS_RPC = {
         additionalProperties: false,
       },
       output: { type: 'object' },
+      errors: { refused: REFUSED_ERROR },
     },
     flowCancel: {
       input: {
