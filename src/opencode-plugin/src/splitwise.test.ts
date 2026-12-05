@@ -790,15 +790,16 @@ describe('/splitwise', () => {
   })
 
   test.each([
-    ['Confirm', 'confirm', 'Confirmed: Bob paid you $1.25.'],
-    ['Reject', 'reject', "Rejected Bob's payment of $1.25."],
+    ['Confirm', [], 'confirm', 'Confirmed: Bob paid you $1.25.'],
+    ['Reject', [true], 'reject', "Rejected Bob's payment of $1.25."],
   ])(
     'Settlements: %s a payment addressed to me',
-    async (answer, decision, message) => {
+    async (answer, confirm, decision, message) => {
       const { ctx, toasts } = fakeContext([
         'Settlements',
         '$1.25 from Bob',
         answer,
+        ...confirm,
       ])
       const { fetchImpl, requests } = server({ settlements: [settlement()] })
 
@@ -814,15 +815,16 @@ describe('/splitwise', () => {
   )
 
   test.each([
-    ['Confirm', 'confirm'],
-    ['Reject', 'reject'],
+    ['Confirm', [], 'confirm'],
+    ['Reject', [true], 'reject'],
   ])(
     'Settlements: %s a group payment addressed to me',
-    async (answer, decision) => {
+    async (answer, confirm, decision) => {
       const { ctx, shown } = fakeContext([
         'Settlements',
         '$1.25 from Bob',
         answer,
+        ...confirm,
       ])
       const { fetchImpl, requests } = server({
         settlements: [settlement({ id: 'st_g', group_id: alpha.id })],
@@ -836,6 +838,44 @@ describe('/splitwise', () => {
       expect(
         posts(requests).map((request) => new URL(request.url).pathname)
       ).toEqual([`/api/settlements/st_g/${decision}`])
+    }
+  )
+
+  test('Reject asks first, as a danger confirm', async () => {
+    const { ctx, shown } = fakeContext([
+      'Settlements',
+      '$1.25 from Bob',
+      'Reject',
+      true,
+    ])
+    const { fetchImpl } = server({ settlements: [settlement()] })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expect(shown.at(-1)).toEqual({
+      kind: 'confirm',
+      title: "Reject Bob's payment of $1.25?",
+      message:
+        'Balances stay as they are and Bob is notified. This cannot be undone.',
+      danger: true,
+    })
+  })
+
+  test.each([false, undefined])(
+    'a Reject not confirmed (%p) sends nothing',
+    async (confirmed) => {
+      const { ctx, toasts } = fakeContext([
+        'Settlements',
+        '$1.25 from Bob',
+        'Reject',
+        confirmed,
+      ])
+      const { fetchImpl, requests } = server({ settlements: [settlement()] })
+
+      await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+      expect(posts(requests)).toHaveLength(0)
+      expect(toasts).toEqual([])
     }
   )
 

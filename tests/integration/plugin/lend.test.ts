@@ -133,7 +133,9 @@ describe.skipIf(!BASE)("/lend against the server", () => {
         "Requests for access",
         `${provider.display_name} · asked by ${borrowerName}`,
         "Decline",
+        "Decline request",
       ]);
+      expect(answered.shown.at(-1)?.options?.map((o) => o.title)).toEqual(["Cancel", "Decline request"]);
       expect(answered.toasts.map((t) => t.title)).toEqual(["Request declined"]);
 
       expect((await outgoing(request.id))?.status).toBe("declined");

@@ -1152,11 +1152,12 @@ describe('lend: requests for access', () => {
     }
   })
 
-  test('declines a request', async () => {
-    const { ctx } = fakeContext([
+  test('declines a request after a danger confirm', async () => {
+    const { ctx, shown, toasts } = fakeContext([
       'Requests for access',
       'Work Claude · asked by Bob',
       'Decline',
+      true,
     ])
     const { fetchImpl, requests } = server({
       reply: () => Response.json({ ...REQUEST, status: 'declined' }),
@@ -1164,10 +1165,52 @@ describe('lend: requests for access', () => {
 
     await runCommand(ctx, ENV, fetchImpl, lend)
 
+    expect(shown.at(-1)).toEqual({
+      kind: 'confirm',
+      title: "Decline Bob's request?",
+      message:
+        'Bob is notified and gets no share of Work Claude. They can ask again.',
+      danger: true,
+    })
     expect(posts(requests).map((request) => request.url)).toEqual([
       'https://splitwise.test/api/share-requests/r-1/decline',
     ])
+    expect(toasts.map((toast) => toast.title)).toEqual(['Request declined'])
   })
+
+  test('the Decline confirm of a group request names the group', async () => {
+    const { ctx, shown } = fakeContext([
+      'Requests for access',
+      'Work Claude for group Hackers · asked by Bob',
+      'Decline',
+      false,
+    ])
+    const { fetchImpl } = server({ requests: [GROUP_REQUEST] })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(shown.at(-1)?.message).toBe(
+      'Bob is notified and gets no share of Work Claude for group Hackers. They can ask again.'
+    )
+  })
+
+  test.each([false, undefined])(
+    'a Decline not confirmed (%p) sends nothing',
+    async (confirmed) => {
+      const { ctx, toasts } = fakeContext([
+        'Requests for access',
+        'Work Claude · asked by Bob',
+        'Decline',
+        confirmed,
+      ])
+      const { fetchImpl, requests } = server()
+
+      await runCommand(ctx, ENV, fetchImpl, lend)
+
+      expect(posts(requests)).toHaveLength(0)
+      expect(toasts).toEqual([])
+    }
+  )
 
   test('counters with new terms as the request body', async () => {
     const { ctx, toasts } = fakeContext([

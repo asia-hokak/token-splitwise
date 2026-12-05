@@ -186,49 +186,94 @@ describe('/friends menu', () => {
 
 describe('/friends → Friend requests', () => {
   test.each([
-    ['Accept', 'accept', 'You and Carol are now friends.'],
-    ['Decline', 'decline', "Declined Carol's request."],
-  ])('%s answers an incoming request', async (answer, decision, toast) => {
-    const { ctx, shown, toasts } = fakeContext([
+    ['Accept', [], 'accept', 'You and Carol are now friends.'],
+    ['Decline', [true], 'decline', "Declined Carol's request."],
+  ])(
+    '%s answers an incoming request',
+    async (answer, confirm, decision, toast) => {
+      const { ctx, shown, toasts } = fakeContext([
+        'Friend requests',
+        'Carol',
+        answer,
+        ...confirm,
+      ])
+      const { fetchImpl, requests } = server({
+        incoming: [fromCarol],
+        outgoing: [toDave],
+        onWrite: () => Response.json({ ...fromCarol, status: 'accepted' }),
+      })
+
+      await runCommand(ctx, ENV, fetchImpl, friends)
+
+      expect(
+        shown[1]?.options?.map(({ title, description, category }) => ({
+          title,
+          description,
+          category,
+        }))
+      ).toEqual([
+        {
+          title: 'Carol',
+          description: '@carol · accept or decline',
+          category: 'Incoming',
+        },
+        {
+          title: 'Dave',
+          description: '@dave · waiting for a reply',
+          category: 'Sent',
+        },
+      ])
+      expect(shown[2]?.options?.map((option) => option.title)).toEqual([
+        'Accept',
+        'Decline',
+      ])
+      expect(writes(requests)).toEqual([
+        `POST /api/friend-requests/fr_1/${decision}`,
+      ])
+      expect(messages(toasts)).toEqual([toast])
+    }
+  )
+
+  test('Decline asks first, as a danger confirm', async () => {
+    const { ctx, shown } = fakeContext([
       'Friend requests',
       'Carol',
-      answer,
+      'Decline',
+      true,
     ])
-    const { fetchImpl, requests } = server({
+    const { fetchImpl } = server({
       incoming: [fromCarol],
-      outgoing: [toDave],
-      onWrite: () => Response.json({ ...fromCarol, status: 'accepted' }),
+      onWrite: () => Response.json({ ...fromCarol, status: 'declined' }),
     })
 
     await runCommand(ctx, ENV, fetchImpl, friends)
 
-    expect(
-      shown[1]?.options?.map(({ title, description, category }) => ({
-        title,
-        description,
-        category,
-      }))
-    ).toEqual([
-      {
-        title: 'Carol',
-        description: '@carol · accept or decline',
-        category: 'Incoming',
-      },
-      {
-        title: 'Dave',
-        description: '@dave · waiting for a reply',
-        category: 'Sent',
-      },
-    ])
-    expect(shown[2]?.options?.map((option) => option.title)).toEqual([
-      'Accept',
-      'Decline',
-    ])
-    expect(writes(requests)).toEqual([
-      `POST /api/friend-requests/fr_1/${decision}`,
-    ])
-    expect(messages(toasts)).toEqual([toast])
+    expect(shown[3]).toEqual({
+      kind: 'confirm',
+      title: "Decline Carol's friend request?",
+      message: '@carol is not notified and can send you a new request later.',
+      danger: true,
+    })
   })
+
+  test.each([false, undefined])(
+    'a Decline not confirmed (%p) answers nothing',
+    async (confirmed) => {
+      const { ctx, shown, toasts } = fakeContext([
+        'Friend requests',
+        'Carol',
+        'Decline',
+        confirmed,
+      ])
+      const { fetchImpl, requests } = server({ incoming: [fromCarol] })
+
+      await runCommand(ctx, ENV, fetchImpl, friends)
+
+      expect(shown).toHaveLength(4)
+      expect(writes(requests)).toEqual([])
+      expect(toasts).toEqual([])
+    }
+  )
 
   test('lists and answers requests on later pages', async () => {
     const { ctx, shown, toasts } = fakeContext([

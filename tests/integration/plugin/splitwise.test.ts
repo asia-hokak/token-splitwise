@@ -208,4 +208,39 @@ describe.skipIf(!BASE)("/splitwise group settle and Activity against the server"
     },
     TEST_TIMEOUT_MS,
   );
+
+  test(
+    "a payee keeps a payment pending with Cancel, the first row of the reject select, then rejects it",
+    async () => {
+      const { lender: payee, borrower: payer } = await friendsPair();
+      const paid = must(
+        await call("POST", "/settlements", {
+          session: payer.session,
+          headers: { "idempotency-key": crypto.randomUUID() },
+          body: { to_user_id: payee.id, amount: { amount: "1.25", currency: "USD" } },
+        }),
+        201,
+        "record a payment",
+      );
+      const status = async () =>
+        must(await call("GET", "/settlements?limit=100", { session: payee.session }), 200, "list settlements").items.find(
+          (s: Json) => s.id === paid.id,
+        )?.status;
+      const payerName = `E2E ${payer.handle}`;
+      const row = `$1.25 from ${payerName}`;
+
+      const kept = await slash(payee, "splitwise", ["Settlements", row, "Reject", "Cancel"]);
+      expect(kept.shown.at(-1)?.title).toBe(
+        `Reject ${payerName}'s payment of $1.25?\nBalances stay as they are and ${payerName} is notified. This cannot be undone.`,
+      );
+      expect(kept.shown.at(-1)?.options?.map((o) => o.title)).toEqual(["Cancel", "Reject payment"]);
+      expect(kept.toasts).toEqual([]);
+      expect(await status()).toBe("pending");
+
+      const rejected = await slash(payee, "splitwise", ["Settlements", row, "Reject", "Reject payment"]);
+      expect(rejected.toasts.map((t) => t.message)).toEqual([`Rejected ${payerName}'s payment of $1.25.`]);
+      expect(await status()).toBe("rejected");
+    },
+    TEST_TIMEOUT_MS,
+  );
 });

@@ -97,7 +97,11 @@ describe.skipIf(!BASE)("/friends against the server", () => {
       const [c, recipient] = [await newUser(), await newUser()];
       await sendFriendRequest(c, recipient);
 
-      const declined = await slash(recipient, "friends", ["Friend requests", `E2E ${c.handle}`, "Decline"]);
+      const declined = await slash(recipient, "friends", ["Friend requests", `E2E ${c.handle}`, "Decline", "Decline request"]);
+      expect(declined.shown.at(-1)?.title).toBe(
+        `Decline E2E ${c.handle}'s friend request?\n@${c.handle} is not notified and can send you a new request later.`,
+      );
+      expect(declined.shown.at(-1)?.options?.map((o) => o.title)).toEqual(["Cancel", "Decline request"]);
       expect(toasts(declined.toasts)).toEqual([{ title: "Friend requests", message: `Declined E2E ${c.handle}'s request.`, variant: "success" }]);
       expect(await listed(recipient, "/friend-requests?direction=incoming")).toEqual([]);
       expect(await listed(c, "/friend-requests?direction=outgoing")).toEqual([]);

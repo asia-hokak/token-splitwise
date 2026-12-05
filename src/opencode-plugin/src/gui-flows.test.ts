@@ -301,6 +301,92 @@ describe('GUI flows: a destructive confirm says so', () => {
     })
   })
 
+  test('declining a friend request is a danger confirm', async () => {
+    const { fetchImpl } = server()
+    const { start, answer } = flowsFor(fetchImpl)
+
+    const menu = step(await start('friends'))
+    const list = step(await answer(menu.flow, menu.seq, 0))
+    const decision = step(await answer(list.flow, list.seq, 0))
+    const confirm = step(await answer(decision.flow, decision.seq, 1))
+
+    expect(confirm.step).toEqual({
+      kind: 'confirm',
+      title: "Decline Carol's friend request?",
+      message: '@carol is not notified and can send you a new request later.',
+      confirm: 'Decline request',
+      danger: true,
+    })
+  })
+
+  test('declining a request for access is a danger confirm', async () => {
+    const request = {
+      id: 'r-1',
+      provider_id: 'p-1',
+      requester: bob,
+      owner: me,
+      status: 'pending',
+      terms: { models: ['m-1'], ends_at: '2026-12-31T00:00:00Z' },
+      created_at: SINCE,
+    }
+    const { fetchImpl } = server((route) =>
+      route === 'GET /api/share-requests'
+        ? page([request])
+        : route === 'GET /api/providers' || route === 'GET /api/shares'
+          ? page([])
+          : undefined
+    )
+    const { start, answer } = flowsFor(fetchImpl)
+
+    const menu = step(await start('lend'))
+    const list = step(await answer(menu.flow, menu.seq, 2))
+    const decision = step(await answer(list.flow, list.seq, 0))
+    const confirm = step(await answer(decision.flow, decision.seq, 2))
+
+    expect(confirm.step).toEqual({
+      kind: 'confirm',
+      title: "Decline Bob's request?",
+      message: 'Bob is notified and gets no share of p-1. They can ask again.',
+      confirm: 'Decline request',
+      danger: true,
+    })
+  })
+
+  test('rejecting a payment is a danger confirm', async () => {
+    const settlement = {
+      id: 'st_1',
+      from: bob,
+      to: me,
+      amount: { amount: '1.25', currency: 'USD' },
+      status: 'pending',
+      created_at: SINCE,
+    }
+    const { fetchImpl } = server((route) =>
+      route === 'GET /api/me'
+        ? Response.json(me)
+        : route === 'GET /api/settlements'
+          ? page([settlement])
+          : route === 'GET /api/groups'
+            ? page([])
+            : undefined
+    )
+    const { start, answer } = flowsFor(fetchImpl)
+
+    const menu = step(await start('splitwise'))
+    const list = step(await answer(menu.flow, menu.seq, 4))
+    const decision = step(await answer(list.flow, list.seq, 0))
+    const confirm = step(await answer(decision.flow, decision.seq, 1))
+
+    expect(confirm.step).toEqual({
+      kind: 'confirm',
+      title: "Reject Bob's payment of $1.25?",
+      message:
+        'Balances stay as they are and Bob is notified. This cannot be undone.',
+      confirm: 'Reject payment',
+      danger: true,
+    })
+  })
+
   test('recording a payment is not', async () => {
     const { fetchImpl } = server((route) =>
       route === 'GET /api/balances'
