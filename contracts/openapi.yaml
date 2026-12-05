@@ -1988,7 +1988,13 @@ components:
         share, when a share passes `ends_at`.
         Share notices name people by display name and quote a group name exactly; for a group
         share, every body below except "Removed from group", which already names the group,
-        ends with ` The share is with the group "<group>".`. Titles and bodies, with
+        ends with ` The share is with the group "<group>".`. When a grantee user also holds, at
+        the time of the notice, another share of the same provider from the same lender that is
+        not revoked or expired, that user's body for `share_limit_near`, `share_limit_reached`,
+        `share_expired` and the paused, resumed and revoked `share_changed` names the share as
+        `your share of <provider> until <end>` (`Your share of …` at the start), `<end>` being
+        its `ends_at` as `YYYY-MM-DD HH:MM UTC`; the lender's bodies and every other body are
+        unchanged. Titles and bodies, with
         `<limit>` being `USD` or `request` and `<event>` being `is close to its <limit> limit`,
         `reached its <limit> limit` or `expired`:
         - `share_limit_near` "Share limit almost used", `share_limit_reached` "Share limit
