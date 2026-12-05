@@ -334,6 +334,69 @@ describe('loadConfig with saved settings', () => {
   })
 })
 
+describe('loadConfig env secrets and where the URL comes from', () => {
+  const OPTION = { serverUrl: 'https://option.test' }
+  const SECRETS = {
+    TOKEN_SPLITWISE_SESSION_TOKEN: SESSION,
+    TOKEN_SPLITWISE_API_KEY: KEY,
+  }
+
+  test.each<[string, Env, Record<string, unknown>, string | undefined]>([
+    ['env URL', { TOKEN_SPLITWISE_URL: 'https://env.test' }, {}, undefined],
+    ['saved URL', {}, {}, 'https://saved.test'],
+    [
+      'env URL over the option',
+      { TOKEN_SPLITWISE_URL: 'https://env.test' },
+      OPTION,
+      undefined,
+    ],
+    ['saved URL over the option', {}, OPTION, 'https://saved.test'],
+  ])('uses env secrets with the %s', (_name, env, options, savedUrl) => {
+    const result = loadConfig(
+      options,
+      { ...env, ...SECRETS },
+      savedUrl === undefined ? {} : { url: savedUrl }
+    )
+    expect(configured(result)).toMatchObject({
+      sessionToken: SESSION,
+      apiKey: KEY,
+    })
+    if (result.status !== 'configured') throw new Error('unreachable')
+    expect(result.notice).toBeUndefined()
+  })
+
+  test.each<[keyof typeof SECRETS, 'sessionToken' | 'apiKey']>([
+    ['TOKEN_SPLITWISE_SESSION_TOKEN', 'sessionToken'],
+    ['TOKEN_SPLITWISE_API_KEY', 'apiKey'],
+  ])(
+    'does not send %s to a URL from the serverUrl option, and says why',
+    (name, field) => {
+      const result = loadConfig(OPTION, { [name]: SECRETS[name] })
+      const config = configured(result)
+      expect(config.apiBaseUrl).toBe('https://option.test/api')
+      expect(config[field]).toBeUndefined()
+      if (result.status !== 'configured') throw new Error('unreachable')
+      expect(result.notice).toBe(
+        `${name} was not used: the server URL comes from the serverUrl option in opencode.json; set TOKEN_SPLITWISE_URL too`
+      )
+      expect(result.notice).not.toContain(SECRETS[name])
+    }
+  )
+
+  test('names both env secrets, and any dropped saved ones, in one notice', () => {
+    const result = loadConfig(OPTION, SECRETS, { apiKey: `${KEY}-saved` })
+    expect(configured(result)).toMatchObject({
+      sessionToken: undefined,
+      apiKey: undefined,
+    })
+    if (result.status !== 'configured') throw new Error('unreachable')
+    expect(result.notice).toBe(
+      'The saved credentials were not used: they were saved for no server URL, and the server in effect is https://option.test (from option serverUrl). ' +
+        'TOKEN_SPLITWISE_SESSION_TOKEN and TOKEN_SPLITWISE_API_KEY were not used: the server URL comes from the serverUrl option in opencode.json; set TOKEN_SPLITWISE_URL too'
+    )
+  })
+})
+
 describe('createApiClient', () => {
   test('calls <server>/api with the session token as a bearer', async () => {
     const config = configured(

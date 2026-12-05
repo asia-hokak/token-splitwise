@@ -375,13 +375,13 @@ describe('setup', () => {
     ]
     const saved = names.map((name) => process.env[name])
     for (const name of names) delete process.env[name]
+    process.env.TOKEN_SPLITWISE_URL = 'https://splitwise.test'
     process.env.TOKEN_SPLITWISE_API_KEY = KEY
     process.env.XDG_DATA_HOME = tempDataHome().env.XDG_DATA_HOME
     const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(fetchImpl)
     try {
       const dispose = plugin.setup({
         ...ctx,
-        options: { serverUrl: 'https://splitwise.test' },
         ui: {
           ...ctx.ui,
           toast: {
