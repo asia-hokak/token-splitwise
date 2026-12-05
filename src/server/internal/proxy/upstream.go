@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -23,7 +22,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/asia-hokak/token-splitwise/server/internal/accounting"
-	"github.com/asia-hokak/token-splitwise/server/internal/management/api"
 )
 
 const (
@@ -135,6 +133,9 @@ type result struct {
 	Contacted      bool
 	UpstreamStatus int // 0 when no response arrived
 	RetryAfter     int // seconds, from an upstream 429; 0 when absent
+
+	// From an upstream error status's body, each only when it is an identifier; never its message.
+	UpstreamErrorCode, UpstreamErrorType string
 }
 
 type chatMessage struct {
@@ -423,7 +424,7 @@ func (u upstream) send(ctx context.Context, res *result, endpoint string, body [
 	res.UpstreamStatus = resp.StatusCode
 	resp.Body = newIdleBody(resp.Body, u.IdleTimeout, cancel)
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		logUpstreamError(ctx, resp.StatusCode, resp.Body)
+		res.UpstreamErrorCode, res.UpstreamErrorType = upstreamErrorIdentifiers(resp.Body)
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusTooManyRequests {
@@ -442,10 +443,9 @@ func (u upstream) send(ctx context.Context, res *result, endpoint string, body [
 
 var errorIdentifier = regexp.MustCompile(`^[a-z0-9_.-]{1,64}$`)
 
-// Only the code and type are logged, each only as an identifier: a message may echo a secret or
+// Only the code and type may be logged, each only as an identifier: a message may echo a secret or
 // the prompt.
-func logUpstreamError(ctx context.Context, status int, body io.Reader) {
-	attrs := []any{"request_id", api.RequestID(ctx), "upstream_status", status}
+func upstreamErrorIdentifiers(body io.Reader) (code, typ string) {
 	prefix, _ := io.ReadAll(io.LimitReader(body, 8<<10))
 	var e struct {
 		Error struct {
@@ -453,18 +453,17 @@ func logUpstreamError(ctx context.Context, status int, body io.Reader) {
 			Type json.RawMessage `json:"type"`
 		} `json:"error"`
 	}
-	if json.Unmarshal(prefix, &e) == nil {
-		for _, f := range []struct {
-			key string
-			raw json.RawMessage
-		}{{"upstream_error_code", e.Error.Code}, {"upstream_error_type", e.Error.Type}} {
-			var v string
-			if json.Unmarshal(f.raw, &v) == nil && errorIdentifier.MatchString(v) {
-				attrs = append(attrs, f.key, v)
-			}
-		}
+	if json.Unmarshal(prefix, &e) != nil {
+		return "", ""
 	}
-	slog.WarnContext(ctx, "proxy: upstream error status", attrs...)
+	identifier := func(raw json.RawMessage) string {
+		var v string
+		if json.Unmarshal(raw, &v) == nil && errorIdentifier.MatchString(v) {
+			return v
+		}
+		return ""
+	}
+	return identifier(e.Error.Code), identifier(e.Error.Type)
 }
 
 // The values OpenCode sends for these subscriptions, except a User-Agent of our own.

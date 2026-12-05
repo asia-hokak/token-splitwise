@@ -226,8 +226,14 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, parse func(body 
 		h.release(r.Context(), adm)
 	}
 	if res.Outcome == outcomeUpstreamError {
-		slog.WarnContext(r.Context(), "proxy: upstream request failed", "request_id", api.RequestID(r.Context()),
-			"upstream_status", res.UpstreamStatus, "contacted", res.Contacted)
+		attrs := []any{"request_id", api.RequestID(r.Context()), "upstream_status", res.UpstreamStatus, "contacted", res.Contacted}
+		if res.UpstreamErrorCode != "" {
+			attrs = append(attrs, "upstream_error_code", res.UpstreamErrorCode)
+		}
+		if res.UpstreamErrorType != "" {
+			attrs = append(attrs, "upstream_error_type", res.UpstreamErrorType)
+		}
+		slog.WarnContext(r.Context(), "proxy: upstream request failed", attrs...)
 	}
 	if err != nil && !res.WroteResponse {
 		if status, code, reason := stopCode(context.Cause(ctx)); status != 0 {

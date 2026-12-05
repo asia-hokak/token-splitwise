@@ -1065,13 +1065,21 @@ func TestGatewayUpstreamErrorLogsOnlyIdentifiers(t *testing.T) {
 				}
 			}
 			var line map[string]any
+			warnings := 0
 			for l := range strings.Lines(logs.String()) {
 				var m map[string]any
-				if json.Unmarshal([]byte(l), &m) == nil && m["msg"] == "proxy: upstream error status" {
+				if json.Unmarshal([]byte(l), &m) != nil || m["level"] != "WARN" {
+					continue
+				}
+				warnings++
+				if m["msg"] == "proxy: upstream request failed" {
 					line = m
 				}
 			}
-			if line == nil || line["level"] != "WARN" || line["upstream_status"] != tc.status || line["request_id"] != "req-upstream-error" {
+			if warnings != 1 {
+				t.Errorf("%d WARN lines, want one per failed call: %s", warnings, logs.String())
+			}
+			if line == nil || line["upstream_status"] != tc.status || line["request_id"] != "req-upstream-error" {
 				t.Fatalf("log %s; want a WARN with upstream_status %v and the request id", logs.String(), tc.status)
 			}
 			for field, want := range map[string]string{"upstream_error_code": tc.code, "upstream_error_type": tc.typ} {
