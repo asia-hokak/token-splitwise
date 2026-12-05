@@ -324,6 +324,16 @@ func TestBorrowRoute(t *testing.T) {
 	}
 	f.invalid("group_id", bob, "GET", "/borrow?group_id=nope", "")
 	f.invalid("limit", bob, "GET", "/borrow?limit=0", "")
+
+	unshared := f.provider(alice, visibilityFriends)
+	first := f.want(http.StatusOK, bob, "GET", "/borrow?limit=1", "")
+	if got := ids(itemsOf(first), borrowedID); !slices.Equal(got, []string{p.ID}) || first["next_cursor"] != sh.ID {
+		t.Fatalf("first page = %v, next_cursor %v; want the usable share's item, then its share id", got, first["next_cursor"])
+	}
+	second := f.want(http.StatusOK, bob, "GET", "/borrow?limit=1&cursor="+sh.ID, "")
+	if got := ids(itemsOf(second), borrowedID); !slices.Equal(got, []string{unshared.ID}) || second["next_cursor"] != nil {
+		t.Fatalf("second page = %v, next_cursor %v", got, second["next_cursor"])
+	}
 }
 
 func TestBidiControlsRefused(t *testing.T) {

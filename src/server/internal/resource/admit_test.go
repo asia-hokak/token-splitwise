@@ -735,3 +735,43 @@ func TestStoppedGrantsRemovesFormerMembers(t *testing.T) {
 		t.Errorf("removed = %v, want %v", removed, want)
 	}
 }
+
+func TestUsableModelsCarryTheShareTerms(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.provider(alice, visibilityFriends)
+	capped := f.terms()
+	capped.USDLimit = usd("12.5")
+	capped.EndsAt = f.now.Add(2 * time.Hour)
+	withCap := f.share(alice, p.ID, toUser(bob), approvalAuto, capped)
+	uncapped := f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms())
+
+	terms := func(user string) map[string]string {
+		models, err := f.s.UsableModels(f.ctx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, m := range models {
+			var end, limit string
+			if m.EndsAt != nil {
+				end = m.EndsAt.UTC().Format(time.RFC3339)
+			}
+			if m.USDLimit != nil {
+				limit = m.USDLimit.String()
+			}
+			out[m.ID] = end + " " + limit
+		}
+		return out
+	}
+	if got, want := terms(bob), map[string]string{
+		withCap.ID + "/model-a":  capped.EndsAt.Format(time.RFC3339) + " 12.5",
+		uncapped.ID + "/model-a": f.now.Add(24*time.Hour).Format(time.RFC3339) + " ",
+	}; !maps.Equal(got, want) {
+		t.Fatalf("bob's models = %v, want %v", got, want)
+	}
+	if got, want := terms(alice), map[string]string{p.ID + "/model-a": " ", p.ID + "/model-b": " "}; !maps.Equal(got, want) {
+		t.Fatalf("alice's own models = %v, want no end and no limit", got)
+	}
+}

@@ -1,6 +1,9 @@
 package resource
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -110,7 +113,7 @@ func TestBorrowVisibilityAndUsability(t *testing.T) {
 	if err != nil || len(page) != 2 {
 		t.Fatalf("page of 1 = %d rows, %v; want 2 (one extra)", len(page), err)
 	}
-	next, err := f.s.borrow(f.ctx, bob, "", 1, page[0].Provider.ID)
+	next, err := f.s.borrow(f.ctx, bob, "", 1, borrowableOf(page[0]).cursor())
 	if err != nil || len(next) != 1 || next[0].Provider.ID != page[1].Provider.ID {
 		t.Fatalf("next page = %v, %v", next, err)
 	}
@@ -297,4 +300,98 @@ func TestShareRequestFlows(t *testing.T) {
 		_, err = f.s.listShareRequests(f.ctx, bob, "sideways", "", 50, "")
 		wantFields(t, err, "direction")
 	})
+}
+
+func TestBorrowListsEachUsableShare(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	g := f.group("g", alice, bob)
+	twins := f.provider(alice, visibilityPrivate)
+	single := f.provider(alice, visibilityPrivate)
+	noShare := f.provider(alice, visibilityFriends)
+	askOnly := f.provider(alice, visibilityPrivate)
+
+	capped := f.terms()
+	capped.USDLimit = usd("5")
+	older := f.share(alice, twins.ID, toUser(bob), approvalAuto, capped)
+	f.exec(`UPDATE shares SET spent_nano = 1000000000, reserved_nano = 500000000 WHERE id = $1`, older.ID)
+	middle := f.share(alice, single.ID, toUser(bob), approvalAuto, f.terms())
+	viaGroup := f.share(alice, twins.ID, toGroup(g), approvalAuto, f.terms())
+	newer := f.share(alice, twins.ID, toUser(bob), approvalAuto, f.terms())
+	ask := f.share(alice, askOnly.ID, toUser(bob), approvalAsk, f.terms())
+	laterAsk := f.share(alice, twins.ID, toUser(bob), approvalAsk, f.terms())
+
+	describe := func(items []borrowable) []string {
+		var out []string
+		for _, b := range items {
+			s := b.Provider.ID + " usable=" + fmt.Sprint(b.Usable) + " via=" + b.Via.Type
+			if b.Share != nil {
+				s += " share=" + b.Share.ID
+			}
+			if b.Remaining != nil {
+				s += " remaining=" + b.Remaining.String()
+			}
+			out = append(out, s)
+		}
+		return out
+	}
+	want := []string{
+		twins.ID + " usable=true via=user share=" + newer.ID,
+		twins.ID + " usable=true via=group share=" + viaGroup.ID,
+		single.ID + " usable=true via=user share=" + middle.ID,
+		twins.ID + " usable=true via=user share=" + older.ID + " remaining=3.5",
+		askOnly.ID + " usable=false via=user share=" + ask.ID,
+		noShare.ID + " usable=false via=user",
+	}
+	all, err := f.s.borrow(f.ctx, bob, "", 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := describe(all); !slices.Equal(got, want) {
+		t.Fatalf("borrow =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	for _, limit := range []int{1, 2, 4} {
+		var paged []borrowable
+		cursor := ""
+		for {
+			page, err := f.s.borrow(f.ctx, bob, "", limit, cursor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page) <= limit {
+				paged = append(paged, page...)
+				break
+			}
+			paged = append(paged, page[:limit]...)
+			cursor = borrowableOf(page[limit-1]).cursor()
+		}
+		if got := describe(paged); !slices.Equal(got, want) {
+			t.Fatalf("pages of %d =\n%s\nwant\n%s", limit, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+
+	inGroup, err := f.s.borrow(f.ctx, bob, g, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := describe(inGroup), []string{twins.ID + " usable=true via=group share=" + viaGroup.ID}; !slices.Equal(got, want) {
+		t.Fatalf("borrow in group = %v, want %v", got, want)
+	}
+
+	f.now = f.now.Add(25 * time.Hour)
+	ended, err := f.s.borrow(f.ctx, bob, "", 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = []string{
+		askOnly.ID + " usable=false via=user share=" + ask.ID,
+		noShare.ID + " usable=false via=user",
+		single.ID + " usable=false via=user share=" + middle.ID,
+		twins.ID + " usable=false via=user share=" + laterAsk.ID,
+	}
+	if got := describe(ended); !slices.Equal(got, want) {
+		t.Fatalf("after every share's end =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
 }
