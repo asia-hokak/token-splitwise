@@ -1,7 +1,8 @@
-import { ApiError } from '@token-splitwise/sdk'
+import { ApiError, unwrap } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
+import { createApiClient } from './config'
 import { CommandError, failureMessage } from './errors'
-import { HOSTILE, KEY, SESSION } from './test-support'
+import { HOSTILE, KEY, SESSION, stubFetch } from './test-support'
 
 describe('failureMessage', () => {
   test.each([
@@ -98,5 +99,77 @@ describe('failureMessage', () => {
     expect(failureMessage(new CommandError('Pick a model first.'))).toBe(
       'Pick a model first.'
     )
+  })
+})
+
+describe('failureMessage for a server that echoes the secrets', () => {
+  const config = {
+    apiBaseUrl: 'https://splitwise.test/api',
+    proxyBaseUrl: 'https://splitwise.test/v1',
+    sessionToken: SESSION,
+    apiKey: KEY,
+  }
+
+  async function shown(status: number, body: string): Promise<string> {
+    const { fetchImpl } = stubFetch(
+      () =>
+        new Response(body, {
+          status,
+          headers: { 'Content-Type': 'application/json' },
+        })
+    )
+    const error = await unwrap(createApiClient(config, fetchImpl).GET('/me'))
+      .then(() => undefined)
+      .catch((caught: unknown) => caught)
+    return failureMessage(error)
+  }
+
+  function expectRedacted(text: string) {
+    expect(text).toContain('[redacted]')
+    expect(text).not.toContain(SESSION)
+    expect(text).not.toContain(KEY)
+  }
+
+  test('a 400 field reason and name show without the session token or API key', async () => {
+    const text = await shown(
+      400,
+      JSON.stringify({
+        error: {
+          code: 'validation_failed',
+          message: 'request validation failed',
+          fields: {
+            handle: `No user has the handle @x; you sent Bearer ${SESSION} and ${KEY}`,
+            [KEY]: 'unknown field',
+          },
+        },
+      })
+    )
+    expect(text).toStartWith(
+      'The server rejected the request: handle No user has the handle @x; you sent Bearer [redacted]'
+    )
+    expectRedacted(text)
+  })
+
+  test('a 409 message shows without the session token or API key', async () => {
+    const text = await shown(
+      409,
+      JSON.stringify({
+        error: {
+          code: 'conflict',
+          message: `This share is already paused (${SESSION}, ${KEY}).`,
+        },
+      })
+    )
+    expect(text).toBe('This share is already paused ([redacted], [redacted]).')
+  })
+
+  test('a secret escaped in the JSON or split by an invisible character is still hidden', async () => {
+    const escaped = `\\u${KEY.charCodeAt(0).toString(16).padStart(4, '0')}${KEY.slice(1)}`
+    const split = `${SESSION.slice(0, 4)}\\u200b${SESSION.slice(4)}`
+    const text = await shown(
+      409,
+      `{"error":{"code":"conflict","message":"${escaped} ${split}"}}`
+    )
+    expect(text).toBe('[redacted] [redacted]')
   })
 })

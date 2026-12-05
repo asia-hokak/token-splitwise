@@ -161,11 +161,55 @@ export function createApiClient(
   config: Config,
   fetchImpl?: typeof fetch
 ): ApiClient {
-  return createClient({
+  const client = createClient({
     baseUrl: config.apiBaseUrl,
     auth: { type: 'bearer', getToken: () => config.sessionToken },
     ...(fetchImpl ? { fetch: fetchImpl } : {}),
   })
+  const secrets = [config.sessionToken, config.apiKey].filter(
+    (secret): secret is string => secret !== undefined && secret !== ''
+  )
+  client.use({ onResponse: ({ response }) => redactError(response, secrets) })
+  return client
+}
+
+// failureMessage shows an error's message and field reasons, which a server could make echo a
+// secret; the SDK builds its ApiError from this body.
+async function redactError(
+  response: Response,
+  secrets: readonly string[]
+): Promise<Response | undefined> {
+  if (response.ok || secrets.length === 0) return undefined
+  let body: unknown
+  try {
+    body = await response.clone().json()
+  } catch {
+    return undefined
+  }
+  const headers = new Headers(response.headers)
+  headers.delete('Content-Length')
+  return Response.json(redacted(body, secrets), {
+    status: response.status,
+    headers,
+  })
+}
+
+function redacted(value: unknown, secrets: readonly string[]): unknown {
+  if (typeof value === 'string') {
+    // plain() drops these later, which would rejoin a secret split by one.
+    const text = value.replace(/[\p{Cf}\p{Cs}]/gu, '')
+    return secrets.reduce(
+      (shown, secret) => shown.replaceAll(secret, '[redacted]'),
+      text
+    )
+  }
+  if (typeof value !== 'object' || value === null) return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      redacted(key, secrets),
+      redacted(item, secrets),
+    ])
+  )
 }
 
 export function serverFetch(
