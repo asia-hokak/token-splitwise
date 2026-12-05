@@ -686,6 +686,13 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   plugin scrubs the key, token and account id from a refused registration's message.
 - **OpenCode plugin:** a provider or group shown by its id in `/borrow`, for want of a name, has
   terminal control, bidi and newline characters removed, as names already did.
+- **Server, Dashboard:** free text a user writes for others to see refuses the
+  bidirectional control characters U+202A to U+202E and U+2066 to U+2069 with 400
+  `validation_failed` naming the field: display, group and provider names, group descriptions,
+  API key names, share request messages, settlement notes and a provider's model ids. Before,
+  a friend's name holding U+202E made the share terms after it display reversed. The dashboard
+  also isolates every friend's value from the text around it, for values stored earlier, and
+  shows the server's field errors at the field in every form.
 
 ### Install and upgrade
 
