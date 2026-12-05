@@ -40,6 +40,37 @@ type borrowable struct {
 const usableShare = `cs.status IN ('active', 'scheduled') AND cs.approval_mode = 'auto'
 	AND cs.starts_at <= $5 AND $5 < cs.ends_at AND (cs.grantee_group_id IS NOT NULL OR v.friends)`
 
+// Only a provider the caller sees is a provider cursor; any other id pages as a share cursor, whatever
+// membership changed since, so the page reveals nothing about ids the caller cannot see.
+const borrowSQL = `WITH visible AS (
+		SELECT p.id, EXISTS (SELECT 1 FROM friendships f
+			WHERE f.user_a = least(p.owner_id, $1::uuid) AND f.user_b = greatest(p.owner_id, $1::uuid)) AS friends
+		FROM providers p WHERE ` + visibleProvider + `
+	), usable AS (
+		SELECT cs.provider_id, cs.id FROM shares cs JOIN visible v ON v.id = cs.provider_id
+		WHERE ` + coveringShare + ` AND ` + usableShare + `
+	), item AS (
+		SELECT provider_id, id AS key, id AS share_id, true AS usable FROM usable
+		UNION ALL
+		SELECT v.id, v.id, (SELECT cs.id FROM shares cs WHERE cs.provider_id = v.id AND ` + coveringShare + `
+			ORDER BY cs.id DESC LIMIT 1), false
+		FROM visible v WHERE NOT EXISTS (SELECT 1 FROM usable u WHERE u.provider_id = v.id)
+	)
+	SELECT p.id::text, p.kind, p.display_name, o.id::text, o.handle, o.display_name,
+		ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id ORDER BY m.model),
+		v.friends, p.visibility = 'friends', COALESCE(vg.id::text, ''), COALESCE(vg.name, ''),
+		i.usable, COALESCE(i.share_id::text, '')
+	FROM item i JOIN visible v ON v.id = i.provider_id JOIN providers p ON p.id = i.provider_id
+	JOIN users o ON o.id = p.owner_id
+	LEFT JOIN LATERAL (SELECT g.id, g.name FROM provider_visible_groups vgs
+		JOIN group_members gm ON gm.group_id = vgs.group_id AND gm.user_id = $1
+		JOIN groups g ON g.id = vgs.group_id
+		WHERE vgs.provider_id = p.id AND p.visibility = 'groups'
+		ORDER BY g.id LIMIT 1) vg ON true
+	WHERE $3::uuid IS NULL OR CASE WHEN EXISTS (SELECT 1 FROM visible cv WHERE cv.id = $3)
+		THEN NOT i.usable AND i.key < $3 ELSE i.key < $3 OR NOT i.usable END
+	ORDER BY i.usable DESC, i.key DESC LIMIT $4`
+
 func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int, cursor string) ([]borrowable, error) {
 	var group any
 	var groupVia granteeRef
@@ -62,36 +93,7 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 	if err != nil {
 		return nil, err
 	}
-	// Only a provider the caller sees is a provider cursor; any other id pages as a share cursor, whatever
-	// membership changed since, so the page reveals nothing about ids the caller cannot see.
-	rows, err := s.pool.Query(ctx, `WITH visible AS (
-			SELECT p.id, EXISTS (SELECT 1 FROM friendships f
-				WHERE f.user_a = least(p.owner_id, $1::uuid) AND f.user_b = greatest(p.owner_id, $1::uuid)) AS friends
-			FROM providers p WHERE `+visibleProvider+`
-		), usable AS (
-			SELECT cs.provider_id, cs.id FROM shares cs JOIN visible v ON v.id = cs.provider_id
-			WHERE `+coveringShare+` AND `+usableShare+`
-		), item AS (
-			SELECT provider_id, id AS key, id AS share_id, true AS usable FROM usable
-			UNION ALL
-			SELECT v.id, v.id, (SELECT cs.id FROM shares cs WHERE cs.provider_id = v.id AND `+coveringShare+`
-				ORDER BY cs.id DESC LIMIT 1), false
-			FROM visible v WHERE NOT EXISTS (SELECT 1 FROM usable u WHERE u.provider_id = v.id)
-		)
-		SELECT p.id::text, p.kind, p.display_name, o.id::text, o.handle, o.display_name,
-			ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id ORDER BY m.model),
-			v.friends, p.visibility = 'friends', COALESCE(vg.id::text, ''), COALESCE(vg.name, ''),
-			i.usable, COALESCE(i.share_id::text, '')
-		FROM item i JOIN visible v ON v.id = i.provider_id JOIN providers p ON p.id = i.provider_id
-		JOIN users o ON o.id = p.owner_id
-		LEFT JOIN LATERAL (SELECT g.id, g.name FROM provider_visible_groups vgs
-			JOIN group_members gm ON gm.group_id = vgs.group_id AND gm.user_id = $1
-			JOIN groups g ON g.id = vgs.group_id
-			WHERE vgs.provider_id = p.id AND p.visibility = 'groups'
-			ORDER BY g.id LIMIT 1) vg ON true
-		WHERE $3::uuid IS NULL OR CASE WHEN EXISTS (SELECT 1 FROM visible cv WHERE cv.id = $3)
-			THEN NOT i.usable AND i.key < $3 ELSE i.key < $3 OR NOT i.usable END
-		ORDER BY i.usable DESC, i.key DESC LIMIT $4`, userID, group, after, limit+1, s.clock())
+	rows, err := s.pool.Query(ctx, borrowSQL, userID, group, after, limit+1, s.clock())
 	if err != nil {
 		return nil, fmt.Errorf("resource: borrow: %w", err)
 	}
