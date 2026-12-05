@@ -476,6 +476,13 @@ async function answerRequest(
     )
   }
   if (decision === 'decline') {
+    const confirmed = await ui.dialog.confirm({
+      title: `Decline ${requester}'s request?`,
+      message: `${requester} is notified and gets no share of ${provider}${forGroup(group)}. They can ask again.`,
+      label: { confirm: 'Decline request' },
+      danger: true,
+    })
+    if (confirmed !== true) return
     await unwrap(client.POST('/share-requests/{requestId}/decline', path))
     success(
       ui,

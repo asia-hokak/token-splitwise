@@ -120,6 +120,15 @@ async function answerRequest(
     ],
   })
   if (decision === undefined) return
+  if (decision === 'decline') {
+    const confirmed = await ui.dialog.confirm({
+      title: `Decline ${name}'s friend request?`,
+      message: `@${plain(picked.from.handle)} is not notified and can send you a new request later.`,
+      label: { confirm: 'Decline request' },
+      danger: true,
+    })
+    if (confirmed !== true) return
+  }
   await unwrap(
     client.POST('/friend-requests/{requestId}/{decision}', {
       params: { path: { requestId: picked.id, decision } },

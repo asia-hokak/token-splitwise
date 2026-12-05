@@ -252,6 +252,15 @@ async function showSettlements(ui: Ui, client: ApiClient): Promise<void> {
     ],
   })
   if (decision === undefined) return
+  if (decision === 'reject') {
+    const confirmed = await ui.dialog.confirm({
+      title: `Reject ${from}'s payment of ${amount}?`,
+      message: `Balances stay as they are and ${from} is notified. This cannot be undone.`,
+      label: { confirm: 'Reject payment' },
+      danger: true,
+    })
+    if (confirmed !== true) return
+  }
   await unwrap(
     client.POST('/settlements/{settlementId}/{decision}', {
       params: { path: { settlementId: picked.id, decision } },
