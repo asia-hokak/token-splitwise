@@ -888,3 +888,113 @@ describe('commands open the Settings screen', () => {
     expect(shown[1]?.title).toBe('Token Splitwise settings')
   })
 })
+
+describe('a destructive confirm in the TUI', () => {
+  const page = (items: unknown[]) => Response.json({ items, next_cursor: null })
+  const BOB = { id: 'u_bob', handle: 'bob', display_name: 'Bob' }
+
+  function slash(
+    name: string,
+    answers: (string | boolean | undefined)[],
+    respond: (route: string) => Response | undefined
+  ) {
+    const tui = fakeContext(answers)
+    let commands: readonly SlashCommand[] = []
+    const { fetchImpl, requests } = stubFetch((request) => {
+      const route = `${request.method} ${new URL(request.url).pathname}`
+      const answer = respond(route)
+      if (answer === undefined) throw new Error(`unexpected request ${route}`)
+      return answer
+    })
+    setupCommands(
+      {
+        ...tui.ctx,
+        keymap: { layer: (factory) => (commands = factory().commands) },
+      },
+      { ...ENV, ...tempDataHome().env },
+      fetchImpl,
+      async () => undefined
+    )
+    const run = () =>
+      commands.find((command) => command.slash.name === name)?.run()
+    return { ...tui, requests, run }
+  }
+
+  const friendsServer = (route: string) => {
+    if (route === 'GET /api/friend-requests') return page([])
+    if (route === 'GET /api/friends')
+      return page([
+        {
+          user: BOB,
+          since: '2026-12-01T00:00:00Z',
+          net: { amount: '0', currency: 'USD' },
+        },
+      ])
+    if (route === 'DELETE /api/friends/u_bob')
+      return new Response(null, { status: 204 })
+    return undefined
+  }
+
+  test.each([
+    ['Cancel', []],
+    [undefined, []],
+    ['Remove friend', ['DELETE /api/friends/u_bob']],
+  ])(
+    'is a select with Cancel first and no other row preselected; %p sends %p',
+    async (answer, sent) => {
+      const { shown, requests, run } = slash(
+        'friends',
+        ['Friends', 'Bob', answer],
+        friendsServer
+      )
+
+      await run()
+
+      expect(shown).toHaveLength(3)
+      expect(shown[2]).toEqual({
+        kind: 'select',
+        title:
+          'Remove Bob?\nThis revokes direct shares between you and @bob in both directions. Your balance with them stays.',
+        options: [
+          { title: 'Cancel', value: false },
+          { title: 'Remove friend', value: true },
+        ],
+      })
+      expect(
+        requests
+          .filter((request) => request.method !== 'GET')
+          .map(
+            (request) => `${request.method} ${new URL(request.url).pathname}`
+          )
+      ).toEqual(sent)
+    }
+  )
+
+  test('a confirm that is not destructive stays OpenCode confirm', async () => {
+    const { shown, run } = slash(
+      'splitwise',
+      ['Settle up', 'Carol', '1', false],
+      (route) => {
+        if (route === 'GET /api/me') return Response.json(ME)
+        if (route === 'GET /api/balances')
+          return Response.json({
+            entries: [
+              {
+                counterparty: {
+                  type: 'user',
+                  id: 'u_carol',
+                  display_name: 'Carol',
+                },
+                net: { amount: '-1', currency: 'USD' },
+              },
+            ],
+          })
+        return undefined
+      }
+    )
+
+    await run()
+
+    expect(shown.at(-1)).toMatchObject({ kind: 'confirm', title: 'Settle up' })
+  })
+})

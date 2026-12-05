@@ -58,9 +58,10 @@ describe.skipIf(!BASE)("/friends against the server", () => {
       expect(toasts(added.toasts)).toEqual([{ title: GROUP, message: `Added ${bName}.`, variant: "success" }]);
       expect((await members()).sort()).toEqual([[a.id, "owner"], [b.id, "member"]].sort());
 
-      const removed = await slash(a, "friends", ["Groups", GROUP, bName, true]);
+      const removed = await slash(a, "friends", ["Groups", GROUP, bName, "Remove member"]);
       expect(selectOptions(removed.shown, "Groups").find((o) => o.title === GROUP)?.description).toBe("2 members · owner");
-      expect(removed.shown.at(-1)).toMatchObject({ kind: "confirm", title: `Remove ${bName}?` });
+      expect(removed.shown.at(-1)?.title).toStartWith(`Remove ${bName}?\n`);
+      expect(removed.shown.at(-1)?.options?.map((o) => o.title)).toEqual(["Cancel", "Remove member"]);
       expect(toasts(removed.toasts)).toEqual([{ title: GROUP, message: `Removed ${bName}.`, variant: "success" }]);
       expect(await members()).toEqual([[a.id, "owner"]]);
     },
@@ -68,10 +69,21 @@ describe.skipIf(!BASE)("/friends against the server", () => {
   );
 
   test(
+    "A cancels removing B in the select that lists Cancel first, and B stays a friend",
+    async () => {
+      const kept = await slash(a, "friends", ["Friends", bName, "Cancel"]);
+      expect(kept.shown.at(-1)?.options?.map((o) => o.title)).toEqual(["Cancel", "Remove friend"]);
+      expect(kept.toasts).toEqual([]);
+      expect(await friendIds(a)).toEqual([b.id]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "A removes B as a friend after confirming, and neither lists the other any more",
     async () => {
-      const removed = await slash(a, "friends", ["Friends", bName, true]);
-      expect(removed.shown.at(-1)).toMatchObject({ kind: "confirm", title: `Remove ${bName}?` });
+      const removed = await slash(a, "friends", ["Friends", bName, "Remove friend"]);
+      expect(removed.shown.at(-1)?.title).toStartWith(`Remove ${bName}?\n`);
       expect(toasts(removed.toasts)).toEqual([{ title: "Friends", message: `Removed ${bName}.`, variant: "success" }]);
       expect(await friendIds(a)).toEqual([]);
       expect(await friendIds(b)).toEqual([]);
@@ -106,14 +118,14 @@ describe.skipIf(!BASE)("/friends against the server", () => {
 
       const ownRow = await slash(owner, "friends", ["Groups", team.name, ownerName]);
       expect(selectOptions(ownRow.shown, team.name).find((o) => o.title === ownerName)?.footer).toBeUndefined();
-      expect(ownRow.shown.filter((s) => s.kind === "confirm")).toEqual([]);
+      expect(ownRow.shown.at(-1)?.title).toBe(team.name);
       expect(ownRow.toasts).toEqual([]);
       expect(await memberIds()).toEqual([owner.id, member.id].sort());
 
-      const leaving = await slash(member, "friends", ["Groups", team.name, memberName, true]);
+      const leaving = await slash(member, "friends", ["Groups", team.name, memberName, "Leave group"]);
       const footers = Object.fromEntries(selectOptions(leaving.shown, team.name).map((o) => [o.title, o.footer]));
       expect(footers).toEqual({ [ownerName]: undefined, [memberName]: "leave" });
-      expect(leaving.shown.at(-1)).toMatchObject({ kind: "confirm", title: `Leave ${team.name}?` });
+      expect(leaving.shown.at(-1)?.title).toStartWith(`Leave ${team.name}?\n`);
       expect(toasts(leaving.toasts)).toEqual([{ title: team.name, message: `You left ${team.name}.`, variant: "success" }]);
       expect(await memberIds()).toEqual([owner.id]);
     },

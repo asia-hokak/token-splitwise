@@ -188,7 +188,7 @@ describe.skipIf(!BASE)("/borrow against the server", () => {
     async () => {
       const { own, provider, request } = await countered();
 
-      const tui = await slash(own.borrower, "borrow", [provider.display_name, "Decline", true]);
+      const tui = await slash(own.borrower, "borrow", [provider.display_name, "Decline", "Decline counter-offer"]);
       expect(tui.toasts.map((t) => t.title)).toEqual(["Counter-offer declined"]);
 
       const decided = await outgoing(own.borrower, request.id);
