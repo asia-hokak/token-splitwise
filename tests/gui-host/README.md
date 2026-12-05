@@ -32,9 +32,11 @@ git clone --branch v2.4.1 --depth 1 https://github.com/anomalyco/opencode tmp/re
 (cd tmp/ref/opencode && bun install --frozen-lockfile)
 ```
 
-`OPENCODE_REF=<path>` uses a checkout elsewhere. When it is missing, not at `v2.4.1`, or has no
-`node_modules`, the test prints one `gui-host: SKIP: <reason>` line and exits 0. It never
-clones, fetches or installs.
+`OPENCODE_REF=<path>` uses a checkout elsewhere. Unset, a git worktree (say, one under
+`tmp/worktrees/`) without its own `tmp/ref/opencode` uses the main worktree's. When the checkout
+is missing, not at `v2.4.1`, or has no `node_modules`, the test prints one
+`gui-host: SKIP: <reason>` line, naming the path(s) it looked at, and exits 0. It never clones,
+fetches or installs.
 
 ## Running
 

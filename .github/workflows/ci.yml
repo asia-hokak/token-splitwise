@@ -104,7 +104,7 @@ jobs:
         run: |
           docker run --rm --network none -v "$PWD:/mnt:ro" -w /mnt \
             koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 \
-            -x -S info -e SC2329,SC2015,SC2016 deploy/*.sh tests/scripts/*.sh
+            -x -S info -e SC2329,SC2015,SC2016 deploy/*.sh tests/scripts/*.sh tests/gui-host/*.sh
       - name: Validate deploy/compose.yaml
         # Per-run throwaway values, never real credentials. GITHUB_ENV carries them to later
         # steps, whose logs print it, so the secret ones are masked.

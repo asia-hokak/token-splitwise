@@ -6,7 +6,24 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd -P)
 readonly SCRIPT_DIR ROOT
 readonly TAG=v2.4.1
-readonly REF=${OPENCODE_REF:-$ROOT/tmp/ref/opencode}
+# OPENCODE_REF, else this tree's tmp/ref/opencode, else the main worktree's: a git worktree under
+# tmp/worktrees/ has no tmp/ref of its own. LOOKED names every path tried, for the skip line.
+if [[ -n ${OPENCODE_REF:-} ]]; then
+  REF=$OPENCODE_REF
+  LOOKED=$REF
+else
+  REF=$ROOT/tmp/ref/opencode
+  LOOKED=$REF
+  if [[ ! -e $REF/.git ]] &&
+    common=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+    main_ref=$(dirname -- "$common")/tmp/ref/opencode
+    if [[ $main_ref != "$REF" ]]; then
+      LOOKED+=" or $main_ref"
+      [[ -e $main_ref/.git ]] && REF=$main_ref
+    fi
+  fi
+fi
+readonly REF LOOKED
 readonly FIREFOX=${FIREFOX:-/usr/lib/firefox/firefox}
 
 usage() {
@@ -14,7 +31,8 @@ usage() {
 Usage: tests/gui-host/run.sh <server-worktree>
 
 Runs the plugin's GUI half inside OpenCode $TAG's own web app, built from the source checkout at
-$REF (OPENCODE_REF=<path> to use another), against a real server from
+$REF (OPENCODE_REF=<path> to use another; a git worktree without its own tmp/ref uses the main
+worktree's), against a real server from
 tests/scripts/e2e-env.sh --no-dashboard, and drives it in headless Firefox: /friends from the
 palette and from the composer, one Splitwise and one Borrow alert. See tests/gui-host/README.md.
 
@@ -57,11 +75,12 @@ esac
 [[ -f $1/src/server/go.mod ]] || usage_error "not a server worktree (no src/server/go.mod): $1"
 worktree=$(cd -- "$1" && pwd -P)
 
-[[ -e $REF/.git ]] || skip "no OpenCode checkout at $REF; see tests/gui-host/README.md"
+[[ -e $REF/.git ]] || skip "no OpenCode checkout at $LOOKED; see tests/gui-host/README.md"
 tag=$(git -C "$REF" describe --tags --exact-match 2>/dev/null) || tag=""
 [[ $tag == "$TAG" ]] || skip "$REF is at ${tag:-an untagged commit}, not $TAG"
 [[ -d $REF/node_modules && -d $REF/packages/app/node_modules ]] ||
   skip "no node_modules in $REF; run bun install --frozen-lockfile there"
+log "OpenCode $TAG checkout: $REF"
 [[ -x $FIREFOX ]] || die "no executable Firefox at $FIREFOX; set FIREFOX=<path>"
 for tool in bun node socat curl unshare ip; do
   command -v "$tool" >/dev/null || die "required tool not found on PATH: $tool"
