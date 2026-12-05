@@ -154,7 +154,10 @@ The server URL comes from `TOKEN_SPLITWISE_URL`, then the saved settings, then t
 `serverUrl`, in the entry's object form
 `{ "package": "file:///…", "options": { "serverUrl": "https://…" } }`. Each secret comes from
 its variable, then the saved settings. A saved API key or session token is used only while the
-server URL in effect is the one it was saved with. Secrets are never read from
+server URL in effect is the one it was saved with. `TOKEN_SPLITWISE_API_KEY` and
+`TOKEN_SPLITWISE_SESSION_TOKEN` are used only with a server URL from `TOKEN_SPLITWISE_URL` or the
+saved settings, never one from the option, which a project's own `opencode.json` can set; a
+warning says when one was not used. Secrets are never read from
 `opencode.json`: an unknown option, a secret included, leaves the plugin unconfigured.
 
 ### The settings file

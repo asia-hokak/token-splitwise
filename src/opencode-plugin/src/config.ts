@@ -13,7 +13,7 @@ export type ConfigResult =
   | {
       readonly status: 'configured'
       readonly config: Config
-      /** Why saved credentials were not used, if any were dropped. */
+      /** Why saved or environment credentials were not used, if any were dropped. */
       readonly notice?: string
     }
   | { readonly status: 'not_configured'; readonly reason: string }
@@ -47,8 +47,8 @@ const REQUEST_TIMEOUT_MS = 10_000
 
 /**
  * The URL comes from the environment, then the saved settings, then option `serverUrl`; each
- * secret from the environment, then the saved settings. Never throws, and a reason never
- * contains a supplied value.
+ * secret from the environment (unless the URL is the option), then the saved settings. Never
+ * throws, and a reason never contains a supplied value.
  */
 export function loadConfig(
   options: Readonly<Record<string, unknown>>,
@@ -87,13 +87,25 @@ export function loadConfig(
     savedOrigin !== undefined &&
     'origin' in savedOrigin &&
     savedOrigin.origin === origin.origin
+  // A project's own opencode.json can set the option, so env secrets go only to a URL the user set.
+  const fromOption = envUrl === undefined && savedUrl === undefined
+  const envUnused = fromOption
+    ? [ENV_LABELS.sessionToken, ENV_LABELS.apiKey].filter(
+        (name) => nonEmpty(env[name]) !== undefined
+      )
+    : []
+  const envSecrets: Env = fromOption ? {} : env
 
   const sessionToken = pick(
-    env.TOKEN_SPLITWISE_SESSION_TOKEN,
+    envSecrets.TOKEN_SPLITWISE_SESSION_TOKEN,
     saved.sessionToken,
     savedApplies
   )
-  const apiKey = pick(env.TOKEN_SPLITWISE_API_KEY, saved.apiKey, savedApplies)
+  const apiKey = pick(
+    envSecrets.TOKEN_SPLITWISE_API_KEY,
+    saved.apiKey,
+    savedApplies
+  )
   const problem =
     (sessionToken.value &&
       sessionTokenProblem(sessionToken.value, sessionToken.labels)) ||
@@ -107,6 +119,12 @@ export function loadConfig(
       : 'origin' in savedOrigin
         ? savedOrigin.origin
         : 'an invalid server URL'
+  const notices = [
+    dropped &&
+      `The saved credentials were not used: they were saved for ${savedFor}, and the server in effect is ${origin.origin} (from ${urlLabel})`,
+    envUnused.length > 0 &&
+      `${envUnused.join(' and ')} ${envUnused.length > 1 ? 'were' : 'was'} not used: the server URL comes from the serverUrl option in opencode.json; set TOKEN_SPLITWISE_URL too`,
+  ].filter((notice) => typeof notice === 'string')
   return {
     status: 'configured',
     config: {
@@ -115,9 +133,7 @@ export function loadConfig(
       sessionToken: sessionToken.value,
       apiKey: apiKey.value,
     },
-    ...(dropped && {
-      notice: `The saved credentials were not used: they were saved for ${savedFor}, and the server in effect is ${origin.origin} (from ${urlLabel})`,
-    }),
+    ...(notices.length > 0 && { notice: notices.join('. ') }),
   }
 }
 
