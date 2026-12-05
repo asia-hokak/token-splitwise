@@ -45,7 +45,7 @@ export interface Ui {
       readonly title: string
       readonly message: string
       readonly label?: { readonly confirm?: string; readonly cancel?: string }
-      // Read by the desktop window only; OpenCode's TUI confirm ignores it.
+      // OpenCode's TUI confirm ignores it; setupCommands asks with cancelFirst instead.
       readonly danger?: boolean
     }): Promise<boolean | undefined>
     prompt(options: {
@@ -325,13 +325,14 @@ export function setupCommands(
   apply: Apply
 ): void {
   followTerminalWidth(() => ctx.renderer?.width)
+  const ui = cancelFirst(ctx.ui)
   const settingsAfter =
     (open: () => Promise<typeof SETTINGS | undefined | void>) => async () => {
       if ((await open()) === SETTINGS)
         await openSettings(ctx, env, fetchImpl, apply)
     }
   const run = (command: Command) =>
-    settingsAfter(() => runCommand(ctx, env, fetchImpl, command))
+    settingsAfter(() => runCommand(ctx, env, fetchImpl, command, ui))
   const commands: SlashCommand[] = [
     {
       id: 'token-splitwise.borrow',
@@ -349,7 +350,7 @@ export function setupCommands(
       id: 'token-splitwise.splitwise',
       title: 'Splitwise: balances, expenses and settle up',
       slash: { name: 'splitwise' },
-      run: settingsAfter(() => openSplitwise(ctx, env, fetchImpl)),
+      run: settingsAfter(() => openSplitwise(ctx, env, fetchImpl, ui)),
     },
     {
       id: 'token-splitwise.friends',
@@ -362,28 +363,53 @@ export function setupCommands(
   ctx.keymap.layer(() => ({ mode: 'global', commands }))
 }
 
+// OpenCode's TUI confirm starts on its confirm button, so Enter would do the destructive thing.
+// Its select starts on the first row (tui/src/ui/dialog-select.tsx), here Cancel.
+function cancelFirst(ui: Ui): Ui {
+  return {
+    toast: ui.toast,
+    dialog: {
+      set: (options) => ui.dialog.set(options),
+      alert: (options) => ui.dialog.alert(options),
+      prompt: (options) => ui.dialog.prompt(options),
+      select: (options) => ui.dialog.select(options),
+      confirm: (options) =>
+        options.danger === true
+          ? ui.dialog.select({
+              title: `${options.title}\n${options.message}`,
+              options: [
+                { title: options.label?.cancel ?? 'Cancel', value: false },
+                { title: options.label?.confirm ?? 'Confirm', value: true },
+              ],
+            })
+          : ui.dialog.confirm(options),
+    },
+  }
+}
+
 /** Never rejects: every failure becomes one error toast. Without a session it offers the settings. */
 export async function runCommand(
   ctx: TuiContext,
   env: Env,
   fetchImpl: typeof fetch,
-  command: Command
+  command: Command,
+  ui: Ui = ctx.ui
 ): Promise<typeof SETTINGS | undefined | void> {
   const connected = connect(ctx, env, fetchImpl)
   try {
     if (typeof connected === 'string')
-      return await offerSettings(ctx.ui, connected, {
+      return await offerSettings(ui, connected, {
         title: 'Open settings',
         value: SETTINGS,
       })
-    return await command(ctx.ui, connected.client, {
+    return await command(ui, connected.client, {
       origin: connected.origin,
       owner: connected.owner,
       opencode: ctx.client,
       storage: ctx.storage,
     })
   } catch (error) {
-    toast(ctx.ui, failureMessage(error), 'error')
+    toast(ui, failureMessage(error), 'error')
   }
 }
 
@@ -391,18 +417,19 @@ export async function runCommand(
 export async function openSplitwise(
   ctx: TuiContext,
   env: Env,
-  fetchImpl: typeof fetch
+  fetchImpl: typeof fetch,
+  ui: Ui = ctx.ui
 ): Promise<typeof SETTINGS | undefined> {
   const connected = connect(ctx, env, fetchImpl)
   try {
     if (typeof connected === 'string')
-      return await offerSettings(ctx.ui, 'Splitwise · Not set up yet')
+      return await offerSettings(ui, 'Splitwise · Not set up yet')
     const problem = await sessionProblem(connected.client)
     if (problem !== undefined)
-      return await offerSettings(ctx.ui, `Splitwise · ${problem}`)
-    return await splitwise(ctx.ui, connected.client)
+      return await offerSettings(ui, `Splitwise · ${problem}`)
+    return await splitwise(ui, connected.client)
   } catch (error) {
-    toast(ctx.ui, failureMessage(error), 'error')
+    toast(ui, failureMessage(error), 'error')
     return undefined
   }
 }
