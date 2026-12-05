@@ -9,6 +9,7 @@ import {
 import { type Twin, isRecord, modelName, twinLabels } from './format'
 import { type Feed, type GuiToast, createFeed, sharedFeed } from './gui-feed'
 import { FlowRefused, type FlowReply, createFlows } from './gui-flows'
+import { reloadOnShareNews } from './models-reload'
 import { readSettings } from './settings-file'
 import { themeReporter } from './theme-sync'
 
@@ -276,12 +277,15 @@ export async function setupProvider(
   // OpenCode 2.4.1 serves RPC before setup settles, so register before the first GET /v1/models.
   // Only reload needs the provider added; the other handlers read the settings themselves.
   let emit: ((toast: GuiToast) => Promise<void>) | undefined
-  // A flow may have changed what this user can borrow; the window shows it without the timer.
+  // A flow or a notification may have changed what this user can borrow; show it without the timer.
+  const reloadModels = () => {
+    if (!stopped) started.then(syncInTurn).catch(() => {})
+  }
+  const shareNews = reloadOnShareNews(reloadModels)
   const flows = createFlows(ctx.options, env, fetchImpl, {
-    onEnd: () => {
-      if (!stopped) started.then(syncInTurn).catch(() => {})
-    },
+    onEnd: reloadModels,
     onLateToast: (toast) => feed.show(toast),
+    reloadModels,
   })
   try {
     const registration = await ctx.rpc.register(SETTINGS_RPC, {
@@ -322,10 +326,11 @@ export async function setupProvider(
     if (!stopped) timer = setTimeout(refresh, refreshMs)
   }
   timer = setTimeout(refresh, refreshMs)
-  const detach = feed.attach(emit)
+  const detach = feed.attach(emit, shareNews.notified)
   return () => {
     stopped = true
     clearTimeout(timer)
+    shareNews.stop()
     detach()
     flows.close()
   }

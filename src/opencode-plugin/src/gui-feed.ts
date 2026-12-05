@@ -1,3 +1,4 @@
+import type { Notification } from '@token-splitwise/sdk'
 import type { Config } from './config'
 import { isRecord } from './format'
 import { type Toast, startNotifier } from './notifier'
@@ -13,9 +14,11 @@ type Shown = Omit<GuiToast, 'seq' | 'notify'>
 
 export type Emit = (toast: GuiToast) => Promise<unknown>
 
+type Notified = (shown: readonly Notification[] | undefined) => void
+
 export interface Feed {
   /** Returns the detach; the last one stops the stream. */
-  attach(emit: Emit | undefined): () => void
+  attach(emit: Emit | undefined, notified?: Notified): () => void
   update(config: Config | undefined, warnings: readonly string[]): void
   /** A toast no window call is waiting for, such as a GUI flow's after it ended. */
   show(toast: Shown): void
@@ -36,7 +39,7 @@ export function sharedFeed(fetchImpl: typeof fetch): Feed {
 }
 
 export function createFeed(fetchImpl: typeof fetch, onIdle?: () => void): Feed {
-  const emitters = new Set<{ emit: Emit | undefined }>()
+  const emitters = new Set<{ emit: Emit | undefined; notified?: Notified }>()
   const recent: GuiToast[] = []
   let warnings: GuiToast[] = []
   const shownNotes = new Set<string>()
@@ -82,12 +85,14 @@ export function createFeed(fetchImpl: typeof fetch, onIdle?: () => void): Feed {
     void startNotifier({
       config,
       signal: stream.signal,
-      toast: (toast, shown) =>
+      toast: (toast, shown) => {
         push(
           toast,
           shown?.find((notification) => notification.kind === 'share_request')
             ?.id
-        ),
+        )
+        for (const entry of emitters) entry.notified?.(shown)
+      },
       saved: undefined,
       save: async () => {},
       fetch: fetchImpl,
@@ -95,8 +100,8 @@ export function createFeed(fetchImpl: typeof fetch, onIdle?: () => void): Feed {
   }
 
   return {
-    attach(emit) {
-      const entry = { emit }
+    attach(emit, notified) {
+      const entry = { emit, notified }
       emitters.add(entry)
       return () => {
         if (!emitters.delete(entry) || emitters.size > 0) return

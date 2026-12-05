@@ -25,7 +25,7 @@ import {
   usd,
   userName,
 } from './format'
-import type { SelectOption, Ui } from './tui'
+import type { CommandContext, SelectOption, Ui } from './tui'
 
 type Borrowable = components['schemas']['Borrowable']
 type Model = components['schemas']['Model']
@@ -43,7 +43,14 @@ const MAX_OUTPUT_TOKENS = 1_000_000
 // The statuses that set Borrowable.pending_request_id.
 const OPEN_REQUEST_STATUSES = ['pending', 'countered'] as const
 
-export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
+/** `reloadModels` runs after every write that succeeds, as it may change GET /v1/models. */
+export async function borrow(
+  ui: Ui,
+  client: ApiClient,
+  { reloadModels }: Pick<CommandContext, 'reloadModels'> = {
+    reloadModels: () => {},
+  }
+): Promise<void> {
   const [page, requests] = await Promise.all([
     unwrap(client.GET('/borrow', { params: { query: { limit: PAGE_LIMIT } } })),
     openRequests(client),
@@ -96,7 +103,8 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
       item,
       request,
       request.counter_terms,
-      usableShares
+      usableShares,
+      reloadModels
     )
     return
   }
@@ -119,7 +127,7 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
     )
     return
   }
-  await ask(ui, client, item)
+  await ask(ui, client, item, reloadModels)
 }
 
 export function toOption(
@@ -321,7 +329,12 @@ function nearestDays(endsAt: string): number {
   )
 }
 
-async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
+async function ask(
+  ui: Ui,
+  client: ApiClient,
+  item: Borrowable,
+  reloadModels: () => void
+): Promise<void> {
   const owner = userName(item.owner)
   // Server rejects a non-friend ask without group_id; with it, an accepted share goes to the group.
   const group =
@@ -395,6 +408,7 @@ async function ask(ui: Ui, client: ApiClient, item: Borrowable): Promise<void> {
       },
     })
   )
+  reloadModels()
   success(
     ui,
     'Request sent',
@@ -519,7 +533,8 @@ async function answerCounter(
   item: Borrowable,
   request: ShareRequest,
   terms: ShareTerms,
-  usableShares: readonly Share[]
+  usableShares: readonly Share[],
+  reloadModels: () => void
 ): Promise<void> {
   const owner = userName(item.owner)
   const provider = providerName(item)
@@ -571,6 +586,7 @@ async function answerCounter(
       )
     throw error
   })
+  reloadModels()
   if (!accept) {
     success(
       ui,

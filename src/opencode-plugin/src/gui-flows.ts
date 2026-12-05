@@ -92,10 +92,14 @@ export class FlowRefused extends Error {
 // unwinds; never shown. A write already sent runs to its result toast.
 const CLOSED = new Error('flow closed')
 
-type Run = (ui: Ui, client: ApiClient) => Promise<unknown>
+type Run = (
+  ui: Ui,
+  client: ApiClient,
+  reloadModels: () => void
+) => Promise<unknown>
 
 const COMMANDS: Record<FlowCommand, Run> = {
-  borrow: (ui, client) => borrow(ui, client),
+  borrow: (ui, client, reloadModels) => borrow(ui, client, { reloadModels }),
   lend: (ui, client) => lend(ui, client),
   splitwise: async (ui, client) => {
     if ((await splitwise(ui, client)) === SETTINGS)
@@ -143,11 +147,13 @@ export function createFlows(
     maxFlows = MAX_FLOWS,
     onEnd = () => {},
     onLateToast = () => {},
+    reloadModels = () => {},
   }: {
     idleMs?: number
     maxFlows?: number
     onEnd?: () => void
     onLateToast?: (toast: FlowToast) => void
+    reloadModels?: () => void
   } = {}
 ): Flows {
   const live = new Map<string, Flow>()
@@ -330,7 +336,7 @@ export function createFlows(
       })
     }
     const client = createApiClient(config, guarded as unknown as typeof fetch)
-    await COMMANDS[command](ui, client)
+    await COMMANDS[command](ui, client, reloadModels)
   }
 
   return {
@@ -349,6 +355,8 @@ export function createFlows(
       }
       live.set(flow.id, flow)
       everyFlow.add(flow)
+      // So a share that just became usable is listed by the time the user looks for it.
+      if (command === 'borrow') reloadModels()
       const reply = nextReply(flow)
       run(flow, command as FlowCommand)
         .catch((error: unknown) => {

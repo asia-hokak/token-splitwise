@@ -16,6 +16,7 @@ import { friends } from './friends'
 import { startKeepFresh } from './keep-fresh'
 import { lend } from './lend'
 import { warnOnModelFallback } from './model-fallback'
+import { reloadOnShareNews } from './models-reload'
 import { startNotifier } from './notifier'
 import { type Apply, SETTINGS, SETTINGS_OPTION, openSettings } from './settings'
 import { readSettings } from './settings-file'
@@ -165,6 +166,7 @@ export interface CommandContext {
   readonly owner: string
   readonly opencode: TuiContext['client']
   readonly storage: TuiContext['storage']
+  readonly reloadModels: () => void
 }
 
 /** Resolves to SETTINGS when the user asked for the Settings screen. */
@@ -220,10 +222,12 @@ export function startBackground(
         ? () => {}
         : startThemeSync({ client, env, mode: () => ctx.themeMode })
     const controller = new AbortController()
+    const shareNews = reloadOnShareNews(() => reloadModels(ctx))
     let stopped = Promise.resolve()
     stopRunning = async () => {
       stopWarning()
       stopThemeSync()
+      shareNews.stop()
       controller.abort()
       await stopped
     }
@@ -251,7 +255,10 @@ export function startBackground(
     const notified = startNotifier({
       config,
       signal: controller.signal,
-      toast: (toast) => ctx.ui.toast.show(toast),
+      toast: (toast, shown) => {
+        ctx.ui.toast.show(toast)
+        shareNews.notified(shown)
+      },
       saved,
       save: (state) =>
         save((draft) => {
@@ -283,6 +290,13 @@ function positionOwner({ apiBaseUrl, sessionToken }: Config): string {
   return createHash('sha256')
     .update(`${apiBaseUrl}\n${sessionToken ?? ''}`)
     .digest('hex')
+}
+
+/** The server half re-reads GET /v1/models in turn with its timer. */
+function reloadModels(ctx: TuiContext): void {
+  Promise.resolve()
+    .then(() => ctx.client.rpc(SETTINGS_RPC).reload({}))
+    .catch(() => {})
 }
 
 /** For a command that changed the settings; undefined when the server half did not answer. */
@@ -338,7 +352,11 @@ export function setupCommands(
       id: 'token-splitwise.borrow',
       title: 'Borrow: providers shared with you',
       slash: { name: 'borrow' },
-      run: run(borrow),
+      // So a share that just became usable is listed by the time the user looks for it.
+      run: () => {
+        reloadModels(ctx)
+        return run(borrow)()
+      },
     },
     {
       id: 'token-splitwise.lend',
@@ -407,6 +425,7 @@ export async function runCommand(
       owner: connected.owner,
       opencode: ctx.client,
       storage: ctx.storage,
+      reloadModels: () => reloadModels(ctx),
     })
   } catch (error) {
     toast(ui, failureMessage(error), 'error')
