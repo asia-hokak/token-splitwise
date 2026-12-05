@@ -295,6 +295,43 @@ describe.skipIf(!BASE || !TEST_BASE)("subscription providers through the proxy",
     TEST_TIMEOUT_MS,
   );
 
+  test(
+    "a 403 is a final upstream_error on every wire API, streamed or not, and its owner hears nothing; a 401 after it still notifies",
+    async () => {
+      const { lender, borrower } = await ready();
+      const mock = await mockUpstream();
+      const model = M("forbidden");
+      const providers = [
+        await copilot(lender, model, "chat_completions"),
+        await copilot(lender, model, "responses"),
+        await copilot(lender, model, "anthropic_messages"),
+        await codex(lender, [model]),
+      ];
+      mock.setScenario(model, { status: 403 });
+      const shares: Json[] = [];
+      for (const p of providers) {
+        const share = await createShare(lender, p.id, borrower, { models: [model], request_limit: 10 });
+        shares.push(share);
+        for (const stream of [false, true]) {
+          const res = await proxy(borrower.key, `${share.id}/${model}`, { stream });
+          expect(res.status).toBe(502);
+          expect(res.body.error.code).toBe("upstream_error");
+          expect(res.headers.get("x-should-retry")).toBe("false");
+        }
+        expect(await upstreamCalls(p.credential)).toHaveLength(2);
+        expect(nano((await getShare(lender, share.id)).spent)).toBe(0n);
+      }
+      await Bun.sleep(QUIET_MS);
+      for (const p of providers) expect(await credentialNotices(lender, p.id)).toEqual([]);
+
+      mock.setScenario(model, { status: 401 });
+      const res = await proxy(borrower.key, `${shares[0].id}/${model}`);
+      expect(res.body.error.code).toBe("credential_rejected");
+      await expectNotices(lender, providers[0], [`${providers[0].name} refused its stored credential. Re-enter or reconnect it.`]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   test.each([
     ["chat_completions", "/openai/v1/chat/completions", "max_tokens"],
     ["responses", "/openai/v1/responses", "max_output_tokens"],

@@ -190,6 +190,8 @@ func newGateway(t *testing.T) *gateway {
 	priced := map[string][]string{
 		kindOpenAICompatible: {modelPriced, modelInconsistent, modelStall, modelHold, modelFail, modelLimited, modelLimitedBare, modelSlowHeaders, modelSilentBody, modelPing},
 		kindAnthropic:        {modelPriced, modelStall},
+		kindGitHubCopilot:    {modelPriced},
+		kindChatGPTCodex:     {modelPriced},
 	}
 	for kind, models := range priced {
 		for _, m := range models {
@@ -258,6 +260,7 @@ type fakeResources struct {
 	g       *gateway
 	baseURL string
 	kind    string
+	wire    string
 	// Guarded by g.mu.
 	problems   []credentialProblem
 	problemErr error
@@ -295,7 +298,10 @@ func (f *fakeResources) Admit(ctx context.Context, userID, id, model string, req
 		return resource.Admission{}, err
 	}
 	a := resource.Admission{ProviderID: g.provider, ProviderKind: f.kind, BaseURL: f.baseURL,
-		LenderID: g.lender, Credential: []byte(fakeCredential), CredentialNonce: []byte(fakeNonce), MaxOutputTokens: 16}
+		LenderID: g.lender, Credential: []byte(fakeCredential), CredentialNonce: []byte(fakeNonce), MaxOutputTokens: 16, WireAPI: f.wire}
+	if f.kind == kindChatGPTCodex {
+		a.AccountID = []byte(fakeAccountID)
+	}
 	if err := g.pool.QueryRow(ctx, `SELECT subscription FROM providers WHERE id = $1`, g.provider).Scan(&a.Subscription); err != nil {
 		return resource.Admission{}, err
 	}
@@ -1003,31 +1009,45 @@ func TestGatewayUpstreamFailureIsGeneric(t *testing.T) {
 	}
 }
 
-func TestGatewayRejectedCredentialIsFinal(t *testing.T) {
-	for _, kind := range []string{kindOpenAICompatible, kindAnthropic} {
-		for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+// A 401 is a refused credential; a 403 (access, plan, policy or region) is not, so its owner
+// hears nothing. Both are final, cost nothing and release the reservation, on every wire API.
+func TestGatewayProviderRefusalIsFinal(t *testing.T) {
+	for _, refusal := range []struct {
+		status   int
+		code     string
+		problems int
+	}{
+		{http.StatusUnauthorized, "credential_rejected", 1},
+		{http.StatusForbidden, "upstream_error", 0},
+	} {
+		for _, up := range []struct{ kind, wire string }{
+			{kindOpenAICompatible, ""}, {kindAnthropic, ""}, {kindGitHubCopilot, wireResponses}, {kindChatGPTCodex, ""},
+		} {
 			for _, stream := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s %d stream=%v", kind, status, stream), func(t *testing.T) {
+				t.Run(fmt.Sprintf("%d %s %s stream=%v", refusal.status, up.kind, up.wire, stream), func(t *testing.T) {
 					g := newGateway(t)
 					var hits atomic.Int32
 					upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 						hits.Add(1)
-						w.WriteHeader(status)
+						w.WriteHeader(refusal.status)
 						fmt.Fprintf(w, `{"error":{"message":%q}}`, upstreamSecret)
 					}))
 					t.Cleanup(upstream.Close)
 					fr := g.h.d.Resources.(*fakeResources)
-					fr.kind, fr.baseURL = kind, upstream.URL
+					fr.kind, fr.wire, fr.baseURL = up.kind, up.wire, upstream.URL
 
 					rec := g.chat(g.shareID, modelPriced, stream)
-					if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != "credential_rejected" || rec.Header().Get("x-should-retry") != "false" {
-						t.Fatalf("%d %s x-should-retry %q; want 502 credential_rejected with false", rec.Code, rec.Body.String(), rec.Header().Get("x-should-retry"))
+					if rec.Code != http.StatusBadGateway || decodeErrorCode(t, rec) != refusal.code || rec.Header().Get("x-should-retry") != "false" {
+						t.Fatalf("%d %s x-should-retry %q; want 502 %s with false", rec.Code, rec.Body.String(), rec.Header().Get("x-should-retry"), refusal.code)
 					}
 					if strings.Contains(rec.Body.String(), upstreamSecret) || strings.Contains(rec.Body.String(), fakeCredential) {
 						t.Fatalf("body %q", rec.Body.String())
 					}
 					if hits.Load() != 1 {
 						t.Fatalf("upstream hits = %d, want 1", hits.Load())
+					}
+					if got := g.problems(); len(got) != refusal.problems {
+						t.Fatalf("credential problems = %+v, want %d", got, refusal.problems)
 					}
 					evs := g.events()
 					if len(evs) != 1 || evs[0].outcome != outcomeUpstreamError || evs[0].input == nil || *evs[0].input != 0 {

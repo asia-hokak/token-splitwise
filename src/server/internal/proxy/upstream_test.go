@@ -167,7 +167,7 @@ func TestUpstreamErrorBodyNeverReachesClient(t *testing.T) {
 		{http.StatusBadRequest, errUpstream},
 		{http.StatusTooManyRequests, errUpstreamRateLimited},
 		{http.StatusUnauthorized, errCredentialRejected},
-		{http.StatusForbidden, errCredentialRejected},
+		{http.StatusForbidden, errUpstream},
 	} {
 		for _, kind := range []string{kindOpenAI, kindAnthropic} {
 			t.Run(fmt.Sprintf("%s %d", kind, tc.status), func(t *testing.T) {

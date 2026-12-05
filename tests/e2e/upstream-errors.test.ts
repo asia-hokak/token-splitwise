@@ -57,8 +57,8 @@ type ErrorCode = "upstream_error" | "credential_rejected";
 const STATUS_CASES: [string, ErrorCode, number, "json" | "html" | "huge", boolean][] = [
   ["400", "upstream_error", 400, "json", false],
   ["401", "credential_rejected", 401, "json", false],
-  ["403", "credential_rejected", 403, "json", false],
-  ["403 to a stream request", "credential_rejected", 403, "json", true],
+  ["403", "upstream_error", 403, "json", false],
+  ["403 to a stream request", "upstream_error", 403, "json", true],
   ["500", "upstream_error", 500, "json", false],
   ["500 to a stream request", "upstream_error", 500, "json", true],
   ["503", "upstream_error", 503, "json", false],
@@ -87,7 +87,8 @@ const STREAM_MODELS = STREAM_FAULTS.map((_, i) => M(`stream-fault-${i}`));
 type Proxied = { status: number; headers: Headers; text: string; ms: number };
 const FINAL = "false";
 const RETRYABLE = null;
-const RETRY_BY_CODE = { upstream_error: RETRYABLE, credential_rejected: FINAL } as const;
+// A 403 is not a credential problem, but a retry cannot fix it either.
+const retryFor = (code: ErrorCode, status: number) => (code === "credential_rejected" || status === 403 ? FINAL : RETRYABLE);
 
 async function proxy(key: string, model: string, stream: boolean, withinMs = RESPONSE_WITHIN_MS): Promise<Proxied> {
   const started = performance.now();
@@ -163,7 +164,7 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
       const res = await proxy(pair.borrower.key, await shareModel(model), stream);
 
       expect(modelCalls(mock, lent, model)).toBe(calls + 1);
-      expectError(res, `upstream ${status}`, RETRY_BY_CODE[code], 502, code);
+      expectError(res, `upstream ${status}`, retryFor(code, status), 502, code);
       expectNothingFromUpstream(res, lent, mock);
     },
     TEST_TIMEOUT_MS,
@@ -191,7 +192,7 @@ describe.skipIf(!BASE)("upstream failures through the proxy", () => {
       const { pair, limited, mock } = await setup();
       mock.setScenario(PRICED_MODEL, { status, errorBody: upstreamBody(kind, limited.credential, mock.url) });
 
-      expectError(await proxy(pair.borrower.key, `${limited.share.id}/${PRICED_MODEL}`, stream), `upstream ${status}`, RETRY_BY_CODE[code], 502, code);
+      expectError(await proxy(pair.borrower.key, `${limited.share.id}/${PRICED_MODEL}`, stream), `upstream ${status}`, retryFor(code, status), 502, code);
 
       await poll(
         "the share's spent to be zero",
