@@ -86,8 +86,11 @@ export async function lend(
       })
     ),
   ])
+  // Only these shares reach manageShare, which indexes SHARE_ACTIONS by status.
   const live = shares.items.filter(
-    (share) => (SHARE_ACTIONS[share.status] ?? []).length > 0
+    (share) =>
+      Object.hasOwn(SHARE_ACTIONS, share.status) &&
+      SHARE_ACTIONS[share.status].length > 0
   )
   const choice = await ui.dialog.select({
     title: 'Lend your providers',
