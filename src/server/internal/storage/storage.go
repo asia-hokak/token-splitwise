@@ -35,7 +35,11 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	}
 	if !setsJIT(cfg.ConnConfig.RuntimeParams) {
 		// JIT compiling cost hundreds of ms per GET /borrow; these short queries never earn it back.
-		cfg.ConnConfig.RuntimeParams["jit"] = "off"
+		// A SET, not a startup parameter: PgBouncer refuses startup parameters it does not track.
+		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, "SET jit = off")
+			return err
+		}
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
