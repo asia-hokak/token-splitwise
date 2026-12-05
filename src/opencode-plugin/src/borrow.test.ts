@@ -266,9 +266,9 @@ describe('/borrow', () => {
       title: 'Bob Anthropic is ready to use',
       message: [
         'Shared by Bob: $4.25 left, until 2026-12-31 00:00 UTC.',
-        'Pick it in /models:',
+        'Pick it from the model list:',
         "  claude-sonnet-4-5 · bob's Bob Anthropic",
-        'Not listed? It appears in /models within 30 seconds.',
+        'Not listed? It appears in the model list within 30 seconds.',
       ].join('\n'),
     })
   })
@@ -308,10 +308,10 @@ describe('/borrow', () => {
     expect(shown[2]?.message).toBe(
       [
         'Shared by Bob: $4.25 left, until 2026-12-31 00:00 UTC.',
-        'Pick one of these in /models:',
+        'Pick one of these from the model list:',
         "  claude-sonnet-4-5 · bob's Bob Anthropic",
         "  claude-haiku-4-5 · bob's Bob Anthropic",
-        'Not listed? It appears in /models within 30 seconds.',
+        'Not listed? It appears in the model list within 30 seconds.',
       ].join('\n')
     )
   })
@@ -519,7 +519,7 @@ describe('/borrow', () => {
     expect(toasts).toEqual([
       {
         title: 'Bob Anthropic starts 2026-12-20 09:30 UTC',
-        message: 'It appears in /models when it starts.',
+        message: 'It appears in the model list when it starts.',
         variant: 'info',
       },
     ])
@@ -688,7 +688,7 @@ describe('/borrow', () => {
     ])
   })
 
-  test('Accept accepts the counter-offer and names the model to pick in /models', async () => {
+  test('Accept accepts the counter-offer and names the model to pick from the model list', async () => {
     const { ctx, shown, toasts } = fakeContext(['Team OpenAI', 'Accept', true])
     const { fetchImpl, requests } = counterServer()
 
@@ -706,7 +706,8 @@ describe('/borrow', () => {
     expect(toasts).toEqual([
       {
         title: 'Counter-offer accepted',
-        message: "Accepted Bob's terms for Team OpenAI. Pick it in /models.",
+        message:
+          "Accepted Bob's terms for Team OpenAI. Pick it from the model list.",
         variant: 'success',
       },
     ])
@@ -715,14 +716,14 @@ describe('/borrow', () => {
       title: 'Team OpenAI is ready to use',
       message: [
         'Shared by Bob: $3.00 left, until 2026-12-31 00:00 UTC.',
-        'Pick it in /models:',
+        'Pick it from the model list:',
         "  gpt-5 · bob's Team OpenAI",
-        'Not listed? It appears in /models within 30 seconds.',
+        'Not listed? It appears in the model list within 30 seconds.',
       ].join('\n'),
     })
   })
 
-  test('Accept on a counter-offer that starts later says when it appears in /models', async () => {
+  test('Accept on a counter-offer that starts later says when it appears in the model list', async () => {
     const { ctx, shown, toasts } = fakeContext(['Team OpenAI', 'Accept', true])
     const { fetchImpl } = counterServer(
       {
@@ -738,7 +739,7 @@ describe('/borrow', () => {
 
     expect(shown).toHaveLength(3)
     expect(toasts.map((toast) => toast.message)).toEqual([
-      "Accepted Bob's terms for Team OpenAI. It starts 2026-12-20 09:30 UTC and appears in /models then.",
+      "Accepted Bob's terms for Team OpenAI. It starts 2026-12-20 09:30 UTC and appears in the model list then.",
     ])
   })
 

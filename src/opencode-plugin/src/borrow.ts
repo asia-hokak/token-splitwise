@@ -103,7 +103,7 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
     info(
       ui,
       `${providerName(item)} starts ${startDay(item.share)}`,
-      'It appears in /models when it starts.'
+      'It appears in the model list when it starts.'
     )
     return
   }
@@ -155,10 +155,10 @@ function readyNotice(
     message: [
       `Shared by ${userName(item.owner)}: ${limits(item, share).join(', ')}.`,
       choices.length === 1
-        ? 'Pick it in /models:'
-        : 'Pick one of these in /models:',
+        ? 'Pick it from the model list:'
+        : 'Pick one of these from the model list:',
       ...choices,
-      `Not listed? It appears in /models within ${MODELS_REFRESH_MS / 1000} seconds.`,
+      `Not listed? It appears in the model list within ${MODELS_REFRESH_MS / 1000} seconds.`,
     ].join('\n'),
   }
 }
@@ -554,9 +554,9 @@ async function answerCounter(
         ).catch(() => undefined)
   const next =
     share?.status === 'active'
-      ? 'Pick it in /models.'
+      ? 'Pick it from the model list.'
       : share?.status === 'scheduled'
-        ? `It starts ${startDay(share)} and appears in /models then.`
+        ? `It starts ${startDay(share)} and appears in the model list then.`
         : 'Run /borrow to see when you can use it.'
   success(
     ui,

@@ -101,7 +101,7 @@ describe.skipIf(!BASE)("/borrow against the server", () => {
       const ready = tui.shown.at(-1);
       expect(ready?.kind).toBe("alert");
       expect(ready?.title).toBe(`${shared.display_name} is ready to use`);
-      expect(ready?.message).toContain(`Pick it in /models:\n  ${PRICED_MODEL} · ${pair.lender.handle}'s ${shared.display_name}\n`);
+      expect(ready?.message).toContain(`Pick it from the model list:\n  ${PRICED_MODEL} · ${pair.lender.handle}'s ${shared.display_name}\n`);
     },
     TEST_TIMEOUT_MS,
   );
