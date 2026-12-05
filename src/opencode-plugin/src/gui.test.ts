@@ -50,6 +50,10 @@ function load({
   const clearInterval = (id: unknown) => {
     if (id === 1) interval.cleared = true
   }
+  // The toasts' 5 s reconnect wait passes at once; any other timeout waits for the test to run it.
+  const timeouts: { run: () => void; ms: number }[] = []
+  const setTimeout = (run: () => void, ms: number) =>
+    ms === 5_000 ? globalThis.setTimeout(run, 1) : timeouts.push({ run, ms })
   new Function(
     'require',
     'module',
@@ -73,9 +77,9 @@ function load({
     observer,
     setInterval,
     clearInterval,
-    (retry: () => void) => setTimeout(retry, 1)
+    setTimeout
   )
-  return { plugin: module.exports, documentElement, interval }
+  return { plugin: module.exports, documentElement, interval, timeouts }
 }
 
 function fakeContext(answer: () => Promise<unknown> = async () => ({})) {
@@ -206,6 +210,37 @@ describe('gui.cjs', () => {
     FakeObserver.last?.fire()
 
     expect(calls).toHaveLength(2)
+  })
+
+  test('retries a failed first report after 2 s rather than at the 30 s resend', async () => {
+    const { plugin, timeouts } = load()
+    let fail = true
+    const { ctx, calls } = fakeContext(async () => {
+      if (fail) throw new Error('rpc.unavailable')
+      return {}
+    })
+    plugin.setup(ctx)
+    await Bun.sleep(0)
+    fail = false
+
+    expect(timeouts.map(({ ms }) => ms)).toEqual([2_000])
+    timeouts[0]?.run()
+
+    expect(calls).toEqual([
+      { theme: 'oc-2', mode: 'dark' },
+      { theme: 'oc-2', mode: 'dark' },
+    ])
+  })
+
+  test('sends a first report that went through only once, also after 2 s', async () => {
+    const { plugin, timeouts } = load()
+    const { ctx, calls } = fakeContext()
+    plugin.setup(ctx)
+    await Bun.sleep(0)
+
+    timeouts.forEach(({ run }) => run())
+
+    expect(calls).toHaveLength(1)
   })
 
   test.each([
