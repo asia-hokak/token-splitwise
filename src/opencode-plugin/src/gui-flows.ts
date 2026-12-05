@@ -15,6 +15,13 @@ import type { Ui } from './tui'
 export const MAX_FLOWS = 4
 export const FLOW_IDLE_MS = 10 * 60_000
 
+// OpenCode 2.4.1 runs the server half's setup once per location, each from a fresh module
+// instance, so the cap counts every flow in the process on globalThis.
+const EVERY_FLOW = Symbol.for('token-splitwise.gui-flows')
+const everyFlow = ((globalThis as { [EVERY_FLOW]?: Set<object> })[
+  EVERY_FLOW
+] ??= new Set())
+
 type FlowCommand =
   (typeof SETTINGS_RPC.methods.flowStart.input.properties.command.enum)[number]
 
@@ -71,9 +78,11 @@ const GONE =
   'That Token Splitwise dialog was closed or timed out. Run the command again.'
 const TOO_MANY =
   'Too many Token Splitwise dialogs are open. Close one and try again.'
+const STOPPED = 'Token Splitwise stopped. Run the command again.'
 const DETAIL_SEPARATOR = ' · '
 
-// Rejects the open dialog of a cancelled or expired flow, so the flow unwinds; never shown.
+// Rejects the open dialog and aborts the requests of a cancelled or expired flow, so the flow
+// unwinds; never shown.
 const CLOSED = new Error('flow closed')
 
 type Run = (ui: Ui, client: ApiClient) => Promise<unknown>
@@ -97,7 +106,7 @@ interface Pending {
 interface Flow {
   readonly id: string
   seq: number
-  closed: boolean
+  readonly stop: AbortController
   readonly toasts: FlowToast[]
   pending?: Pending
   wake?: (reply: FlowReply) => void
@@ -105,8 +114,9 @@ interface Flow {
 }
 
 export interface Flows {
-  start(input: unknown): Promise<FlowReply>
-  answer(input: unknown): Promise<FlowReply>
+  /** `signal` is the RPC call's: it aborts when the window goes away, which ends the flow. */
+  start(input: unknown, signal?: AbortSignal): Promise<FlowReply>
+  answer(input: unknown, signal?: AbortSignal): Promise<FlowReply>
   cancel(input: unknown): Promise<Record<string, never>>
   close(): void
 }
@@ -115,6 +125,8 @@ export interface Flows {
  * Runs the TUI's flows unchanged for the desktop window: each dialog becomes a Step the window
  * answers by seq, and the session token and every option value stay in this process. The API key
  * does not: OpenCode's provider list, which the window loads, carries it in the provider settings.
+ * A toast raised after its flow ended, such as the result of a write that landed anyway, goes to
+ * `onLateToast`.
  */
 export function createFlows(
   options: Readonly<Record<string, unknown>>,
@@ -124,9 +136,16 @@ export function createFlows(
     idleMs = FLOW_IDLE_MS,
     maxFlows = MAX_FLOWS,
     onEnd = () => {},
-  }: { idleMs?: number; maxFlows?: number; onEnd?: () => void } = {}
+    onLateToast = () => {},
+  }: {
+    idleMs?: number
+    maxFlows?: number
+    onEnd?: () => void
+    onLateToast?: (toast: FlowToast) => void
+  } = {}
 ): Flows {
   const live = new Map<string, Flow>()
+  let stopped = false
 
   const settle = (flow: Flow, reply: FlowReply) => {
     const wake = flow.wake
@@ -136,13 +155,30 @@ export function createFlows(
   const nextReply = (flow: Flow) =>
     new Promise<FlowReply>((resolve) => (flow.wake = resolve))
   const end = (flow: Flow) => {
-    flow.closed = true
+    flow.stop.abort(CLOSED)
     live.delete(flow.id)
+    everyFlow.delete(flow)
     clearTimeout(flow.timer)
     const pending = flow.pending
     flow.pending = undefined
     pending?.reject(CLOSED)
     settle(flow, { done: true, toasts: flow.toasts.splice(0) })
+  }
+  const raise = (flow: Flow, toast: FlowToast) =>
+    flow.stop.signal.aborted ? onLateToast(toast) : void flow.toasts.push(toast)
+  const until = async (
+    flow: Flow,
+    reply: Promise<FlowReply>,
+    signal: AbortSignal | undefined
+  ) => {
+    const leave = () => end(flow)
+    signal?.addEventListener('abort', leave)
+    if (signal?.aborted) leave()
+    try {
+      return await reply
+    } finally {
+      signal?.removeEventListener('abort', leave)
+    }
   }
 
   const ask = <Value>(
@@ -151,7 +187,7 @@ export function createFlows(
     read: (answer: unknown) => { readonly value: Value } | undefined
   ) =>
     new Promise<Value>((resolve, reject) => {
-      if (flow.closed) return reject(CLOSED)
+      if (flow.stop.signal.aborted) return reject(CLOSED)
       flow.seq += 1
       flow.pending = {
         read,
@@ -235,7 +271,7 @@ export function createFlows(
     },
     toast: {
       show: ({ title, message, variant }) =>
-        void flow.toasts.push({
+        raise(flow, {
           title: title ?? 'Token Splitwise',
           message,
           variant: variant ?? 'info',
@@ -261,31 +297,49 @@ export function createFlows(
     const { config } = loaded
     if (config.sessionToken === undefined)
       return toast(ui, `${NO_SESSION} ${IN_TUI}`, 'warning')
-    const guarded = async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (flow.closed) throw CLOSED
-      return fetchImpl(input, init)
-    }
-    const client = createApiClient(
-      config,
-      serverFetch(config.apiBaseUrl, guarded as unknown as typeof fetch)
+    const abortable = (input: RequestInfo | URL, init?: RequestInit) =>
+      fetchImpl(input, {
+        ...init,
+        signal: init?.signal
+          ? AbortSignal.any([init.signal, flow.stop.signal])
+          : flow.stop.signal,
+      })
+    const send = serverFetch(
+      config.apiBaseUrl,
+      abortable as unknown as typeof fetch
     )
+    // serverFetch reports the abort as an unreachable server; it is only the flow ending.
+    const guarded = async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (flow.stop.signal.aborted) throw CLOSED
+      return send(input, init).catch((error: unknown) => {
+        throw flow.stop.signal.aborted ? CLOSED : error
+      })
+    }
+    const client = createApiClient(config, guarded as unknown as typeof fetch)
     await COMMANDS[command](ui, client)
   }
 
   return {
-    async start(input) {
+    async start(input, signal) {
       const command = isRecord(input) ? input.command : undefined
       if (typeof command !== 'string' || !Object.hasOwn(COMMANDS, command))
         throw new Error('flow command refused')
-      if (live.size >= maxFlows)
+      if (stopped) return { done: true, toasts: [notice(STOPPED)] }
+      if (everyFlow.size >= maxFlows)
         return { done: true, toasts: [notice(TOO_MANY)] }
-      const flow: Flow = { id: randomUUID(), seq: 0, closed: false, toasts: [] }
+      const flow: Flow = {
+        id: randomUUID(),
+        seq: 0,
+        stop: new AbortController(),
+        toasts: [],
+      }
       live.set(flow.id, flow)
+      everyFlow.add(flow)
       const reply = nextReply(flow)
       run(flow, command as FlowCommand)
         .catch((error: unknown) => {
-          if (!flow.closed)
-            flow.toasts.push({
+          if (error !== CLOSED)
+            raise(flow, {
               title: 'Token Splitwise',
               message: failureMessage(error),
               variant: 'error',
@@ -295,10 +349,10 @@ export function createFlows(
           end(flow)
           onEnd()
         })
-      return reply
+      return until(flow, reply, signal)
     },
 
-    async answer(input) {
+    async answer(input, signal) {
       if (!isRecord(input) || typeof input.flow !== 'string')
         throw new Error('flow answer refused')
       const flow = live.get(input.flow)
@@ -312,7 +366,7 @@ export function createFlows(
       clearTimeout(flow.timer)
       const reply = nextReply(flow)
       pending.resolve(read.value)
-      return reply
+      return until(flow, reply, signal)
     },
 
     async cancel(input) {
@@ -325,6 +379,7 @@ export function createFlows(
     },
 
     close() {
+      stopped = true
       for (const flow of [...live.values()]) end(flow)
     },
   }

@@ -45,6 +45,11 @@ export interface ProviderEditor {
   add(input: { info: ProviderInfo; models: readonly ModelInfo[] }): void
 }
 
+/** OpenCode aborts `signal` when the caller goes away. */
+interface RpcCall {
+  readonly signal: AbortSignal
+}
+
 export interface PluginContext {
   readonly options: Readonly<Record<string, unknown>>
   readonly provider: {
@@ -59,8 +64,8 @@ export interface PluginContext {
         theme(input: unknown): Promise<Record<string, never>>
         toasts(input: unknown): Promise<ReturnType<Feed['pull']>>
         dashboard(input: unknown): Promise<{ url?: string }>
-        flowStart(input: unknown): Promise<FlowReply>
-        flowAnswer(input: unknown): Promise<FlowReply>
+        flowStart(input: unknown, call?: RpcCall): Promise<FlowReply>
+        flowAnswer(input: unknown, call?: RpcCall): Promise<FlowReply>
         flowCancel(input: unknown): Promise<Record<string, never>>
       }
     ): Promise<{
@@ -243,6 +248,7 @@ export async function setupProvider(
     onEnd: () => {
       if (!stopped) started.then(syncInTurn).catch(() => {})
     },
+    onLateToast: (toast) => feed.show(toast),
   })
   try {
     const registration = await ctx.rpc.register(SETTINGS_RPC, {
@@ -263,8 +269,8 @@ export async function setupProvider(
           ? { url: `${new URL(loaded.config.apiBaseUrl).origin}/` }
           : {}
       },
-      flowStart: (input) => flows.start(input),
-      flowAnswer: (input) => flows.answer(input),
+      flowStart: (input, call) => flows.start(input, call?.signal),
+      flowAnswer: (input, call) => flows.answer(input, call?.signal),
       flowCancel: (input) => flows.cancel(input),
     })
     emit = (toast) => registration.events.emit('toast', toast)

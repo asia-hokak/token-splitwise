@@ -41,7 +41,7 @@ const FRIENDS = 2
 const ADD = 1
 
 const page = (items: unknown[]) => Response.json({ items, next_cursor: null })
-const TOO_MANY = {
+const TOO_MANY: FlowToast = {
   title: 'Token Splitwise',
   message:
     'Too many Token Splitwise dialogs are open. Close one and try again.',

@@ -3,10 +3,13 @@ import { isRecord } from './format'
 import { type Toast, startNotifier } from './notifier'
 
 /** One toast for the desktop app's windows; `notify` is the id of a share request to raise attention for. */
-export interface GuiToast extends Toast {
+export interface GuiToast extends Omit<Toast, 'variant'> {
   readonly seq: number
+  readonly variant: Toast['variant'] | 'success' | 'error'
   readonly notify?: string
 }
+
+type Shown = Omit<GuiToast, 'seq' | 'notify'>
 
 export type Emit = (toast: GuiToast) => Promise<unknown>
 
@@ -14,6 +17,8 @@ export interface Feed {
   /** Returns the detach; the last one stops the stream. */
   attach(emit: Emit | undefined): () => void
   update(config: Config | undefined, warnings: readonly string[]): void
+  /** A toast no window call is waiting for, such as a GUI flow's after it ended. */
+  show(toast: Shown): void
   /** A window's read: all toasts after `after`, or the current warnings when it has none yet. */
   pull(input: unknown): { seq: number; toasts: GuiToast[] }
 }
@@ -43,7 +48,7 @@ export function createFeed(fetchImpl: typeof fetch, onIdle?: () => void): Feed {
   let streamAccount: string | undefined
   let stream: AbortController | undefined
 
-  const push = (toast: Toast, notify?: string) => {
+  const push = (toast: Shown, notify?: string) => {
     const item: GuiToast = {
       seq: ++seq,
       title: toast.title,
@@ -125,6 +130,7 @@ export function createFeed(fetchImpl: typeof fetch, onIdle?: () => void): Feed {
       }
       follow()
     },
+    show: (toast) => push(toast),
     pull(input) {
       wanted = true
       follow()
