@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -210,4 +212,47 @@ func TestWithTx(t *testing.T) {
 			t.Fatalf("rows = %d, want 0", n)
 		}
 	})
+}
+
+func TestOpenTurnsJITOffUnlessTheURLSetsIt(t *testing.T) {
+	base := os.Getenv("TS_TEST_DATABASE_URL")
+	if base == "" {
+		t.Skip("TS_TEST_DATABASE_URL is not set; skipping PostgreSQL integration test")
+	}
+	ctx := context.Background()
+
+	for _, tc := range []struct{ name, param, value, want string }{
+		{"plain URL", "", "", "off"},
+		{"jit parameter", "jit", "on", "on"},
+		{"jit parameter in upper case", "JIT", "on", "on"},
+		{"options -c jit", "options", "-c jit=on", "on"},
+		{"options -cjit", "options", "-cjit=on", "on"},
+		{"options --jit", "options", "--jit=on", "on"},
+		{"options setting another jit knob", "options", "-c jit_above_cost=1", "off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u, err := url.Parse(base)
+			if err != nil {
+				t.Fatal("TS_TEST_DATABASE_URL must be a postgres:// URL")
+			}
+			if tc.param != "" {
+				q := u.Query()
+				q.Set(tc.param, tc.value)
+				// libpq and pgx read '+' literally, not as a space.
+				u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
+			}
+			pool, err := storage.Open(ctx, u.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			var got string
+			if err := pool.QueryRow(ctx, "SHOW jit").Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("SHOW jit = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }
