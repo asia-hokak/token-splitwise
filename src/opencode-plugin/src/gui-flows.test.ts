@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { MAX_PROMPT_LENGTH } from './constants'
 import {
+  FlowRefused,
   type FlowReply,
   type FlowToast,
   MAX_FLOWS,
@@ -352,7 +353,7 @@ describe('GUI flows: answers are checked', () => {
     for (const [seq, value] of bad)
       await expect(
         flows.answer({ flow: menu.flow, seq, answer: value })
-      ).rejects.toThrow('refused')
+      ).rejects.toThrow(FlowRefused)
 
     expect(requests).toHaveLength(1)
     const next = step(await answer(menu.flow, menu.seq, FRIENDS))
@@ -374,7 +375,7 @@ describe('GUI flows: answers are checked', () => {
     for (const value of ['b'.repeat(MAX_PROMPT_LENGTH + 1), 7, false])
       await expect(
         flows.answer({ flow: prompt.flow, seq: prompt.seq, answer: value })
-      ).rejects.toThrow('refused')
+      ).rejects.toThrow(FlowRefused)
     expect(requests).toHaveLength(1)
 
     const again = step(await answer(prompt.flow, prompt.seq, ''))
@@ -385,6 +386,28 @@ describe('GUI flows: answers are checked', () => {
       value: '',
     })
     expect(requests).toHaveLength(1)
+  })
+
+  test('a prompt answer is counted in code points, as the RPC schema counts it', async () => {
+    const { flows, start, answer } = flowsFor(server().fetchImpl)
+    const menu = step(await start('friends'))
+    const prompt = step(await answer(menu.flow, menu.seq, ADD))
+    const tooLong = '😀'.repeat(MAX_PROMPT_LENGTH + 1)
+
+    const refused = await flows
+      .answer({ flow: prompt.flow, seq: prompt.seq, answer: tooLong })
+      .catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(FlowRefused)
+    expect((refused as Error).message).not.toContain('😀')
+
+    const again = step(
+      await answer(prompt.flow, prompt.seq, '😀'.repeat(MAX_PROMPT_LENGTH))
+    )
+    expect(again.step).toMatchObject({
+      kind: 'prompt',
+      description:
+        'Handle is 3 to 32 lowercase letters, digits or underscores.',
+    })
   })
 
   test('the same seq answered twice advances once', async () => {
@@ -399,7 +422,7 @@ describe('GUI flows: answers are checked', () => {
     })
     const second = flows.answer({ flow: menu.flow, seq: menu.seq, answer: ADD })
 
-    await expect(second).rejects.toThrow('refused')
+    await expect(second).rejects.toThrow(FlowRefused)
     expect(step(await first).step).toMatchObject({
       title: 'Friends · pick one to remove',
     })
@@ -409,10 +432,10 @@ describe('GUI flows: answers are checked', () => {
     const { flows } = flowsFor(server().fetchImpl)
 
     await expect(flows.start({ command: 'settings' })).rejects.toThrow(
-      'refused'
+      FlowRefused
     )
     await expect(flows.start({ command: 'toString' })).rejects.toThrow(
-      'refused'
+      FlowRefused
     )
   })
 })

@@ -16,6 +16,7 @@ import plugin, {
   type PluginContext,
   type ProviderEditor,
   type ProviderInfo,
+  type RpcCall,
   parseModelList,
   setupProvider,
 } from './server'
@@ -38,7 +39,11 @@ interface Added {
 }
 
 type Reload = () => Promise<unknown>
-type Call = { readonly signal: AbortSignal }
+// As OpenCode's factory does, this only builds the error; the handler throws it.
+const declared = (signal = new AbortController().signal): RpcCall => ({
+  signal,
+  error: (type, message, data) => ({ type, message, data }),
+})
 
 /** `reload` reruns the registered transform, as OpenCode does, so each reload appends to `added`. */
 function fakeContext(options: Record<string, unknown> = {}) {
@@ -61,8 +66,8 @@ function fakeContext(options: Record<string, unknown> = {}) {
     theme?: (input: unknown) => Promise<unknown>
     toasts?: (input: unknown) => Promise<{ seq: number; toasts: GuiToast[] }>
     dashboard?: (input: unknown) => Promise<unknown>
-    flowStart?: (input: unknown, call?: Call) => Promise<unknown>
-    flowAnswer?: (input: unknown, call?: Call) => Promise<unknown>
+    flowStart?: (input: unknown, call?: RpcCall) => Promise<unknown>
+    flowAnswer?: (input: unknown, call?: RpcCall) => Promise<unknown>
     flowCancel?: (input: unknown) => Promise<unknown>
     emitted: [string, GuiToast][]
   } = { emitted: [] }
@@ -756,6 +761,41 @@ describe('setupProvider', () => {
       expect(method.input.additionalProperties).toBe(false)
   })
 
+  test('flowStart and flowAnswer declare a refused error; flowCancel never refuses', () => {
+    const { flowStart, flowAnswer, flowCancel } = SETTINGS_RPC.methods
+    // OpenCode checks a declared error's data against its schema; JSON Schema has no undefined.
+    expect(flowStart.errors).toEqual({ refused: { type: 'null' } })
+    expect(flowAnswer.errors).toEqual({ refused: { type: 'null' } })
+    expect(flowCancel).not.toHaveProperty('errors')
+  })
+
+  test('a refused flow request is answered with the declared error, echoing none of it', async () => {
+    const { ctx, rpc } = fakeContext()
+    const { fetchImpl } = stubFetch((request) =>
+      new URL(request.url).pathname === '/api/friend-requests'
+        ? Response.json({ items: [], next_cursor: null })
+        : modelList([])
+    )
+    await setup(ctx, ENV, fetchImpl, 60_000)
+    const refused = { type: 'refused', message: expect.any(String), data: null }
+
+    await expect(
+      rpc.flowStart?.({ command: 'toString' }, declared())
+    ).rejects.toEqual(refused)
+    const menu = (await rpc.flowStart?.(
+      { command: 'friends' },
+      declared()
+    )) as { flow: string; seq: number }
+    const answer = rpc.flowAnswer?.(
+      { flow: menu.flow, seq: menu.seq + 1, answer: 'zq'.repeat(9) },
+      declared()
+    )
+    await expect(answer).rejects.toEqual(refused)
+    expect(JSON.stringify(await answer?.catch((error) => error))).not.toContain(
+      'zq'
+    )
+  })
+
   test('the flow RPCs are registered, run a command and stop with the plugin', async () => {
     const { ctx, rpc } = fakeContext()
     const { fetchImpl, requests } = stubFetch((request) =>
@@ -804,7 +844,7 @@ describe('setupProvider', () => {
 
     const starting = rpc.flowStart?.(
       { command: 'friends' },
-      { signal: gone.signal }
+      declared(gone.signal)
     )
     await Bun.sleep(5)
     gone.abort()

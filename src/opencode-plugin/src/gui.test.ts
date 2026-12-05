@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { MAX_PROMPT_LENGTH } from './constants'
 import { waitFor } from './test-support'
 
 const CODE = readFileSync(join(import.meta.dir, 'gui.cjs'), 'utf8')
@@ -615,9 +616,14 @@ const button = (dialog: Shown, label: string) => {
 }
 const NEVER: Action = () => new Promise(() => {})
 
+/** A reply the RPC rejects with, as OpenCode's client rejects with a declared error. */
+class Rejection {
+  constructor(readonly value: unknown) {}
+}
+
 /**
- * A desktop window for the flow commands: the RPC answers with `replies` in order (an Error throws),
- * and each dialog the plugin opens is handed to the next of `actions`.
+ * A desktop window for the flow commands: the RPC answers with `replies` in order (an Error or a
+ * Rejection throws), and each dialog the plugin opens is handed to the next of `actions`.
  */
 function flowWindow(replies: unknown[], actions: Action[] = []) {
   const sent = {
@@ -641,6 +647,7 @@ function flowWindow(replies: unknown[], actions: Action[] = []) {
   const reply = async () => {
     const next = replies.shift()
     if (next instanceof Error) throw next
+    if (next instanceof Rejection) throw next.value
     return next
   }
   const act = (dialog: Shown) => {
@@ -919,7 +926,7 @@ describe('gui.cjs flow commands', () => {
     ])
   })
 
-  test('a refused answer shows an error toast and cancels the flow', async () => {
+  test('a failed answer shows an error toast and cancels the flow', async () => {
     const win = flowWindow(
       [step(1, SELECT), new Error('rpc.internal')],
       [() => 0]
@@ -931,6 +938,60 @@ describe('gui.cjs flow commands', () => {
       expect.objectContaining({ title: 'Token Splitwise', variant: 'error' }),
     ])
     expect(win.sent.cancel).toEqual([{ flow: 'f1' }])
+  })
+
+  test('a refused answer ends the flow with one generic warning, none of the server text', async () => {
+    const win = flowWindow(
+      [
+        step(1, SELECT),
+        new Rejection({ type: 'refused', message: 'server text', data: null }),
+      ],
+      [() => 0]
+    )
+
+    await win.command('friends')
+
+    expect(win.shown).toEqual([
+      {
+        title: 'Token Splitwise',
+        description:
+          "Token Splitwise couldn't use that answer. Run the command again.",
+        icon: 'warning',
+      },
+    ])
+    expect(win.sent.cancel).toEqual([{ flow: 'f1' }])
+  })
+
+  test(`the prompt takes at most ${MAX_PROMPT_LENGTH} code points; over that it sends nothing`, async () => {
+    const most = '😀'.repeat(MAX_PROMPT_LENGTH)
+    const states: unknown[] = []
+    const state = (dialog: Shown) =>
+      states.push({
+        invalid: props(field(dialog)).invalid,
+        disabled: props(button(dialog, 'Submit')).disabled,
+      })
+    const win = flowWindow(
+      [step(1, PROMPT), DONE],
+      [
+        (dialog) => {
+          call(field(dialog), 'onInput', `${most}a`)
+          state(dialog)
+          call(field(dialog), 'onSubmit', `${most}a`)
+          call(button(dialog, 'Submit'), 'onClick')
+          call(field(dialog), 'onInput', most)
+          state(dialog)
+          call(button(dialog, 'Submit'), 'onClick')
+        },
+      ]
+    )
+
+    await win.command('friends')
+
+    expect(states).toEqual([
+      { invalid: true, disabled: true },
+      { invalid: false, disabled: false },
+    ])
+    expect(win.sent.answer).toEqual([{ flow: 'f1', seq: 1, answer: most }])
   })
 
   test('a failed start shows an error toast and has no flow to cancel', async () => {
