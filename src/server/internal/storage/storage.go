@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -31,6 +33,10 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, errors.New("storage: invalid database URL")
 	}
+	if !setsJIT(cfg.ConnConfig.RuntimeParams) {
+		// JIT compiling cost hundreds of ms per GET /borrow; these short queries never earn it back.
+		cfg.ConnConfig.RuntimeParams["jit"] = "off"
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("storage: create pool: %w", err)
@@ -40,6 +46,18 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("storage: ping database: %w", err)
 	}
 	return pool, nil
+}
+
+// The forms PostgreSQL accepts in options: -c jit=on, -cjit=on, --jit=on.
+var jitInOptions = regexp.MustCompile(`(?i)(^|\s)(-c\s*|--)jit=`)
+
+func setsJIT(runtimeParams map[string]string) bool {
+	for name := range runtimeParams {
+		if strings.EqualFold(name, "jit") {
+			return true
+		}
+	}
+	return jitInOptions.MatchString(runtimeParams["options"])
 }
 
 // WithTx commits when fn returns nil and rolls back on an error or panic, re-raising the panic.
