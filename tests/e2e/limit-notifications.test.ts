@@ -41,14 +41,16 @@ function event(kind: Kind, limit?: Limit): string {
   return "expired";
 }
 
-function told(kind: Kind, shareId: string, names: Names, limit?: Limit): { lender: Json; grantee: Json } {
+const until = (share: Json) => ` until ${new Date(share.terms.ends_at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+function told(kind: Kind, shareId: string, names: Names, limit?: Limit, granteeUntil = ""): { lender: Json; grantee: Json } {
   const what = event(kind, limit);
   const suffix = "group" in names ? ` The share is with the group "${names.group}".` : "";
   const whose = "group" in names ? "The share" : `${names.borrower}'s share`;
   const notice = (body: string) => ({ kind, title: TITLES[kind], body: body + suffix, subject: { type: "share", id: shareId } });
   return {
     lender: notice(`${whose} of your ${names.provider} ${what}.`),
-    grantee: notice(`Your share of ${names.provider} from ${names.lender} ${what}.`),
+    grantee: notice(`Your share of ${names.provider}${granteeUntil} from ${names.lender} ${what}.`),
   };
 }
 
@@ -129,6 +131,20 @@ describe.skipIf(!BASE)("share limit and expiry notifications", () => {
   );
 
   test(
+    "a borrower who holds another share of the same provider from the lender is told the end of the share that reached its limit; the lender's notice is unchanged",
+    async () => {
+      const p = await friendsPair();
+      const model = "e2e-limitnote-twin";
+      const lent = await lend(p, [model], { models: [model], request_limit: 1 });
+      await createShare(p.lender, lent.provider.id, p.borrower, { models: [model], ends_at: new Date(Date.now() + 7_200_000).toISOString() });
+      must(await chat(p.borrower.key, `${lent.share.id}/${model}`), 200, "request 1");
+      const reached = told("share_limit_reached", lent.share.id, await pairNames(p, lent.provider), "request", until(lent.share));
+      expect(await noticesOnceSettled([p.lender, p.borrower], 1)).toEqual([[reached.lender], [reached.grantee]]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "usd_limit: a settle that crosses 80% sends near once, and one that reaches the limit sends reached",
     async () => {
       const p = await friendsPair();
@@ -182,6 +198,28 @@ describe.skipIf(!BASE)("share limit and expiry notifications", () => {
       const model = "e2e-limitnote-expiry";
       const lent = await lend(p, [model], { models: [model], ends_at: new Date(Date.now() + EXPIRES_IN_MS).toISOString() });
       const expired = told("share_expired", lent.share.id, await pairNames(p, lent.provider));
+      const expiryNotices = (user: User) => shareNotices(user, ["share_expired"]);
+
+      await poll(
+        "share_expired for both parties",
+        () => Promise.all([p.lender, p.borrower].map(expiryNotices)),
+        (lists) => lists.every((l) => l.length > 0),
+        EXPIRES_IN_MS + 10_000,
+      );
+      await Bun.sleep(QUIET_MS);
+      expect(await Promise.all([p.lender, p.borrower].map(expiryNotices))).toEqual([[expired.lender], [expired.grantee]]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "a share passing ends_at while the borrower holds another share of the same provider from the lender names its end to the borrower only",
+    async () => {
+      const p = await friendsPair();
+      const model = "e2e-limitnote-expiry-twin";
+      const lent = await lend(p, [model], { models: [model], ends_at: new Date(Date.now() + EXPIRES_IN_MS).toISOString() });
+      await createShare(p.lender, lent.provider.id, p.borrower, { models: [model] });
+      const expired = told("share_expired", lent.share.id, await pairNames(p, lent.provider), undefined, until(lent.share));
       const expiryNotices = (user: User) => shareNotices(user, ["share_expired"]);
 
       await poll(

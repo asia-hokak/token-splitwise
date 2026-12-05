@@ -143,6 +143,25 @@ describe.skipIf(!BASE)("share_changed notices", () => {
   );
 
   test(
+    "a member who also holds a direct share of the same provider from the lender is told the end of the group share paused, resumed or revoked; the other member is not, and the lender gets nothing",
+    async () => {
+      const g = await groupWithLendingMember("twin");
+      await befriend(g.member, g.lender);
+      await createShare(g.lender, g.share.provider.id, g.member, { models: ["e2e-notice-twin"] });
+      const name = await displayName(g.lender);
+      const until = ` until ${new Date(g.share.terms.ends_at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+      const [toMember, toOwner]: Json[][] = [[], []];
+      for (const [path, title, did] of [["/pause", "Share paused", "paused"], ["/resume", "Share resumed", "resumed"], ["/revoke", REVOKED, "revoked"]]) {
+        must(await call("POST", `/shares/${g.share.id}${path}`, { session: g.lender.session }), 200, title);
+        toMember.unshift({ title, body: `${name} ${did} your share of ${g.provider}${until}.${g.suffix}` });
+        toOwner.unshift({ title, body: `${name} ${did} your share of ${g.provider}.${g.suffix}` });
+        await expectTold(g.share.id, [[g.member, [...toMember]], [g.owner, [...toOwner]], [g.lender, []]]);
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "a lender switching a direct share to ask says how to ask for access, and any other change is a plain update",
     async () => {
       const p = await friendsPair();
