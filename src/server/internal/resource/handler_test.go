@@ -335,6 +335,8 @@ func TestBidiControlsRefused(t *testing.T) {
 	for _, tc := range []struct{ field, user, method, target, body string }{
 		{"display_name", owner, "POST", "/providers", strings.Replace(providerBody("synthetic-credential-7f3a9c", ""), `"Claude"`, `"Claude\u202e"`, 1)},
 		{"display_name", owner, "PATCH", "/providers/" + p.ID, `{"display_name":"Clau\u2068de"}`},
+		{"models", owner, "POST", "/providers", strings.Replace(providerBody("synthetic-credential-7f3a9c", ""), `"model-b"`, `"model-\u202eb"`, 1)},
+		{"models", owner, "PATCH", "/providers/" + p.ID, `{"models":["model-a","model-\u2068b"]}`},
 		{"message", asker, "POST", "/share-requests", `{"provider_id":"` + p.ID + `","terms":{"ends_at":"` + inADay() + `","models":["model-a"]},"message":"pay \u202bme"}`},
 	} {
 		code, out, raw := f.call(tc.user, tc.method, tc.target, tc.body)
