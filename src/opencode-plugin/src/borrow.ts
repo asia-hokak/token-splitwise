@@ -254,6 +254,7 @@ export async function pickTerms(
   })
   if (models === undefined) return undefined
   const keep = keepEnd ? prefill?.ends_at : undefined
+  const keepUntil = keep && day(keep)
   const days = await ui.dialog.select<number | string>({
     title: 'For how long?',
     ...(prefill && { current: keep ?? nearestDays(prefill.ends_at) }),
@@ -264,7 +265,7 @@ export async function pickTerms(
             {
               title: 'Keep current end',
               value: keep,
-              description: `until ${day(keep)}`,
+              ...(keepUntil && { description: `until ${keepUntil}` }),
             },
           ]),
       ...TERMS_DAYS.map((days) => ({ title: count(days, 'day'), value: days })),
@@ -578,9 +579,13 @@ function termsText(terms: ShareTerms): string {
 
 function termParts(terms: ShareTerms): string[] {
   const from = terms.starts_at && day(terms.starts_at)
+  const until = day(terms.ends_at)
+  const period = [from && `from ${from}`, until && `until ${until}`]
+    .filter(Boolean)
+    .join(' ')
   return [
     terms.models.map((model) => plain(model)).join(', '),
-    `${from ? `from ${from} ` : ''}until ${day(terms.ends_at)}`,
+    ...(period ? [period] : []),
     terms.usd_limit ? `up to ${usd(terms.usd_limit)}` : 'with no USD cap',
     ...(terms.request_limit === undefined
       ? []

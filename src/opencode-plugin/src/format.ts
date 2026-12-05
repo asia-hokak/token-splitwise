@@ -172,6 +172,8 @@ export function usd(value: Money | bigint): string {
 }
 
 export function day(timestamp: string): string | undefined {
+  // new Date(null) is the epoch, not an invalid date.
+  if (typeof timestamp !== 'string') return undefined
   const date = new Date(timestamp)
   if (Number.isNaN(date.getTime())) return undefined
   return `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`
