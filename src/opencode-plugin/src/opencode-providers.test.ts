@@ -20,7 +20,7 @@ const GO_KEY = `${KEY}-go`
 const REFRESH = `${KEY}-refresh`
 const ACCOUNT = `${KEY}-account`
 const EMAIL = 'bob@example.test'
-const EXPIRES = Date.parse('2026-12-05T00:00:00Z')
+const EXPIRES = Date.now() + 3_600_000
 // A JWT shaped like OpenAI's (alg none): only its claims matter to the plugin.
 const jwt = (claims: object) =>
   [{ alg: 'none' }, claims]
@@ -585,7 +585,7 @@ describe('lend: share a provider from OpenCode', () => {
       display_name: 'OpenAI',
       credential: CODEX_ACCESS,
       credential_type: 'oauth',
-      credential_expires_at: '2026-12-05T00:00:00.000Z',
+      credential_expires_at: new Date(EXPIRES).toISOString(),
       credential_account_id: ACCOUNT,
       subscription: true,
       models: ['gpt-a'],
@@ -674,6 +674,33 @@ describe('lend: share a provider from OpenCode', () => {
     expect(await reasons({ access: CODEX_ACCESS, expires: 0 })).toBe(
       'sign-in has no expiry'
     )
+  })
+
+  test('an expired Codex sign-in is not sent, and the user is told how to renew it', async () => {
+    const expired = credential('openai', {
+      type: 'oauth',
+      methodID: 'chatgpt-browser',
+      access: CODEX_ACCESS,
+      refresh: REFRESH,
+      expires: Date.now() - 60_000,
+      metadata: { accountID: ACCOUNT, email: EMAIL },
+    })
+    const result = await run(
+      ['Share a provider from OpenCode', 'OpenAI', undefined],
+      server(),
+      { ...OPENCODE, credentials: [expired] }
+    )
+
+    expect(result.toasts).toEqual([
+      {
+        title: 'OpenAI',
+        message:
+          'Not shared from OpenCode: sign-in expired: use a ChatGPT model in OpenCode once to renew it.',
+        variant: 'info',
+      },
+    ])
+    expect(result.creates).toEqual([])
+    expect(result.stored.get('keep-fresh')).toBeUndefined()
   })
 
   test('registers GitHub Copilot with its access token, each model on the wire API OpenCode routes it to, and no base URL on the default endpoint', async () => {

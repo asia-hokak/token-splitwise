@@ -14,7 +14,7 @@ const config = {
   sessionToken: SESSION,
   apiKey: undefined,
 }
-const EXPIRES = Date.parse('2026-12-05T00:00:00Z')
+const EXPIRES = Date.now() + 3_600_000
 const ACCESS = `${KEY}-access`
 const REFRESH = `${KEY}-refresh`
 const ACCOUNT = `${KEY}-account`
@@ -97,7 +97,7 @@ describe('Codex keep-fresh', () => {
     expect(new URL(patch?.url ?? '').pathname).toBe('/api/providers/p-codex')
     expect(await patch?.json()).toEqual({
       credential: ACCESS,
-      credential_expires_at: '2026-12-05T00:00:00.000Z',
+      credential_expires_at: new Date(EXPIRES).toISOString(),
       credential_account_id: ACCOUNT,
     })
     expect(run.saved()).toEqual([login({ expires: EXPIRES })])
@@ -139,6 +139,25 @@ describe('Codex keep-fresh', () => {
         credential: renewed,
       })
     }
+  })
+
+  test('never sends a renewed token that has already expired, and sends the next one OpenCode renews', async () => {
+    const renewed = `${KEY}-renewed`
+    let value: object = { access: renewed, expires: Date.now() - 60_000 }
+    const run = setup([login()], () => [codex(value)])
+
+    await waitFor(() => run.waits.length >= 3)
+    expect(run.requests).toEqual([])
+    expect(run.saved()).toEqual([login()])
+
+    value = { access: renewed }
+    await waitFor(() => run.requests.length >= 1)
+    await run.stop()
+    expect(await run.requests[0]?.json()).toMatchObject({
+      credential: renewed,
+      credential_expires_at: new Date(EXPIRES).toISOString(),
+    })
+    expect(run.waits.slice(0, 3)).toEqual([60_000, 60_000, 60_000])
   })
 
   test('leaves alone logins of another server, unchanged ones and credentials OpenCode no longer has', async () => {
