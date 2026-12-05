@@ -96,7 +96,6 @@ const PASSWORD = text(PASSWORD_KEYS[0]);
 const LAST_EVENT_ID: Values = { at: [hex(64)] };
 
 const SKIPPED: [RegExp, string][] = [
-  [/^proxyResponses body:/, "POST /v1/responses is new in the contract; its server change adds these cases and removes this entry"],
   [/ path:\w+ pattern$/, "out-of-range path ids are in tests/security/input-validation.test.ts; an in-range unknown id only reaches 404"],
   [/ (body|query):[\w.]*(_id|_ids\[\]|\.id) pattern$/, "must name an existing object, and the server picks its id length"],
   [/^(updateShare|createShareRequest|counterShareRequest) body:(terms\.)?usd_limit\.amount pattern$/, "the same PositiveMoney schema as createShare"],
@@ -313,6 +312,13 @@ const CONTENT_PARTS_TOTAL_LIMIT = 20000;
 const fullMessages = (total: number) =>
   Array.from({ length: Math.ceil(total / CONTENT_PARTS_LIMIT) }, (_, i) => Math.min(CONTENT_PARTS_LIMIT, total - i * CONTENT_PARTS_LIMIT)).flatMap(partsMessage);
 
+// A well-formed `<id>/<model>` that names nothing is a 404, which comes after the body is checked, so
+// a 400 can only come from the bound. A Responses-wire model exists only on a subscription kind.
+const nowhere = `${hex(64)}/${MODEL}`;
+const responsesWith = (fields: Json) => call("POST", "/v1/responses", { key: B.key, body: { model: nowhere, input: "bnd", ...fields } });
+const inputKey = "proxyResponses body:input maxItems";
+const inputItems = (n: number) => Array.from({ length: n }, () => ({ role: "user", content: "m" }));
+
 const UPPER_CASES: Case[] = [
   {
     key: "register body:display_name maxLength",
@@ -508,6 +514,24 @@ const UPPER_CASES: Case[] = [
     ok: 404,
     send: (v) => chatWith({ model: v }),
   },
+  {
+    key: "proxyResponses body:model maxLength",
+    values: {
+      at: [refOfLength(limit("proxyResponses body:model maxLength"), ascii), refOfLength(limit("proxyResponses body:model maxLength"), wide)],
+      beyond: refOfLength(limit("proxyResponses body:model maxLength") + 1, ascii),
+    },
+    ok: 404,
+    send: (v) => responsesWith({ model: v }),
+    field: "model",
+  },
+  { key: "proxyResponses body:max_output_tokens maximum", make: number, ok: 404, send: (v) => responsesWith({ max_output_tokens: v }), field: "max_output_tokens" },
+  {
+    key: inputKey,
+    values: { at: [inputItems(limit(inputKey))], beyond: inputItems(beyond(inputKey)) },
+    ok: 404,
+    send: (v) => responsesWith({ input: v }),
+    field: "input",
+  },
   ...TERMS_CASES,
 ];
 
@@ -516,6 +540,8 @@ const LOWER_ONLY_CASES: Case[] = [
   // A well-formed wrong password is 401 by contract, so a 400 can only come from the length.
   { key: "login body:password minLength", make: text, ok: 401, send: (v) => login(A.handle, v) },
   { key: "proxyChatCompletions body:model minLength", make: text, ok: 404, send: (v) => chatWith({ model: v }) },
+  { key: "proxyResponses body:model minLength", make: text, ok: 404, send: (v) => responsesWith({ model: v }), field: "model" },
+  { key: "proxyResponses body:input minLength", make: text, ok: 404, send: (v) => responsesWith({ input: v }), field: "input" },
 ];
 
 const BLANK_FIELDS: [string, (v: string) => Promise<HttpResult>][] = [
