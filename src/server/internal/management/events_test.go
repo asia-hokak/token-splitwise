@@ -795,3 +795,20 @@ func TestEventsStalledClientEndsAtWriteDeadline(t *testing.T) {
 		t.Fatalf("stalled client logged an error: %s", logs.String())
 	}
 }
+
+func TestEventsListenConnTurnsJITOff(t *testing.T) {
+	pool := storagetest.NewEmptyDB(t)
+	ctx := context.Background()
+	conn, err := listenConn(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	var got string
+	if err := conn.QueryRow(ctx, "SHOW jit").Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "off" {
+		t.Fatalf("SHOW jit = %q, want off", got)
+	}
+}
