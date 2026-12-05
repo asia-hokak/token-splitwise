@@ -117,6 +117,30 @@ describe('Codex keep-fresh', () => {
     })
   })
 
+  test('never sends a credential that stopped being a ChatGPT sign-in, and resumes when it is one again', async () => {
+    const renewed = `${KEY}-renewed`
+    // OpenCode's chatgpt plugin rewrites a chatgpt-browser login to token sharing under the same id.
+    for (const changed of [
+      { methodID: 'chatgpt-token-sharing' },
+      { type: 'key', key: KEY },
+    ]) {
+      let value: object = {}
+      const run = setup([login({ expires: EXPIRES })], () => [codex(value)])
+
+      await waitFor(() => run.waits.length >= 1)
+      value = { ...changed, access: renewed }
+      await waitFor(() => run.waits.length >= 3)
+      expect(run.requests).toEqual([])
+
+      value = { access: renewed }
+      await waitFor(() => run.requests.length >= 1)
+      await run.stop()
+      expect(await run.requests[0]?.json()).toMatchObject({
+        credential: renewed,
+      })
+    }
+  })
+
   test('leaves alone logins of another server, unchanged ones and credentials OpenCode no longer has', async () => {
     const run = setup(
       [
