@@ -41,6 +41,10 @@ const (
 	modelSlowHeaders  = "gw-slow-headers"
 	modelSilentBody   = "gw-silent-body"
 	modelPing         = "gw-ping"
+	modelRejected     = "gw-rejected"
+	modelRejectedOdd  = "gw-rejected-odd"
+	modelRejectedText = "gw-rejected-text"
+	modelRejectedLate = "gw-rejected-late"
 	modelKnown        = "claude-opus-5-5"
 	upstreamSecret    = "upstream-internal-detail"
 )
@@ -69,6 +73,22 @@ func mockOpenAI(stalled chan<- struct{}, release <-chan struct{}) http.HandlerFu
 		case modelFail:
 			w.WriteHeader(http.StatusInternalServerError)
 			fmt.Fprintf(w, `{"error":{"message":%q}}`, upstreamSecret)
+			return
+		case modelRejected:
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprintf(w, `{"error":{"code":"invalid_api_key","type":"invalid_request_error","message":"Incorrect key %s"}}`, fakeCredential)
+			return
+		case modelRejectedOdd:
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprintf(w, `{"error":{"code":"Key %s","type":"invalid_request_error","message":"m"}}`, fakeCredential)
+			return
+		case modelRejectedText:
+			w.WriteHeader(http.StatusBadGateway)
+			fmt.Fprintf(w, `<html>invalid_api_key %s</html>`, fakeCredential)
+			return
+		case modelRejectedLate:
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprintf(w, `{"pad":%q,"error":{"code":"invalid_api_key","type":"invalid_request_error"}}`, strings.Repeat("x", 8<<10))
 			return
 		case modelLimited, modelLimitedBare:
 			if req.Model == modelLimited {
@@ -188,7 +208,7 @@ func newGateway(t *testing.T) *gateway {
 
 	var cards []accounting.RateCard
 	priced := map[string][]string{
-		kindOpenAICompatible: {modelPriced, modelInconsistent, modelStall, modelHold, modelFail, modelLimited, modelLimitedBare, modelSlowHeaders, modelSilentBody, modelPing},
+		kindOpenAICompatible: {modelPriced, modelInconsistent, modelStall, modelHold, modelFail, modelLimited, modelLimitedBare, modelSlowHeaders, modelSilentBody, modelPing, modelRejected, modelRejectedOdd, modelRejectedText, modelRejectedLate},
 		kindAnthropic:        {modelPriced, modelStall},
 		kindGitHubCopilot:    {modelPriced},
 		kindChatGPTCodex:     {modelPriced},
@@ -1015,6 +1035,52 @@ func TestGatewayUpstreamFailureIsGeneric(t *testing.T) {
 	}
 	if _, reserved := g.spentReserved(); reserved != 0 {
 		t.Fatalf("reserved = %d, want 0", reserved)
+	}
+}
+
+// The contract lets the log carry only the status and the error's code and type, each only as a
+// short lowercase identifier, and never the message.
+func TestGatewayUpstreamErrorLogsOnlyIdentifiers(t *testing.T) {
+	for _, tc := range []struct {
+		model, code, typ string
+		status           float64
+	}{
+		{modelRejected, "invalid_api_key", "invalid_request_error", 400},
+		{modelRejectedOdd, "", "invalid_request_error", 400},
+		{modelRejectedText, "", "", 502},
+		{modelRejectedLate, "", "", 400},
+		{modelFail, "", "", 500},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			g := newGateway(t)
+			var logs bytes.Buffer
+			defer slog.SetDefault(slog.Default())
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			ctx := api.WithRequestID(g.ctx, "req-upstream-error")
+			rec := g.chatAs(ctx, g.borrower, fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}]}`, g.shareID+"/"+tc.model))
+			assertUpstreamError(t, rec, false)
+			for _, leak := range []string{fakeCredential, "Incorrect", upstreamSecret, "<html>"} {
+				if strings.Contains(logs.String(), leak) || strings.Contains(rec.Body.String(), leak) {
+					t.Fatalf("%q leaked: log %s, body %s", leak, logs.String(), rec.Body.String())
+				}
+			}
+			var line map[string]any
+			for l := range strings.Lines(logs.String()) {
+				var m map[string]any
+				if json.Unmarshal([]byte(l), &m) == nil && m["msg"] == "proxy: upstream error status" {
+					line = m
+				}
+			}
+			if line == nil || line["level"] != "WARN" || line["upstream_status"] != tc.status || line["request_id"] != "req-upstream-error" {
+				t.Fatalf("log %s; want a WARN with upstream_status %v and the request id", logs.String(), tc.status)
+			}
+			for field, want := range map[string]string{"upstream_error_code": tc.code, "upstream_error_type": tc.typ} {
+				got, ok := line[field]
+				if want == "" && ok || want != "" && got != want {
+					t.Errorf("%s = %v (present %v), want %q", field, got, ok, want)
+				}
+			}
+		})
 	}
 }
 
