@@ -2,6 +2,7 @@ import { type Env, loadConfig } from './config'
 import {
   MODELS_REFRESH_MS,
   PROVIDER_ID,
+  RESPONSES_PACKAGE,
   type ReloadResult,
   SETTINGS_RPC,
 } from './constants'
@@ -40,6 +41,9 @@ export interface ModelInfo {
   status: 'active'
   enabled: boolean
   limit: { context: number; output: number }
+  // Overrides the provider's package for this model (OpenCode 2.4.4 core/src/model.ts).
+  package?: string
+  settings?: { apiKey: false }
 }
 
 export interface ProviderEditor {
@@ -107,6 +111,7 @@ interface ListedModel {
   readonly id: string
   readonly name: string
   readonly capabilities: Capabilities
+  readonly responses?: true
 }
 
 type ModelList =
@@ -421,6 +426,7 @@ export function parseModelList(body: unknown): ModelList {
       id: item.id,
       name,
       capabilities: modelCapabilities(item.capabilities),
+      ...(item.api === 'responses' && { responses: true }),
     })
     if (item.own === false && item.id.includes('/') && name !== item.id)
       twins.set(name, [
@@ -480,7 +486,12 @@ function modelCapabilities(value: unknown): Capabilities {
   }
 }
 
-function toModelInfo({ id, name, capabilities }: ListedModel): ModelInfo {
+function toModelInfo({
+  id,
+  name,
+  capabilities,
+  responses,
+}: ListedModel): ModelInfo {
   return {
     id,
     modelID: id,
@@ -500,6 +511,13 @@ function toModelInfo({ id, name, capabilities }: ListedModel): ModelInfo {
       context: capabilities.context_tokens,
       output: capabilities.max_output_tokens,
     },
+    ...(responses && {
+      package: RESPONSES_PACKAGE,
+      // OpenCode 2.4.4 lifts a keyless provider's auth only for the packages it lists
+      // (core/src/model-resolver.ts), not this one; without `false` it refuses to send, and
+      // the model.request hook never gets to set the key.
+      settings: { apiKey: false },
+    }),
   }
 }
 

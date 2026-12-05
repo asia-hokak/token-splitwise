@@ -208,6 +208,37 @@ describe('setupProvider', () => {
     expect(warnSpy).not.toHaveBeenCalled()
   })
 
+  test('declares a responses model on the Responses package and every other model as before', async () => {
+    const { ctx, added } = fakeContext()
+    const { fetchImpl } = stubFetch(() =>
+      Response.json({
+        object: 'list',
+        data: [
+          { id: 's1/gpt-5-codex', api: 'responses' },
+          { id: 's1/gpt-4o', api: 'chat_completions' },
+          { id: 's1/plain' },
+          { id: 's1/odd', api: 'Responses' },
+        ],
+      })
+    )
+
+    await setup(ctx, ENV, fetchImpl)
+
+    const [responses, ...others] = added[0]?.models ?? []
+    expect(responses?.package).toBe(
+      '@opencode/ai/providers/openai-compatible-responses'
+    )
+    expect(responses?.settings).toEqual({ apiKey: false })
+    expect(others).toHaveLength(3)
+    for (const model of others) {
+      expect(model).not.toHaveProperty('package')
+      expect(model).not.toHaveProperty('settings')
+    }
+    expect(added[0]?.info.package).toBe(
+      '@opencode/ai/providers/openai-compatible'
+    )
+  })
+
   test('never puts the API key in the provider or model settings OpenCode serves', async () => {
     const { ctx, added } = fakeContext()
     const { fetchImpl } = stubFetch(() =>

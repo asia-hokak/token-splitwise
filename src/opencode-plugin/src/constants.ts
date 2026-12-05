@@ -1,6 +1,8 @@
 export const PROVIDER_ID = 'token-splitwise'
 export const MODELS_REFRESH_MS = 30_000
 export const MAX_PROMPT_LENGTH = 1000
+export const RESPONSES_PACKAGE =
+  '@opencode/ai/providers/openai-compatible-responses'
 
 export interface ReloadResult {
   readonly status:

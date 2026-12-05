@@ -1,6 +1,6 @@
 import { type ApiClient, type components, unwrap } from '@token-splitwise/sdk'
 import { MAX_MODEL_ID_LENGTH } from './borrow'
-import { PROVIDER_ID } from './constants'
+import { PROVIDER_ID, RESPONSES_PACKAGE } from './constants'
 import { CommandError, failureMessage } from './errors'
 import { count, info, isRecord, plain, selectWide, success } from './format'
 import { type Login, rememberLogin } from './logins'
@@ -26,7 +26,7 @@ const MAX_ACCOUNT_ID_CHARS = 256
 const WIRE_APIS = new Map<unknown, WireApi>([
   [COMPATIBLE_PACKAGE, 'chat_completions'],
   ['@opencode/ai/providers/openai/responses', 'responses'],
-  ['@opencode/ai/providers/openai-compatible-responses', 'responses'],
+  [RESPONSES_PACKAGE, 'responses'],
   ['@opencode/ai/providers/anthropic', 'anthropic_messages'],
 ])
 const SUBSCRIPTION_NOTE = [
