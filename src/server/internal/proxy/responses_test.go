@@ -113,6 +113,34 @@ func TestResponsesStreamRequestAndDefaults(t *testing.T) {
 	}
 }
 
+// OpenCode sends tools: [] once a conversation has tool history but no tools are active
+// (openai-chat.ts:899-903, v2.4.1), as on a compaction request.
+func TestResponsesEmptyToolsCountAsAbsent(t *testing.T) {
+	const history = `"messages":[{"role":"user","content":"hi"},
+		{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"f","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"c1","content":"ok"}]`
+	for name, extra := range map[string]string{
+		"no tool_choice":   ``,
+		"tool_choice auto": `"tool_choice":"auto",`,
+		"tool_choice none": `"tool_choice":"none",`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, seen := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(responsesCompleted)) })
+			_, err := responsesUpstream(srv.URL).do(context.Background(), httptest.NewRecorder(),
+				chatRequest(t, `{"model":"s/m","tools":[],`+extra+history+`}`, "m", 64))
+			if err != nil {
+				t.Fatal(err)
+			}
+			up := <-seen
+			for _, field := range []string{"tools", "tool_choice"} {
+				if v, ok := up.body[field]; ok {
+					t.Errorf("%s sent upstream: %v", field, v)
+				}
+			}
+		})
+	}
+}
+
 func TestResponsesNonStream(t *testing.T) {
 	srv, _ := mockUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(responsesCompleted))
@@ -598,6 +626,9 @@ func TestResponsesRejectsUntranslatable(t *testing.T) {
 		"tool without call id":   `{"model":"s/m","messages":[{"role":"user","content":"hi"},{"role":"tool","content":"42"}]}`,
 		"non-function tool":      `{"model":"s/m","tools":[{"type":"web_search"}],` + hi + `}`,
 		"bad tool_choice":        `{"model":"s/m","tools":[{"type":"function","function":{"name":"f"}}],"tool_choice":"any",` + hi + `}`,
+		"tools not an array":     `{"model":"s/m","tools":{},` + hi + `}`,
+		"required without tools": `{"model":"s/m","tools":[],"tool_choice":"required",` + hi + `}`,
+		"named without tools":    `{"model":"s/m","tool_choice":{"type":"function","function":{"name":"f"}},` + hi + `}`,
 		"temperature 3":          `{"model":"s/m","temperature":3,` + hi + `}`,
 		"top_p 2":                `{"model":"s/m","top_p":2,` + hi + `}`,
 	} {
