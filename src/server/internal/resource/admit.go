@@ -454,14 +454,16 @@ const usableModelsSQL = `
 	WHERE p.owner_id = $1 AND p.deleted_at IS NULL
 	UNION ALL
 	SELECT s.id::text, s.provider_id::text, p.kind, sm.model, u.handle, p.display_name, false, s.ends_at, s.usd_limit_nano
-	FROM shares s
+	FROM (
+		SELECT s.* FROM shares s WHERE s.grantee_user_id = $1 AND EXISTS (SELECT 1 FROM friendships f
+			WHERE f.user_a = least(s.lender_id, $1::uuid) AND f.user_b = greatest(s.lender_id, $1::uuid))
+		UNION ALL
+		SELECT s.* FROM group_members gm JOIN shares s ON s.grantee_group_id = gm.group_id WHERE gm.user_id = $1
+	) s
 		JOIN providers p ON p.id = s.provider_id JOIN share_models sm ON sm.share_id = s.id
 		JOIN users u ON u.id = s.lender_id
 	WHERE s.status IN ('active', 'scheduled') AND s.approval_mode = 'auto' AND s.starts_at <= $2 AND s.ends_at > $2
-		AND p.deleted_at IS NULL AND s.lender_id <> $1 AND (
-			(s.grantee_user_id = $1 AND EXISTS (SELECT 1 FROM friendships f
-				WHERE f.user_a = least(s.lender_id, $1::uuid) AND f.user_b = greatest(s.lender_id, $1::uuid)))
-			OR EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = s.grantee_group_id AND gm.user_id = $1))
+		AND p.deleted_at IS NULL AND s.lender_id <> $1
 	ORDER BY 1, 2, 4`
 
 func (s *Service) UsableModels(ctx context.Context, userID string) ([]UsableModel, error) {
