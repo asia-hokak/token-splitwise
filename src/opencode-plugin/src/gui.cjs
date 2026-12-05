@@ -3,16 +3,26 @@
 // Plain CommonJS: OpenCode 2.4 evaluates this file as is, with no build step. The session
 // token stays in the server half (theme-sync.ts, gui-feed.ts).
 let Command
+let solid
 try {
   ;({ Command } = require('@opencode/plugin/gui'))
+  solid = require('solid-js')
 } catch {
   // A host without the GUI SDK gets no command; toasts and the theme still work.
 }
 const RPC = {
   id: 'token-splitwise',
-  methods: { theme: {}, toasts: {}, dashboard: {} },
+  methods: {
+    theme: {},
+    toasts: {},
+    dashboard: {},
+    flowStart: {},
+    flowAnswer: {},
+    flowCancel: {},
+  },
   events: {},
 }
+const TITLE = 'Token Splitwise'
 const TOAST_EVENT = 'rpc.token-splitwise.toast'
 // What OpenCode 2.4's desktop app shows while no theme is saved.
 const DEFAULT_THEME = 'oc-2'
@@ -29,6 +39,9 @@ function show(ctx, toast) {
       title: toast.title,
       description: toast.message,
       ...(toast.variant === 'warning' && { icon: 'warning' }),
+      ...((toast.variant === 'success' || toast.variant === 'error') && {
+        variant: toast.variant,
+      }),
     })
     if (typeof toast.notify === 'string')
       ctx.attention
@@ -60,7 +73,7 @@ async function openDashboard(ctx) {
   } catch {
     // Reported below.
   }
-  show(ctx, { title: 'Token Splitwise', message, variant: 'warning' })
+  show(ctx, { title: TITLE, message, variant: 'warning' })
 }
 
 const isToast = (value) =>
@@ -99,6 +112,170 @@ async function followToasts(ctx, signal) {
       // The server restarted or is unreachable: subscribe again with its new client.
     }
     await new Promise((resolve) => setTimeout(resolve, RETRY_MS))
+  }
+}
+
+// The TUI's commands, run by the server half (gui-flows.ts); this window only shows their dialogs.
+const FLOW_COMMANDS = [
+  ['borrow', 'Borrow: providers shared with you', 'models use'],
+  ['lend', 'Lend: share your providers', 'share limit'],
+  ['splitwise', 'Splitwise: balances, expenses and settle up', 'balance'],
+  ['friends', 'Friends: requests, friends and groups', 'group request'],
+]
+const BUSY = 'A Token Splitwise dialog is already open.'
+const STOPPED = 'The Token Splitwise dialog stopped. Run the command again.'
+
+const isFlowToast = (value) =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof value.title === 'string' &&
+  typeof value.message === 'string'
+
+const isStep = (reply) =>
+  typeof reply?.flow === 'string' &&
+  Number.isSafeInteger(reply.seq) &&
+  typeof reply.step === 'object' &&
+  reply.step !== null
+
+// The host's prompt can't submit a blank field, and its alert collapses newlines, so both are
+// this one dialog. It answers null when closed in any way, which disposes what render registered.
+function textDialog(ctx, step) {
+  const { createComponent, createSignal, onCleanup } = solid
+  const { Dialog, TextInput, Button } = ctx.ui
+  return new Promise((resolve) => {
+    ctx.dialogs.open((dialog) => {
+      onCleanup(() => resolve(null))
+      const answer = (value) => {
+        resolve(value)
+        dialog.close()
+      }
+      const [value, setValue] = createSignal(step.value ?? '')
+      const button = (label, variant, run, autofocus) =>
+        createComponent(Button, {
+          variant,
+          onClick: run,
+          autofocus,
+          children: label,
+        })
+      if (step.kind === 'alert')
+        return createComponent(Dialog, {
+          title: step.title,
+          get children() {
+            // A text node, never markup: names in it come from other users.
+            const text = document.createElement('p')
+            Object.assign(text.style, {
+              whiteSpace: 'pre-wrap',
+              userSelect: 'text',
+            })
+            text.textContent = step.message
+            return text
+          },
+          get footer() {
+            return [button('OK', 'contrast', () => answer(null), true)]
+          },
+        })
+      return createComponent(Dialog, {
+        title: step.title,
+        description: step.description,
+        get children() {
+          return createComponent(TextInput, {
+            get value() {
+              return value()
+            },
+            onInput: setValue,
+            onSubmit: () => answer(value()),
+            label: step.title,
+            placeholder: step.placeholder,
+            size: 'large',
+            autofocus: true,
+            // The host prompt's own classes, so the app's stylesheet has them.
+            class: '!w-full self-stretch',
+          })
+        },
+        get footer() {
+          return [
+            button('Cancel', 'ghost', () => answer(null)),
+            button('Submit', 'contrast', () => answer(value())),
+          ]
+        },
+      })
+    })
+  })
+}
+
+async function ask(ctx, step) {
+  switch (step.kind) {
+    case 'select': {
+      const picked = await ctx.dialogs.select({
+        title: step.title,
+        placeholder: step.placeholder,
+        current: step.current,
+        options: step.options.map((option, index) => ({
+          title: option.title,
+          value: index,
+          description: option.description,
+          group: option.group,
+        })),
+      })
+      return picked === undefined ? null : picked
+    }
+    case 'confirm':
+      return (
+        (await ctx.dialogs.confirm({
+          title: step.title,
+          description: step.message,
+          confirm: step.confirm,
+          cancel: step.cancel,
+        })) === true
+      )
+    case 'prompt':
+    case 'alert':
+      return textDialog(ctx, step)
+    default:
+      throw new Error('unknown step')
+  }
+}
+
+function cancelFlow(ctx, flow) {
+  const id = flow.id
+  flow.id = undefined
+  if (id === undefined) return
+  try {
+    ctx.client
+      .rpc(RPC)
+      .flowCancel({ flow: id })
+      .catch(() => {})
+  } catch {
+    // The server half drops an unanswered flow after its idle timeout.
+  }
+}
+
+// One flow at a time per window; the server half keeps its state and every value.
+async function runFlow(ctx, command, flows) {
+  if (flows.current !== undefined)
+    return show(ctx, { title: TITLE, message: BUSY, variant: 'info' })
+  const flow = { id: undefined, cancelled: false }
+  flows.current = flow
+  try {
+    const rpc = ctx.client.rpc(RPC)
+    let reply = await rpc.flowStart({ command })
+    for (;;) {
+      flow.id = isStep(reply) ? reply.flow : undefined
+      if (flow.cancelled) return cancelFlow(ctx, flow)
+      if (Array.isArray(reply?.toasts))
+        reply.toasts.filter(isFlowToast).forEach((toast) => show(ctx, toast))
+      if (reply?.done === true) return
+      if (!isStep(reply)) throw new Error('malformed reply')
+      const answer = await ask(ctx, reply.step)
+      if (flow.cancelled) return
+      reply = await rpc.flowAnswer({ flow: reply.flow, seq: reply.seq, answer })
+    }
+  } catch {
+    if (!flow.cancelled)
+      show(ctx, { title: TITLE, message: STOPPED, variant: 'error' })
+    cancelFlow(ctx, flow)
+  } finally {
+    if (flows.current === flow) flows.current = undefined
   }
 }
 
@@ -149,6 +326,22 @@ module.exports = {
     } catch {
       // The palette goes without the command.
     }
+    const flows = { current: undefined }
+    try {
+      if (Command && solid && typeof ctx.add === 'function')
+        for (const [id, title, keywords] of FLOW_COMMANDS)
+          ctx.add(Command, {
+            id,
+            title,
+            description: TITLE,
+            keywords: `token splitwise ${keywords}`,
+            group: TITLE,
+            slash: { name: id },
+            run: () => runFlow(ctx, id, flows),
+          })
+    } catch {
+      // The palette goes without the commands; the TUI still has them.
+    }
     const following = new AbortController()
     if (
       typeof ctx.client?.event?.subscribe === 'function' &&
@@ -160,6 +353,11 @@ module.exports = {
       clearInterval(timer)
       clearTimeout(retry)
       if (observer) observer.disconnect()
+      const flow = flows.current
+      if (flow !== undefined) {
+        flow.cancelled = true
+        cancelFlow(ctx, flow)
+      }
     }
   },
 }
