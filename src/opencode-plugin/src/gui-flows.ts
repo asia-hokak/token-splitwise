@@ -130,8 +130,7 @@ export interface Flows {
 
 /**
  * Runs the TUI's flows unchanged for the desktop window: each dialog becomes a Step the window
- * answers by seq, and the session token and every option value stay in this process. The API key
- * does not: OpenCode's provider list, which the window loads, carries it in the provider settings.
+ * answers by seq, and the session token, the API key and every option value stay in this process.
  * A toast raised after its flow ended, such as the result of a write still in flight, goes to
  * `onLateToast`.
  */

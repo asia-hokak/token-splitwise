@@ -132,8 +132,11 @@ and session token, revokes the API key this computer created and signs that sess
 saved settings revokes the API key this computer created (not a pasted one), signs the session
 out and deletes the settings file.
 
-OpenCode returns provider settings, including the API key, to any client authenticated to the
-OpenCode server.
+OpenCode returns provider settings to any client authenticated to the OpenCode server, so the
+provider's settings hold no API key: the plugin's server half adds it to each of the provider's
+model requests. OpenCode's stateless generation (`POST /api/experimental/generate/text`, and
+plugins' `ctx.experimental.generate.text`) skips that step, so with a Token Splitwise model it
+sends no key and the server answers HTTP 401.
 
 A user keeps at most 50 sessions; a sign-in beyond that ends the oldest, which can sign the
 plugin out. Then paste a new session token in Settings.
@@ -210,10 +213,9 @@ The commands' dialogs run in the plugin's server half over OpenCode's local RPC,
 protects with its server password. Any client authenticated to that OpenCode server can drive
 them, as it could already run tools and shell through OpenCode.
 
-The session token stays in the server half. The API key does not: the desktop app's window loads
-OpenCode's provider list, and OpenCode returns provider settings, including the API key, to any
-client authenticated to the OpenCode server (see [Set it up](#set-it-up)). So the window can
-read the key, as any such client can.
+The session token and the API key stay in the server half. The desktop app's window loads
+OpenCode's provider and model lists, and the Token Splitwise provider's settings in them hold no
+key (see [Set it up](#set-it-up)).
 
 To give the OpenCode service the environment variables, run
 `opencode service set env <name> <value>` for each, or set them in the environment the service

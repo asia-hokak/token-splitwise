@@ -1,8 +1,7 @@
 'use strict'
 
 // Plain CommonJS: OpenCode 2.4 evaluates this file as is, with no build step. The session
-// token stays in the server half (theme-sync.ts, gui-feed.ts); the API key reaches this window
-// in OpenCode's provider settings.
+// token and the API key stay in the server half (theme-sync.ts, gui-feed.ts, server.ts).
 let Command
 let solid
 try {
