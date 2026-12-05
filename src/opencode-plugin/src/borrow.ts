@@ -524,6 +524,7 @@ async function answerCounter(
         }. Usage you incur is billable to you.`
       : 'The request closes. You can ask again with different terms.',
     label: { confirm: `${accept ? 'Accept' : 'Decline'} counter-offer` },
+    danger: !accept,
   })
   if (confirmed !== true) return
   const path = { params: { path: { requestId: request.id } } }

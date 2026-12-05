@@ -43,6 +43,7 @@ export type Step =
       readonly message: string
       readonly confirm?: string
       readonly cancel?: string
+      readonly danger?: true
     }
   | {
       readonly kind: 'prompt'
@@ -172,7 +173,7 @@ export function createFlows(
         ask(flow, { kind: 'alert', title, message }, (answer) =>
           answer === null ? { value: undefined } : undefined
         ),
-      confirm: ({ title, message, label }) =>
+      confirm: ({ title, message, label, danger }) =>
         ask(
           flow,
           compact({
@@ -181,6 +182,7 @@ export function createFlows(
             message,
             confirm: label?.confirm,
             cancel: label?.cancel,
+            danger: danger === true || undefined,
           }),
           (answer) =>
             typeof answer === 'boolean' ? { value: answer } : undefined

@@ -226,6 +226,7 @@ async function ask(ctx, step) {
           description: step.message,
           confirm: step.confirm,
           cancel: step.cancel,
+          danger: step.danger === true,
         })) === true
       )
     case 'prompt':

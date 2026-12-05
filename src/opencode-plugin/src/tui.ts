@@ -45,6 +45,8 @@ export interface Ui {
       readonly title: string
       readonly message: string
       readonly label?: { readonly confirm?: string; readonly cancel?: string }
+      // Read by the desktop window only; OpenCode's TUI confirm ignores it.
+      readonly danger?: boolean
     }): Promise<boolean | undefined>
     prompt(options: {
       readonly title: string

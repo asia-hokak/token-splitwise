@@ -318,6 +318,7 @@ async function manageShare(
       title: 'Revoke share?',
       message: `${grantee} loses access to ${provider} now and requests in flight are cancelled. This cannot be undone; usage so far stays billable.`,
       label: { confirm: 'Revoke' },
+      danger: true,
     })
     if (confirmed !== true) return
   }

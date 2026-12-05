@@ -194,6 +194,7 @@ async function removeFriend(ui: Ui, client: ApiClient): Promise<void> {
     title: `Remove ${name}?`,
     message: `This revokes direct shares between you and @${plain(user.handle)} in both directions. Your balance with them stays.`,
     label: { confirm: 'Remove friend' },
+    danger: true,
   })
   if (confirmed !== true) return
   const gone = await goneAlready(
@@ -304,6 +305,7 @@ async function showMembers(
       ? 'Your shares in this group are revoked. Your balances stay.'
       : `Shares @${plain(picked.user.handle)} made in ${name} are revoked. Their balances stay.`,
     label: { confirm: leaving ? 'Leave group' : 'Remove member' },
+    danger: true,
   })
   if (confirmed !== true) return
   const gone = await goneAlready(
