@@ -19,6 +19,8 @@ const IMPORTS_REAL_KIND_UNUSED: Record<string, string> = {
 // default provider base to the mock upstream (TS_E2E_UPSTREAM_TEST_BASE_URL).
 const GATED_ON_TEST_BASE: Record<string, string> = {
   "e2e/subscription-proxy.test.ts": "skips without TS_E2E_UPSTREAM_TEST_BASE_URL and checks the server log before any chat",
+  "integration/contract/conformance.test.ts":
+    "its one github_copilot provider has a stored base_url on the mock, and its test fails without TS_E2E_UPSTREAM_TEST_BASE_URL",
 };
 const GATE = "process.env.TS_E2E_UPSTREAM_TEST_BASE_URL";
 

@@ -8,6 +8,11 @@ if (!BASE) {
   console.warn("tests/integration/contract/conformance.test.ts skipped: TS_E2E_BASE_URL is unset; run it through tests/scripts/e2e-env.sh");
 }
 
+// Set only by tests/scripts/e2e-env.sh, which also points every fixed and default provider base at
+// the mock upstream. A Responses-wire model exists only on a subscription kind, which is created
+// here with its base_url on the mock as well.
+const TEST_BASE = process.env.TS_E2E_UPSTREAM_TEST_BASE_URL;
+
 const TEST_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 // On tests/fixtures/rate-card.sql, so usage, expense and balance bodies carry cost fields.
@@ -179,6 +184,24 @@ async function mockProvider(owner: User): Promise<Json> {
       base_url: `${mock.url}/v1`,
       credential: `conf-cred-${crypto.randomUUID()}`,
       models: [MODEL],
+      visibility: "friends",
+    },
+  });
+}
+
+async function responsesProvider(owner: User): Promise<Json> {
+  const mock = await sharedMockUpstream();
+  return checked("POST", "/providers", 201, {
+    token: owner.token,
+    body: {
+      kind: "github_copilot",
+      credential_type: "oauth",
+      subscription: true,
+      display_name: "conformance responses",
+      base_url: mock.url,
+      credential: `conf-cred-${crypto.randomUUID()}`,
+      models: [MODEL],
+      wire_apis: { [MODEL]: "responses" },
       visibility: "friends",
     },
   });
@@ -381,6 +404,23 @@ describe.skipIf(!BASE)("contract conformance", () => {
       });
       await checked("GET", "/expenses", 200, { token: borrower.token, query: { counterparty_id: lender.id } });
       await checked("GET", "/balances", 200, { token: lender.token });
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "the Responses API passthrough",
+    async () => {
+      if (!TEST_BASE) throw new Error("TS_E2E_UPSTREAM_TEST_BASE_URL is unset; run this file through tests/scripts/e2e-env.sh");
+      const { lender, borrower } = await friendsPair();
+      const share = await shareWith(lender, (await responsesProvider(lender)).id, borrower);
+      const key = borrower.key;
+      const models = await checked("GET", "/v1/models", 200, { token: key });
+      expect(models.data.find((m: Json) => m.id === `${share.id}/${MODEL}`)?.api).toBe("responses");
+      await checked("POST", "/v1/responses", 400, { token: key, body: {} });
+      await checked("POST", "/v1/responses", 404, { token: key, body: { model: `${unknownId()}/${MODEL}`, input: "conformance ping" } });
+      const res = await checked("POST", "/v1/responses", 200, { token: key, body: { model: `${share.id}/${MODEL}`, input: "conformance ping" } });
+      expect(res.object).toBe("response");
     },
     TEST_TIMEOUT_MS,
   );
