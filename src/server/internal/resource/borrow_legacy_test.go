@@ -214,6 +214,8 @@ func seedVaried(f *fixture) variedData {
 	if err := f.pool.SendBatch(f.ctx, batch).Close(); err != nil {
 		f.t.Fatal(err)
 	}
+	// Without statistics the planner picks nested-loop seq scans that run tens of times slower than in service.
+	f.exec(`ANALYZE`)
 
 	own, deleted := "", ""
 	for _, p := range providers {
