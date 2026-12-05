@@ -24,6 +24,7 @@ describe.skipIf(!BASE)("the server half's desktop toast feed against the server"
 
   const ctx: PluginContext = {
     options: {},
+    session: { hook: async () => ({ dispose: async () => {} }) },
     provider: { transform: async () => ({}), reload: async () => {} },
     rpc: {
       register: async (_definition, handlers) => {

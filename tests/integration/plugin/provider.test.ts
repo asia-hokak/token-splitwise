@@ -26,26 +26,30 @@ const COST_NANO = 120n * 1000n + 30n * 2000n;
 
 async function addedProvider(apiKey: string) {
   const added: { info: ProviderInfo; models: readonly ModelInfo[] }[] = [];
+  const modelRequests: ((event: { headers: Record<string, string> }) => void)[] = [];
   const ctx: PluginContext = {
     options: {},
+    session: { hook: async (_name, callback) => (modelRequests.push(callback), { dispose: async () => {} }) },
     provider: { transform: async (edit) => edit({ add: (input) => void added.push(input) }), reload: async () => {} },
     rpc: { register: async () => {} },
   };
   const stopRefreshing = await setupProvider(ctx, { TOKEN_SPLITWISE_URL: BASE, TOKEN_SPLITWISE_API_KEY: apiKey }, fetch);
   stopRefreshing?.();
   expect(added).toHaveLength(1);
-  return added[0]!;
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  modelRequests.forEach((hook) => hook({ headers }));
+  return { ...added[0]!, headers };
 }
 
 async function chatViaPlugin(slug: string, terms: Partial<ShareTerms> = {}) {
   const model = `plugin-stop-${slug}`;
   const pair = await friendsPair();
   const lent = await lend(pair, [model], { models: [model], ...terms });
-  const { info, models } = await addedProvider(pair.borrower.key);
+  const { info, models, headers } = await addedProvider(pair.borrower.key);
   const send = (stream = false) =>
     fetch(`${info.settings.baseURL}/chat/completions`, {
       method: "POST",
-      headers: { authorization: `Bearer ${info.settings.apiKey}`, "content-type": "application/json" },
+      headers,
       body: JSON.stringify({ model: models[0]!.id, stream, messages: [{ role: "user", content: "plugin ping" }] }),
       signal: AbortSignal.timeout(15_000),
     });
@@ -71,7 +75,7 @@ describe.skipIf(!BASE)("the plugin's provider against the server", () => {
       const { share, credential, provider } = await lend(pair, [PRICED_MODEL], { models: [PRICED_MODEL] });
       const borrower = pair.borrower;
 
-      const { info, models } = await addedProvider(borrower.key);
+      const { info, models, headers } = await addedProvider(borrower.key);
       expect(info.settings.baseURL).toBe(`${BASE}/v1`);
       expect(models.map((m) => [m.id, m.name])).toEqual([
         [`${share.id}/${PRICED_MODEL}`, `${PRICED_MODEL} · ${pair.lender.handle}'s ${provider.display_name}`],
@@ -84,7 +88,7 @@ describe.skipIf(!BASE)("the plugin's provider against the server", () => {
       const seen = await usageIds(borrower);
       const res = await fetch(`${info.settings.baseURL}/chat/completions`, {
         method: "POST",
-        headers: { authorization: `Bearer ${info.settings.apiKey}`, "content-type": "application/json" },
+        headers,
         body: JSON.stringify({ model: models[0]!.id, messages: [{ role: "user", content: "plugin ping" }] }),
         signal: AbortSignal.timeout(15_000),
       });

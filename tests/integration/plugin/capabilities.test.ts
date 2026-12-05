@@ -17,6 +17,7 @@ describe.skipIf(!BASE)("the plugin's model capabilities against the server", () 
     const added: (readonly ModelInfo[])[] = [];
     const ctx: PluginContext = {
       options: {},
+      session: { hook: async () => ({ dispose: async () => {} }) },
       provider: { transform: async (edit) => edit({ add: ({ models }) => void added.push(models) }), reload: async () => {} },
       rpc: { register: async () => {} },
     };
