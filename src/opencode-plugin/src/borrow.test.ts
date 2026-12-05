@@ -5,6 +5,7 @@ import { PAGE_LIMIT } from './format'
 import {
   ENV,
   HOSTILE,
+  NOT_NUMBERS,
   expectNeutralised,
   fakeContext,
   onePerPage,
@@ -639,6 +640,25 @@ describe('/borrow', () => {
       message:
         'gpt-5, gpt-5-mini from 2026-12-20 09:30 UTC until 2026-12-31 00:00 UTC, with no USD cap, at most 50 requests, at most 1 output token per request. Access starts on these terms for the whole group Beta team: every member can use Team OpenAI. Usage you incur is billable to you.',
     })
+  })
+
+  test('shows counter-offer limits that are not numbers as ?', async () => {
+    const { ctx, shown } = fakeContext(['Team OpenAI', 'Accept', false])
+    const { fetchImpl } = counterServer({
+      counter_terms: {
+        ...COUNTER_TERMS,
+        request_limit: HOSTILE as unknown as number,
+        max_output_tokens: {} as number,
+      },
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    const message = shown.find((dialog) => dialog.kind === 'confirm')?.message
+    expect(message).toContain(
+      'at most ? requests, at most ? output tokens per request.'
+    )
+    expect(message).not.toContain('aGk=')
   })
 
   test('ends a counter-offer row with how many terms did not fit', async () => {
@@ -1589,6 +1609,39 @@ describe('/borrow', () => {
     expect(sent).not.toHaveProperty('max_output_tokens')
   })
 
+  test('Advanced prefills limits that are not numbers as ?', async () => {
+    const { ctx, shown } = fakeContext([
+      'Bob Anthropic',
+      'Claude Sonnet 4.5',
+      '7 days',
+      '$10.00',
+      ADVANCED,
+      '',
+      '',
+      undefined,
+    ])
+    const terms = {
+      ...share().terms,
+      request_limit: HOSTILE as unknown as number,
+      max_output_tokens: null as unknown as number,
+    }
+    const { fetchImpl } = server([
+      item({ share: share({ approval_mode: 'ask', terms }) }),
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expect(
+      shown
+        .filter((dialog) => dialog.kind === 'prompt')
+        .slice(2)
+        .map(({ title, value }) => ({ title, value }))
+    ).toEqual([
+      { title: 'Request limit (optional)', value: '?' },
+      { title: 'Output cap (optional)', value: '?' },
+    ])
+  })
+
   test('Advanced does not offer a share start that has passed', async () => {
     const { ctx, shown } = fakeContext([
       'Bob Anthropic',
@@ -1877,6 +1930,25 @@ describe('toOption', () => {
   test('names an owner without a display name by handle', () => {
     const option = toOption(item({ owner: { ...bob, display_name: '' } }))
     expect(option.description).toStartWith('from bob ·')
+  })
+
+  test('shows request counts that are not numbers as ?', () => {
+    const left = (request_limit: unknown, requests_used: unknown) =>
+      toOption(
+        item({
+          share: share({
+            requests_used: requests_used as number,
+            terms: { ...share().terms, request_limit: request_limit as number },
+          }),
+        })
+      ).description
+
+    for (const bad of NOT_NUMBERS) {
+      expect(left(bad, bad)).toContain('· ? of ? requests left ·')
+      expect(left(10, bad)).toContain('· ? of 10 requests left ·')
+      expect(left(bad, 3)).toContain('· ? of ? requests left ·')
+    }
+    expect(left(10, 3)).toContain('· 7 of 10 requests left ·')
   })
 
   test('marks a paused share as needing a new Ask', () => {

@@ -16,6 +16,7 @@ import {
   ENV,
   HOSTILE,
   LONGEST_NAME,
+  NOT_NUMBERS,
   columnsThrough,
   expectNeutralised,
   fakeContext,
@@ -210,6 +211,23 @@ describe('balanceMessage', () => {
     expect(balanceMessage(large).split('\n')[0]).toBe(
       'Total balance: you are owed $9,223,372,036.854775807'
     )
+  })
+
+  test('shows an unresolved count that is not a number as ?, or not at all', () => {
+    const line = (unresolved_count: unknown) =>
+      balanceMessage({
+        ...summary,
+        unresolved_count: unresolved_count as number,
+      }).split('\n')[3]
+
+    expect(line(true)).toBe(
+      '? unresolved usage event(s) are not counted until they are priced.'
+    )
+    expect(line([7])).toBe(
+      '? unresolved usage event(s) are not counted until they are priced.'
+    )
+    for (const bad of NOT_NUMBERS)
+      expect(line(bad)).not.toMatch(/aGk=|NaN|null|object|true|^7/)
   })
 
   test('an empty settled ledger says so', () => {

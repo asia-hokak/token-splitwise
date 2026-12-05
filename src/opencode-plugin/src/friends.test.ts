@@ -494,6 +494,17 @@ describe('/friends → Groups', () => {
     expectNeutralised(shown[2]?.options?.[0]?.description)
   })
 
+  test('shows a member count that is not a number as ?', async () => {
+    const { ctx, shown } = fakeContext(['Groups', undefined])
+    const { fetchImpl } = server({
+      groups: [group({ member_count: HOSTILE as unknown as number })],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, friends)
+
+    expect(shown[1]?.options?.[1]?.description).toBe('? members · member')
+  })
+
   test('removing yourself is leaving the group, after a confirmation', async () => {
     const { ctx, shown, toasts } = fakeContext([
       'Groups',

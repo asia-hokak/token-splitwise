@@ -179,6 +179,17 @@ export function posts(requests: Request[]): Request[] {
 // OSC 52 (writes the clipboard), clear screen, a C1 CSI and a right-to-left override.
 export const HOSTILE = '\u001b]52;c;aGk=\u0007\u001b[2J\u009b2J\u202e'
 
+// JSON values a server could send where the contract says a number.
+export const NOT_NUMBERS: readonly unknown[] = [
+  HOSTILE,
+  'NaN',
+  '7',
+  null,
+  {},
+  [7],
+  true,
+]
+
 /** The server's text is shown, without its control or bidi characters. */
 export function expectNeutralised(text: string | undefined) {
   expect(text).toContain('aGk=')

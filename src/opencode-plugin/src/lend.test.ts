@@ -483,6 +483,20 @@ describe('lend: your shares', () => {
     }
   )
 
+  test('shows a request count that is not a number as ?', async () => {
+    const { ctx, shown } = fakeContext([undefined])
+    const { fetchImpl } = server({
+      requests: { length: HOSTILE } as unknown as unknown[],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expect(
+      shown[0]?.options?.find((o) => o.title === 'Requests for access')
+        ?.description
+    ).toBe('? waiting for you')
+  })
+
   test('counts an exhausted share but not a revoked one', async () => {
     const { ctx, shown } = fakeContext([undefined])
     const { fetchImpl } = server({

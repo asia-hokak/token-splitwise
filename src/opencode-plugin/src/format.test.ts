@@ -9,7 +9,7 @@ import {
   selectWide,
   usd,
 } from './format'
-import { fakeContext } from './test-support'
+import { NOT_NUMBERS, fakeContext } from './test-support'
 
 describe('plain', () => {
   test('keeps an emoji at the cut point whole', () => {
@@ -60,6 +60,12 @@ describe('count', () => {
   test('uses the singular for one', () => {
     expect(count(1, 'model')).toBe('1 model')
     expect(count(2, 'model')).toBe('2 models')
+  })
+
+  test('shows a count the server sent as something other than a number as ?', () => {
+    for (const bad of NOT_NUMBERS)
+      expect(count(bad as number, 'member')).toBe('? members')
+    expect(count(Number.NaN, 'member')).toBe('? members')
   })
 })
 
