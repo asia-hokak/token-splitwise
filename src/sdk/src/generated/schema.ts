@@ -697,8 +697,9 @@ export interface paths {
          * @description Models the key's owner may use now, OpenAI-compatible shape. Ids are
          *     `<share_id>/<model>` for a borrowed share and `<provider_id>/<model>` for a provider
          *     the caller owns (own-resource use: tracked, never creates debt). A share is listed only
-         *     while it is active and needs no approval: an `ask` share, or one that is paused,
-         *     revoked, expired, scheduled or exhausted, is not listed.
+         *     while it is in effect and needs no approval: an `ask` share, one that is paused, revoked,
+         *     expired or exhausted, and one whose `starts_at` has not come yet, is not listed. A
+         *     scheduled share is listed from its `starts_at` on, before its status turns `active`.
          */
         get: operations["proxyListModels"];
         put?: never;
