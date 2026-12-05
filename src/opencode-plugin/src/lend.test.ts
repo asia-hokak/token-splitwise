@@ -679,6 +679,23 @@ describe('lend: modify a share', () => {
     expect(last[5]).toMatchObject({ kind: 'prompt', value: '$5.00' })
   })
 
+  test.each(['not a date', HOSTILE, null])(
+    'offers to keep a current end of %p without showing a wrong date',
+    async (ends_at) => {
+      const context = fakeContext([...MODIFY, 'Claude A', undefined])
+      const fake = server({
+        shares: [{ ...CAPPED, terms: { ...CAPPED.terms, ends_at } }],
+      })
+
+      await runCommand(context.ctx, ENV, fake.fetchImpl, lend)
+
+      expect(context.shown[4]?.options?.[0]).toEqual({
+        title: 'Keep current end',
+        value: ends_at,
+      })
+    }
+  )
+
   test('raises the limit with a PATCH carrying only the changed field', async () => {
     const { requests, toasts, shown, run } = modify(
       ['Claude A', 'Keep current end', '$20', true],

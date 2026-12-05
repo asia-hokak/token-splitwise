@@ -661,6 +661,21 @@ describe('/borrow', () => {
     expect(message).not.toContain('aGk=')
   })
 
+  test.each(['not a date', HOSTILE, null])(
+    'leaves out a counter-offer end of %p rather than show a wrong date',
+    async (ends_at) => {
+      const { ctx, shown } = fakeContext(['Team OpenAI', 'Accept', false])
+      const { fetchImpl } = counterServer({
+        counter_terms: { ...COUNTER_TERMS, ends_at: ends_at as string },
+      })
+
+      await runCommand(ctx, ENV, fetchImpl, borrow)
+
+      expect(shown[1]?.options?.[0]?.description).toBe('gpt-5 · up to $3.00')
+      expect(shown[2]?.message).toStartWith('gpt-5 up to $3.00.')
+    }
+  )
+
   test('ends a counter-offer row with how many terms did not fit', async () => {
     const rows = []
     for (const counter_terms of [
