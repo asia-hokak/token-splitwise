@@ -14,8 +14,10 @@ import {
 } from './splitwise'
 import {
   ENV,
+  HOSTILE,
   LONGEST_NAME,
   columnsThrough,
+  expectNeutralised,
   fakeContext,
   onePerPage,
   posts,
@@ -487,6 +489,19 @@ describe('/splitwise', () => {
     ])
   })
 
+  test('shows a usage outcome from the server as plain text', async () => {
+    const { ctx, shown } = fakeContext([
+      'Expenses',
+      'claude-sonnet-4-5 · $0.004125',
+    ])
+    const outcome = HOSTILE as UsageEvent['outcome']
+    const { fetchImpl } = server({ usage: [usage({ outcome })] })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expectNeutralised(shown[2]?.message)
+  })
+
   test('picking an expense shows all of its details', async () => {
     const { ctx, shown } = fakeContext([
       'Expenses',
@@ -787,6 +802,16 @@ describe('/splitwise', () => {
       ).toEqual([`/api/settlements/st_g/${decision}`])
     }
   )
+
+  test('shows a settlement status from the server as plain text', async () => {
+    const { ctx, shown } = fakeContext(['Settlements', undefined])
+    const status = HOSTILE as Settlement['status']
+    const { fetchImpl } = server({ settlements: [settlement({ status })] })
+
+    await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+    expectNeutralised(shown[1]?.options?.[0]?.description)
+  })
 
   test('Settlements names a group from a later page of groups', async () => {
     const { ctx, shown } = fakeContext(['Settlements', undefined])

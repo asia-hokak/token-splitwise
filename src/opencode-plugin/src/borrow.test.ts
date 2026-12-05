@@ -2,7 +2,15 @@ import type { components } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
 import { askTerms, borrow, toOption } from './borrow'
 import { PAGE_LIMIT } from './format'
-import { ENV, fakeContext, onePerPage, posts, stubFetch } from './test-support'
+import {
+  ENV,
+  HOSTILE,
+  expectNeutralised,
+  fakeContext,
+  onePerPage,
+  posts,
+  stubFetch,
+} from './test-support'
 import { runCommand } from './tui'
 
 type Borrowable = components['schemas']['Borrowable']
@@ -262,6 +270,28 @@ describe('/borrow', () => {
         'Not listed? It appears in /models within 30 seconds.',
       ].join('\n'),
     })
+  })
+
+  test('shows a share status from the server as plain text', async () => {
+    const { ctx, shown } = fakeContext([undefined])
+    const status = HOSTILE as Share['status']
+    const { fetchImpl } = server([item({ share: share({ status }) })])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expectNeutralised(shown[0]?.options?.[0]?.footer)
+  })
+
+  test('shows a share id from the server as plain text in How to use it', async () => {
+    const { ctx, shown } = fakeContext(['Bob Anthropic', USE])
+    const provider = { ...share().provider, display_name: '' }
+    const { fetchImpl } = server([
+      { ...usable, share: share({ id: HOSTILE, provider }) },
+    ])
+
+    await runCommand(ctx, ENV, fetchImpl, borrow)
+
+    expectNeutralised(shown[2]?.message)
   })
 
   test('lists every shared model by its /models name', async () => {

@@ -176,6 +176,15 @@ export function posts(requests: Request[]): Request[] {
   return requests.filter((request) => request.method === 'POST')
 }
 
+// OSC 52 (writes the clipboard), clear screen, a C1 CSI and a right-to-left override.
+export const HOSTILE = '\u001b]52;c;aGk=\u0007\u001b[2J\u009b2J\u202e'
+
+/** The server's text is shown, without its control or bidi characters. */
+export function expectNeutralised(text: string | undefined) {
+  expect(text).toContain('aGk=')
+  expect(text?.replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+}
+
 export const LONGEST_NAME =
   'Alexandra Northwood-Lindqvist, Platform Engineering Team Lead EU'
 

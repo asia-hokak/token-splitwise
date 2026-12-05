@@ -2,8 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import { lend } from './lend'
 import {
   ENV,
+  HOSTILE,
   LONGEST_NAME,
   columnsThrough,
+  expectNeutralised,
   fakeContext,
   onePerPage,
   posts,
@@ -367,6 +369,17 @@ describe('lend: share a provider', () => {
       'credential missing — re-enter it in the dashboard · subscription',
       'anthropic · Claude A, claude-b',
     ])
+  })
+
+  test('shows a provider kind from the server as plain text', async () => {
+    const { ctx, shown } = fakeContext(['Share a provider', undefined])
+    const { fetchImpl } = server({
+      providers: [{ ...PROVIDER, kind: HOSTILE }],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, lend)
+
+    expectNeutralised(shown[1]?.options?.[0]?.description)
   })
 
   test('points to the dashboard when there is no provider to share', async () => {

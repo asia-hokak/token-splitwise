@@ -2,7 +2,15 @@ import type { components } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
 import { PAGE_LIMIT } from './format'
 import { friends } from './friends'
-import { ENV, fakeContext, onePerPage, posts, stubFetch } from './test-support'
+import {
+  ENV,
+  HOSTILE,
+  expectNeutralised,
+  fakeContext,
+  onePerPage,
+  posts,
+  stubFetch,
+} from './test-support'
 import { runCommand } from './tui'
 
 type FriendRequest = components['schemas']['FriendRequest']
@@ -471,6 +479,19 @@ describe('/friends → Groups', () => {
       { title: 'Bob', description: '@bob · owner', footer: undefined },
       { title: 'Alice', description: '@alice · member', footer: 'leave' },
     ])
+  })
+
+  test('shows group and member roles from the server as plain text', async () => {
+    const { ctx, shown } = fakeContext(['Groups', 'Alpha team', undefined])
+    const { fetchImpl } = server({
+      groups: [group({ my_role: HOSTILE as Group['my_role'] })],
+      members: [member(bob, HOSTILE as GroupMember['role'])],
+    })
+
+    await runCommand(ctx, ENV, fetchImpl, friends)
+
+    expectNeutralised(shown[1]?.options?.[1]?.description)
+    expectNeutralised(shown[2]?.options?.[0]?.description)
   })
 
   test('removing yourself is leaving the group, after a confirmation', async () => {
