@@ -464,6 +464,9 @@ export function codexSignIn(value: unknown): CodexSignIn | string {
     !Number.isFinite(new Date(expires).getTime())
   )
     return 'sign-in has no expiry'
+  // OpenCode renews the token only when one of its models is used.
+  if (expires <= Date.now())
+    return 'sign-in expired: use a ChatGPT model in OpenCode once to renew it'
   const metadata = isRecord(value.metadata) ? value.metadata : {}
   const accountId = text(metadata.accountID) ?? accountClaim(access)
   if (accountId === undefined || [...accountId].length > MAX_ACCOUNT_ID_CHARS)
