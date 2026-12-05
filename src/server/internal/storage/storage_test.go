@@ -256,3 +256,30 @@ func TestOpenTurnsJITOffUnlessTheURLSetsIt(t *testing.T) {
 		})
 	}
 }
+
+// PgBouncer rejects startup parameters it does not know, jit among them.
+func TestOpenSendsNoJITStartupParameter(t *testing.T) {
+	base := os.Getenv("TS_TEST_DATABASE_URL")
+	if base == "" {
+		t.Skip("TS_TEST_DATABASE_URL is not set; skipping PostgreSQL integration test")
+	}
+	ctx := context.Background()
+	pool, err := storage.Open(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	for name := range pool.Config().ConnConfig.RuntimeParams {
+		if strings.EqualFold(name, "jit") {
+			t.Fatalf("startup parameters include %q", name)
+		}
+	}
+	var got string
+	if err := pool.QueryRow(ctx, "SHOW jit").Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "off" {
+		t.Fatalf("SHOW jit = %q, want off", got)
+	}
+}
