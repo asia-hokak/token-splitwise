@@ -441,6 +441,7 @@ type UsableModel struct {
 	ProviderID          string
 	ProviderKind        string
 	Model               string
+	WireAPI             string // as Admission.WireAPI
 	OwnedBy             string // lender handle
 	ProviderDisplayName string
 	Own                 bool
@@ -449,11 +450,13 @@ type UsableModel struct {
 }
 
 const usableModelsSQL = `
-	SELECT '', p.id::text, p.kind, m.model, u.handle, p.display_name, true, NULL::timestamptz, NULL::bigint FROM providers p
+	SELECT '', p.id::text, p.kind, m.model, COALESCE(p.wire_apis ->> m.model, ''), u.handle, p.display_name, true,
+		NULL::timestamptz, NULL::bigint FROM providers p
 		JOIN provider_models m ON m.provider_id = p.id JOIN users u ON u.id = p.owner_id
 	WHERE p.owner_id = $1 AND p.deleted_at IS NULL
 	UNION ALL
-	SELECT s.id::text, s.provider_id::text, p.kind, sm.model, u.handle, p.display_name, false, s.ends_at, s.usd_limit_nano
+	SELECT s.id::text, s.provider_id::text, p.kind, sm.model, COALESCE(p.wire_apis ->> sm.model, ''), u.handle,
+		p.display_name, false, s.ends_at, s.usd_limit_nano
 	FROM (
 		SELECT s.* FROM shares s WHERE s.grantee_user_id = $1 AND EXISTS (SELECT 1 FROM friendships f
 			WHERE f.user_a = least(s.lender_id, $1::uuid) AND f.user_b = greatest(s.lender_id, $1::uuid))
@@ -474,7 +477,7 @@ func (s *Service) UsableModels(ctx context.Context, userID string) ([]UsableMode
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (UsableModel, error) {
 		var m UsableModel
 		var limit *int64
-		err := r.Scan(&m.ShareID, &m.ProviderID, &m.ProviderKind, &m.Model, &m.OwnedBy, &m.ProviderDisplayName, &m.Own,
+		err := r.Scan(&m.ShareID, &m.ProviderID, &m.ProviderKind, &m.Model, &m.WireAPI, &m.OwnedBy, &m.ProviderDisplayName, &m.Own,
 			&m.EndsAt, &limit)
 		if limit != nil {
 			usd := accounting.FromNanos(*limit)

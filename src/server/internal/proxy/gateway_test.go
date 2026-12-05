@@ -1364,7 +1364,7 @@ func TestGatewayAdapterValidationReleases(t *testing.T) {
 
 func TestGatewayModels(t *testing.T) {
 	g := newGateway(t)
-	entry := `{"id":"%s/%s","object":"model","created":0,"owned_by":"lender","provider_display_name":"p","own":%t%s}`
+	entry := `{"id":"%s/%s","api":"chat_completions","object":"model","created":0,"owned_by":"lender","provider_display_name":"p","own":%t%s}`
 	list := `{"object":"list","data":[%s]}`
 	known := `,"capabilities":{"tools":true,"image_input":true,"context_tokens":1000000,"max_output_tokens":128000}`
 	end := `,"ends_at":"2030-01-01T19:04:05Z"`
@@ -1379,6 +1379,49 @@ func TestGatewayModels(t *testing.T) {
 		g.route("GET /v1/models")(rec, r)
 		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
 			t.Fatalf("status %d body %s, want %s", rec.Code, rec.Body.String(), want)
+		}
+	}
+}
+
+type modelsOnly struct {
+	Resources
+	models []resource.UsableModel
+}
+
+func (m modelsOnly) UsableModels(context.Context, string) ([]resource.UsableModel, error) {
+	return m.models, nil
+}
+
+func TestGatewayModelsAPI(t *testing.T) {
+	cases := []struct{ kind, wire, api string }{
+		{kindChatGPTCodex, "", "responses"},
+		{kindGitHubCopilot, wireResponses, "responses"},
+		{kindOpenCodeGo, wireResponses, "responses"},
+		{kindGitHubCopilot, wireChatCompletions, "chat_completions"},
+		{kindGitHubCopilot, wireAnthropicMessages, "chat_completions"},
+		{kindOpenCodeGo, wireAnthropicMessages, "chat_completions"},
+		{kindOpenAI, "", "chat_completions"},
+		{kindOpenAICompatible, "", "chat_completions"},
+		{kindAnthropic, "", "chat_completions"},
+	}
+	var models []resource.UsableModel
+	for i, c := range cases {
+		models = append(models, resource.UsableModel{ID: fmt.Sprintf("p/m%d", i), ProviderKind: c.kind, WireAPI: c.wire})
+	}
+	h := newHandler(Deps{Resources: modelsOnly{models: models}})
+	rec := httptest.NewRecorder()
+	h.models(rec, httptest.NewRequestWithContext(api.WithPrincipal(context.Background(), "u", ""), http.MethodGet, "/v1/models", nil))
+	var got struct {
+		Data []struct {
+			API string `json:"api"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.Data) != len(cases) {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+	for i, c := range cases {
+		if got.Data[i].API != c.api {
+			t.Errorf("%s %q: api = %q, want %q", c.kind, c.wire, got.Data[i].API, c.api)
 		}
 	}
 }

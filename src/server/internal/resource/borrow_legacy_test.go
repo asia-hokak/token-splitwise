@@ -57,11 +57,13 @@ const legacyBorrowSQL = `WITH visible AS (
 	ORDER BY i.usable DESC, i.key DESC LIMIT $4`
 
 const legacyUsableModelsSQL = `
-	SELECT '', p.id::text, p.kind, m.model, u.handle, p.display_name, true, NULL::timestamptz, NULL::bigint FROM providers p
+	SELECT '', p.id::text, p.kind, m.model, COALESCE(p.wire_apis ->> m.model, ''), u.handle, p.display_name, true,
+		NULL::timestamptz, NULL::bigint FROM providers p
 		JOIN provider_models m ON m.provider_id = p.id JOIN users u ON u.id = p.owner_id
 	WHERE p.owner_id = $1 AND p.deleted_at IS NULL
 	UNION ALL
-	SELECT s.id::text, s.provider_id::text, p.kind, sm.model, u.handle, p.display_name, false, s.ends_at, s.usd_limit_nano
+	SELECT s.id::text, s.provider_id::text, p.kind, sm.model, COALESCE(p.wire_apis ->> sm.model, ''), u.handle,
+		p.display_name, false, s.ends_at, s.usd_limit_nano
 	FROM shares s
 		JOIN providers p ON p.id = s.provider_id JOIN share_models sm ON sm.share_id = s.id
 		JOIN users u ON u.id = s.lender_id
@@ -339,7 +341,7 @@ func TestUsableModelsQueryMatchesLegacy(t *testing.T) {
 
 	var own, shared int
 	for _, r := range f.sameRows(usableModelsSQL, legacyUsableModelsSQL, d.caller, f.now) {
-		if r[6].(bool) {
+		if r[7].(bool) {
 			own++
 		} else {
 			shared++

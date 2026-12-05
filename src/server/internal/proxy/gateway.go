@@ -96,6 +96,7 @@ func (h *handler) runWatchdog(ctx context.Context) {
 
 type modelEntry struct {
 	ID                  string             `json:"id"`
+	API                 string             `json:"api"`
 	Object              string             `json:"object"`
 	Created             int64              `json:"created"`
 	OwnedBy             string             `json:"owned_by"`
@@ -121,7 +122,7 @@ func (h *handler) models(w http.ResponseWriter, r *http.Request) {
 	}
 	data := make([]modelEntry, 0, len(usable))
 	for _, m := range usable {
-		e := modelEntry{ID: m.ID, Object: "model", OwnedBy: m.OwnedBy, ProviderDisplayName: m.ProviderDisplayName, Own: m.Own}
+		e := modelEntry{ID: m.ID, API: modelAPI(m.ProviderKind, m.WireAPI), Object: "model", OwnedBy: m.OwnedBy, ProviderDisplayName: m.ProviderDisplayName, Own: m.Own}
 		if m.EndsAt != nil {
 			end := m.EndsAt.UTC()
 			e.EndsAt = &end
@@ -139,6 +140,13 @@ func (h *handler) models(w http.ResponseWriter, r *http.Request) {
 		Object string       `json:"object"`
 		Data   []modelEntry `json:"data"`
 	}{"list", data})
+}
+
+func modelAPI(kind, wireAPI string) string {
+	if wire, _, _ := (upstream{Kind: kind, WireAPI: wireAPI}).route(); wire == wireResponses {
+		return wireResponses
+	}
+	return wireChatCompletions
 }
 
 // Bounds the upstream connections, buffered bodies and reservations one user, or everyone,

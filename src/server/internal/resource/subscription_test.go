@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -639,4 +640,32 @@ func TestACappedCodexShareAllowsTwoConcurrentRequestsWhenTheHeadroomCoversBoth(t
 	}
 	_, err = f.s.Admit(f.ctx, bob, codex.ID, "gpt-6-luna", estimate(400_000_000))
 	wantErr(t, err, ErrLimitExhausted)
+}
+
+func TestUsableModelsCarryTheWireAPI(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.subscriptionProvider(alice, kindOpenCodeGo, nil)
+	sh := f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms("model-b"))
+	claude := f.provider(alice, visibilityPrivate)
+
+	wires := func(user string) map[string]string {
+		models, err := f.s.UsableModels(f.ctx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, m := range models {
+			out[m.ID] = m.WireAPI
+		}
+		return out
+	}
+	if got, want := wires(alice), map[string]string{p.ID + "/model-a": "anthropic_messages", p.ID + "/model-b": "responses",
+		claude.ID + "/model-a": "", claude.ID + "/model-b": ""}; !maps.Equal(got, want) {
+		t.Fatalf("alice's wire APIs = %v, want %v", got, want)
+	}
+	if got, want := wires(bob), map[string]string{sh.ID + "/model-b": "responses"}; !maps.Equal(got, want) {
+		t.Fatalf("bob's wire APIs = %v, want %v", got, want)
+	}
 }
