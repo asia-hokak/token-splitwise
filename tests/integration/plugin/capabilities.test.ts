@@ -22,10 +22,11 @@ describe.skipIf(!BASE)("the plugin's model capabilities against the server", () 
       rpc: { register: async () => {} },
     };
     (await setupProvider(ctx, { TOKEN_SPLITWISE_URL: BASE, TOKEN_SPLITWISE_API_KEY: key.secret }, fetch))();
-    expect(added).toHaveLength(1);
+    // The own provider (empty for this borrower), then the borrowed one.
+    expect(added.map((models) => models.length)).toEqual([0, 2]);
 
     const textAndImage = { tools: true, input: ["text", "image"], output: ["text"] };
-    expect(Object.fromEntries(added[0]!.map((m) => [m.id, { capabilities: m.capabilities, limit: m.limit }]))).toEqual({
+    expect(Object.fromEntries(added[1]!.map((m) => [m.id, { capabilities: m.capabilities, limit: m.limit }]))).toEqual({
       [`${share.id}/${known}`]: { capabilities: textAndImage, limit: { context: 1_000_000, output: 128_000 } },
       [`${share.id}/${unknown}`]: { capabilities: textAndImage, limit: { context: 200_000, output: 32_000 } },
     });

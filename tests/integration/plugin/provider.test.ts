@@ -25,7 +25,8 @@ import {
 const USAGE = { prompt_tokens: 120, completion_tokens: 30 };
 const COST_NANO = 120n * 1000n + 30n * 2000n;
 
-async function addedProvider(apiKey: string) {
+// A borrower's models come from the borrowed provider, the user's own from token-splitwise.
+async function addedProvider(apiKey: string, id = "token-splitwise-borrowed") {
   const added: { info: ProviderInfo; models: readonly ModelInfo[] }[] = [];
   const modelRequests: ((event: { headers: Record<string, string> }) => void)[] = [];
   const ctx: PluginContext = {
@@ -36,10 +37,11 @@ async function addedProvider(apiKey: string) {
   };
   const stopRefreshing = await setupProvider(ctx, { TOKEN_SPLITWISE_URL: BASE, TOKEN_SPLITWISE_API_KEY: apiKey }, fetch);
   stopRefreshing?.();
-  expect(added).toHaveLength(1);
+  const provider = added.find(({ info }) => info.id === id);
+  expect(provider).toBeDefined();
   const headers: Record<string, string> = { "content-type": "application/json" };
   modelRequests.forEach((hook) => hook({ headers }));
-  return { ...added[0]!, headers };
+  return { ...provider!, headers };
 }
 
 async function chatViaPlugin(slug: string, terms: Partial<ShareTerms> = {}) {
@@ -81,7 +83,7 @@ describe.skipIf(!BASE)("the plugin's provider against the server", () => {
       expect(models.map((m) => [m.id, m.name])).toEqual([
         [`${share.id}/${PRICED_MODEL}`, `${PRICED_MODEL} · ${pair.lender.handle}'s ${provider.display_name}`],
       ]);
-      const lenders = await addedProvider(pair.lender.key);
+      const lenders = await addedProvider(pair.lender.key, "token-splitwise");
       expect(lenders.models.map((m) => [m.id, m.name])).toEqual([
         [`${provider.id}/${PRICED_MODEL}`, `${PRICED_MODEL} · Your ${provider.display_name}`],
       ]);
