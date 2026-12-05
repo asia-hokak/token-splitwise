@@ -212,6 +212,8 @@ async function editServer(s: Screen, state: State): Promise<void> {
     const confirmed = await s.ui.dialog.confirm({
       title: 'Change the server',
       message: CHANGE_SERVER_MESSAGE,
+      label: { confirm: 'Change server' },
+      danger: true,
     })
     if (confirmed !== true) return
     note = await forgetSecrets(s, state.saved)
@@ -295,6 +297,8 @@ async function forget(s: Screen, state: State): Promise<void> {
   const confirmed = await s.ui.dialog.confirm({
     title: 'Forget saved settings',
     message: FORGET_MESSAGE,
+    label: { confirm: 'Forget settings' },
+    danger: true,
   })
   if (confirmed !== true) return
   const note = await forgetSecrets(s, state.saved)

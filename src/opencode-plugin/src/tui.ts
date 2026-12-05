@@ -329,7 +329,7 @@ export function setupCommands(
   const settingsAfter =
     (open: () => Promise<typeof SETTINGS | undefined | void>) => async () => {
       if ((await open()) === SETTINGS)
-        await openSettings(ctx, env, fetchImpl, apply)
+        await openSettings({ ...ctx, ui }, env, fetchImpl, apply)
     }
   const run = (command: Command) =>
     settingsAfter(() => runCommand(ctx, env, fetchImpl, command, ui))
