@@ -177,3 +177,75 @@ func TestAnthropicStreamedToolCalls(t *testing.T) {
 		t.Errorf("usage = %+v", res.Usage)
 	}
 }
+
+// OpenCode sends tools: [] once a conversation has tool history but no tools are active
+// (openai-chat.ts:899-903, v2.4.1). The mock enforces Anthropic's rules: tools must be non-empty
+// when present, and tool_use or tool_result blocks need tools defined.
+func TestAnthropicEmptyToolsWithToolHistory(t *testing.T) {
+	strict := func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Tools      *[]map[string]any `json:"tools"`
+			ToolChoice map[string]any    `json:"tool_choice"`
+			Messages   []struct {
+				Content []struct {
+					Type string `json:"type"`
+				} `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		reject := func(msg string) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"` + msg + `"}}`))
+		}
+		if body.Tools != nil && len(*body.Tools) == 0 {
+			reject("tools: List should have at least 1 item")
+			return
+		}
+		for _, m := range body.Messages {
+			for _, c := range m.Content {
+				if (c.Type == "tool_use" || c.Type == "tool_result") && body.Tools == nil {
+					reject("Requests which include tool_use or tool_result blocks must define tools.")
+					return
+				}
+			}
+		}
+		if body.Tools != nil && body.ToolChoice["type"] != "none" {
+			reject("test: the client offered no tool, so none may be callable")
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"msg_s","content":[{"type":"text","text":"summary"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":1}}`))
+	}
+	const history = `"messages":[{"role":"user","content":"hi"},
+		{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"f","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"c1","content":"ok"},{"role":"user","content":"summarize"}]`
+	for name, extra := range map[string]string{
+		"no tool_choice":   ``,
+		"tool_choice auto": `"tool_choice":"auto",`,
+		"tool_choice none": `"tool_choice":"none",`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, _ := mockUpstream(t, strict)
+			rec := httptest.NewRecorder()
+			_, err := testUpstream(kindAnthropic, srv.URL).do(context.Background(), rec,
+				chatRequest(t, `{"model":"s/m","tools":[],`+extra+history+`}`, "m", 64))
+			if err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("err = %v, status %d: %s", err, rec.Code, rec.Body.String())
+			}
+		})
+	}
+
+	t.Run("no tool history sends no tools", func(t *testing.T) {
+		srv, seen := mockUpstream(t, strict)
+		_, err := testUpstream(kindAnthropic, srv.URL).do(context.Background(), httptest.NewRecorder(),
+			chatRequest(t, `{"model":"s/m","tools":[],"tool_choice":"auto","messages":[{"role":"user","content":"hi"}]}`, "m", 64))
+		if err != nil {
+			t.Fatal(err)
+		}
+		up := <-seen
+		for _, field := range []string{"tools", "tool_choice"} {
+			if v, ok := up.body[field]; ok {
+				t.Errorf("%s sent upstream: %v", field, v)
+			}
+		}
+	})
+}
