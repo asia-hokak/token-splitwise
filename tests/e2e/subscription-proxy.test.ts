@@ -27,7 +27,6 @@ import {
 // bases at the mock; without it these kinds would call their real APIs.
 const TEST_BASE = process.env.TS_E2E_UPSTREAM_TEST_BASE_URL;
 const M = (slug: string) => `e2e-subpx-${slug}`;
-const PAST = new Date(Date.now() - 3_600_000).toISOString();
 const FUTURE = new Date(Date.now() + 3_600_000).toISOString();
 
 type Provider = { id: string; name: string; credential: string };
@@ -247,7 +246,8 @@ describe.skipIf(!BASE || !TEST_BASE)("subscription providers through the proxy",
     "an expired Codex sign-in is 502 credential_expired with nothing sent or spent, and its owner hears once",
     async () => {
       const { lender, borrower } = await ready();
-      const p = await codex(lender, [M("codex-expired")], PAST);
+      // Inside the server's 5-minute allowance for a past expiry, so it is stored but already passed.
+      const p = await codex(lender, [M("codex-expired")], new Date(Date.now() - 60_000).toISOString());
       const share = await createShare(lender, p.id, borrower, { models: [M("codex-expired")], request_limit: 5 });
 
       for (let i = 0; i < 2; i++) {
