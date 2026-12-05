@@ -257,3 +257,16 @@ test('every setup in a process shares one feed until the last detaches', () => {
   expect(next).not.toBe(feed)
   next.attach(undefined)()
 })
+
+test("gives every setup the stream's notifications", async () => {
+  const stream = openStream([notification('n1', 'share_changed')])
+  const { feed } = harness([stream.response])
+  const seen: (readonly Notification[] | undefined)[] = []
+  detaches.push(feed.attach(undefined, (shown) => seen.push(shown)))
+
+  feed.update(CONFIG, [])
+  feed.pull({})
+
+  await waitFor(() => seen.length === 1)
+  expect(seen[0]?.map((item) => item.kind)).toEqual(['share_changed'])
+})

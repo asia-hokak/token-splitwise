@@ -2208,3 +2208,46 @@ describe('askTerms', () => {
     })
   })
 })
+
+describe('/borrow reloads the models after each action that succeeds', () => {
+  const ASK = ['Bob Anthropic', 'All models', '1 day', '', 'Send request', '']
+
+  async function reloadsAfter(
+    answers: (string | boolean | undefined)[],
+    fetchImpl: typeof fetch
+  ) {
+    const { ctx } = fakeContext(answers)
+    let reloads = 0
+    await runCommand(ctx, ENV, fetchImpl, (ui, client) =>
+      borrow(ui, client, { reloadModels: () => reloads++ })
+    )
+    return reloads
+  }
+
+  test('an ask', async () => {
+    expect(await reloadsAfter([...ASK, true], server([item()]).fetchImpl)).toBe(
+      1
+    )
+  })
+
+  test.each(['Accept', 'Decline'])('a counter-offer %s', async (decision) => {
+    const answers = ['Team OpenAI', decision, true]
+    expect(await reloadsAfter(answers, counterServer().fetchImpl)).toBe(1)
+  })
+
+  test('not a rejected ask', async () => {
+    const { fetchImpl } = server([item()], () =>
+      Response.json(
+        { error: { code: 'conflict', message: 'x' } },
+        { status: 409 }
+      )
+    )
+    expect(await reloadsAfter([...ASK, true], fetchImpl)).toBe(0)
+  })
+
+  test('not a cancelled ask', async () => {
+    expect(
+      await reloadsAfter([...ASK, false], server([item()]).fetchImpl)
+    ).toBe(0)
+  })
+})

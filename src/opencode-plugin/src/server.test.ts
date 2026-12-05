@@ -1185,7 +1185,7 @@ describe('setupProvider', () => {
     ])
   })
 
-  test('a flow that ends reloads the model list at once, not at the next refresh', async () => {
+  test('opening /borrow and ending it each reload the model list at once, not at the next refresh', async () => {
     const { ctx, rpc, latest } = fakeContext()
     let ids = ['s1/model-a']
     const { fetchImpl, requests } = stubFetch((request) =>
@@ -1204,7 +1204,7 @@ describe('setupProvider', () => {
     })
 
     await waitFor(() => latest()[0]?.models.length === 2)
-    expect(listed()).toBe(2)
+    await waitFor(() => listed() === 3)
   })
 
   test('the dashboard RPC answers nothing while no server URL is set', async () => {

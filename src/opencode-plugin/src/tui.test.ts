@@ -1060,3 +1060,75 @@ describe('a destructive confirm in the TUI', () => {
     expect(shown.at(-1)).toMatchObject({ kind: 'confirm', title: 'Settle up' })
   })
 })
+
+describe('the TUI reloads the models', () => {
+  function counting() {
+    let reloads = 0
+    const tui = fakeContext([], async () => {
+      reloads++
+      return {}
+    })
+    return { ...tui, reloads: () => reloads }
+  }
+
+  test('once when /borrow opens', async () => {
+    const { ctx, reloads } = counting()
+    let commands: readonly SlashCommand[] = []
+    const { fetchImpl } = stubFetch(() =>
+      Response.json({ items: [], next_cursor: null })
+    )
+    setupCommands(
+      {
+        ...ctx,
+        keymap: { layer: (factory) => (commands = factory().commands) },
+      },
+      { ...tempDataHome().env, ...ENV },
+      fetchImpl,
+      async () => undefined
+    )
+
+    await commands.find((command) => command.slash.name === 'borrow')?.run()
+
+    expect(reloads()).toBe(1)
+  })
+
+  test('once after a notification that can change the model list', async () => {
+    const { ctx, reloads } = counting()
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://a.test', sessionToken: SESSION })
+    const event = `id: n_1\ndata: ${JSON.stringify({
+      type: 'notification',
+      notification: {
+        id: 'n_1',
+        kind: 'share_created',
+        title: 'New share',
+        created_at: '2026-12-05T10:15:30Z',
+      },
+    })}\n\n`
+    let sent = false
+    const { fetchImpl } = stubFetch((request) => {
+      const path = new URL(request.url).pathname
+      if (path === '/api/notifications')
+        return Response.json({ items: [], next_cursor: null })
+      if (path === '/api/events')
+        return new Response(
+          new ReadableStream({
+            pull(controller) {
+              if (sent) return new Promise<void>(() => {})
+              sent = true
+              controller.enqueue(new TextEncoder().encode(event))
+            },
+          }),
+          { headers: { 'Content-Type': 'text/event-stream' } }
+        )
+      return Response.json({})
+    })
+
+    const background = startBackground(ctx, env, fetchImpl)
+    await waitFor(() => reloads() === 1)
+    await Bun.sleep(1_100)
+    await background.stop()
+
+    expect(reloads()).toBe(1)
+  })
+})

@@ -1044,3 +1044,20 @@ describe('GUI flows: the other commands start', () => {
     ).toEqual(['Share a provider', 'Your shares', 'Requests for access'])
   })
 })
+
+describe('GUI flows: reloading the models', () => {
+  test.each([
+    ['borrow', 1],
+    ['lend', 0],
+  ])('opening %s reloads them %d times', async (command, expected) => {
+    let reloads = 0
+    const { fetchImpl } = stubFetch(() => page([]))
+    const { start } = flowsFor(fetchImpl, ENV, {
+      reloadModels: () => reloads++,
+    })
+
+    await start(command)
+
+    expect(reloads).toBe(expected)
+  })
+})
