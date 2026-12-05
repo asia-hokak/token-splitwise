@@ -3,15 +3,22 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { MAX_PROMPT_LENGTH } from './constants'
-import { type FlowReply, MAX_FLOWS, createFlows } from './gui-flows'
+import {
+  type FlowReply,
+  type FlowToast,
+  MAX_FLOWS,
+  createFlows,
+} from './gui-flows'
 import {
   KEY,
   SESSION,
   ENV as SESSION_ENV,
   onePerPage,
+  posts,
   removeDataHomes,
   stubFetch,
   tempDataHome,
+  waitFor,
 } from './test-support'
 
 type FriendRequest = components['schemas']['FriendRequest']
@@ -34,6 +41,45 @@ const FRIENDS = 2
 const ADD = 1
 
 const page = (items: unknown[]) => Response.json({ items, next_cursor: null })
+const TOO_MANY = {
+  title: 'Token Splitwise',
+  message:
+    'Too many Token Splitwise dialogs are open. Close one and try again.',
+  variant: 'warning',
+}
+
+function hold() {
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  return { held, release }
+}
+
+// Holds the accept until released; `honourAbort` fails it on abort, as fetch does.
+function slowAccept(honourAbort: boolean) {
+  const { held, release } = hold()
+  const { fetchImpl, requests } = stubFetch(async (request) => {
+    const url = new URL(request.url)
+    if (url.pathname !== '/api/friend-requests/fr_1/accept')
+      return page(
+        url.searchParams.get('direction') === 'outgoing' ? [toBob] : [fromCarol]
+      )
+    await (honourAbort
+      ? Promise.race([
+          held,
+          new Promise((_, reject) =>
+            request.signal.addEventListener('abort', () =>
+              reject(request.signal.reason)
+            )
+          ),
+        ])
+      : held)
+    return Response.json(fromCarol)
+  })
+  return { fetchImpl, requests, release }
+}
+
+const pendingFor = <Value>(reply: Promise<Value>) =>
+  Promise.race([reply, Bun.sleep(50).then(() => 'still waiting')])
 
 function server(
   respond: (route: string, request: Request) => Response | undefined = () =>
@@ -407,21 +453,149 @@ describe('GUI flows: lifetime', () => {
     const live = []
     for (let i = 0; i < MAX_FLOWS; i++) live.push(step(await start('friends')))
 
+    expect(await start('friends')).toEqual({ done: true, toasts: [TOO_MANY] })
+    expect(requests).toHaveLength(MAX_FLOWS)
+
+    await flows.cancel({ flow: live[0]?.flow })
+    step(await start('friends'))
+  })
+
+  test(`the cap of ${MAX_FLOWS} is shared by every set of flows in the process`, async () => {
+    const { fetchImpl } = server()
+    const one = flowsFor(fetchImpl)
+    const other = flowsFor(fetchImpl)
+    const first = step(await one.start('friends'))
+    for (let i = 1; i < MAX_FLOWS; i++) step(await other.start('friends'))
+
+    expect(await one.start('friends')).toEqual({
+      done: true,
+      toasts: [TOO_MANY],
+    })
+    expect(await other.start('friends')).toEqual({
+      done: true,
+      toasts: [TOO_MANY],
+    })
+
+    await one.flows.cancel({ flow: first.flow })
+    step(await other.start('friends'))
+  })
+
+  test('a window that goes away while an answer loads ends the flow and frees its slot', async () => {
+    const { held, release } = hold()
+    const { fetchImpl } = stubFetch(async (request) => {
+      if (new URL(request.url).pathname === '/api/friends') await held
+      return page([])
+    })
+    const { flows, start } = flowsFor(fetchImpl)
+    const live = []
+    for (let i = 0; i < MAX_FLOWS; i++) live.push(step(await start('friends')))
+    const menu = live[0]
+    const gone = new AbortController()
+
+    const loading = flows.answer(
+      { flow: menu?.flow, seq: menu?.seq, answer: FRIENDS },
+      gone.signal
+    )
+    await Bun.sleep(5)
+    gone.abort()
+
+    expect(await pendingFor(loading)).toEqual({ done: true, toasts: [] })
+    step(await start('friends'))
+    release()
+  })
+
+  test('a window that goes away while a flow starts ends it', async () => {
+    const { held, release } = hold()
+    const { fetchImpl, requests } = stubFetch(async () => {
+      await held
+      return page([])
+    })
+    const { flows } = flowsFor(fetchImpl)
+    const gone = new AbortController()
+
+    const starting = flows.start({ command: 'friends' }, gone.signal)
+    await Bun.sleep(5)
+    gone.abort()
+
+    expect(await pendingFor(starting)).toEqual({ done: true, toasts: [] })
+    expect(requests[0]?.signal.aborted).toBe(true)
+    release()
+  })
+
+  test('cancel aborts a write in flight: nothing more is sent and nothing is shown', async () => {
+    const { fetchImpl, requests, release } = slowAccept(true)
+    const late: FlowToast[] = []
+    const { flows, start, answer } = flowsFor(fetchImpl, ENV, {
+      onLateToast: (toast) => void late.push(toast),
+    })
+    const menu = step(await start('friends'))
+    const list = step(await answer(menu.flow, menu.seq, 0))
+    const decision = step(await answer(list.flow, list.seq, 0))
+
+    const accepting = flows.answer({
+      flow: decision.flow,
+      seq: decision.seq,
+      answer: 0,
+    })
+    await waitFor(() => posts(requests).length === 1)
+    const sent = requests.length
+    await flows.cancel({ flow: decision.flow })
+
+    expect(await accepting).toEqual({ done: true, toasts: [] })
+    expect(posts(requests)[0]?.signal.aborted).toBe(true)
+    release()
+    await Bun.sleep(5)
+    expect(requests).toHaveLength(sent)
+    expect(late).toEqual([])
+  })
+
+  test('a write whose answer arrives after cancel shows its result through the feed', async () => {
+    const { fetchImpl, requests, release } = slowAccept(false)
+    const late: FlowToast[] = []
+    const { flows, start, answer } = flowsFor(fetchImpl, ENV, {
+      onLateToast: (toast) => void late.push(toast),
+    })
+    const menu = step(await start('friends'))
+    const list = step(await answer(menu.flow, menu.seq, 0))
+    const decision = step(await answer(list.flow, list.seq, 0))
+
+    const accepting = flows.answer({
+      flow: decision.flow,
+      seq: decision.seq,
+      answer: 0,
+    })
+    await waitFor(() => posts(requests).length === 1)
+    await flows.cancel({ flow: decision.flow })
+    expect(await accepting).toEqual({ done: true, toasts: [] })
+    release()
+
+    await waitFor(() => late.length > 0)
+    expect(late).toEqual([
+      {
+        title: 'Friend requests',
+        message: 'You and Carol are now friends.',
+        variant: 'success',
+      },
+    ])
+  })
+
+  test('start after close makes no flow and sends nothing', async () => {
+    const { fetchImpl, requests } = server()
+    const { flows, start } = flowsFor(fetchImpl)
+
+    flows.close()
+
     expect(await start('friends')).toEqual({
       done: true,
       toasts: [
         {
           title: 'Token Splitwise',
-          message:
-            'Too many Token Splitwise dialogs are open. Close one and try again.',
+          message: 'Token Splitwise stopped. Run the command again.',
           variant: 'warning',
         },
       ],
     })
-    expect(requests).toHaveLength(MAX_FLOWS)
-
-    await flows.cancel({ flow: live[0]?.flow })
-    step(await start('friends'))
+    expect(requests).toHaveLength(0)
   })
 
   test('close cancels every live flow', async () => {

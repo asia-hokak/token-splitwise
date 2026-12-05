@@ -38,6 +38,7 @@ interface Added {
 }
 
 type Reload = () => Promise<unknown>
+type Call = { readonly signal: AbortSignal }
 
 /** `reload` reruns the registered transform, as OpenCode does, so each reload appends to `added`. */
 function fakeContext(options: Record<string, unknown> = {}) {
@@ -60,8 +61,8 @@ function fakeContext(options: Record<string, unknown> = {}) {
     theme?: (input: unknown) => Promise<unknown>
     toasts?: (input: unknown) => Promise<{ seq: number; toasts: GuiToast[] }>
     dashboard?: (input: unknown) => Promise<unknown>
-    flowStart?: (input: unknown) => Promise<unknown>
-    flowAnswer?: (input: unknown) => Promise<unknown>
+    flowStart?: (input: unknown, call?: Call) => Promise<unknown>
+    flowAnswer?: (input: unknown, call?: Call) => Promise<unknown>
     flowCancel?: (input: unknown) => Promise<unknown>
     emitted: [string, GuiToast][]
   } = { emitted: [] }
@@ -82,8 +83,8 @@ function fakeContext(options: Record<string, unknown> = {}) {
         rpc.theme = (input) => handlers.theme(input)
         rpc.toasts = (input) => handlers.toasts(input)
         rpc.dashboard = (input) => handlers.dashboard(input)
-        rpc.flowStart = (input) => handlers.flowStart(input)
-        rpc.flowAnswer = (input) => handlers.flowAnswer(input)
+        rpc.flowStart = (input, call) => handlers.flowStart(input, call)
+        rpc.flowAnswer = (input, call) => handlers.flowAnswer(input, call)
         rpc.flowCancel = (input) => handlers.flowCancel(input)
         return {
           events: {
@@ -786,6 +787,84 @@ describe('setupProvider', () => {
       await rpc.flowAnswer?.({ flow: second.flow, seq: second.seq, answer: 0 })
     ).toMatchObject({ done: true })
     expect(requests).toHaveLength(sent)
+  })
+
+  test('a flow RPC ends its flow when its call is aborted', async () => {
+    const { ctx, rpc } = fakeContext()
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const { fetchImpl } = stubFetch(async (request) => {
+      if (new URL(request.url).pathname !== '/api/friend-requests')
+        return modelList([])
+      await held
+      return Response.json({ items: [], next_cursor: null })
+    })
+    await setup(ctx, ENV, fetchImpl, 60_000)
+    const gone = new AbortController()
+
+    const starting = rpc.flowStart?.(
+      { command: 'friends' },
+      { signal: gone.signal }
+    )
+    await Bun.sleep(5)
+    gone.abort()
+
+    expect(
+      await Promise.race([starting, Bun.sleep(50).then(() => 'still waiting')])
+    ).toEqual({ done: true, toasts: [] })
+    release()
+  })
+
+  test('a write that lands after its flow was cancelled is shown through the feed', async () => {
+    const { ctx, rpc } = fakeContext()
+    const carol = { id: 'u_carol', handle: 'carol', display_name: 'Carol' }
+    const fromCarol = {
+      id: 'fr_1',
+      from: carol,
+      to: { id: 'u_alice', handle: 'alice', display_name: 'Alice' },
+      status: 'pending',
+      created_at: '2026-12-01T00:00:00Z',
+    }
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const { fetchImpl } = stubFetch(async (request) => {
+      const url = new URL(request.url)
+      if (url.pathname === '/api/friend-requests/fr_1/accept') {
+        await held
+        return Response.json(fromCarol)
+      }
+      if (url.pathname !== '/api/friend-requests') return modelList([])
+      return Response.json({
+        items:
+          url.searchParams.get('direction') === 'incoming' ? [fromCarol] : [],
+        next_cursor: null,
+      })
+    })
+    await setup(ctx, ENV, fetchImpl, 60_000)
+    type Step = { flow: string; seq: number }
+    const next = async (reply: Step, answer: number) =>
+      (await rpc.flowAnswer?.({ ...reply, answer })) as Step
+
+    const menu = (await rpc.flowStart?.({ command: 'friends' })) as Step
+    const decision = await next(await next(menu, 0), 0)
+    const accepting = next(decision, 0)
+    await Bun.sleep(5)
+    await rpc.flowCancel?.({ flow: decision.flow })
+    expect(await accepting).toMatchObject({ done: true })
+    release()
+
+    await waitFor(() => rpc.emitted.length > 0)
+    expect(rpc.emitted).toEqual([
+      [
+        'toast',
+        {
+          seq: expect.any(Number),
+          title: 'Friend requests',
+          message: 'You and Carol are now friends.',
+          variant: 'success',
+        },
+      ],
+    ])
   })
 
   test('a flow that ends reloads the model list at once, not at the next refresh', async () => {
