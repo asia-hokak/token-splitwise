@@ -305,7 +305,7 @@ func notifyLenderAndGrantees(ctx context.Context, q storage.Querier, p sharePart
 		return err
 	}
 	return notifyGranteesNamingEnd(ctx, q, p, kind, title, func(until string) string {
-		return fmt.Sprintf("Your share of %s%s from %s %s.", p.providerName, until, p.lenderName, event)
+		return fmt.Sprintf("Your share of %s from %s%s %s.", p.providerName, p.lenderName, until, event)
 	})
 }
 
