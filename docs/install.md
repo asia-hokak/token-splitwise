@@ -320,7 +320,7 @@ value, and so does `deploy/compose.yaml`; "Compose" means only `deploy/compose.y
 | `TS_HTTP_ADDR` | no, default `127.0.0.1:8080` | server | Listen address. Compose overrides it with `0.0.0.0:8080` inside the container. |
 | `TS_PUBLIC_URL` | yes | server | Base URL the dashboard and plugin use to reach the server; its origin is always allowed |
 | `TS_ALLOWED_ORIGINS` | no | server | More exact origins, comma-separated, for CORS and the cookie `Origin` check; `http://localhost:5173` for the Vite dev server |
-| `TS_DATABASE_URL` | yes | server | PostgreSQL connection string; host is `db` under Compose |
+| `TS_DATABASE_URL` | yes | server | PostgreSQL connection string; host is `db` under Compose. The server turns JIT off on each connection unless this URL sets `jit`, as `jit=on` or `options=-c%20jit%3Don` |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Compose | `db` container | Role and database created when the Compose volume is first initialised |
 | `TS_TLS_CERT_FILE`, `TS_TLS_KEY_FILE` | no, both or neither | server | Serve HTTPS from the server itself. Under Compose they are paths inside the container, such as `/run/tls/fullchain.pem` |
 | `TS_TLS_DIR` | with `deploy/compose.tls.yaml` | Compose | Absolute host directory holding the certificate and key, mounted read-only at `/run/tls` |
