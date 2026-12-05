@@ -615,13 +615,26 @@ func granteeUsers(ctx context.Context, q storage.Querier, p shareParties) ([]str
 	return users, nil
 }
 
+// notifyUsers and notifyEach insert one row per user in users' order, in one statement, so a
+// group share's notice costs one round trip while the caller holds the share's row lock.
 func notifyUsers(ctx context.Context, q storage.Querier, users []string, shareID, kind, title, body string) error {
-	for _, u := range users {
-		if err := storage.InsertNotification(ctx, q, storage.Notification{
-			UserID: u, Kind: kind, Title: title, Body: body, SubjectType: "share", SubjectID: shareID,
-		}); err != nil {
-			return err
-		}
+	if len(users) == 0 {
+		return nil
+	}
+	if _, err := q.Exec(ctx, `INSERT INTO notifications (user_id, kind, title, body, subject_type, subject_id)
+		SELECT u.id, $2, $3, $4, 'share', $5 FROM unnest($1::uuid[]) WITH ORDINALITY AS u(id, n) ORDER BY u.n`,
+		users, kind, title, body, shareID); err != nil {
+		return fmt.Errorf("resource: insert notifications: %w", err)
+	}
+	return nil
+}
+
+// bodies[i] is users[i]'s body.
+func notifyEach(ctx context.Context, q storage.Querier, users, bodies []string, shareID, kind, title string) error {
+	if _, err := q.Exec(ctx, `INSERT INTO notifications (user_id, kind, title, body, subject_type, subject_id)
+		SELECT u.id, $3, $4, u.body, 'share', $5 FROM unnest($1::uuid[], $2::text[]) WITH ORDINALITY AS u(id, body, n)
+		ORDER BY u.n`, users, bodies, kind, title, shareID); err != nil {
+		return fmt.Errorf("resource: insert notifications: %w", err)
 	}
 	return nil
 }
@@ -662,12 +675,11 @@ func notifyGranteesNamingEnd(ctx context.Context, q storage.Querier, p sharePart
 	}); err != nil {
 		return fmt.Errorf("resource: find twin shares: %w", err)
 	}
-	for _, u := range users {
-		if err := notifyUsers(ctx, q, []string{u}, p.id, kind, title, body(until[u])+inGroup(p.groupName)); err != nil {
-			return err
-		}
+	bodies := make([]string, len(users))
+	for i, u := range users {
+		bodies[i] = body(until[u]) + inGroup(p.groupName)
 	}
-	return nil
+	return notifyEach(ctx, q, users, bodies, p.id, kind, title)
 }
 
 const partiesSQL = `s.id::text, s.lender_id::text, COALESCE(s.grantee_user_id::text, ''),
