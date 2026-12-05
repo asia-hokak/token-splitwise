@@ -147,7 +147,7 @@ async function shareProvider(
       description: [
         ...(item.credential_set === false ? [CREDENTIAL_MISSING] : []),
         ...(item.subscription === true ? ['subscription'] : []),
-        item.kind,
+        plain(item.kind),
         modelSummary(item.models),
       ].join(' · '),
     })),

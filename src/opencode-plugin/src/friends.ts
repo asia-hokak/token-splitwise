@@ -220,7 +220,7 @@ async function showGroups(ui: Ui, client: ApiClient): Promise<void> {
       ...page.items.map((group) => ({
         title: label(group.name, group.id),
         value: group,
-        description: `${count(group.member_count, 'member')} · ${group.my_role}`,
+        description: `${count(group.member_count, 'member')} · ${plain(group.my_role)}`,
       })),
     ],
   })
@@ -287,7 +287,7 @@ async function showMembers(
       ...page.items.map((member) => ({
         title: userName(member.user),
         value: member,
-        description: `@${plain(member.user.handle)} · ${member.role}`,
+        description: `@${plain(member.user.handle)} · ${plain(member.role)}`,
         footer: memberAction(group, member, me.id),
       })),
     ],

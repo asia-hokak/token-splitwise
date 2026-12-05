@@ -147,7 +147,7 @@ function readyNotice(
     own: false,
   }
   const choices = share.terms.models.map(
-    (model) => `  ${modelName(listed, `${share.id}/${plain(model)}`)}`
+    (model) => `  ${modelName(listed, `${plain(share.id)}/${plain(model)}`)}`
   )
   return {
     title: `${providerName(item)} is ready to use`,
@@ -647,7 +647,7 @@ function accessLabel(item: Borrowable): string {
       ? 'scheduled, on request'
       : 'scheduled'
   if (item.share && item.share.status !== 'active')
-    return `${item.share.status}, Ask`
+    return `${plain(item.share.status)}, Ask`
   if (item.share?.approval_mode === 'ask') return 'on request'
   return 'Ask'
 }

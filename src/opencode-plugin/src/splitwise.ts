@@ -393,7 +393,7 @@ export function usageChoice(
     details.unshift('API-equivalent, not spend')
   }
   if (event.outcome !== undefined && event.outcome !== 'completed') {
-    details.push(event.outcome.replace('_', ' '))
+    details.push(plain(event.outcome.replace('_', ' ')))
   }
   const title = `${plain(event.model, 'unknown model')} · ${cost(event)}`
   const footer = day(event.occurred_at)
@@ -463,7 +463,7 @@ function settlementChoice(
   const incoming = settlement.to.id === myId
   const status =
     settlement.status !== 'pending'
-      ? settlement.status
+      ? plain(settlement.status)
       : incoming
         ? 'confirm or reject'
         : 'awaiting confirmation'
