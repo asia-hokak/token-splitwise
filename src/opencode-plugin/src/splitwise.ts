@@ -17,6 +17,7 @@ import {
   info,
   label,
   listAll,
+  num,
   parseUsd,
   plain,
   selectWide,
@@ -339,7 +340,7 @@ export function balanceMessage(summary: BalanceSummary): string {
   ]
   if (summary.unresolved_count > 0) {
     lines.push(
-      `${summary.unresolved_count} unresolved usage event(s) are not counted until they are priced.`
+      `${num(summary.unresolved_count)} unresolved usage event(s) are not counted until they are priced.`
     )
   }
   const sections = [

@@ -15,6 +15,7 @@ import {
   label,
   listAll,
   modelSummary,
+  num,
   plain,
   selectWide,
   shortName,
@@ -113,7 +114,7 @@ export async function lend(
       {
         title: 'Requests for access',
         value: 'requests' as const,
-        description: `${requests.items.length} waiting for you`,
+        description: `${num(requests.items.length)} waiting for you`,
       },
     ],
   })

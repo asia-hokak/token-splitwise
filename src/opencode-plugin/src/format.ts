@@ -219,8 +219,15 @@ export function listAll<Item>(
   return allPages((cursor) => fetchPage({ limit, cursor }), maxPages)
 }
 
+// The SDK does not check responses: a number the server sent may be any JSON value.
+export function num(value: unknown): string {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? String(value)
+    : '?'
+}
+
 export function count(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? '' : 's'}`
+  return `${num(n)} ${noun}${n === 1 ? '' : 's'}`
 }
 
 export function toast(ui: Ui, message: string, variant: Variant): void {

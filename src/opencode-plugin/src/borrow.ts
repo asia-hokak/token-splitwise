@@ -14,6 +14,7 @@ import {
   label,
   listAll,
   modelSummary,
+  num,
   parseUsd,
   plain,
   selectWide,
@@ -399,7 +400,7 @@ async function advancedTerms(
       description: 'Most requests you may send. Leave blank for no limit.',
       placeholder: '100',
       ...(shared?.request_limit !== undefined && {
-        value: String(shared.request_limit),
+        value: num(shared.request_limit),
       }),
     },
     (text) => parseWhole(text, MAX_REQUEST_LIMIT)
@@ -415,7 +416,7 @@ async function advancedTerms(
             'Most output tokens per request. Leave blank for no cap.',
           placeholder: '4096',
           ...(shared?.max_output_tokens !== undefined && {
-            value: String(shared.max_output_tokens),
+            value: num(shared.max_output_tokens),
           }),
         },
         (text) => parseWhole(text, MAX_OUTPUT_TOKENS)
@@ -594,10 +595,14 @@ function termParts(terms: ShareTerms): string[] {
 function limits(item: Borrowable, share: Share): string[] {
   const { terms } = share
   const parts = [item.remaining ? `${usd(item.remaining)} left` : 'no USD cap']
-  if (terms.request_limit !== undefined) {
-    parts.push(
-      `${Math.max(0, terms.request_limit - share.requests_used)} of ${terms.request_limit} requests left`
-    )
+  const limit: unknown = terms.request_limit
+  const used: unknown = share.requests_used
+  if (limit !== undefined) {
+    const left =
+      typeof limit === 'number' && typeof used === 'number'
+        ? Math.max(0, limit - used)
+        : undefined
+    parts.push(`${num(left)} of ${num(limit)} requests left`)
   }
   const until = day(terms.ends_at)
   if (until !== undefined) parts.push(`until ${until}`)
