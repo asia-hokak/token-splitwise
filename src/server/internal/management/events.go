@@ -162,7 +162,7 @@ func (h *eventHub) listen(ctx context.Context) {
 }
 
 func (h *eventHub) listenOnce(ctx context.Context, connected func()) error {
-	conn, err := pgx.ConnectConfig(ctx, h.pool.Config().ConnConfig.Copy())
+	conn, err := listenConn(ctx, h.pool)
 	if err != nil {
 		return err
 	}
@@ -180,6 +180,11 @@ func (h *eventHub) listenOnce(ctx context.Context, connected func()) error {
 		}
 		h.wake(n.Payload)
 	}
+}
+
+// LISTEN needs a connection of its own: a pooled one would be handed to other queries.
+func listenConn(ctx context.Context, pool *pgxpool.Pool) (*pgx.Conn, error) {
+	return pgx.ConnectConfig(ctx, pool.Config().ConnConfig)
 }
 
 func (h *eventHub) route() api.Route {
