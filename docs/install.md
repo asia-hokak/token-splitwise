@@ -226,13 +226,17 @@ and the service, or they use different settings files.
 
 The provider `token-splitwise` offers the models `GET /v1/models` returns, at most 200, a
 borrowed one as `token-splitwise/<share_id>/<model>`. Each is named
-`<model> · <owner>'s <provider>` (`<model> · Your <provider>` for your own), with the context
-and output limits, tool use and image input the server reports, or OpenCode's defaults where it
-reports none. Without the API key or with an invalid setting it is not added. With a session
-token but no API key, the TUI shows the toast "To use models shared with you, add an API key in
-/splitwise → Settings." when it starts and after each change in Settings; that check also warns
-if the server refuses the key or can't be reached. The desktop app shows the reason as a warning
-toast. The web UI shows no message: the shared models are just missing.
+`<model> · <owner>'s <provider>` (`<model> · Your <provider>` for your own). When two of your
+shares of one owner's provider offer the same model, each name ends with what tells them apart,
+from the share's end and USD cap that `GET /v1/models` reports: ` · until <end>`, else
+` · $<limit> limit` (or ` · no USD cap`), else ` · share <last 4 characters of the share id>`.
+Each model comes with the context and output limits, tool use and image input the server
+reports, or OpenCode's defaults where it reports none. Without the API key or with an invalid
+setting it is not added. With a session token but no API key, the TUI shows the toast "To use
+models shared with you, add an API key in /splitwise → Settings." when it starts and after each
+change in Settings; that check also warns if the server refuses the key or can't be reached. The
+desktop app shows the reason as a warning toast. The web UI shows no message: the shared models
+are just missing.
 
 If the model set for the agent or in `opencode.json` is a `token-splitwise` model missing from
 the list, OpenCode uses another model without saying so; the TUI then shows a warning toast,
@@ -240,7 +244,7 @@ once per session, naming both.
 
 | Command | Does |
 |---|---|
-| `/borrow` | Lists providers shared with you. A ready one offers How to use it, which names its models as `/models` shows them, or Ask for different terms; Ask asks the owner for models, 1, 7 or 30 days, an optional USD limit, under Advanced an optional UTC start time (the days count from it), request limit and output cap (none for a ChatGPT Codex provider), and an optional message; an Ask on a ready share, one that needs a request, or a paused one starts from that share's terms, including its request limit and output cap. When the owner proposes different terms, shows them (a row that cannot fit them all ends with how many more there are) and accepts or declines them |
+| `/borrow` | Lists providers shared with you, one row for each share you can use now, each with its own USD left and end. A ready one offers How to use it, which names its models as `/models` shows them, or Ask for different terms; Ask asks the owner for models, 1, 7 or 30 days, an optional USD limit, under Advanced an optional UTC start time (the days count from it), request limit and output cap (none for a ChatGPT Codex provider), and an optional message; an Ask on a ready share, one that needs a request, or a paused one starts from that share's terms, including its request limit and output cap. When the owner proposes different terms, shows them (a row that cannot fit them all ends with how many more there are) and accepts or declines them |
 | `/lend` | Shares a provider with a friend or group for 1, 7 or 30 days with an optional USD limit, usable right away or on request; modifies (models, period, USD limit), pauses, resumes or revokes a share; and accepts or declines a request, or counters it with models, 1, 7 or 30 days and a USD limit. Providers are registered on the dashboard, or from OpenCode (see below) |
 | `/splitwise` | Shows balances, recent expenses and Activity (your recent notifications, without marking them read), records a payment to a friend or to a member of a group you owe, and confirms or rejects one to you. Settings is here too |
 | `/friends` | Accepts or declines a friend request, sends one by handle and removes a friend. Lists your groups and their members, adds a friend to a group, removes a member or leaves, and creates a group |
