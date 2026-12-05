@@ -210,6 +210,11 @@ The commands' dialogs run in the plugin's server half over OpenCode's local RPC,
 protects with its server password. Any client authenticated to that OpenCode server can drive
 them, as it could already run tools and shell through OpenCode.
 
+The session token stays in the server half. The API key does not: the desktop app's window loads
+OpenCode's provider list, and OpenCode returns provider settings, including the API key, to any
+client authenticated to the OpenCode server (see [Set it up](#set-it-up)). So the window can
+read the key, as any such client can.
+
 To give the OpenCode service the environment variables, run
 `opencode service set env <name> <value>` for each, or set them in the environment the service
 starts with, then run `opencode service restart`. `XDG_DATA_HOME` must be the same for the TUI

@@ -242,9 +242,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   read. Borrow, Lend, Splitwise and Friends run there too, from the command palette or as
   `/borrow`, `/lend`, `/splitwise` and `/friends`, in OpenCode's own dialogs, one at a time and
   closing after 10 minutes idle. The flows run in the plugin's server half, so the session token
-  and API key never reach the app's window; Lend's share from OpenCode and Settings stay in the
-  TUI. A borrowed model appears in the model list as soon as a flow ends. The web UI still loads
-  only the provider.
+  never reaches the app's window. The API key does, in OpenCode's provider settings, as it
+  reaches any client authenticated to the OpenCode server. Lend's share from OpenCode and
+  Settings stay in the TUI. A borrowed model appears in the model list as soon as a flow ends.
+  The web UI still loads only the provider.
 - **OpenCode plugin, Dashboard:** with a session token, the plugin reports OpenCode's theme and
   light or dark mode to the server: the TUI's `/theme` choice, checked every 5 seconds, and the
   desktop app's saved theme. Settings › Appearance in the dashboard has Mode, Theme and a Match

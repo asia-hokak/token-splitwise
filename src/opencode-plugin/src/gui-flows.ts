@@ -113,7 +113,8 @@ export interface Flows {
 
 /**
  * Runs the TUI's flows unchanged for the desktop window: each dialog becomes a Step the window
- * answers by seq, and the session token, the API key and every option value stay in this process.
+ * answers by seq, and the session token and every option value stay in this process. The API key
+ * does not: OpenCode's provider list, which the window loads, carries it in the provider settings.
  */
 export function createFlows(
   options: Readonly<Record<string, unknown>>,
