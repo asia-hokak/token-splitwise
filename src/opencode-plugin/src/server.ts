@@ -262,29 +262,36 @@ export async function setupProvider(
     return run
   }
 
-  await syncInTurn()
-  await ctx.provider.transform((editor) => {
-    if (target === undefined) return
-    editor.add({
-      info: {
-        id: PROVIDER_ID,
-        name: 'Token Splitwise',
-        activation: 'enabled',
-        package: '@opencode/ai/providers/openai-compatible',
-        settings: {
-          baseURL: target.proxyBaseUrl,
-          apiKey: target.apiKey,
-          provider: PROVIDER_ID,
+  const started = (async () => {
+    await syncInTurn()
+    await ctx.provider.transform((editor) => {
+      if (target === undefined) return
+      editor.add({
+        info: {
+          id: PROVIDER_ID,
+          name: 'Token Splitwise',
+          activation: 'enabled',
+          package: '@opencode/ai/providers/openai-compatible',
+          settings: {
+            baseURL: target.proxyBaseUrl,
+            apiKey: target.apiKey,
+            provider: PROVIDER_ID,
+          },
         },
-      },
-      models: current.map(toModelInfo),
+        models: current.map(toModelInfo),
+      })
     })
-  })
-  registered = true
+    registered = true
+  })()
+  // Awaited below; this only keeps a failure there from counting as unhandled meanwhile.
+  started.catch(() => {})
+
+  // OpenCode 2.4.1 serves RPC before setup settles, so register before the first GET /v1/models.
+  // Only reload needs the provider added; the other handlers read the settings themselves.
   let emit: ((toast: GuiToast) => Promise<void>) | undefined
   try {
     const registration = await ctx.rpc.register(SETTINGS_RPC, {
-      reload: syncInTurn,
+      reload: () => started.then(syncInTurn),
       theme: themeReporter(() => {
         const loaded = loadConfig(ctx.options, env, readSettings(env).settings)
         return loaded.status === 'configured' ? loaded.config : undefined
@@ -308,6 +315,7 @@ export async function setupProvider(
       'could not register the settings reload; restart OpenCode after changing settings'
     )
   }
+  await started
 
   let timer: ReturnType<typeof setTimeout> | undefined
   const refresh = async () => {
