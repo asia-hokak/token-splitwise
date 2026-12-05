@@ -564,7 +564,11 @@ describe('lend: your shares', () => {
     const first = server()
     await runCommand(cancelled.ctx, ENV, first.fetchImpl, lend)
     expect(posts(first.requests)).toHaveLength(0)
-    expect(cancelled.shown.at(-1)?.kind).toBe('confirm')
+    expect(cancelled.shown.at(-1)).toMatchObject({
+      kind: 'confirm',
+      title: 'Revoke share?',
+      danger: true,
+    })
 
     const confirmed = fakeContext([
       'Your shares',

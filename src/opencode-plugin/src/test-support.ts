@@ -39,6 +39,7 @@ interface Shown {
   readonly current?: unknown
   readonly value?: string
   readonly description?: string
+  readonly danger?: true
 }
 
 export interface OpenCodeLists {
@@ -69,8 +70,13 @@ export function fakeContext(
       alert: async ({ title, message }) => {
         shown.push({ kind: 'alert', title, message })
       },
-      confirm: async ({ title, message }) => {
-        shown.push({ kind: 'confirm', title, message })
+      confirm: async ({ title, message, danger }) => {
+        shown.push({
+          kind: 'confirm',
+          title,
+          message,
+          ...(danger === true && { danger }),
+        })
         return next('confirm') as boolean | undefined
       },
       prompt: async ({ title, value, description }) => {

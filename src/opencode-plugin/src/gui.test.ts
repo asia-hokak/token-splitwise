@@ -807,11 +807,31 @@ describe('gui.cjs flow commands', () => {
       title: 'Remove Ann?',
       description: 'Ann stops seeing your groups.',
       confirm: 'Remove',
+      danger: false,
     })
     expect(win.sent.answer).toEqual([
       { flow: 'f1', seq: 1, answer: false },
       { flow: 'f1', seq: 2, answer: true },
     ])
+  })
+
+  test('a danger confirm asks the host for its danger dialog', async () => {
+    const win = flowWindow(
+      [
+        step(1, {
+          kind: 'confirm',
+          title: 'Remove Ann?',
+          message: 'Ann stops seeing your groups.',
+          danger: true,
+        }),
+        DONE,
+      ],
+      [() => false]
+    )
+
+    await win.command('friends')
+
+    expect(win.dialogs[0]?.options).toMatchObject({ danger: true })
   })
 
   test('the prompt submits a blank field and a typed value; Cancel and a dismiss send null', async () => {

@@ -785,6 +785,7 @@ describe('/borrow', () => {
       kind: 'confirm',
       title: "Decline Bob's counter-offer for Team OpenAI?",
       message: 'The request closes. You can ask again with different terms.',
+      danger: true,
     })
     expect(posts(requests).map((post) => new URL(post.url).pathname)).toEqual([
       '/api/share-requests/req_1/decline',

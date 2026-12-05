@@ -418,7 +418,11 @@ describe('/friends → Friends', () => {
 
     await runCommand(ctx, ENV, fetchImpl, friends)
 
-    expect(shown[2]).toMatchObject({ kind: 'confirm', title: 'Remove Bob?' })
+    expect(shown[2]).toMatchObject({
+      kind: 'confirm',
+      title: 'Remove Bob?',
+      danger: true,
+    })
     expect(writes(requests)).toEqual([])
   })
 
@@ -523,6 +527,7 @@ describe('/friends → Groups', () => {
     expect(shown[3]).toMatchObject({
       kind: 'confirm',
       title: 'Leave Alpha team?',
+      danger: true,
     })
     expect(writes(requests)).toEqual(['DELETE /api/groups/g_1/members/u_alice'])
     expect(messages(toasts)).toEqual(['You left Alpha team.'])
@@ -543,7 +548,11 @@ describe('/friends → Groups', () => {
 
     await runCommand(ctx, ENV, fetchImpl, friends)
 
-    expect(shown[3]).toMatchObject({ kind: 'confirm', title: 'Remove Bob?' })
+    expect(shown[3]).toMatchObject({
+      kind: 'confirm',
+      title: 'Remove Bob?',
+      danger: true,
+    })
     expect(writes(requests)).toEqual(['DELETE /api/groups/g_1/members/u_bob'])
     expect(messages(toasts)).toEqual(['Removed Bob.'])
   })

@@ -202,6 +202,58 @@ describe('GUI flows: friends through the step protocol', () => {
   })
 })
 
+describe('GUI flows: a destructive confirm says so', () => {
+  test('removing a friend is a danger confirm', async () => {
+    const { fetchImpl } = server()
+    const { start, answer } = flowsFor(fetchImpl)
+
+    const menu = step(await start('friends'))
+    const list = step(await answer(menu.flow, menu.seq, FRIENDS))
+    const confirm = step(await answer(list.flow, list.seq, 0))
+
+    expect(confirm.step).toEqual({
+      kind: 'confirm',
+      title: 'Remove Bob?',
+      message:
+        'This revokes direct shares between you and @bob in both directions. Your balance with them stays.',
+      confirm: 'Remove friend',
+      danger: true,
+    })
+  })
+
+  test('recording a payment is not', async () => {
+    const { fetchImpl } = server((route) =>
+      route === 'GET /api/balances'
+        ? Response.json({
+            entries: [
+              {
+                counterparty: {
+                  type: 'user',
+                  id: carol.id,
+                  display_name: 'Carol',
+                },
+                net: { amount: '-1', currency: 'USD' },
+              },
+            ],
+          })
+        : undefined
+    )
+    const { start, answer } = flowsFor(fetchImpl)
+
+    const menu = step(await start('splitwise'))
+    const owed = step(await answer(menu.flow, menu.seq, 3))
+    const amount = step(await answer(owed.flow, owed.seq, 0))
+    const confirm = step(await answer(amount.flow, amount.seq, '1'))
+
+    expect(confirm.step).toMatchObject({
+      kind: 'confirm',
+      title: 'Settle up',
+      confirm: 'Record payment',
+    })
+    expect(confirm.step).not.toHaveProperty('danger')
+  })
+})
+
 describe('GUI flows: answers are checked', () => {
   test('a wrong seq, a wrong type or an index out of range is refused and the step stays', async () => {
     const { fetchImpl, requests } = server()
