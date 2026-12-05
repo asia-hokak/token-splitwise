@@ -709,6 +709,10 @@ paths:
       description: |
         Providers visible to you through friends and groups, with whether you may use them now.
         Visibility alone does not grant usage: `usable` is true only with an active share.
+        A provider gets one item per share of it that is usable now, so two usable shares of
+        one provider are two items, each with its own `share` and `remaining`; usable items come
+        first, newest share first. A provider with no usable share gets one item, as described
+        under `share`.
       parameters:
         - name: group_id
           in: query
@@ -1123,6 +1127,8 @@ paths:
                         owned_by: { type: string, description: Handle of the provider's owner. }
                         provider_display_name: { type: string, description: The provider's display name. }
                         own: { type: boolean, description: "true for your own provider, false for a share." }
+                        ends_at: { $ref: "#/components/schemas/Timestamp", description: "The share's end. Absent for your own provider." }
+                        usd_limit: { $ref: "#/components/schemas/PositiveMoney", description: "The share's USD cap. Absent for your own provider and for a share with no USD cap." }
                         capabilities:
                           type: object
                           description: |
@@ -1819,8 +1825,8 @@ components:
         owner: { $ref: "#/components/schemas/UserRef" }
         via: { $ref: "#/components/schemas/Grantee", description: "What makes it visible: with `group_id`, that group; otherwise the group of a group share, or your friendship with the owner (`type: user`, the owner's id) when a direct share or `friends` visibility makes it visible, or else a group in `visible_group_ids` you belong to." }
         usable: { type: boolean, description: True only when an active share covers you now. }
-        share: { $ref: "#/components/schemas/Share", description: "Your newest share on this provider that is not revoked or expired (in that group, with `group_id`), or an older one when only it is usable now. Absent when you hold none." }
-        remaining: { $ref: "#/components/schemas/Money", description: USD left on the share after `spent` and the reservations of requests in flight; never negative; absent when uncapped or not shared. }
+        share: { $ref: "#/components/schemas/Share", description: "With `usable`, the usable share this item is for. Otherwise your newest share on this provider that is not revoked or expired (in that group, with `group_id`). Absent when you hold none." }
+        remaining: { $ref: "#/components/schemas/Money", description: USD left on this item's share after `spent` and the reservations of requests in flight; never negative; absent when uncapped or not shared. }
         pending_request_id: { $ref: "#/components/schemas/Id", description: "Your newest open (`pending` or `countered`) request on this provider: with `group_id`, one made for that group; otherwise one for yourself before one for a group. Absent when you have none." }
     ShareRequestStatus:
       type: string

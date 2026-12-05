@@ -432,6 +432,10 @@ export interface paths {
         /**
          * @description Providers visible to you through friends and groups, with whether you may use them now.
          *     Visibility alone does not grant usage: `usable` is true only with an active share.
+         *     A provider gets one item per share of it that is usable now, so two usable shares of
+         *     one provider are two items, each with its own `share` and `remaining`; usable items come
+         *     first, newest share first. A provider with no usable share gets one item, as described
+         *     under `share`.
          */
         get: operations["listBorrowable"];
         put?: never;
@@ -1178,9 +1182,9 @@ export interface components {
             via: components["schemas"]["Grantee"];
             /** @description True only when an active share covers you now. */
             usable: boolean;
-            /** @description Your newest share on this provider that is not revoked or expired (in that group, with `group_id`), or an older one when only it is usable now. Absent when you hold none. */
+            /** @description With `usable`, the usable share this item is for. Otherwise your newest share on this provider that is not revoked or expired (in that group, with `group_id`). Absent when you hold none. */
             share?: components["schemas"]["Share"];
-            /** @description USD left on the share after `spent` and the reservations of requests in flight; never negative; absent when uncapped or not shared. */
+            /** @description USD left on this item's share after `spent` and the reservations of requests in flight; never negative; absent when uncapped or not shared. */
             remaining?: components["schemas"]["Money"];
             /** @description Your newest open (`pending` or `countered`) request on this provider: with `group_id`, one made for that group; otherwise one for yourself before one for a group. Absent when you have none. */
             pending_request_id?: components["schemas"]["Id"];
@@ -2926,6 +2930,10 @@ export interface operations {
                             provider_display_name: string;
                             /** @description true for your own provider, false for a share. */
                             own: boolean;
+                            /** @description The share's end. Absent for your own provider. */
+                            ends_at?: components["schemas"]["Timestamp"];
+                            /** @description The share's USD cap. Absent for your own provider and for a share with no USD cap. */
+                            usd_limit?: components["schemas"]["PositiveMoney"];
                             /**
                              * @description What the model accepts, from the server's built-in table of known models.
                              *     Absent when the table does not know the model; a client then uses its own
