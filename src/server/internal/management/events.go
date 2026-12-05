@@ -183,8 +183,18 @@ func (h *eventHub) listenOnce(ctx context.Context, connected func()) error {
 }
 
 // LISTEN needs a connection of its own: a pooled one would be handed to other queries.
+// The pool's AfterConnect does not run for it, so it is called here.
 func listenConn(ctx context.Context, pool *pgxpool.Pool) (*pgx.Conn, error) {
-	return pgx.ConnectConfig(ctx, pool.Config().ConnConfig)
+	cfg := pool.Config()
+	conn, err := pgx.ConnectConfig(ctx, cfg.ConnConfig)
+	if err != nil || cfg.AfterConnect == nil {
+		return conn, err
+	}
+	if err := cfg.AfterConnect(ctx, conn); err != nil {
+		conn.Close(context.WithoutCancel(ctx))
+		return nil, err
+	}
+	return conn, nil
 }
 
 func (h *eventHub) route() api.Route {
