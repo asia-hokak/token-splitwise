@@ -81,8 +81,8 @@ const TOO_MANY =
 const STOPPED = 'Token Splitwise stopped. Run the command again.'
 const DETAIL_SEPARATOR = ' · '
 
-// Rejects the open dialog and aborts the requests of a cancelled or expired flow, so the flow
-// unwinds; never shown.
+// Rejects the open dialog and aborts the reads of a cancelled or expired flow, so the flow
+// unwinds; never shown. A write already sent runs to its result toast.
 const CLOSED = new Error('flow closed')
 
 type Run = (ui: Ui, client: ApiClient) => Promise<unknown>
@@ -125,7 +125,7 @@ export interface Flows {
  * Runs the TUI's flows unchanged for the desktop window: each dialog becomes a Step the window
  * answers by seq, and the session token and every option value stay in this process. The API key
  * does not: OpenCode's provider list, which the window loads, carries it in the provider settings.
- * A toast raised after its flow ended, such as the result of a write that landed anyway, goes to
+ * A toast raised after its flow ended, such as the result of a write still in flight, goes to
  * `onLateToast`.
  */
 export function createFlows(
@@ -298,21 +298,27 @@ export function createFlows(
     if (config.sessionToken === undefined)
       return toast(ui, `${NO_SESSION} ${IN_TUI}`, 'warning')
     const abortable = (input: RequestInfo | URL, init?: RequestInit) =>
-      fetchImpl(input, {
-        ...init,
-        signal: init?.signal
-          ? AbortSignal.any([init.signal, flow.stop.signal])
-          : flow.stop.signal,
-      })
+      fetchImpl(
+        input,
+        isRead(input, init)
+          ? {
+              ...init,
+              signal: init?.signal
+                ? AbortSignal.any([init.signal, flow.stop.signal])
+                : flow.stop.signal,
+            }
+          : init
+      )
     const send = serverFetch(
       config.apiBaseUrl,
       abortable as unknown as typeof fetch
     )
-    // serverFetch reports the abort as an unreachable server; it is only the flow ending.
+    // serverFetch reports the abort as an unreachable server; it is only the flow ending. A write
+    // is never aborted, so its failure is real and reaches the user.
     const guarded = async (input: RequestInfo | URL, init?: RequestInit) => {
       if (flow.stop.signal.aborted) throw CLOSED
       return send(input, init).catch((error: unknown) => {
-        throw flow.stop.signal.aborted ? CLOSED : error
+        throw flow.stop.signal.aborted && isRead(input, init) ? CLOSED : error
       })
     }
     const client = createApiClient(config, guarded as unknown as typeof fetch)
@@ -383,6 +389,13 @@ export function createFlows(
       for (const flow of [...live.values()]) end(flow)
     },
   }
+}
+
+// openapi-fetch passes a Request, so the method is on it rather than on init.
+function isRead(input: RequestInfo | URL, init?: RequestInit): boolean {
+  const method =
+    init?.method ?? (input instanceof Request ? input.method : 'GET')
+  return ['GET', 'HEAD'].includes(method.toUpperCase())
 }
 
 function notice(message: string): FlowToast {
