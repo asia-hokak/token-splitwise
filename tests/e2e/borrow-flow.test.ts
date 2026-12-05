@@ -237,16 +237,105 @@ describe.skipIf(!BASE)("borrow flow", () => {
   );
 
   test(
-    "/borrow carries the newest of two usable shares, and the older once the newest is revoked",
+    "/borrow lists each of two usable shares, newest first, and only the older once the newest is revoked",
     async () => {
       const p = await friendsPair();
       const { provider } = await createMockProvider(p.lender, [CHAT_MODEL]);
       const older = await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL] });
       const newer = await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL] });
-      expect(await borrowRows(p.borrower, provider.id)).toEqual([{ usable: true, shareId: newer.id }]);
+      expect(await borrowRows(p.borrower, provider.id)).toEqual([
+        { usable: true, shareId: newer.id },
+        { usable: true, shareId: older.id },
+      ]);
 
       must(await call("POST", `/shares/${newer.id}/revoke`, { session: p.lender.session }), 200, "revoke the newer share");
       expect(await borrowRows(p.borrower, provider.id)).toEqual([{ usable: true, shareId: older.id }]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/borrow gives each usable share of one provider its own remaining",
+    async () => {
+      const p = await friendsPair();
+      const { provider } = await createMockProvider(p.lender, [CHAT_MODEL]);
+      const older = await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL], usd_limit: usd(2n * LIMIT) });
+      const newer = await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL], usd_limit: usd(3n * LIMIT) });
+      const rows = (await listed(p.borrower, "/borrow")).filter((b) => b.provider.id === provider.id);
+      expect(rows.map((b) => [b.share?.id, b.remaining])).toEqual([
+        [newer.id, usd(3n * LIMIT)],
+        [older.id, usd(2n * LIMIT)],
+      ]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/borrow lists usable items before a newer provider you hold no share on",
+    async () => {
+      const p = await friendsPair();
+      const { share } = await lend(p, [CHAT_MODEL], { models: [CHAT_MODEL] });
+      const { provider: unshared } = await createMockProvider(p.lender, [CHAT_MODEL]);
+      const rows = (await listed(p.borrower, "/borrow")).map((b) => ({ usable: b.usable, shareId: b.share?.id, providerId: b.provider.id }));
+      expect(rows).toEqual([
+        { usable: true, shareId: share.id, providerId: share.provider.id },
+        { usable: false, shareId: undefined, providerId: unshared.id },
+      ]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/borrow pages per item: limit=1 walks each usable share and the unshared provider once",
+    async () => {
+      const p = await friendsPair();
+      const { provider } = await createMockProvider(p.lender, [CHAT_MODEL]);
+      const older = await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL] });
+      const newer = await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL] });
+      const { provider: unshared } = await createMockProvider(p.lender, [CHAT_MODEL]);
+      const walked: (string | undefined)[][] = [];
+      let cursor: string | null = null;
+      do {
+        const query: string = cursor === null ? "/borrow?limit=1" : `/borrow?limit=1&cursor=${encodeURIComponent(cursor)}`;
+        const page = must(await call("GET", query, { session: p.borrower.session }), 200, `GET ${query}`);
+        expect(page.items).toHaveLength(1);
+        walked.push([page.items[0].provider.id, page.items[0].share?.id]);
+        cursor = page.next_cursor;
+      } while (cursor !== null && walked.length < 5);
+      expect(walked).toEqual([
+        [provider.id, newer.id],
+        [provider.id, older.id],
+        [unshared.id, undefined],
+      ]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "/v1/models gives each share's models its ends_at and usd_limit, usd_limit only when capped, neither for your own provider",
+    async () => {
+      const p = await friendsPair();
+      const { provider } = await createMockProvider(p.lender, [CHAT_MODEL]);
+      const hour = Math.floor(Date.now() / 1000) * 1000 + 3_600_000;
+      const cappedEnd = new Date(hour).toISOString();
+      const uncappedEnd = new Date(hour + 3_600_000).toISOString();
+      const capped = await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL], ends_at: cappedEnd, usd_limit: usd(LIMIT / 2n) });
+      const uncapped = await createShare(p.lender, provider.id, p.borrower, { models: [CHAT_MODEL], ends_at: uncappedEnd });
+
+      const borrowed = must(await call("GET", "/v1/models", { key: p.borrower.key }), 200, "borrower GET /v1/models").data;
+      const byId = new Map(borrowed.map((m: { id: string }) => [m.id, m]));
+      const cappedModel = byId.get(`${capped.id}/${CHAT_MODEL}`);
+      const uncappedModel = byId.get(`${uncapped.id}/${CHAT_MODEL}`);
+      expect(Date.parse(cappedModel?.ends_at)).toBe(Date.parse(cappedEnd));
+      expect(cappedModel?.usd_limit).toEqual(usd(LIMIT / 2n));
+      expect(Date.parse(uncappedModel?.ends_at)).toBe(Date.parse(uncappedEnd));
+      expect(uncappedModel).not.toHaveProperty("usd_limit");
+
+      const own = must(await call("GET", "/v1/models", { key: p.lender.key }), 200, "lender GET /v1/models").data;
+      const ownModel = own.find((m: { id: string }) => m.id === `${provider.id}/${CHAT_MODEL}`);
+      expect(ownModel).toMatchObject({ own: true });
+      expect(ownModel).not.toHaveProperty("ends_at");
+      expect(ownModel).not.toHaveProperty("usd_limit");
     },
     TEST_TIMEOUT_MS,
   );
