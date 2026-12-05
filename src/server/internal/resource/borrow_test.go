@@ -302,6 +302,21 @@ func TestShareRequestFlows(t *testing.T) {
 	})
 }
 
+func describe(items []borrowable) []string {
+	var out []string
+	for _, b := range items {
+		s := b.Provider.ID + " usable=" + fmt.Sprint(b.Usable) + " via=" + b.Via.Type
+		if b.Share != nil {
+			s += " share=" + b.Share.ID
+		}
+		if b.Remaining != nil {
+			s += " remaining=" + b.Remaining.String()
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
 func TestBorrowListsEachUsableShare(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
@@ -322,20 +337,6 @@ func TestBorrowListsEachUsableShare(t *testing.T) {
 	ask := f.share(alice, askOnly.ID, toUser(bob), approvalAsk, f.terms())
 	laterAsk := f.share(alice, twins.ID, toUser(bob), approvalAsk, f.terms())
 
-	describe := func(items []borrowable) []string {
-		var out []string
-		for _, b := range items {
-			s := b.Provider.ID + " usable=" + fmt.Sprint(b.Usable) + " via=" + b.Via.Type
-			if b.Share != nil {
-				s += " share=" + b.Share.ID
-			}
-			if b.Remaining != nil {
-				s += " remaining=" + b.Remaining.String()
-			}
-			out = append(out, s)
-		}
-		return out
-	}
 	want := []string{
 		twins.ID + " usable=true via=user share=" + newer.ID,
 		twins.ID + " usable=true via=group share=" + viaGroup.ID,
@@ -383,15 +384,16 @@ func TestBorrowListsEachUsableShare(t *testing.T) {
 	carol, dave := f.user("carol"), f.user("dave")
 	f.befriend(carol, dave)
 	theirs := f.share(carol, f.provider(carol, visibilityPrivate).ID, toUser(dave), approvalAuto, f.terms())
-	rest := describe(all[4:])
-	for name, cursor := range map[string]string{"another user's share": theirs.ID, "an unknown id": "01ffffff-ffff-7fff-bfff-ffffffffffff"} {
+	hidden := f.provider(carol, visibilityPrivate)
+	for name, cursor := range map[string]string{"another user's share": theirs.ID, "a provider bob cannot see": hidden.ID,
+		"an unknown id": "01ffffff-ffff-7fff-bfff-ffffffffffff"} {
 		page, err := f.s.borrow(f.ctx, bob, "", 100, cursor)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := describe(page); !slices.Equal(got, rest) {
-			t.Fatalf("cursor of %s =\n%s\nwant only the items that are not usable\n%s", name,
-				strings.Join(got, "\n"), strings.Join(rest, "\n"))
+		if got := describe(page); !slices.Equal(got, want) {
+			t.Fatalf("cursor of %s, newer than every item =\n%s\nwant every item, as for an unknown id\n%s", name,
+				strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
 	}
 
@@ -408,5 +410,68 @@ func TestBorrowListsEachUsableShare(t *testing.T) {
 	}
 	if got := describe(ended); !slices.Equal(got, want) {
 		t.Fatalf("after every share's end =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestBorrowCursorAfterLeavingItsGroup(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	g := f.group("g", alice, bob)
+	direct := f.provider(alice, visibilityPrivate)
+	grouped := f.provider(alice, visibilityPrivate)
+	directShare := f.share(alice, direct.ID, toUser(bob), approvalAuto, f.terms())
+	groupShare := f.share(alice, grouped.ID, toGroup(g), approvalAuto, f.terms())
+	later := f.provider(alice, visibilityFriends)
+
+	first, err := f.s.borrow(f.ctx, bob, "", 1, "")
+	if err != nil || len(first) != 2 || first[0].Share == nil || first[0].Share.ID != groupShare.ID {
+		t.Fatalf("first page = %v, %v; want the group share's item first", describe(first), err)
+	}
+	f.exec(`DELETE FROM group_members WHERE group_id = $1 AND user_id = $2`, g, bob)
+
+	want := []string{
+		direct.ID + " usable=true via=user share=" + directShare.ID,
+		later.ID + " usable=false via=user",
+	}
+	fresh, err := f.s.borrow(f.ctx, bob, "", 100, "")
+	if err != nil || !slices.Equal(describe(fresh), want) {
+		t.Fatalf("fresh first page = %v, %v; want %v", describe(fresh), err, want)
+	}
+	next, err := f.s.borrow(f.ctx, bob, "", 100, borrowableOf(first[0]).cursor())
+	if err != nil || !slices.Equal(describe(next), want) {
+		t.Fatalf("page after the group share's cursor = %v, %v; want %v", describe(next), err, want)
+	}
+}
+
+func TestBorrowCursorOfAProviderThatTurnsInvisible(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	shared := f.provider(alice, visibilityPrivate)
+	f.share(alice, shared.ID, toUser(bob), approvalAuto, f.terms())
+	f.provider(alice, visibilityFriends)
+	f.provider(alice, visibilityFriends)
+	hidden := f.provider(alice, visibilityFriends)
+
+	first, err := f.s.borrow(f.ctx, bob, "", 2, "")
+	if err != nil || len(first) != 3 || first[1].Provider.ID != hidden.ID {
+		t.Fatalf("first page = %v, %v; want the newest provider without a share second", describe(first), err)
+	}
+	f.exec(`UPDATE providers SET visibility = 'private' WHERE id = $1`, hidden.ID)
+
+	fresh, err := f.s.borrow(f.ctx, bob, "", 100, "")
+	if err != nil || len(fresh) != 3 {
+		t.Fatalf("fresh first page = %v, %v; want 3 items", describe(fresh), err)
+	}
+	next, err := f.s.borrow(f.ctx, bob, "", 100, borrowableOf(first[1]).cursor())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := append(describe(first[:2]), describe(next)...)
+	for _, item := range describe(fresh) {
+		if !slices.Contains(seen, item) {
+			t.Fatalf("item %s skipped: first page %v, next page %v", item, describe(first[:2]), describe(next))
+		}
 	}
 }
