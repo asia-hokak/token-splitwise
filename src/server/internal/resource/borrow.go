@@ -40,36 +40,57 @@ type borrowable struct {
 const usableShare = `cs.status IN ('active', 'scheduled') AND cs.approval_mode = 'auto'
 	AND cs.starts_at <= $5 AND $5 < cs.ends_at AND (cs.grantee_group_id IS NOT NULL OR v.friends)`
 
+// member, covering and visible restate visibleProvider and coveringShare as branches the indexes can serve;
+// change them together. The page is cut before the per-row joins so those run for $4 rows only.
 // Only a provider the caller sees is a provider cursor; any other id pages as a share cursor, whatever
 // membership changed since, so the page reveals nothing about ids the caller cannot see.
-const borrowSQL = `WITH visible AS (
-		SELECT p.id, EXISTS (SELECT 1 FROM friendships f
-			WHERE f.user_a = least(p.owner_id, $1::uuid) AND f.user_b = greatest(p.owner_id, $1::uuid)) AS friends
-		FROM providers p WHERE ` + visibleProvider + `
-	), usable AS (
-		SELECT cs.provider_id, cs.id FROM shares cs JOIN visible v ON v.id = cs.provider_id
-		WHERE ` + coveringShare + ` AND ` + usableShare + `
-	), item AS (
-		SELECT provider_id, id AS key, id AS share_id, true AS usable FROM usable
+const borrowSQL = `WITH member AS (
+		SELECT gm.group_id FROM group_members gm WHERE gm.user_id = $1 AND ($2::uuid IS NULL OR gm.group_id = $2)
+	), covering AS (
+		SELECT cs.id, cs.provider_id, cs.grantee_group_id, cs.status, cs.approval_mode, cs.starts_at, cs.ends_at
+		FROM shares cs WHERE $2::uuid IS NULL AND cs.grantee_user_id = $1 AND cs.status NOT IN ('revoked', 'expired')
 		UNION ALL
-		SELECT v.id, v.id, (SELECT cs.id FROM shares cs WHERE cs.provider_id = v.id AND ` + coveringShare + `
-			ORDER BY cs.id DESC LIMIT 1), false
-		FROM visible v WHERE NOT EXISTS (SELECT 1 FROM usable u WHERE u.provider_id = v.id)
+		SELECT cs.id, cs.provider_id, cs.grantee_group_id, cs.status, cs.approval_mode, cs.starts_at, cs.ends_at
+		FROM member m JOIN shares cs ON cs.grantee_group_id = m.group_id WHERE cs.status NOT IN ('revoked', 'expired')
+	), friend AS (
+		SELECT CASE WHEN f.user_a = $1::uuid THEN f.user_b ELSE f.user_a END AS id FROM friendships f
+		WHERE f.user_a = $1 OR f.user_b = $1
+	), visible AS (
+		SELECT p.id, p.owner_id IN (SELECT id FROM friend) AS friends
+		FROM providers p WHERE p.deleted_at IS NULL AND p.owner_id <> $1 AND p.id IN (
+			SELECT fp.id FROM friend JOIN providers fp ON fp.owner_id = friend.id
+			WHERE $2::uuid IS NULL AND fp.visibility = 'friends'
+			UNION ALL
+			SELECT gp.id FROM member m JOIN provider_visible_groups v ON v.group_id = m.group_id
+				JOIN providers gp ON gp.id = v.provider_id WHERE gp.visibility = 'groups'
+			UNION ALL
+			SELECT provider_id FROM covering)
+	), usable AS (
+		SELECT cs.provider_id, cs.id, v.friends FROM covering cs JOIN visible v ON v.id = cs.provider_id
+		WHERE ` + usableShare + `
+	), latest AS (
+		SELECT DISTINCT ON (provider_id) provider_id, id FROM covering ORDER BY provider_id, id DESC
+	), item AS (
+		SELECT provider_id, id AS key, id AS share_id, true AS usable, friends FROM usable
+		UNION ALL
+		SELECT v.id, v.id, l.id, false, v.friends FROM visible v LEFT JOIN latest l ON l.provider_id = v.id
+		WHERE NOT EXISTS (SELECT 1 FROM usable u WHERE u.provider_id = v.id)
+	), page AS (
+		SELECT * FROM item i WHERE $3::uuid IS NULL OR CASE WHEN EXISTS (SELECT 1 FROM visible cv WHERE cv.id = $3)
+			THEN NOT i.usable AND i.key < $3 ELSE i.key < $3 OR NOT i.usable END
+		ORDER BY i.usable DESC, i.key DESC LIMIT $4
 	)
 	SELECT p.id::text, p.kind, p.display_name, o.id::text, o.handle, o.display_name,
 		ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id ORDER BY m.model),
-		v.friends, p.visibility = 'friends', COALESCE(vg.id::text, ''), COALESCE(vg.name, ''),
+		i.friends, p.visibility = 'friends', COALESCE(vg.id::text, ''), COALESCE(vg.name, ''),
 		i.usable, COALESCE(i.share_id::text, '')
-	FROM item i JOIN visible v ON v.id = i.provider_id JOIN providers p ON p.id = i.provider_id
-	JOIN users o ON o.id = p.owner_id
+	FROM page i JOIN providers p ON p.id = i.provider_id JOIN users o ON o.id = p.owner_id
 	LEFT JOIN LATERAL (SELECT g.id, g.name FROM provider_visible_groups vgs
 		JOIN group_members gm ON gm.group_id = vgs.group_id AND gm.user_id = $1
 		JOIN groups g ON g.id = vgs.group_id
 		WHERE vgs.provider_id = p.id AND p.visibility = 'groups'
 		ORDER BY g.id LIMIT 1) vg ON true
-	WHERE $3::uuid IS NULL OR CASE WHEN EXISTS (SELECT 1 FROM visible cv WHERE cv.id = $3)
-		THEN NOT i.usable AND i.key < $3 ELSE i.key < $3 OR NOT i.usable END
-	ORDER BY i.usable DESC, i.key DESC LIMIT $4`
+	ORDER BY i.usable DESC, i.key DESC`
 
 func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int, cursor string) ([]borrowable, error) {
 	var group any
