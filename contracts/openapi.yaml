@@ -1123,6 +1123,17 @@ paths:
                       required: [id, object, owned_by, provider_display_name, own]
                       properties:
                         id: { type: string, examples: ["01JD.../claude-sonnet-4-5"] }
+                        api:
+                          type: string
+                          enum: [chat_completions, responses]
+                          description: |
+                            The endpoint that carries the client's own format to this model.
+                            `responses`: the upstream speaks the Responses API, and POST
+                            /v1/responses forwards the client's body to it unchanged; OpenCode's
+                            plugin declares such a model on its Responses package.
+                            `chat_completions`: use POST /v1/chat/completions. Every model also
+                            takes /v1/chat/completions, translated where the upstream needs it.
+                            A client treats an absent `api` as `chat_completions`.
                         object: { type: string, const: model }
                         owned_by: { type: string, description: Handle of the provider's owner. }
                         provider_display_name: { type: string, description: The provider's display name. }
@@ -1239,6 +1250,83 @@ paths:
       responses:
         "200":
           description: Upstream response, normalised to the OpenAI shape.
+          content:
+            application/json:
+              schema: { type: object }
+            text/event-stream:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/LimitExhausted" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "502": { $ref: "#/components/responses/UpstreamError" }
+  /v1/responses:
+    servers: [{ url: "http://localhost:8080" }]
+    post:
+      tags: [proxy]
+      operationId: proxyResponses
+      security: [{ proxyKey: [] }]
+      description: |
+        The OpenAI Responses API, passed through. Only for a model whose `api` in /v1/models is
+        `responses`; any other model → 400 `validation_failed` on `model`. `model` is an id from
+        /v1/models, as for /v1/chat/completions.
+        The server forwards the client's body to the upstream's Responses endpoint unchanged,
+        so a conversation's history, tool calls and results, and encrypted reasoning and
+        compaction items reach the upstream exactly as the client sent them. The only changes:
+        `model` becomes the upstream model; `max_output_tokens` is replaced by the output cap as
+        `max_tokens` is for /v1/chat/completions, and removed for `chatgpt_codex`, which rejects
+        any output limit; `store` absent becomes `false`; `prompt_cache_key` is replaced by a
+        hash of it with the caller's id, so callers never share or probe each other's cache;
+        `metadata` and `safety_identifier` are removed. The request carries only the server's
+        own headers (auth, and for `chatgpt_codex` the ones its backend needs, including
+        `chatgpt-account-id`); none of the client's headers are forwarded.
+        A request that would reach the lender's account state beyond one stateless call is
+        400 `validation_failed`, with `param` naming the field: `previous_response_id`,
+        `conversation`, `background`, `prompt`, `user`, `store: true`; an `include` value other
+        than `reasoning.encrypted_content` or `message.output_text.logprobs`; a tool whose
+        `type` is not `function` or `custom`, or a `tool_choice` naming one; an input item of
+        type `item_reference`, a content part with a `file_id`, or an `image_url` or `file_url`
+        that is not https or a `data:` URL. `chatgpt_codex` also needs `stream: true`; `stream`
+        false or absent there is 400 `validation_failed`. Nothing else is refused: item ids,
+        `reasoning` items with or without `encrypted_content`, and every other field go through.
+        The upstream's response body or SSE events are returned as they are. Usage is read from
+        the response's `usage` (`response.completed` when streaming) and priced as for
+        /v1/chat/completions. Admission, limits and reservations, rate limits, the in-flight
+        caps, timeouts, cancellation on revoke, expiry, exhaustion or leaving a group,
+        unresolved usage, at-most-once sending, and `x-should-retry` all work as for
+        /v1/chat/completions; an upstream error status is 502 `upstream_error` (or the
+        credential and rate-limit codes listed there), never the upstream's own body.
+        A started stream the server stops ends with
+        `event: error` and `data: {"type": "error", "code": <code>, "message": <text>, "param": null}`,
+        with the same codes as /v1/chat/completions.
+        Prompt and response bodies are not persisted or logged, as for /v1/chat/completions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, input]
+              additionalProperties: true
+              properties:
+                model:
+                  type: string
+                  minLength: 1
+                  maxLength: 193
+                  description: "`<share_or_provider_id>/<model>`: an Id (≤64) plus a model name (≤128)."
+                input:
+                  oneOf:
+                    - { type: string, minLength: 1 }
+                    - { type: array, maxItems: 10000, items: { type: object } }
+                  description: At most 10000 input items; more is 400 `validation_failed`.
+                stream: { type: boolean }
+                store: { type: boolean, const: false }
+                max_output_tokens: { type: integer, minimum: 1, maximum: 1000000 }
+      responses:
+        "200":
+          description: The upstream's Responses API response, as it sent it.
           content:
             application/json:
               schema: { type: object }
@@ -1584,9 +1672,9 @@ components:
         - `chatgpt_codex`: ChatGPT through the Codex backend. `credential_type` must be `oauth`,
           with `credential_expires_at` and `credential_account_id`. The server calls the
           Responses API at `{base_url}/responses`, default `base_url`
-          `https://chatgpt.com/backend-api/codex`, and translates it to and from chat
-          completions. It never sends an output limit upstream, so a share of such a provider
-          cannot set `max_output_tokens`.
+          `https://chatgpt.com/backend-api/codex`: POST /v1/responses forwards to it unchanged,
+          and /v1/chat/completions is translated to and from it. It never sends an output limit
+          upstream, so a share of such a provider cannot set `max_output_tokens`.
         - `opencode_go`: OpenCode Go. `credential_type` must be `api_key` (a Go key; an
           OpenCode account sign-in is not accepted). One base serves several wire APIs, chosen
           per model by `wire_apis`. `base_url` is always `https://opencode.ai/inference/go`.

@@ -96,6 +96,7 @@ const PASSWORD = text(PASSWORD_KEYS[0]);
 const LAST_EVENT_ID: Values = { at: [hex(64)] };
 
 const SKIPPED: [RegExp, string][] = [
+  [/^proxyResponses body:/, "POST /v1/responses is new in the contract; its server change adds these cases and removes this entry"],
   [/ path:\w+ pattern$/, "out-of-range path ids are in tests/security/input-validation.test.ts; an in-range unknown id only reaches 404"],
   [/ (body|query):[\w.]*(_id|_ids\[\]|\.id) pattern$/, "must name an existing object, and the server picks its id length"],
   [/^(updateShare|createShareRequest|counterShareRequest) body:(terms\.)?usd_limit\.amount pattern$/, "the same PositiveMoney schema as createShare"],

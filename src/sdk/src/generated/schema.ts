@@ -796,6 +796,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/responses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description The OpenAI Responses API, passed through. Only for a model whose `api` in /v1/models is
+         *     `responses`; any other model → 400 `validation_failed` on `model`. `model` is an id from
+         *     /v1/models, as for /v1/chat/completions.
+         *     The server forwards the client's body to the upstream's Responses endpoint unchanged,
+         *     so a conversation's history, tool calls and results, and encrypted reasoning and
+         *     compaction items reach the upstream exactly as the client sent them. The only changes:
+         *     `model` becomes the upstream model; `max_output_tokens` is replaced by the output cap as
+         *     `max_tokens` is for /v1/chat/completions, and removed for `chatgpt_codex`, which rejects
+         *     any output limit; `store` absent becomes `false`; `prompt_cache_key` is replaced by a
+         *     hash of it with the caller's id, so callers never share or probe each other's cache;
+         *     `metadata` and `safety_identifier` are removed. The request carries only the server's
+         *     own headers (auth, and for `chatgpt_codex` the ones its backend needs, including
+         *     `chatgpt-account-id`); none of the client's headers are forwarded.
+         *     A request that would reach the lender's account state beyond one stateless call is
+         *     400 `validation_failed`, with `param` naming the field: `previous_response_id`,
+         *     `conversation`, `background`, `prompt`, `user`, `store: true`; an `include` value other
+         *     than `reasoning.encrypted_content` or `message.output_text.logprobs`; a tool whose
+         *     `type` is not `function` or `custom`, or a `tool_choice` naming one; an input item of
+         *     type `item_reference`, a content part with a `file_id`, or an `image_url` or `file_url`
+         *     that is not https or a `data:` URL. `chatgpt_codex` also needs `stream: true`; `stream`
+         *     false or absent there is 400 `validation_failed`. Nothing else is refused: item ids,
+         *     `reasoning` items with or without `encrypted_content`, and every other field go through.
+         *     The upstream's response body or SSE events are returned as they are. Usage is read from
+         *     the response's `usage` (`response.completed` when streaming) and priced as for
+         *     /v1/chat/completions. Admission, limits and reservations, rate limits, the in-flight
+         *     caps, timeouts, cancellation on revoke, expiry, exhaustion or leaving a group,
+         *     unresolved usage, at-most-once sending, and `x-should-retry` all work as for
+         *     /v1/chat/completions; an upstream error status is 502 `upstream_error` (or the
+         *     credential and rate-limit codes listed there), never the upstream's own body.
+         *     A started stream the server stops ends with
+         *     `event: error` and `data: {"type": "error", "code": <code>, "message": <text>, "param": null}`,
+         *     with the same codes as /v1/chat/completions.
+         *     Prompt and response bodies are not persisted or logged, as for /v1/chat/completions.
+         */
+        post: operations["proxyResponses"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -974,9 +1025,9 @@ export interface components {
          *     - `chatgpt_codex`: ChatGPT through the Codex backend. `credential_type` must be `oauth`,
          *       with `credential_expires_at` and `credential_account_id`. The server calls the
          *       Responses API at `{base_url}/responses`, default `base_url`
-         *       `https://chatgpt.com/backend-api/codex`, and translates it to and from chat
-         *       completions. It never sends an output limit upstream, so a share of such a provider
-         *       cannot set `max_output_tokens`.
+         *       `https://chatgpt.com/backend-api/codex`: POST /v1/responses forwards to it unchanged,
+         *       and /v1/chat/completions is translated to and from it. It never sends an output limit
+         *       upstream, so a share of such a provider cannot set `max_output_tokens`.
          *     - `opencode_go`: OpenCode Go. `credential_type` must be `api_key` (a Go key; an
          *       OpenCode account sign-in is not accepted). One base serves several wire APIs, chosen
          *       per model by `wire_apis`. `base_url` is always `https://opencode.ai/inference/go`.
@@ -2931,6 +2982,17 @@ export interface operations {
                         data: {
                             /** @example 01JD.../claude-sonnet-4-5 */
                             id: string;
+                            /**
+                             * @description The endpoint that carries the client's own format to this model.
+                             *     `responses`: the upstream speaks the Responses API, and POST
+                             *     /v1/responses forwards the client's body to it unchanged; OpenCode's
+                             *     plugin declares such a model on its Responses package.
+                             *     `chat_completions`: use POST /v1/chat/completions. Every model also
+                             *     takes /v1/chat/completions, translated where the upstream needs it.
+                             *     A client treats an absent `api` as `chat_completions`.
+                             * @enum {string}
+                             */
+                            api?: "chat_completions" | "responses";
                             /** @constant */
                             object: "model";
                             /** @description Handle of the provider's owner. */
@@ -2988,6 +3050,49 @@ export interface operations {
         };
         responses: {
             /** @description Upstream response, normalised to the OpenAI shape. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                    "text/event-stream": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            402: components["responses"]["LimitExhausted"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            502: components["responses"]["UpstreamError"];
+        };
+    };
+    proxyResponses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description `<share_or_provider_id>/<model>`: an Id (≤64) plus a model name (≤128). */
+                    model: string;
+                    /** @description At most 10000 input items; more is 400 `validation_failed`. */
+                    input: string | Record<string, never>[];
+                    stream?: boolean;
+                    /** @constant */
+                    store?: false;
+                    max_output_tokens?: number;
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description The upstream's Responses API response, as it sent it. */
             200: {
                 headers: {
                     [name: string]: unknown;
