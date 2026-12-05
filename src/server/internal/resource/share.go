@@ -560,8 +560,9 @@ func (s *Service) changeShareState(ctx context.Context, lenderID, id, action str
 		if _, err := tx.Exec(ctx, `UPDATE shares SET status = $2, updated_at = $3 WHERE id = $1`, id, status, now); err != nil {
 			return fmt.Errorf("resource: change share state: %w", err)
 		}
-		return notifyGrantees(ctx, tx, partiesOf(cur), "share_changed", title,
-			fmt.Sprintf("%s %s your share of %s.", cur.Lender.DisplayName, did, cur.Provider.DisplayName))
+		return notifyGranteesNamingEnd(ctx, tx, partiesOf(cur), "share_changed", title, func(until string) string {
+			return fmt.Sprintf("%s %s your share of %s%s.", cur.Lender.DisplayName, did, cur.Provider.DisplayName, until)
+		})
 	})
 	if err != nil {
 		return share{}, err
@@ -631,6 +632,42 @@ func notifyGrantees(ctx context.Context, q storage.Querier, p shareParties, kind
 		return err
 	}
 	return notifyUsers(ctx, q, users, p.id, kind, title, body+inGroup(p.groupName))
+}
+
+// notifyGranteesNamingEnd tells each grantee user who holds another live share of the same
+// provider from the same lender which share this is: until is then " until <ends_at>", else "".
+func notifyGranteesNamingEnd(ctx context.Context, q storage.Querier, p shareParties, kind, title string, body func(until string) string) error {
+	users, err := granteeUsers(ctx, q, p)
+	if err != nil || len(users) == 0 {
+		return err
+	}
+	rows, err := q.Query(ctx, `SELECT x.id, s.ends_at FROM shares s, unnest($2::text[]) AS x(id)
+		WHERE s.id = $1 AND EXISTS (SELECT 1 FROM shares t
+			WHERE t.provider_id = s.provider_id AND t.lender_id = s.lender_id AND t.id <> s.id
+				AND t.status NOT IN ('revoked', 'expired')
+				AND (t.grantee_user_id = x.id::uuid
+					OR t.grantee_group_id IN (SELECT m.group_id FROM group_members m WHERE m.user_id = x.id::uuid)))`,
+		p.id, users)
+	if err != nil {
+		return fmt.Errorf("resource: find twin shares: %w", err)
+	}
+	until := map[string]string{}
+	var (
+		user string
+		end  time.Time
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&user, &end}, func() error {
+		until[user] = " until " + end.UTC().Format(noticeTime)
+		return nil
+	}); err != nil {
+		return fmt.Errorf("resource: find twin shares: %w", err)
+	}
+	for _, u := range users {
+		if err := notifyUsers(ctx, q, []string{u}, p.id, kind, title, body(until[u])+inGroup(p.groupName)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const partiesSQL = `s.id::text, s.lender_id::text, COALESCE(s.grantee_user_id::text, ''),

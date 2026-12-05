@@ -297,10 +297,6 @@ func notifyLenderAndGrantees(ctx context.Context, q storage.Querier, p sharePart
 	if err := q.QueryRow(ctx, `SELECT `+shareNamesSQL+` FROM shares s WHERE s.id = $1`, p.id).Scan(p.names()...); err != nil {
 		return fmt.Errorf("resource: read share names: %w", err)
 	}
-	users, err := granteeUsers(ctx, q, p)
-	if err != nil {
-		return err
-	}
 	lenderBody := fmt.Sprintf("%s's share of your %s %s.", p.userName, p.providerName, event)
 	if p.user == "" {
 		lenderBody = fmt.Sprintf("The share of your %s %s.", p.providerName, event)
@@ -308,8 +304,9 @@ func notifyLenderAndGrantees(ctx context.Context, q storage.Querier, p sharePart
 	if err := notifyUsers(ctx, q, []string{p.lender}, p.id, kind, title, lenderBody+inGroup(p.groupName)); err != nil {
 		return err
 	}
-	return notifyUsers(ctx, q, users, p.id, kind, title,
-		fmt.Sprintf("Your share of %s from %s %s.", p.providerName, p.lenderName, event)+inGroup(p.groupName))
+	return notifyGranteesNamingEnd(ctx, q, p, kind, title, func(until string) string {
+		return fmt.Sprintf("Your share of %s%s from %s %s.", p.providerName, until, p.lenderName, event)
+	})
 }
 
 // Settle runs in the caller's accounting transaction. A nil cost is unresolved and adds nothing.
