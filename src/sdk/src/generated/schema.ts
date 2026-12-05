@@ -785,7 +785,9 @@ export interface paths {
          *     The server sends each request to the upstream at most once: it never retries an upstream
          *     5xx, timeout or connection failure.
          *     Prompt and response bodies are not persisted, and the server never logs request or
-         *     response bodies, credentials, passwords, session tokens or API keys.
+         *     response bodies, credentials, passwords, session tokens or API keys. For an upstream
+         *     error status it logs at most the status and the upstream error's `code` and `type`,
+         *     each only when it is a short lowercase identifier; never the error's message.
          */
         post: operations["proxyChatCompletions"];
         delete?: never;
