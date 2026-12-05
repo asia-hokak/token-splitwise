@@ -32,6 +32,7 @@ import {
 } from './test-support'
 
 const ENV = { ...SESSION_ENV, TOKEN_SPLITWISE_API_KEY: KEY }
+const OTHER_KEY = KEY.replace('test', 'other')
 
 interface Added {
   info: ProviderInfo
@@ -71,8 +72,30 @@ function fakeContext(options: Record<string, unknown> = {}) {
     flowCancel?: (input: unknown) => Promise<unknown>
     emitted: [string, GuiToast][]
   } = { emitted: [] }
+  const hooks: {
+    name: string
+    callback: (event: { headers: Record<string, string> }) => void
+    options: { providerID?: string }
+  }[] = []
+  // As OpenCode 2.4.1 runs model.request (core/src/plugin/hooks.ts): a scoped hook sees its provider only.
+  const modelRequest = (providerID: string) => {
+    const event = { headers: { 'x-other': 'kept' } as Record<string, string> }
+    for (const hook of hooks)
+      if (
+        hook.name === 'model.request' &&
+        (hook.options.providerID ?? providerID) === providerID
+      )
+        hook.callback(event)
+    return event.headers
+  }
   const ctx: PluginContext = {
     options,
+    session: {
+      hook: async (name, callback, hookOptions) => {
+        hooks.push({ name, callback, options: hookOptions })
+        return { dispose: async () => {} }
+      },
+    },
     provider: {
       transform: async (callback) => {
         transforms.push(callback)
@@ -99,7 +122,7 @@ function fakeContext(options: Record<string, unknown> = {}) {
       },
     },
   }
-  return { ctx, added, latest: () => latest, rpc }
+  return { ctx, added, latest: () => latest, rpc, hooks, modelRequest }
 }
 
 const stops: (() => void)[] = []
@@ -144,10 +167,11 @@ afterEach(() => {
   expect(printed).not.toContain(KEY)
   expect(printed).not.toContain(SESSION)
   expect(printed).not.toContain('0123456789abcdef')
+  expect(printed).not.toContain(OTHER_KEY)
 })
 
 describe('setupProvider', () => {
-  test('adds token-splitwise at <server>/v1 with the key and the listed models', async () => {
+  test('adds token-splitwise at <server>/v1 with the listed models', async () => {
     const { ctx, added } = fakeContext()
     const { fetchImpl, requests } = stubFetch(() =>
       modelList(['01JD/claude-sonnet-4-5', 'prov_1/gpt-5'])
@@ -168,7 +192,6 @@ describe('setupProvider', () => {
       package: '@opencode/ai/providers/openai-compatible',
       settings: {
         baseURL: 'https://splitwise.test/v1',
-        apiKey: KEY,
         provider: 'token-splitwise',
       },
     })
@@ -183,6 +206,80 @@ describe('setupProvider', () => {
       ['prov_1/gpt-5', 'prov_1/gpt-5', 'token-splitwise'],
     ])
     expect(warnSpy).not.toHaveBeenCalled()
+  })
+
+  test('never puts the API key in the provider or model settings OpenCode serves', async () => {
+    const { ctx, added } = fakeContext()
+    const { fetchImpl } = stubFetch(() =>
+      modelList(['s1/model-a', 's2/model-b'])
+    )
+
+    await setup(ctx, ENV, fetchImpl)
+
+    expect(added[0]?.models).toHaveLength(2)
+    expect(JSON.stringify(added)).not.toContain(KEY)
+  })
+
+  test('sends the current API key from a model.request hook, and a changed key without a reload', async () => {
+    const { ctx, added, modelRequest } = fakeContext()
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://saved.test', apiKey: KEY })
+    const { fetchImpl, requests } = stubFetch(() => modelList(['s1/model-a']))
+
+    await setup(ctx, env, fetchImpl, 1)
+    expect(modelRequest('token-splitwise')).toEqual({
+      'x-other': 'kept',
+      authorization: `Bearer ${KEY}`,
+    })
+
+    saveSettings(env, { url: 'https://saved.test', apiKey: OTHER_KEY })
+    await waitFor(
+      () =>
+        modelRequest('token-splitwise').authorization === `Bearer ${OTHER_KEY}`
+    )
+    const requestsBefore = requests.length
+    await waitFor(() => requests.length >= requestsBefore + 3)
+
+    expect(requests.at(-1)?.headers.get('Authorization')).toBe(
+      `Bearer ${OTHER_KEY}`
+    )
+    expect(added).toHaveLength(1)
+    expect(JSON.stringify(added)).not.toContain(OTHER_KEY)
+  })
+
+  test('scopes the model.request hook to token-splitwise', async () => {
+    const { ctx, hooks, modelRequest } = fakeContext()
+    const { fetchImpl } = stubFetch(() => modelList(['s1/model-a']))
+
+    await setup(ctx, ENV, fetchImpl)
+
+    expect(hooks.map(({ name, options }) => ({ name, options }))).toEqual([
+      { name: 'model.request', options: { providerID: 'token-splitwise' } },
+    ])
+    expect(modelRequest('openai')).toEqual({ 'x-other': 'kept' })
+  })
+
+  test('registers no hook until a key is saved, and sends nothing once it is removed', async () => {
+    const { ctx, latest, hooks, modelRequest } = fakeContext()
+    const { env } = tempDataHome()
+    saveSettings(env, { url: 'https://saved.test' })
+    const { fetchImpl } = stubFetch(() => modelList(['s1/model-a']))
+
+    await setup(ctx, env, fetchImpl, 1)
+    expect(hooks).toEqual([])
+
+    saveSettings(env, { url: 'https://saved.test', apiKey: KEY })
+    await waitFor(() => latest().length === 1)
+    expect(modelRequest('token-splitwise').authorization).toBe(`Bearer ${KEY}`)
+
+    saveSettings(env, { url: 'https://saved.test' })
+    await waitFor(() => latest().length === 0)
+    expect(modelRequest('token-splitwise')).toEqual({ 'x-other': 'kept' })
+
+    saveSettings(env, { url: 'https://saved.test', apiKey: KEY })
+    await waitFor(() => latest().length === 1)
+    expect(modelRequest('token-splitwise').authorization).toBe(`Bearer ${KEY}`)
+    expect(hooks).toHaveLength(1)
   })
 
   test('names own and borrowed models after their owner and provider', async () => {
