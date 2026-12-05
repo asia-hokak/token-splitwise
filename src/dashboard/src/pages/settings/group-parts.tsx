@@ -1,5 +1,6 @@
 import { TextField } from '@/components/text-field'
 import { createAuthForm } from '@/features/auth/auth-form'
+import { describeError, serverFieldErrors, toastError } from '@/lib/errors'
 import { z } from '@/lib/zod'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
 import { Badge } from '@/vendor/opencode-ui/src/data-display/badge/badge'
@@ -44,9 +45,18 @@ export function GroupFormDialog(props: {
     },
     validateWith(groupSchema)
   )
-  const submit = form.onSubmit(({ name, description }) =>
-    props.onSubmit({ name: name.trim(), description: description.trim() })
-  )
+  const submit = form.onSubmit(async ({ name, description }) => {
+    try {
+      await props.onSubmit({
+        name: name.trim(),
+        description: description.trim(),
+      })
+    } catch (error) {
+      const fields = serverFieldErrors(error, ['name', 'description'] as const)
+      if (Object.keys(fields).length > 0) form.setFieldErrors(fields)
+      else toastError(error, describeError(error))
+    }
+  })
 
   return (
     <FormDialog

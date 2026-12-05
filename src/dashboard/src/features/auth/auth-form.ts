@@ -54,6 +54,9 @@ export function createAuthForm<N extends string>(
         } finally {
           setSubmitting(false)
         }
+        // A server error placed on a field is announced by moving focus to it.
+        if (Object.keys(errors()).length > 0)
+          form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
       }
     },
   }

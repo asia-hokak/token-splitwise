@@ -327,13 +327,9 @@ export function GroupDetail(props: { groupId: string; onBack: () => void }) {
       <GroupFormDialog
         group={current}
         onSubmit={async (values) => {
-          try {
-            await updateGroup.mutateAsync(values)
-            notify({ variant: 'success', title: 'Group saved.' })
-            dialog.close()
-          } catch (error) {
-            toastError(error, describeError(error))
-          }
+          await updateGroup.mutateAsync(values)
+          notify({ variant: 'success', title: 'Group saved.' })
+          dialog.close()
         }}
       />
     ))

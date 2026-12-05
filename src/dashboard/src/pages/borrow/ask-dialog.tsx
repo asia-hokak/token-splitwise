@@ -10,7 +10,7 @@ import {
 import { TextField } from '@/components/text-field'
 import { useIdempotencyKey } from '@/hooks/use-idempotency-key'
 import { isStatus } from '@/lib/api'
-import { errorMessage } from '@/lib/errors'
+import { errorMessage, serverFieldErrors } from '@/lib/errors'
 import { blocksOutputCap, isolate } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
@@ -111,6 +111,12 @@ export function AskDialog(props: { borrowable: Borrowable }) {
       })
       dialog.close()
     } catch (error) {
+      const fields = serverFieldErrors(error, ['message'] as const)
+      if (fields.message) {
+        setErrors((current) => ({ ...current, ...fields }))
+        form.querySelector<HTMLElement>('[data-field="message"]')?.focus()
+        return
+      }
       setRootError(
         isStatus(error, 404)
           ? `${isolate(owner.display_name)} no longer shares ${isolate(provider.display_name)} with you. Close this and refresh.`

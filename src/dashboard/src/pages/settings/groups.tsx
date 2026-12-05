@@ -3,7 +3,6 @@ import { showDialog } from '@/components/focus'
 import { ListRow, RowList } from '@/components/list-row'
 import { PagedSection } from '@/components/paged-section'
 import { EmptyState } from '@/components/states'
-import { describeError, toastError } from '@/lib/errors'
 import { isolate } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
@@ -27,17 +26,13 @@ export function GroupsSection() {
     void showDialog(dialog, () => (
       <GroupFormDialog
         onSubmit={async ({ name, description }) => {
-          try {
-            const group = await createGroup.mutateAsync(
-              description ? { name, description } : { name }
-            )
-            notify({ variant: 'success', title: `Created ${group.name}.` })
-            dialog.close()
-            setSelectedId(group.id)
-            focusContent()
-          } catch (error) {
-            toastError(error, describeError(error))
-          }
+          const group = await createGroup.mutateAsync(
+            description ? { name, description } : { name }
+          )
+          notify({ variant: 'success', title: `Created ${group.name}.` })
+          dialog.close()
+          setSelectedId(group.id)
+          focusContent()
         }}
       />
     ))

@@ -11,7 +11,7 @@ import { createAuthForm } from '@/features/auth/auth-form'
 import { useMe } from '@/hooks/use-me'
 import { api, isStatus, isUnauthorized } from '@/lib/api'
 import { copyText } from '@/lib/copy'
-import { describeError, toastError } from '@/lib/errors'
+import { describeError, serverFieldErrors, toastError } from '@/lib/errors'
 import { notify } from '@/lib/notify'
 import { z } from '@/lib/zod'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
@@ -277,12 +277,15 @@ function CreateApiKeyDialog() {
       await createKey.mutateAsync(name)
       notify({ variant: 'success', title: `API key "${name}" created.` })
     } catch (error) {
-      toastError(
-        error,
-        isStatus(error, 409) && error.code === 'conflict'
-          ? 'You can have at most 25 API keys. Revoke one to create another.'
-          : describeError(error)
-      )
+      const fields = serverFieldErrors(error, ['name'] as const)
+      if (fields.name) form.setFieldErrors(fields)
+      else
+        toastError(
+          error,
+          isStatus(error, 409) && error.code === 'conflict'
+            ? 'You can have at most 25 API keys. Revoke one to create another.'
+            : describeError(error)
+        )
     }
   })
 
