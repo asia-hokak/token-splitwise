@@ -54,7 +54,18 @@ function hold() {
   return { held, release }
 }
 
-// Holds the accept until released; `honourAbort` fails it on abort, as fetch does.
+// Fails on the request's abort, as fetch does.
+const heldUnlessAborted = (held: Promise<void>, request: Request) =>
+  Promise.race([
+    held,
+    new Promise((_, reject) =>
+      request.signal.addEventListener('abort', () =>
+        reject(request.signal.reason)
+      )
+    ),
+  ])
+
+// Holds the accept until released; `honourAbort` fails it on abort.
 function slowAccept(honourAbort: boolean) {
   const { held, release } = hold()
   const { fetchImpl, requests } = stubFetch(async (request) => {
@@ -63,16 +74,7 @@ function slowAccept(honourAbort: boolean) {
       return page(
         url.searchParams.get('direction') === 'outgoing' ? [toBob] : [fromCarol]
       )
-    await (honourAbort
-      ? Promise.race([
-          held,
-          new Promise((_, reject) =>
-            request.signal.addEventListener('abort', () =>
-              reject(request.signal.reason)
-            )
-          ),
-        ])
-      : held)
+    await (honourAbort ? heldUnlessAborted(held, request) : held)
     return Response.json(fromCarol)
   })
   return { fetchImpl, requests, release }
@@ -81,14 +83,45 @@ function slowAccept(honourAbort: boolean) {
 const pendingFor = <Value>(reply: Promise<Value>) =>
   Promise.race([reply, Bun.sleep(50).then(() => 'still waiting')])
 
+// Confirms removing Bob, holds the DELETE, and lets the window go away while it is in flight.
+async function removeBobAsWindowGoes(removed: () => Response) {
+  const { held, release } = hold()
+  const { fetchImpl, requests } = server((route, request) =>
+    route === 'DELETE /api/friends/u_bob'
+      ? heldUnlessAborted(held, request).then(removed)
+      : undefined
+  )
+  const late: FlowToast[] = []
+  const { flows, start, answer } = flowsFor(fetchImpl, ENV, {
+    onLateToast: (toast) => void late.push(toast),
+  })
+  const menu = step(await start('friends'))
+  const list = step(await answer(menu.flow, menu.seq, FRIENDS))
+  const confirm = step(await answer(list.flow, list.seq, 0))
+  const gone = new AbortController()
+
+  const removing = flows.answer(
+    { flow: confirm.flow, seq: confirm.seq, answer: true },
+    gone.signal
+  )
+  const isRemove = (request: Request) => request.method === 'DELETE'
+  await waitFor(() => requests.some(isRemove))
+  gone.abort()
+  expect(await pendingFor(removing)).toEqual({ done: true, toasts: [] })
+
+  return { remove: requests.find(isRemove), late, release }
+}
+
 function server(
-  respond: (route: string, request: Request) => Response | undefined = () =>
-    undefined
+  respond: (
+    route: string,
+    request: Request
+  ) => Response | undefined | Promise<Response> = () => undefined
 ) {
-  return stubFetch((request) => {
+  return stubFetch(async (request) => {
     const url = new URL(request.url)
     const route = `${request.method} ${url.pathname}`
-    const answer = respond(route, request)
+    const answer = await respond(route, request)
     if (answer !== undefined) return answer
     if (route === 'GET /api/friend-requests')
       return page(
@@ -522,7 +555,7 @@ describe('GUI flows: lifetime', () => {
     release()
   })
 
-  test('cancel aborts a write in flight: nothing more is sent and nothing is shown', async () => {
+  test('cancel lets a write in flight finish: nothing more is sent and its result reaches the feed', async () => {
     const { fetchImpl, requests, release } = slowAccept(true)
     const late: FlowToast[] = []
     const { flows, start, answer } = flowsFor(fetchImpl, ENV, {
@@ -542,11 +575,97 @@ describe('GUI flows: lifetime', () => {
     await flows.cancel({ flow: decision.flow })
 
     expect(await accepting).toEqual({ done: true, toasts: [] })
-    expect(posts(requests)[0]?.signal.aborted).toBe(true)
+    expect(posts(requests)[0]?.signal.aborted).toBe(false)
+    release()
+    await waitFor(() => late.length > 0)
+    expect(requests).toHaveLength(sent)
+    expect(late).toEqual([
+      {
+        title: 'Friend requests',
+        message: 'You and Carol are now friends.',
+        variant: 'success',
+      },
+    ])
+  })
+
+  test('a window that goes away while a read loads aborts it and shows nothing', async () => {
+    const { held, release } = hold()
+    const { fetchImpl, requests } = server((route, request) =>
+      route === 'GET /api/friends'
+        ? heldUnlessAborted(held, request).then(() => page([]))
+        : undefined
+    )
+    const late: FlowToast[] = []
+    const { flows, start } = flowsFor(fetchImpl, ENV, {
+      onLateToast: (toast) => void late.push(toast),
+    })
+    const menu = step(await start('friends'))
+    const gone = new AbortController()
+
+    const loading = flows.answer(
+      { flow: menu.flow, seq: menu.seq, answer: FRIENDS },
+      gone.signal
+    )
+    await waitFor(() => requests.length === 2)
+    gone.abort()
+
+    expect(await pendingFor(loading)).toEqual({ done: true, toasts: [] })
+    expect(requests[1]?.signal.aborted).toBe(true)
     release()
     await Bun.sleep(5)
-    expect(requests).toHaveLength(sent)
     expect(late).toEqual([])
+  })
+
+  test('a confirmed remove in flight when the window goes away finishes and shows its result through the feed', async () => {
+    const { remove, late, release } = await removeBobAsWindowGoes(
+      () => new Response(null, { status: 204 })
+    )
+
+    expect(remove?.signal.aborted).toBe(false)
+    release()
+    await waitFor(() => late.length > 0)
+    expect(late).toEqual([
+      { title: 'Friends', message: 'Removed Bob.', variant: 'success' },
+    ])
+  })
+
+  test('a confirmed remove the server refuses after the window went away shows its error through the feed', async () => {
+    const { remove, late, release } = await removeBobAsWindowGoes(() =>
+      Response.json(
+        {
+          error: { code: 'conflict', message: 'Bob changed in the meantime.' },
+        },
+        { status: 409 }
+      )
+    )
+
+    expect(remove?.signal.aborted).toBe(false)
+    release()
+    await waitFor(() => late.length > 0)
+    expect(late).toEqual([
+      {
+        title: 'Token Splitwise',
+        message: 'Bob changed in the meantime.',
+        variant: 'error',
+      },
+    ])
+  })
+
+  test('a confirmed remove that loses the server after the window went away shows that through the feed', async () => {
+    const { late, release } = await removeBobAsWindowGoes(() => {
+      throw new TypeError('connection reset')
+    })
+
+    release()
+    await waitFor(() => late.length > 0)
+    expect(late).toEqual([
+      {
+        title: 'Token Splitwise',
+        message:
+          'Could not reach the Token Splitwise server at https://splitwise.test.',
+        variant: 'error',
+      },
+    ])
   })
 
   test('a write whose answer arrives after cancel shows its result through the feed', async () => {
