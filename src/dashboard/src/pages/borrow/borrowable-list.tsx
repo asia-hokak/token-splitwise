@@ -7,6 +7,7 @@ import { StatusBadge } from '@/components/share-status'
 import {
   formatCount,
   formatCountOf,
+  formatDate,
   formatPeriod,
   isolate,
   providerKindLabels,
@@ -20,6 +21,15 @@ import type { Borrowable } from './queries'
 import { UseDialog } from './use-dialog'
 
 const MODELS_SHOWN = 3
+
+// A lender's shares of one provider are separate rows; the end date tells
+// their names apart.
+function shareSubject(
+  provider: Borrowable['provider'],
+  share: NonNullable<Borrowable['share']>
+) {
+  return `${isolate(provider.display_name)} until ${formatDate(share.terms.ends_at)}`
+}
 
 function PrimaryAction(props: { borrowable: Borrowable }) {
   const dialog = useDialog()
@@ -43,7 +53,7 @@ function PrimaryAction(props: { borrowable: Borrowable }) {
     return (
       <Button
         variant='outline'
-        aria-label={`Use ${isolate(provider.display_name)}`}
+        aria-label={`Use ${shareSubject(provider, share)}`}
         onClick={() =>
           void showDialog(dialog, () => (
             <UseDialog provider={provider} share={share} />
@@ -134,6 +144,10 @@ export function BorrowableList(props: { items: Borrowable[] }) {
         {(borrowable) => (
           <ListRow
             title={borrowable.provider.display_name}
+            subject={
+              borrowable.share &&
+              shareSubject(borrowable.provider, borrowable.share)
+            }
             meta={meta(borrowable)}
             status={<StatusBadge display={accessStatus(borrowable)} />}
             action={<PrimaryAction borrowable={borrowable} />}

@@ -2,6 +2,7 @@ import { For, Match, Show, Switch, createSignal } from 'solid-js'
 import type { components } from '@token-splitwise/sdk'
 import { confirm } from '@/components/confirm'
 import { DateOnly } from '@/components/date-time'
+import { dotted } from '@/components/dotted'
 import { showDialog } from '@/components/focus'
 import { ListRow, RowList } from '@/components/list-row'
 import { Money } from '@/components/money'
@@ -16,7 +17,7 @@ import { useMe } from '@/hooks/use-me'
 import { useFriendOptions } from '@/hooks/use-options'
 import { isStatus } from '@/lib/api'
 import { describeError, errorMessage, toastError } from '@/lib/errors'
-import { isolate, signOf } from '@/lib/format'
+import { formatPeriod, isolate, signOf } from '@/lib/format'
 import { notify } from '@/lib/notify'
 import { pagedItems } from '@/lib/paging'
 import { Button } from '@/vendor/opencode-ui/src/actions/button/button'
@@ -302,7 +303,21 @@ function GroupProviders(props: { groupId: string }) {
                     {item.provider.display_name}
                   </p>
                   <p class='text-[12px] wrap-anywhere text-v2-text-text-muted'>
-                    <bdi>{item.owner.display_name}</bdi> (@{item.owner.handle})
+                    {dotted([
+                      <>
+                        <bdi>{item.owner.display_name}</bdi> (@
+                        {item.owner.handle})
+                      </>,
+                      item.share &&
+                        (item.share.terms.usd_limit ? (
+                          <>
+                            Limit <Money value={item.share.terms.usd_limit} />
+                          </>
+                        ) : (
+                          'No USD cap'
+                        )),
+                      item.share && formatPeriod(item.share.terms),
+                    ])}
                   </p>
                 </div>
                 <StatusBadge display={accessStatus(item)} />
