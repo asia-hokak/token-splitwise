@@ -2,7 +2,9 @@ package resource
 
 import (
 	"errors"
+	"reflect"
 	"testing"
+	"time"
 )
 
 func TestShareRequestDecidedBodies(t *testing.T) {
@@ -135,6 +137,57 @@ func TestShareRequestForGroupNeedsVisibilityThroughIt(t *testing.T) {
 	} {
 		if err := ask(c.providerID, c.group); !errors.Is(err, c.want) {
 			t.Errorf("%s: err = %v, want %v", c.name, err, c.want)
+		}
+	}
+}
+
+// Accepting different terms, the owner's answer to a request or the requester's to a counter, adds a
+// share and leaves the one the borrower already has as it was.
+func TestShareRequestAcceptKeepsExistingShare(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p := f.provider(alice, visibilityFriends)
+	existing := f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms("model-a"))
+	snapshot := func() (share, time.Time) {
+		t.Helper()
+		sh, err := f.s.getShare(f.ctx, bob, existing.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var updated time.Time
+		if err := f.pool.QueryRow(f.ctx, `SELECT updated_at FROM shares WHERE id = $1`, existing.ID).Scan(&updated); err != nil {
+			t.Fatal(err)
+		}
+		return sh, updated
+	}
+	before, updatedBefore := snapshot()
+	if before.Status != statusActive {
+		t.Fatalf("existing share status = %q, want active", before.Status)
+	}
+
+	for _, countered := range []bool{false, true} {
+		r, err := f.s.createShareRequest(f.ctx, bob, shareRequestCreate{ProviderID: p.ID, Terms: f.terms("model-b")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		decider := alice
+		if countered {
+			if _, err := f.s.counterShareRequest(f.ctx, alice, r.ID, f.terms("model-a", "model-b")); err != nil {
+				t.Fatal(err)
+			}
+			decider = bob
+		}
+		if r, err = f.s.acceptShareRequest(f.ctx, decider, r.ID); err != nil {
+			t.Fatal(err)
+		}
+		if r.ShareID == "" || r.ShareID == existing.ID {
+			t.Fatalf("countered=%v: accepted request share = %q, want a new share", countered, r.ShareID)
+		}
+		after, updatedAfter := snapshot()
+		if !reflect.DeepEqual(after, before) || !updatedAfter.Equal(updatedBefore) {
+			t.Fatalf("countered=%v: existing share changed:\n%+v (updated %v)\nwant\n%+v (updated %v)",
+				countered, after, updatedAfter, before, updatedBefore)
 		}
 	}
 }
