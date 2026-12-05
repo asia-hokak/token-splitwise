@@ -129,9 +129,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Before, borrowed models were just missing. With a session token but no API key, an info
   toast says to add an API key in `/splitwise` → Settings to use models shared with you.
 - **Tests and CI:** CI can be started by hand on any branch with
-  `gh workflow run CI --ref <branch>`, and the `docker` job lints `deploy/*.sh` and
-  `tests/scripts/*.sh` with shellcheck, pinned by digest.
-**Server, proxy:** three subscription provider kinds, shared from OpenCode instead of added
+  `gh workflow run CI --ref <branch>`, and the `docker` job lints `deploy/*.sh`,
+  `tests/scripts/*.sh` and `tests/gui-host/*.sh` with shellcheck, pinned by digest.
+- **Server, proxy:** three subscription provider kinds, shared from OpenCode instead of added
   on the dashboard: `github_copilot`, `chatgpt_codex` and `opencode_go` (migration `0011`).
   Each must have `subscription` true and has a `credential_type`: Copilot and Codex send an
   OAuth access token, OpenCode Go a key. Codex also takes `credential_expires_at` and a
@@ -429,11 +429,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   "gpt-4o · Alice's Mock OpenAI", and `/borrow`, `/lend` and `/splitwise` rows put the
   amount, state or provider before people's names, so OpenCode's row width cuts names rather
   than facts.
-**Server, proxy:** a provider that answers 401 or 403 now gets 502 `credential_rejected`
-  with `x-should-retry: false`, telling the borrower to ask the lender to re-enter or reconnect
-  the credential, instead of a retryable 502 `upstream_error`. As before, the provider's
-  answer is not passed on and the request costs nothing. Other upstream statuses are
-  unchanged.
+- **Server, proxy:** a provider that answers 401 now gets 502 `credential_rejected` with
+  `x-should-retry: false`, telling the borrower to ask the lender to re-enter or reconnect the
+  credential, instead of a retryable 502 `upstream_error`. A 403 (access, plan, policy or
+  region) is 502 `upstream_error` with `x-should-retry: false` and no notice to the owner. As
+  before, the provider's answer is not passed on and the request costs nothing. Other upstream
+  statuses are unchanged.
 - **Dashboard:** the dashboard looks closer to OpenCode's desktop app: Inter at 14px, smaller
   corners, 32px buttons, fields and tabs without resting shadows, borders instead of card
   shadows, themed scrollbars and a tighter sidebar. Each page has one 48px header bar with the
@@ -450,7 +451,6 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Dashboard:** empty, error and loading states sit where the first row would, in the rows'
   own shape. Try again shows a spinner while it retries, and is offered only where a retry can
   work: not for a 401, 403 or 404.
-
 
 ### Removed
 
