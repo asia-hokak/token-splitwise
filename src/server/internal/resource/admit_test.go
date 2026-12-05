@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -873,6 +874,92 @@ func TestUsableModelsCarryTheShareTerms(t *testing.T) {
 	}
 	if got, want := terms(alice), map[string]string{p.ID + "/model-a": " ", p.ID + "/model-b": " "}; !maps.Equal(got, want) {
 		t.Fatalf("alice's own models = %v, want no end and no limit", got)
+	}
+}
+
+// listen returns the payloads of every ts_notifications NOTIFY that run commits, in delivery order.
+func (f *fixture) listen(run func()) []string {
+	f.t.Helper()
+	conn, err := f.pool.Acquire(f.ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(f.ctx, "LISTEN ts_notifications"); err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _, _ = conn.Exec(f.ctx, "UNLISTEN ts_notifications") }()
+	run()
+	var payloads []string
+	for {
+		ctx, cancel := context.WithTimeout(f.ctx, 300*time.Millisecond)
+		n, err := conn.Conn().WaitForNotification(ctx)
+		cancel()
+		if errors.Is(err, context.DeadlineExceeded) {
+			return payloads
+		}
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		payloads = append(payloads, n.Payload)
+	}
+}
+
+func TestGroupNoticeReachesEveryMemberOnce(t *testing.T) {
+	f := newFixture(t)
+	alice := f.user("alice")
+	f.exec(`UPDATE users SET display_name = 'Alice' WHERE id = $1`, alice)
+	f.exec(`INSERT INTO users (handle, display_name, password_hash)
+		SELECT 'member' || i, 'Member ' || i, 'synthetic-hash' FROM generate_series(1, 30) i`)
+	rows, err := f.pool.Query(f.ctx, `SELECT id::text FROM users WHERE handle LIKE 'member%' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := f.group("Night Shift", alice, members...)
+	twinGroup := f.group("Day Shift", alice, members[3], members[17])
+	p := f.provider(alice, visibilityFriends)
+	f.exec(`UPDATE providers SET display_name = 'Mock OpenAI' WHERE id = $1`, p.ID)
+	twinTerms := f.terms()
+	twinTerms.EndsAt = f.now.Add(48 * time.Hour)
+	f.share(alice, p.ID, toGroup(twinGroup), approvalAuto, twinTerms)
+	const inGroup = ` The share is with the group "Night Shift".`
+
+	terms := f.terms()
+	terms.RequestLimit = intp(1)
+	var sh share
+	created := f.listen(func() { sh = f.share(alice, p.ID, toGroup(g), approvalAuto, terms) })
+	if want := members; !slices.Equal(created, want) {
+		t.Fatalf("share_created NOTIFY payloads = %v, want %v", created, want)
+	}
+	crossed := f.listen(func() {
+		if _, err := f.s.Admit(f.ctx, members[0], sh.ID, "model-a", AdmitRequest{}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if want := append([]string{alice}, members...); !slices.Equal(crossed, want) {
+		t.Fatalf("share_limit_reached NOTIFY payloads = %v, want %v", crossed, want)
+	}
+
+	until := " until " + sh.Terms.EndsAt.UTC().Format("2006-01-02 15:04") + " UTC"
+	for i, u := range members {
+		end := ""
+		if i == 3 || i == 17 {
+			end = until
+		}
+		want := "Share limit reached: Your share of Mock OpenAI from Alice" + end + " reached its request limit." + inGroup
+		if got := f.notices(u, sh.ID, "share_limit_reached"); got != want {
+			t.Fatalf("member %d notice = %q, want %q", i, got, want)
+		}
+		if got, want := f.notices(u, sh.ID, "share_created"), "New share: Alice shared Mock OpenAI with you."+inGroup; got != want {
+			t.Fatalf("member %d notice = %q, want %q", i, got, want)
+		}
+	}
+	if got, want := f.notices(alice, sh.ID, ""), "Share limit reached: The share of your Mock OpenAI reached its request limit."+inGroup; got != want {
+		t.Fatalf("lender notices = %q, want %q", got, want)
 	}
 }
 
