@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -37,12 +36,9 @@ type borrowable struct {
 	PendingRequestID string
 }
 
-// A scheduled share whose period has begun is usable before the sweeper flips it.
-func usableNow(sh share, friends bool, now time.Time) bool {
-	return (sh.Status == statusActive || sh.Status == statusScheduled) && sh.ApprovalMode == approvalAuto &&
-		!now.Before(*sh.Terms.StartsAt) && now.Before(sh.Terms.EndsAt) &&
-		(sh.Grantee.Type == granteeTypeGroup || friends)
-}
+// $5 is now. A scheduled share whose period has begun is usable before the sweeper flips it.
+const usableShare = `cs.status IN ('active', 'scheduled') AND cs.approval_mode = 'auto'
+	AND cs.starts_at <= $5 AND $5 < cs.ends_at AND (cs.grantee_group_id IS NOT NULL OR v.friends)`
 
 func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int, cursor string) ([]borrowable, error) {
 	var group any
@@ -66,19 +62,34 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT p.id::text, p.kind, p.display_name, o.id::text, o.handle, o.display_name,
+	rows, err := s.pool.Query(ctx, `WITH visible AS (
+			SELECT p.id, EXISTS (SELECT 1 FROM friendships f
+				WHERE f.user_a = least(p.owner_id, $1::uuid) AND f.user_b = greatest(p.owner_id, $1::uuid)) AS friends
+			FROM providers p WHERE `+visibleProvider+`
+		), usable AS (
+			SELECT cs.provider_id, cs.id FROM shares cs JOIN visible v ON v.id = cs.provider_id
+			WHERE `+coveringShare+` AND `+usableShare+`
+		), item AS (
+			SELECT provider_id, id AS key, id AS share_id, true AS usable FROM usable
+			UNION ALL
+			SELECT v.id, v.id, (SELECT cs.id FROM shares cs WHERE cs.provider_id = v.id AND `+coveringShare+`
+				ORDER BY cs.id DESC LIMIT 1), false
+			FROM visible v WHERE NOT EXISTS (SELECT 1 FROM usable u WHERE u.provider_id = v.id)
+		)
+		SELECT p.id::text, p.kind, p.display_name, o.id::text, o.handle, o.display_name,
 			ARRAY(SELECT m.model FROM provider_models m WHERE m.provider_id = p.id ORDER BY m.model),
-			EXISTS (SELECT 1 FROM friendships f
-				WHERE f.user_a = least(p.owner_id, $1::uuid) AND f.user_b = greatest(p.owner_id, $1::uuid)),
-			p.visibility = 'friends', COALESCE(vg.id::text, ''), COALESCE(vg.name, '')
-		FROM providers p JOIN users o ON o.id = p.owner_id
-		LEFT JOIN LATERAL (SELECT g.id, g.name FROM provider_visible_groups v
-			JOIN group_members gm ON gm.group_id = v.group_id AND gm.user_id = $1
-			JOIN groups g ON g.id = v.group_id
-			WHERE v.provider_id = p.id AND p.visibility = 'groups'
+			v.friends, p.visibility = 'friends', COALESCE(vg.id::text, ''), COALESCE(vg.name, ''),
+			i.usable, COALESCE(i.share_id::text, '')
+		FROM item i JOIN visible v ON v.id = i.provider_id JOIN providers p ON p.id = i.provider_id
+		JOIN users o ON o.id = p.owner_id
+		LEFT JOIN LATERAL (SELECT g.id, g.name FROM provider_visible_groups vgs
+			JOIN group_members gm ON gm.group_id = vgs.group_id AND gm.user_id = $1
+			JOIN groups g ON g.id = vgs.group_id
+			WHERE vgs.provider_id = p.id AND p.visibility = 'groups'
 			ORDER BY g.id LIMIT 1) vg ON true
-		WHERE `+visibleProvider+` AND ($3::uuid IS NULL OR p.id < $3::uuid)
-		ORDER BY p.id DESC LIMIT $4`, userID, group, after, limit+1)
+		WHERE $3::uuid IS NULL OR CASE WHEN EXISTS (SELECT 1 FROM shares WHERE id = $3)
+			THEN i.key < $3 OR NOT i.usable ELSE NOT i.usable AND i.key < $3 END
+		ORDER BY i.usable DESC, i.key DESC LIMIT $4`, userID, group, after, limit+1, s.clock())
 	if err != nil {
 		return nil, fmt.Errorf("resource: borrow: %w", err)
 	}
@@ -86,12 +97,13 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 		b                         borrowable
 		friends, visibleToFriends bool
 		via                       granteeRef
+		shareID                   string
 	}
 	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
 		var it row
 		err := r.Scan(&it.b.Provider.ID, &it.b.Provider.Kind, &it.b.Provider.DisplayName,
 			&it.b.Owner.ID, &it.b.Owner.Handle, &it.b.Owner.DisplayName, &it.b.Models, &it.friends,
-			&it.visibleToFriends, &it.via.ID, &it.via.DisplayName)
+			&it.visibleToFriends, &it.via.ID, &it.via.DisplayName, &it.b.Usable, &it.shareID)
 		it.via.Type = granteeTypeGroup
 		return it, err
 	})
@@ -101,29 +113,29 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 	if len(items) == 0 {
 		return nil, nil
 	}
-	ids := make([]string, len(items))
-	for i, it := range items {
-		ids[i] = it.b.Provider.ID
+	providerIDs := make([]string, 0, len(items))
+	shareIDs := make([]string, 0, len(items))
+	for _, it := range items {
+		providerIDs = append(providerIDs, it.b.Provider.ID)
+		if it.shareID != "" {
+			shareIDs = append(shareIDs, it.shareID)
+		}
 	}
 
-	shares, err := s.coveringShares(ctx, userID, group, ids)
+	shares, err := s.sharesByID(ctx, shareIDs)
 	if err != nil {
 		return nil, err
 	}
-	pending, err := s.pendingRequests(ctx, userID, group, ids)
+	pending, err := s.pendingRequests(ctx, userID, group, providerIDs)
 	if err != nil {
 		return nil, err
 	}
 
-	now := s.clock()
 	out := make([]borrowable, len(items))
 	for i, it := range items {
 		b := it.b
-		for _, sh := range shares[b.Provider.ID] {
-			usable := usableNow(sh, it.friends, now)
-			if b.Share == nil || usable && !b.Usable {
-				b.Share, b.Usable = &sh, usable
-			}
+		if sh, ok := shares[it.shareID]; ok {
+			b.Share = &sh
 		}
 		friendship := granteeRef{Type: granteeTypeUser, ID: b.Owner.ID, DisplayName: b.Owner.DisplayName}
 		switch {
@@ -147,20 +159,18 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 	return out, nil
 }
 
-func (s *Service) coveringShares(ctx context.Context, userID string, group any, providerIDs []string) (map[string][]share, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+shareColumns+shareFrom+`
-		JOIN shares cs ON cs.id = s.id
-		WHERE s.provider_id = ANY($3::uuid[]) AND `+coveringShare+` ORDER BY s.id DESC`, userID, group, providerIDs)
+func (s *Service) sharesByID(ctx context.Context, ids []string) (map[string]share, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+shareColumns+shareFrom+` WHERE s.id = ANY($1::uuid[])`, ids)
 	if err != nil {
-		return nil, fmt.Errorf("resource: covering shares: %w", err)
+		return nil, fmt.Errorf("resource: borrow shares: %w", err)
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (share, error) { return scanShare(r) })
 	if err != nil {
-		return nil, fmt.Errorf("resource: covering shares: %w", err)
+		return nil, fmt.Errorf("resource: borrow shares: %w", err)
 	}
-	out := make(map[string][]share)
+	out := make(map[string]share, len(list))
 	for _, sh := range list {
-		out[sh.Provider.ID] = append(out[sh.Provider.ID], sh)
+		out[sh.ID] = sh
 	}
 	return out, nil
 }

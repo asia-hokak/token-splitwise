@@ -224,6 +224,14 @@ type borrowableJSON struct {
 	PendingRequestID string             `json:"pending_request_id,omitempty"`
 }
 
+// A usable item pages by its share id, any other by its provider id: see borrow's cursor condition.
+func (b borrowableJSON) cursor() string {
+	if b.Usable && b.Share != nil {
+		return b.Share.ID
+	}
+	return b.Provider.ID
+}
+
 func borrowableOf(b borrowable) borrowableJSON {
 	p := b.Provider
 	out := borrowableJSON{
@@ -497,7 +505,7 @@ func (h *handler) borrow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	api.WritePage(w, p, list, borrowableOf, func(j borrowableJSON) string { return j.Provider.ID })
+	api.WritePage(w, p, list, borrowableOf, borrowableJSON.cursor)
 }
 
 func (h *handler) listShareRequests(w http.ResponseWriter, r *http.Request) {
