@@ -241,11 +241,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   arrived while the app was closed are counted, not shown one by one, and nothing is marked
   read. Borrow, Lend, Splitwise and Friends run there too, from the command palette or as
   `/borrow`, `/lend`, `/splitwise` and `/friends`, in OpenCode's own dialogs, one at a time and
-  closing after 10 minutes idle. The flows run in the plugin's server half, so the session token
-  never reaches the app's window. The API key does, in OpenCode's provider settings, as it
-  reaches any client authenticated to the OpenCode server. Lend's share from OpenCode and
-  Settings stay in the TUI. A borrowed model appears in the model list as soon as a flow ends.
-  The web UI still loads only the provider.
+  closing after 10 minutes idle or when their window goes away. The flows run in the plugin's
+  server half, so the session token and API key never reach the app's window. Destructive
+  confirms start on Cancel. A change already sent when the window closes still finishes, and
+  its result shows as a toast. Lend's share from OpenCode and Settings stay in the TUI. A
+  borrowed model appears in the model list as soon as a flow ends. The web UI still loads only
+  the provider.
 - **OpenCode plugin, Dashboard:** with a session token, the plugin reports OpenCode's theme and
   light or dark mode to the server: the TUI's `/theme` choice, checked every 5 seconds, and the
   desktop app's saved theme. Settings › Appearance in the dashboard has Mode, Theme and a Match
@@ -698,6 +699,20 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a friend's name holding U+202E made the share terms after it display reversed. The dashboard
   also isolates every friend's value from the text around it, for values stored earlier, and
   shows the server's field errors at the field in every form.
+- **OpenCode plugin:** OpenCode no longer serves the plugin's API key. Before, the key sat in
+  the provider's settings, and OpenCode 2.4 returns those unredacted from `/api/provider` and
+  once per model from `/api/model` to any authenticated client, the desktop app's window and
+  other GUI plugins included. The plugin now adds the key to each model request itself, so a
+  new key also applies without reloading the provider. OpenCode's stateless
+  `/api/experimental/generate/text` skips that step and gets 401 for Token Splitwise models.
+- **OpenCode plugin:** `TOKEN_SPLITWISE_SESSION_TOKEN` and `TOKEN_SPLITWISE_API_KEY` are used
+  only when the server URL comes from `TOKEN_SPLITWISE_URL` or from Settings. Before, a
+  project's `opencode.json` could set the plugin's `serverUrl` and receive them; a notice now
+  says when they were not used.
+- **OpenCode plugin:** a server error shows its text only for `validation_failed`, `conflict`
+  and `idempotency_conflict`; any other 400 or 409 says the request failed, with its status.
+  The session token and API key are replaced by `[redacted]` wherever a server's error repeats
+  them.
 
 ### Install and upgrade
 
