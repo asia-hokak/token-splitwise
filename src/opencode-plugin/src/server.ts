@@ -337,7 +337,12 @@ export async function setupProvider(
   // OpenCode 2.4.1 serves RPC before setup settles, so register before the first GET /v1/models.
   // Only reload needs the provider added; the other handlers read the settings themselves.
   let emit: ((toast: GuiToast) => Promise<void>) | undefined
-  const flows = createFlows(ctx.options, env, fetchImpl)
+  // A flow may have changed what this user can borrow; the window shows it without the timer.
+  const flows = createFlows(ctx.options, env, fetchImpl, {
+    onEnd: () => {
+      if (!stopped) started.then(syncInTurn).catch(() => {})
+    },
+  })
   try {
     const registration = await ctx.rpc.register(SETTINGS_RPC, {
       reload: () => started.then(syncInTurn),

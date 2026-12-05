@@ -145,7 +145,11 @@ export function createFlows(
   options: Readonly<Record<string, unknown>>,
   env: Env,
   fetchImpl: typeof fetch,
-  { idleMs = FLOW_IDLE_MS, maxFlows = MAX_FLOWS } = {}
+  {
+    idleMs = FLOW_IDLE_MS,
+    maxFlows = MAX_FLOWS,
+    onEnd = () => {},
+  }: { idleMs?: number; maxFlows?: number; onEnd?: () => void } = {}
 ): Flows {
   const live = new Map<string, Flow>()
 
@@ -315,7 +319,10 @@ export function createFlows(
               variant: 'error',
             })
         })
-        .finally(() => end(flow))
+        .finally(() => {
+          end(flow)
+          onEnd()
+        })
       return reply
     },
 
