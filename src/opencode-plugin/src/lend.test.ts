@@ -461,6 +461,28 @@ describe('lend: your shares', () => {
     ).toBe('1 active, paused, scheduled or exhausted')
   })
 
+  test.each(['constructor', '__proto__', 'toString'])(
+    'treats a share with status %p as unknown, not as an Object property',
+    async (status) => {
+      const { ctx, shown, toasts } = fakeContext([
+        'Your shares',
+        'Work Claude → Bob',
+        undefined,
+      ])
+      const { fetchImpl } = server({ shares: [{ ...SHARE, status }] })
+
+      await runCommand(ctx, ENV, fetchImpl, lend)
+
+      expect(toasts.map((toast) => toast.message)).toEqual([
+        'You are not sharing anything right now.',
+      ])
+      expect(shown).toHaveLength(1)
+      expect(
+        shown[0]?.options?.find((o) => o.title === 'Your shares')?.description
+      ).toBe('0 active, paused, scheduled or exhausted')
+    }
+  )
+
   test('counts an exhausted share but not a revoked one', async () => {
     const { ctx, shown } = fakeContext([undefined])
     const { fetchImpl } = server({
