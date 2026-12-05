@@ -101,6 +101,8 @@ type modelEntry struct {
 	OwnedBy             string             `json:"owned_by"`
 	ProviderDisplayName string             `json:"provider_display_name"`
 	Own                 bool               `json:"own"`
+	EndsAt              *time.Time         `json:"ends_at,omitempty"`
+	USDLimit            *api.Money         `json:"usd_limit,omitempty"`
 	Capabilities        *modelCapabilities `json:"capabilities,omitempty"`
 }
 
@@ -120,6 +122,14 @@ func (h *handler) models(w http.ResponseWriter, r *http.Request) {
 	data := make([]modelEntry, 0, len(usable))
 	for _, m := range usable {
 		e := modelEntry{ID: m.ID, Object: "model", OwnedBy: m.OwnedBy, ProviderDisplayName: m.ProviderDisplayName, Own: m.Own}
+		if m.EndsAt != nil {
+			end := m.EndsAt.UTC()
+			e.EndsAt = &end
+		}
+		if m.USDLimit != nil {
+			limit := api.MoneyOf(*m.USDLimit)
+			e.USDLimit = &limit
+		}
 		if c, ok := accounting.KnownCapabilities(m.ProviderKind, m.Model); ok {
 			e.Capabilities = (*modelCapabilities)(&c)
 		}
