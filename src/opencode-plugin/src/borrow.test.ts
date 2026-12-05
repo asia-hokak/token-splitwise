@@ -224,6 +224,194 @@ describe('/borrow', () => {
     ])
   })
 
+  describe('twin shares of one provider', () => {
+    const twin = item({
+      usable: true,
+      share: share({
+        id: 'sh_2',
+        terms: {
+          ends_at: '2027-01-07T12:30:00Z',
+          models: ['claude-sonnet-4-5'],
+          usd_limit: { amount: '50', currency: 'USD' },
+        },
+        spent: { amount: '12.5', currency: 'USD' },
+        requests_used: 1,
+      }),
+      remaining: { amount: '37.5', currency: 'USD' },
+    })
+    const carols = item({
+      provider: {
+        id: 'prov_3',
+        kind: 'anthropic',
+        display_name: 'Bob Anthropic',
+        models,
+      },
+      owner: { id: 'u_carol', handle: 'carol', display_name: 'Carol' },
+      via: { type: 'user', id: 'u_carol' },
+      usable: true,
+      share: share({
+        id: 'sh_3',
+        provider: {
+          id: 'prov_3',
+          kind: 'anthropic',
+          display_name: 'Bob Anthropic',
+        },
+        lender: { id: 'u_carol', handle: 'carol', display_name: 'Carol' },
+      }),
+      remaining: { amount: '4.25', currency: 'USD' },
+    })
+
+    test("lists each of the server's items as its own row, with its own remaining and end, and reads nothing more", async () => {
+      const { ctx, shown } = fakeContext([undefined])
+      const { fetchImpl, requests } = server([usable, twin, pending])
+
+      await runCommand(ctx, ENV, fetchImpl, borrow)
+
+      expect(
+        shown[0]?.options?.map(({ title, description, footer, category }) => ({
+          title,
+          description,
+          footer,
+          category,
+        }))
+      ).toEqual([
+        {
+          title: 'Bob Anthropic',
+          description: 'from Bob · $4.25 left · until 2026-12-31 00:00 UTC',
+          footer: 'ready, Ask',
+          category: 'Friends',
+        },
+        {
+          title: 'Bob Anthropic',
+          description: 'from Bob · $37.50 left · until 2027-01-07 12:30 UTC',
+          footer: 'ready, Ask',
+          category: 'Friends',
+        },
+        {
+          title: 'Team OpenAI',
+          description: 'from Bob · gpt-5',
+          footer: 'requested',
+          category: 'Group: Alpha team',
+        },
+      ])
+      expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
+        '/api/borrow',
+        '/api/share-requests',
+        '/api/share-requests',
+      ])
+    })
+
+    test("How to use it on a twin's row names that share's models, with the label that tells the twins apart", async () => {
+      const { ctx, shown } = fakeContext(['Bob Anthropic', USE])
+      const { fetchImpl } = server([twin, usable])
+
+      await runCommand(ctx, ENV, fetchImpl, borrow)
+
+      expect(shown[2]?.message?.split('\n').slice(0, 3)).toEqual([
+        'Shared by Bob: $37.50 left, until 2027-01-07 12:30 UTC.',
+        'Pick it from the model list:',
+        "  claude-sonnet-4-5 · bob's Bob Anthropic · until 2027-01-07 12:30 UTC",
+      ])
+    })
+
+    test('a single share keeps its model name', async () => {
+      const { ctx, shown } = fakeContext(['Bob Anthropic', USE])
+      const { fetchImpl } = server([usable])
+
+      await runCommand(ctx, ENV, fetchImpl, borrow)
+
+      expect(shown[2]?.message?.split('\n')[2]).toBe(
+        "  claude-sonnet-4-5 · bob's Bob Anthropic"
+      )
+    })
+
+    test('a model only one of the twins shares gets no label', async () => {
+      const { ctx, shown } = fakeContext(['Bob Anthropic', USE])
+      const { fetchImpl } = server([
+        item({
+          usable: true,
+          share: share({
+            terms: {
+              ...share().terms,
+              models: ['claude-sonnet-4-5', 'claude-haiku-4-5'],
+            },
+          }),
+        }),
+        twin,
+      ])
+
+      await runCommand(ctx, ENV, fetchImpl, borrow)
+
+      expect(shown[2]?.message?.split('\n').slice(2, 4)).toEqual([
+        "  claude-sonnet-4-5 · bob's Bob Anthropic · until 2026-12-31 00:00 UTC",
+        "  claude-haiku-4-5 · bob's Bob Anthropic",
+      ])
+    })
+
+    test('shares of the same provider name from different lenders get no label', async () => {
+      const { ctx, shown } = fakeContext(['Bob Anthropic', USE])
+      const { fetchImpl } = server([usable, carols])
+
+      await runCommand(ctx, ENV, fetchImpl, borrow)
+
+      expect(shown[0]?.options).toHaveLength(2)
+      expect(shown[2]?.message?.split('\n')[2]).toBe(
+        "  claude-sonnet-4-5 · bob's Bob Anthropic"
+      )
+    })
+
+    test("accepting different terms beside a usable share names the new share's models with their label", async () => {
+      const { ctx, shown } = fakeContext([
+        'Bob Anthropic',
+        ASK_AGAIN,
+        'Accept',
+        true,
+      ])
+      const terms: ShareTerms = {
+        ends_at: '2027-02-01T00:00:00Z',
+        models: ['claude-sonnet-4-5'],
+        usd_limit: { amount: '3', currency: 'USD' },
+      }
+      const countered = {
+        ...outgoing(undefined, 'countered'),
+        provider_id: 'prov_1',
+        counter_terms: terms,
+      }
+      const accepted = share({
+        id: 'sh_9',
+        terms,
+        spent: { amount: '0', currency: 'USD' },
+        requests_used: 0,
+      })
+      const { fetchImpl } = stubFetch((request) => {
+        const { pathname, searchParams } = new URL(request.url)
+        if (pathname === '/api/borrow')
+          return Response.json({
+            items: [{ ...usable, pending_request_id: 'req_1' }],
+            next_cursor: null,
+          })
+        if (pathname === '/api/share-requests')
+          return Response.json({
+            items:
+              searchParams.get('status') === 'countered' ? [countered] : [],
+            next_cursor: null,
+          })
+        if (pathname === '/api/shares/sh_9') return Response.json(accepted)
+        return Response.json({
+          ...countered,
+          status: 'accepted',
+          share_id: 'sh_9',
+        })
+      })
+
+      await runCommand(ctx, ENV, fetchImpl, borrow)
+
+      expect(shown.at(-1)?.message?.split('\n')[2]).toBe(
+        "  claude-sonnet-4-5 · bob's Bob Anthropic · until 2027-02-01 00:00 UTC"
+      )
+    })
+  })
+
   test('drops whole model details, not the expiry, from a row too long for the dialog', async () => {
     const { ctx, shown } = fakeContext([undefined])
     const { fetchImpl } = server([

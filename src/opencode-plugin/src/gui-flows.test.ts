@@ -942,6 +942,69 @@ describe('GUI flows: the other commands start', () => {
     ).toEqual(['Bob Anthropic'])
   })
 
+  test("borrow lists each usable share of a provider as the server sends it, and How to use it names the picked share's models apart", async () => {
+    const itemOf = (id: string, ends_at: string) => ({
+      provider: {
+        id: 'prov_1',
+        kind: 'anthropic',
+        display_name: 'Bob Anthropic',
+        models: [{ id: 'claude-sonnet-4-5' }],
+      },
+      owner: bob,
+      via: { type: 'user', id: 'u_bob' },
+      usable: true,
+      share: {
+        id,
+        provider: {
+          id: 'prov_1',
+          kind: 'anthropic',
+          display_name: 'Bob Anthropic',
+        },
+        lender: bob,
+        grantee: { type: 'user', id: 'u_alice' },
+        status: 'active',
+        approval_mode: 'auto',
+        terms: { ends_at, models: ['claude-sonnet-4-5'] },
+        spent: { amount: '0', currency: 'USD' },
+        requests_used: 0,
+        created_at: SINCE,
+      },
+    })
+    const { fetchImpl, requests } = stubFetch((request) => {
+      if (new URL(request.url).pathname !== '/api/borrow') return page([])
+      return page([
+        itemOf('sh_2', '2027-01-07T00:00:00Z'),
+        itemOf('sh_1', '2026-12-31T00:00:00Z'),
+      ])
+    })
+    const { start, answer } = flowsFor(fetchImpl)
+
+    const first = step(await start('borrow'))
+    expect(
+      first.step.kind === 'select' &&
+        first.step.options.map((o) => [o.title, o.description])
+    ).toEqual([
+      [
+        'Bob Anthropic',
+        'from Bob · no USD cap · until 2027-01-07 00:00 UTC · claude-sonnet-4-5 · ready, Ask',
+      ],
+      [
+        'Bob Anthropic',
+        'from Bob · no USD cap · until 2026-12-31 00:00 UTC · claude-sonnet-4-5 · ready, Ask',
+      ],
+    ])
+    const menu = step(await answer(first.flow, first.seq, 1))
+    const ready = step(await answer(menu.flow, menu.seq, 0))
+    expect(
+      ready.step.kind === 'alert' && ready.step.message.split('\n')[2]
+    ).toBe(
+      "  claude-sonnet-4-5 · bob's Bob Anthropic · until 2026-12-31 00:00 UTC"
+    )
+    expect(
+      requests.map((request) => new URL(request.url).pathname)
+    ).not.toContain('/v1/models')
+  })
+
   test('splitwise returns its menu, and Settings points to the TUI', async () => {
     const { fetchImpl, requests } = server()
     const { start, answer } = flowsFor(fetchImpl)

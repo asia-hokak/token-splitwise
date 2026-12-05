@@ -314,6 +314,156 @@ describe('setupProvider', () => {
     ])
   })
 
+  describe('twin shares', () => {
+    const A = '0194f3a2-7c1e-7000-8000-00000000a1b2'
+    const B = '0194f3a2-7c1f-7000-8000-00000000c3d4'
+    const C = '0194f3a2-7c20-7000-8000-00000000e5f6'
+    const borrowed = (
+      id: string,
+      terms: { ends_at?: string; usd_limit?: string } = {},
+      owner = 'bob'
+    ) => ({
+      id,
+      object: 'model',
+      owned_by: owner,
+      provider_display_name: 'Bob Anthropic',
+      own: false,
+      ...(terms.ends_at !== undefined && { ends_at: terms.ends_at }),
+      ...(terms.usd_limit !== undefined && {
+        usd_limit: { amount: terms.usd_limit, currency: 'USD' },
+      }),
+    })
+    const serve = (data: object[]) =>
+      stubFetch(() => Response.json({ object: 'list', data }))
+    const names = (added: Added[]) =>
+      added[0]?.models.map((model) => [model.id, model.name])
+    const END = '2026-12-31T00:00:00Z'
+
+    test("names twin shares of one lender's provider apart by end date, from the model list alone", async () => {
+      const { ctx, added } = fakeContext()
+      const { fetchImpl, requests } = serve([
+        borrowed(`${A}/claude-sonnet-4-5`, { ends_at: END, usd_limit: '50' }),
+        borrowed(`${A}/claude-haiku-4-5`, { ends_at: END, usd_limit: '50' }),
+        borrowed(`${B}/claude-sonnet-4-5`, {
+          ends_at: '2027-01-07T12:30:00Z',
+          usd_limit: '50',
+        }),
+      ])
+
+      await setup(ctx, ENV, fetchImpl)
+
+      expect(names(added)).toEqual([
+        [
+          `${A}/claude-sonnet-4-5`,
+          "claude-sonnet-4-5 · bob's Bob Anthropic · until 2026-12-31 00:00 UTC",
+        ],
+        [`${A}/claude-haiku-4-5`, "claude-haiku-4-5 · bob's Bob Anthropic"],
+        [
+          `${B}/claude-sonnet-4-5`,
+          "claude-sonnet-4-5 · bob's Bob Anthropic · until 2027-01-07 12:30 UTC",
+        ],
+      ])
+      expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
+        '/v1/models',
+      ])
+    })
+
+    test('names twins with the same end apart by USD limit, and identical twins by share id', async () => {
+      const { ctx, added } = fakeContext()
+      const { fetchImpl } = serve([
+        borrowed(`${A}/claude-sonnet-4-5`, { ends_at: END, usd_limit: '50' }),
+        borrowed(`${B}/claude-sonnet-4-5`, { ends_at: END }),
+        borrowed(`${A}/claude-haiku-4-5`, { ends_at: END, usd_limit: '50' }),
+        borrowed(`${C}/claude-haiku-4-5`, { ends_at: END, usd_limit: '50' }),
+      ])
+
+      await setup(ctx, ENV, fetchImpl)
+
+      expect(names(added)).toEqual([
+        [
+          `${A}/claude-sonnet-4-5`,
+          "claude-sonnet-4-5 · bob's Bob Anthropic · $50.00 limit",
+        ],
+        [
+          `${B}/claude-sonnet-4-5`,
+          "claude-sonnet-4-5 · bob's Bob Anthropic · no USD cap",
+        ],
+        [
+          `${A}/claude-haiku-4-5`,
+          "claude-haiku-4-5 · bob's Bob Anthropic · share a1b2",
+        ],
+        [
+          `${C}/claude-haiku-4-5`,
+          "claude-haiku-4-5 · bob's Bob Anthropic · share e5f6",
+        ],
+      ])
+    })
+
+    test('names twins apart by share id when an older server sends no end', async () => {
+      const { ctx, added } = fakeContext()
+      const { fetchImpl } = serve([
+        borrowed(`${A}/claude-sonnet-4-5`),
+        borrowed(`${B}/claude-sonnet-4-5`, {
+          ends_at: '2027-01-07T12:30:00Z',
+        }),
+      ])
+
+      await setup(ctx, ENV, fetchImpl)
+
+      expect(names(added)).toEqual([
+        [
+          `${A}/claude-sonnet-4-5`,
+          "claude-sonnet-4-5 · bob's Bob Anthropic · share a1b2",
+        ],
+        [
+          `${B}/claude-sonnet-4-5`,
+          "claude-sonnet-4-5 · bob's Bob Anthropic · share c3d4",
+        ],
+      ])
+    })
+
+    test('a single share keeps its name, and one provider name from different lenders gets no label', async () => {
+      const { ctx, added } = fakeContext()
+      const { fetchImpl } = serve([
+        borrowed(`${A}/claude-sonnet-4-5`, { ends_at: END }, 'bob'),
+        borrowed(`${B}/claude-sonnet-4-5`, { ends_at: END }, 'carol'),
+        borrowed(`${C}/claude-haiku-4-5`, { ends_at: END }, 'bob'),
+      ])
+
+      await setup(ctx, ENV, fetchImpl)
+
+      expect(names(added)).toEqual([
+        [`${A}/claude-sonnet-4-5`, "claude-sonnet-4-5 · bob's Bob Anthropic"],
+        [`${B}/claude-sonnet-4-5`, "claude-sonnet-4-5 · carol's Bob Anthropic"],
+        [`${C}/claude-haiku-4-5`, "claude-haiku-4-5 · bob's Bob Anthropic"],
+      ])
+    })
+
+    test('names twins apart by share id when an end is not a timestamp', async () => {
+      const { ctx, added } = fakeContext()
+      const { fetchImpl } = serve([
+        borrowed(`${A}/claude-sonnet-4-5`, {
+          ends_at: 'soon\u001b[31m',
+          usd_limit: '1e9\u202e',
+        }),
+        borrowed(`${B}/claude-sonnet-4-5`, { ends_at: END }),
+      ])
+
+      await setup(ctx, ENV, fetchImpl)
+
+      expect(names(added)).toEqual([
+        [
+          `${A}/claude-sonnet-4-5`,
+          "claude-sonnet-4-5 · bob's Bob Anthropic · share a1b2",
+        ],
+        [
+          `${B}/claude-sonnet-4-5`,
+          "claude-sonnet-4-5 · bob's Bob Anthropic · share c3d4",
+        ],
+      ])
+    })
+  })
+
   test('still adds the provider without models when the server is unreachable', async () => {
     const { ctx, added } = fakeContext()
     const { fetchImpl } = stubFetch(() => {

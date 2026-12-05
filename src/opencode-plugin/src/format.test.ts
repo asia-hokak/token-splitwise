@@ -5,8 +5,10 @@ import {
   count,
   firstPage,
   followTerminalWidth,
+  modelName,
   plain,
   selectWide,
+  twinLabels,
   usd,
 } from './format'
 import { NOT_NUMBERS, fakeContext } from './test-support'
@@ -237,5 +239,106 @@ describe('allPages', () => {
 
     expect(calls).toBe(2)
     expect(firstPage('List', all)).toBe('List (first 2)')
+  })
+})
+
+describe('modelName', () => {
+  const borrowed = {
+    owned_by: 'bob',
+    provider_display_name: 'Bob Anthropic',
+    own: false,
+  }
+
+  test('names a single share exactly as before, with no twin label', () => {
+    expect(modelName(borrowed, 'sh_1/claude-sonnet-4-5')).toBe(
+      "claude-sonnet-4-5 · bob's Bob Anthropic"
+    )
+    expect(modelName(borrowed, 'sh_1/claude-sonnet-4-5', undefined)).toBe(
+      "claude-sonnet-4-5 · bob's Bob Anthropic"
+    )
+  })
+
+  test('appends a twin label to a borrowed model', () => {
+    expect(modelName(borrowed, 'sh_1/claude-sonnet-4-5', '$50 limit')).toBe(
+      "claude-sonnet-4-5 · bob's Bob Anthropic · $50 limit"
+    )
+  })
+})
+
+describe('twinLabels', () => {
+  const twin = (id: string, ends_at: string, usd_limit?: string) => ({
+    id,
+    terms: {
+      ends_at,
+      ...(usd_limit !== undefined && {
+        usd_limit: { amount: usd_limit, currency: 'USD' as const },
+      }),
+    },
+  })
+  const A = '0194f3a2-7c1e-7000-8000-00000000a1b2'
+  const B = '0194f3a2-7c1f-7000-8000-00000000c3d4'
+
+  test('labels no share alone', () => {
+    expect(twinLabels([twin(A, '2026-12-31T00:00:00Z', '50')])).toEqual(
+      new Map()
+    )
+  })
+
+  test('tells twins apart by end date when the dates differ', () => {
+    expect(
+      twinLabels([
+        twin(A, '2026-12-31T00:00:00Z', '50'),
+        twin(B, '2027-01-07T12:30:00Z', '50'),
+      ])
+    ).toEqual(
+      new Map([
+        [A, 'until 2026-12-31 00:00 UTC'],
+        [B, 'until 2027-01-07 12:30 UTC'],
+      ])
+    )
+  })
+
+  test('tells twins with the same end apart by USD limit', () => {
+    expect(
+      twinLabels([
+        twin(A, '2026-12-31T00:00:00Z', '50'),
+        twin(B, '2026-12-31T00:00:00Z'),
+      ])
+    ).toEqual(
+      new Map([
+        [A, '$50.00 limit'],
+        [B, 'no USD cap'],
+      ])
+    )
+  })
+
+  test('tells identical twins apart by the end of the share id, where UUIDv7 ids differ', () => {
+    expect(
+      twinLabels([
+        twin(A, '2026-12-31T00:00:00Z', '50'),
+        twin(B, '2026-12-31T00:00:00Z', '50'),
+      ])
+    ).toEqual(
+      new Map([
+        [A, 'share a1b2'],
+        [B, 'share c3d4'],
+      ])
+    )
+  })
+
+  test('falls back to the share id when terms are unknown', () => {
+    expect(
+      twinLabels([{ id: A }, twin(B, '2027-01-07T12:30:00Z', '50')])
+    ).toEqual(
+      new Map([
+        [A, 'share a1b2'],
+        [B, 'share c3d4'],
+      ])
+    )
+  })
+
+  test('shows a share id from the server as plain text', () => {
+    const labels = twinLabels([{ id: 'x\u001b[31m' }, { id: 'y\u202eab' }])
+    expect([...labels.values()]).toEqual(['share [31m', 'share yab'])
   })
 })
