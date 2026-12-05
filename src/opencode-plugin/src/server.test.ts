@@ -788,6 +788,28 @@ describe('setupProvider', () => {
     expect(requests).toHaveLength(sent)
   })
 
+  test('a flow that ends reloads the model list at once, not at the next refresh', async () => {
+    const { ctx, rpc, latest } = fakeContext()
+    let ids = ['s1/model-a']
+    const { fetchImpl, requests } = stubFetch((request) =>
+      new URL(request.url).pathname.startsWith('/api/')
+        ? Response.json({ items: [], next_cursor: null })
+        : modelList(ids)
+    )
+    await setup(ctx, ENV, fetchImpl, 60_000)
+    const listed = () =>
+      requests.filter((request) => request.url.endsWith('/v1/models')).length
+    expect(listed()).toBe(1)
+
+    ids = ['s1/model-a', 's2/model-b']
+    expect(await rpc.flowStart?.({ command: 'borrow' })).toMatchObject({
+      done: true,
+    })
+
+    await waitFor(() => latest()[0]?.models.length === 2)
+    expect(listed()).toBe(2)
+  })
+
   test('the dashboard RPC answers nothing while no server URL is set', async () => {
     const { ctx, rpc } = fakeContext()
     const { env } = tempDataHome()
