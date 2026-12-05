@@ -19,11 +19,14 @@ Checks (`drive.mjs`, then `seed.ts check` on the server):
 - `/friends` from the palette (Ctrl+K): the select, the "Add a friend" prompt with a 404 handle
   and then a real one, and the remove-friend confirm, which is cancelled. The `/friends` slash
   command in a session's composer opens the same select.
+- `/friends` → Friend requests → Decline on the seeded incoming request opens the
+  decline-friend-request confirm, which Enter on its focused Cancel cancels.
 - Each step's dialog shows, and focus starts on the select's search box, the prompt's input,
-  **Cancel** in the remove-friend confirm, and OK in an alert.
+  **Cancel** in the remove-friend and decline-friend-request confirms, and OK in an alert.
 - The Splitwise Balances and Borrow "ready to use" alerts keep their line breaks and indents.
-- On the server, the stranger has a pending friend request from the GUI's user, and the
-  cancelled remove left the friendship in place.
+- On the server, the stranger has a pending friend request from the GUI's user, the
+  cancelled remove left the friendship in place, and the cancelled decline left the incoming
+  request pending.
 
 ## The OpenCode checkout
 

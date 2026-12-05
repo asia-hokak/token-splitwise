@@ -2,7 +2,7 @@
 // A failed check is reported and the run goes on; a step that cannot happen ends it.
 import { createRequire } from "node:module";
 
-const { GUI_HOST_REF, GUI_HOST_LOGS, GUI_HOST_C_HANDLE: C, FIREFOX, OPENCODE_PASSWORD, TOKEN_SPLITWISE_API_KEY: KEY } = process.env;
+const { GUI_HOST_REF, GUI_HOST_LOGS, GUI_HOST_C_HANDLE: C, GUI_HOST_D_HANDLE: D, FIREFOX, OPENCODE_PASSWORD, TOKEN_SPLITWISE_API_KEY: KEY } = process.env;
 const { firefox, expect } = createRequire(`${GUI_HOST_REF}/packages/app/package.json`)("@playwright/test");
 const APP = "http://127.0.0.1:3000";
 const SERVE = "http://127.0.0.1:4096";
@@ -31,6 +31,8 @@ page.on("request", (r) => r.url().startsWith(APP) && loading.add(r));
 for (const done of ["requestfinished", "requestfailed"]) page.on(done, (r) => loading.delete(r));
 const dialogs = page.getByRole("dialog");
 const dialog = (name) => page.getByRole("dialog", { name, exact: true });
+// The seed's pending request from D stays: its decline is cancelled.
+const FRIENDS = "Friends · 1 incoming request";
 
 // On a cold cache Vite's optimizer reloads the page each time the app first imports a new
 // dependency, and holds that import's request open until then: wait for the app's requests to
@@ -70,7 +72,7 @@ const focused = (what, locator) => check(`focus is on ${what}`, () => expect(loc
 
 async function friendsByPalette() {
   await palette("Friends: requests");
-  let step = await open("Friends");
+  let step = await open(FRIENDS);
   await focused("the search box of the select", step.getByRole("combobox"));
   await choose("Add a friend");
   step = await open("Add a friend");
@@ -87,7 +89,7 @@ async function friendsByPalette() {
   await check("the request-sent toast shows", () => expect(page.getByText(`Friend request sent to @${C}.`)).toBeVisible());
 
   await palette("Friends: requests");
-  await open("Friends");
+  await open(FRIENDS);
   await choose("Friends");
   await open("Friends · pick one to remove");
   await focused("the search box of the friend list", dialogs.getByRole("combobox"));
@@ -95,6 +97,20 @@ async function friendsByPalette() {
   step = await open(/^Remove /);
   await focused("Cancel in the remove-friend confirm", step.getByRole("button", { name: "Cancel" }));
   await page.keyboard.press("Escape");
+  await closed();
+}
+
+async function declineFriendRequestCancelled() {
+  await palette("Friends: requests");
+  await open(FRIENDS);
+  await choose("Friend requests");
+  await open("Friend requests");
+  await choose(`E2E ${D}`);
+  await open(/ wants to be your friend$/);
+  await choose("Decline");
+  const step = await open(/^Decline .+'s friend request\?$/);
+  await focused("Cancel in the decline-friend-request confirm", step.getByRole("button", { name: "Cancel" }));
+  await page.keyboard.press("Enter");
   await closed();
 }
 
@@ -167,7 +183,7 @@ async function friendsBySlash() {
   await page.keyboard.type("/friends");
   await page.getByRole("button", { name: /^\/friends Token Splitwise/ }).waitFor({ timeout: STEP_MS });
   await page.keyboard.press("Enter");
-  const step = await open("Friends");
+  const step = await open(FRIENDS);
   await focused("the search box of the select opened by /friends", step.getByRole("combobox"));
   await page.keyboard.press("Escape");
   await closed();
@@ -176,7 +192,7 @@ async function friendsBySlash() {
 let status = 0;
 try {
   await goto("/");
-  for (const flow of [apiKeyNotServed, friendsByPalette, splitwiseBalances, borrowReady, friendsBySlash]) {
+  for (const flow of [apiKeyNotServed, friendsByPalette, declineFriendRequestCancelled, splitwiseBalances, borrowReady, friendsBySlash]) {
     console.log(`--- ${flow.name}`);
     await flow();
   }
