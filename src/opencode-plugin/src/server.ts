@@ -16,15 +16,16 @@ const MODELS_TIMEOUT_MS = 5_000
 // No "#": OpenCode parses `provider/model#variant`, so a "#" would split the id.
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$/
 
-// Hand-typed slice of @opencode/plugin 2.4.1 (Context, ProviderEditor.add, provider.reload) and
-// @opencode/schema (Provider.Info, Model.Info): the real package would pull effect and the AI SDK
-// into devDeps.
+// Hand-typed slice of @opencode/plugin 2.4.1 (Context, ProviderEditor.add, provider.reload,
+// session.hook) and @opencode/schema (Provider.Info, Model.Info): the real package would pull
+// effect and the AI SDK into devDeps.
 export interface ProviderInfo {
   id: string
   name: string
   activation: 'enabled'
   package: string
-  settings: { baseURL: string; apiKey: string; provider: string }
+  // No apiKey: OpenCode serves provider and model settings to every client (GET /api/provider, /api/model).
+  settings: { baseURL: string; provider: string }
 }
 
 export interface ModelInfo {
@@ -53,6 +54,13 @@ export interface RpcCall {
 
 export interface PluginContext {
   readonly options: Readonly<Record<string, unknown>>
+  readonly session: {
+    hook(
+      name: 'model.request',
+      callback: (event: { headers: Record<string, string> }) => void,
+      options: { providerID: string }
+    ): Promise<{ dispose(): Promise<void> }>
+  }
   readonly provider: {
     transform(callback: (editor: ProviderEditor) => void): Promise<unknown>
     reload(): Promise<void>
@@ -142,6 +150,26 @@ export async function setupProvider(
   let registered = false
   let stopped = false
   let warned = new Set<string>()
+  let authorizing: Promise<unknown> | undefined
+
+  // Registered once, when a key first appears; it reads the live target, so a changed key
+  // needs no provider reload and a removed one sends nothing.
+  const authorize = () => {
+    authorizing ??= ctx.session
+      .hook(
+        'model.request',
+        (event) => {
+          if (target !== undefined)
+            event.headers.authorization = `Bearer ${target.apiKey}`
+        },
+        { providerID: PROVIDER_ID }
+      )
+      .catch((error: unknown) => {
+        authorizing = undefined
+        throw error
+      })
+    return authorizing
+  }
 
   const sync = async (): Promise<ReloadResult> => {
     const { settings, problem } = readSettings(env)
@@ -193,12 +221,14 @@ export async function setupProvider(
     feed.update(loaded.status === 'configured' ? loaded.config : undefined, [
       ...shown,
     ])
-    if (sameTarget(target, next) && sameModels(models, current)) return result
+    const unchanged =
+      target?.proxyBaseUrl === next?.proxyBaseUrl && sameModels(models, current)
     const [previousTarget, previousModels] = [target, current]
     target = next
     current = models
-    if (!registered) return result
+    if (!registered || unchanged) return result
     try {
+      if (target !== undefined) await authorize()
       await ctx.provider.reload()
     } catch {
       target = previousTarget
@@ -219,6 +249,7 @@ export async function setupProvider(
 
   const started = (async () => {
     await syncInTurn()
+    if (target !== undefined) await authorize()
     await ctx.provider.transform((editor) => {
       if (target === undefined) return
       editor.add({
@@ -227,11 +258,7 @@ export async function setupProvider(
           name: 'Token Splitwise',
           activation: 'enabled',
           package: '@opencode/ai/providers/openai-compatible',
-          settings: {
-            baseURL: target.proxyBaseUrl,
-            apiKey: target.apiKey,
-            provider: PROVIDER_ID,
-          },
+          settings: { baseURL: target.proxyBaseUrl, provider: PROVIDER_ID },
         },
         models: current.map(toModelInfo),
       })
