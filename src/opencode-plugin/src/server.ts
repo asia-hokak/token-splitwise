@@ -1,12 +1,14 @@
 import { type Env, loadConfig } from './config'
 import { isRecord, plain } from './format'
 import { type Feed, type GuiToast, createFeed, sharedFeed } from './gui-feed'
+import { type FlowReply, createFlows } from './gui-flows'
 import { readSettings } from './settings-file'
 import { themeReporter } from './theme-sync'
 
 export const PROVIDER_ID = 'token-splitwise'
 export const MAX_MODELS = 200
 export const MODELS_REFRESH_MS = 30_000
+export const MAX_PROMPT_LENGTH = 1000
 const MODELS_TIMEOUT_MS = 5_000
 // No "#": OpenCode parses `provider/model#variant`, so a "#" would split the id.
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$/
@@ -54,6 +56,9 @@ export interface PluginContext {
         theme(input: unknown): Promise<Record<string, never>>
         toasts(input: unknown): Promise<ReturnType<Feed['pull']>>
         dashboard(input: unknown): Promise<{ url?: string }>
+        flowStart(input: unknown): Promise<FlowReply>
+        flowAnswer(input: unknown): Promise<FlowReply>
+        flowCancel(input: unknown): Promise<Record<string, never>>
       }
     ): Promise<{
       readonly events: { emit(name: 'toast', data: GuiToast): Promise<void> }
@@ -69,8 +74,8 @@ export interface ReloadResult {
 }
 
 // The TUI half calls reload after saving settings. The desktop app's window (src/gui.cjs) calls
-// theme, reads toasts and asks for the dashboard URL, so that only this process holds the session
-// token.
+// theme, reads toasts, asks for the dashboard URL and steps through the commands' dialogs
+// (gui-flows.ts), so that only this process holds the session token.
 export const SETTINGS_RPC = {
   id: PROVIDER_ID,
   methods: {
@@ -115,6 +120,49 @@ export const SETTINGS_RPC = {
         properties: { url: { type: 'string' } },
         additionalProperties: false,
       },
+    },
+    flowStart: {
+      input: {
+        type: 'object',
+        properties: {
+          command: {
+            type: 'string',
+            enum: ['borrow', 'lend', 'splitwise', 'friends'],
+          },
+        },
+        required: ['command'],
+        additionalProperties: false,
+      },
+      output: { type: 'object' },
+    },
+    flowAnswer: {
+      input: {
+        type: 'object',
+        properties: {
+          flow: { type: 'string', minLength: 1, maxLength: 36 },
+          seq: { type: 'integer', minimum: 1 },
+          answer: {
+            anyOf: [
+              { type: 'integer', minimum: 0 },
+              { type: 'boolean' },
+              { type: 'string', maxLength: MAX_PROMPT_LENGTH },
+              { type: 'null' },
+            ],
+          },
+        },
+        required: ['flow', 'seq', 'answer'],
+        additionalProperties: false,
+      },
+      output: { type: 'object' },
+    },
+    flowCancel: {
+      input: {
+        type: 'object',
+        properties: { flow: { type: 'string', minLength: 1, maxLength: 36 } },
+        required: ['flow'],
+        additionalProperties: false,
+      },
+      output: { type: 'object', additionalProperties: false },
     },
   },
   events: { toast: { schema: { type: 'object' } } },
@@ -289,6 +337,7 @@ export async function setupProvider(
   // OpenCode 2.4.1 serves RPC before setup settles, so register before the first GET /v1/models.
   // Only reload needs the provider added; the other handlers read the settings themselves.
   let emit: ((toast: GuiToast) => Promise<void>) | undefined
+  const flows = createFlows(ctx.options, env, fetchImpl)
   try {
     const registration = await ctx.rpc.register(SETTINGS_RPC, {
       reload: () => started.then(syncInTurn),
@@ -308,6 +357,9 @@ export async function setupProvider(
           ? { url: `${new URL(loaded.config.apiBaseUrl).origin}/` }
           : {}
       },
+      flowStart: (input) => flows.start(input),
+      flowAnswer: (input) => flows.answer(input),
+      flowCancel: (input) => flows.cancel(input),
     })
     emit = (toast) => registration.events.emit('toast', toast)
   } catch {
@@ -328,6 +380,7 @@ export async function setupProvider(
     stopped = true
     clearTimeout(timer)
     detach()
+    flows.close()
   }
 }
 

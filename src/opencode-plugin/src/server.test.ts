@@ -60,6 +60,9 @@ function fakeContext(options: Record<string, unknown> = {}) {
     theme?: (input: unknown) => Promise<unknown>
     toasts?: (input: unknown) => Promise<{ seq: number; toasts: GuiToast[] }>
     dashboard?: (input: unknown) => Promise<unknown>
+    flowStart?: (input: unknown) => Promise<unknown>
+    flowAnswer?: (input: unknown) => Promise<unknown>
+    flowCancel?: (input: unknown) => Promise<unknown>
     emitted: [string, GuiToast][]
   } = { emitted: [] }
   const ctx: PluginContext = {
@@ -79,6 +82,9 @@ function fakeContext(options: Record<string, unknown> = {}) {
         rpc.theme = (input) => handlers.theme(input)
         rpc.toasts = (input) => handlers.toasts(input)
         rpc.dashboard = (input) => handlers.dashboard(input)
+        rpc.flowStart = (input) => handlers.flowStart(input)
+        rpc.flowAnswer = (input) => handlers.flowAnswer(input)
+        rpc.flowCancel = (input) => handlers.flowCancel(input)
         return {
           events: {
             emit: async (name, data) => void rpc.emitted.push([name, data]),
@@ -726,6 +732,60 @@ describe('setupProvider', () => {
     expect(await rpc.dashboard?.({})).toEqual({
       url: 'https://splitwise.test/',
     })
+  })
+
+  test('the flow RPCs take a known command, an answer by flow and seq, and a flow to cancel', () => {
+    const { flowStart, flowAnswer, flowCancel } = SETTINGS_RPC.methods
+    expect(flowStart.input.properties.command.enum).toEqual([
+      'borrow',
+      'lend',
+      'splitwise',
+      'friends',
+    ])
+    expect(flowStart.input.required).toEqual(['command'])
+    expect(flowAnswer.input.required).toEqual(['flow', 'seq', 'answer'])
+    expect(flowAnswer.input.properties.answer.anyOf).toEqual([
+      { type: 'integer', minimum: 0 },
+      { type: 'boolean' },
+      { type: 'string', maxLength: 1000 },
+      { type: 'null' },
+    ])
+    expect(flowCancel.input.required).toEqual(['flow'])
+    for (const method of [flowStart, flowAnswer, flowCancel])
+      expect(method.input.additionalProperties).toBe(false)
+  })
+
+  test('the flow RPCs are registered, run a command and stop with the plugin', async () => {
+    const { ctx, rpc } = fakeContext()
+    const { fetchImpl, requests } = stubFetch((request) =>
+      new URL(request.url).pathname === '/api/friend-requests'
+        ? Response.json({ items: [], next_cursor: null })
+        : modelList([])
+    )
+    const stop = await setup(ctx, ENV, fetchImpl, 60_000)
+
+    const first = (await rpc.flowStart?.({ command: 'friends' })) as {
+      flow: string
+      seq: number
+      step: { title: string }
+    }
+    expect(first.step.title).toBe('Friends')
+    expect(JSON.stringify(first)).not.toContain(SESSION)
+    expect(await rpc.flowCancel?.({ flow: first.flow })).toEqual({})
+    expect(
+      await rpc.flowAnswer?.({ flow: first.flow, seq: first.seq, answer: 0 })
+    ).toMatchObject({ done: true })
+
+    const second = (await rpc.flowStart?.({ command: 'friends' })) as {
+      flow: string
+      seq: number
+    }
+    stop?.()
+    const sent = requests.length
+    expect(
+      await rpc.flowAnswer?.({ flow: second.flow, seq: second.seq, answer: 0 })
+    ).toMatchObject({ done: true })
+    expect(requests).toHaveLength(sent)
   })
 
   test('the dashboard RPC answers nothing while no server URL is set', async () => {
