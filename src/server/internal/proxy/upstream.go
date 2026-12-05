@@ -428,7 +428,7 @@ func (u upstream) send(ctx context.Context, res *result, endpoint string, body [
 			}
 			return nil, errUpstreamRateLimited
 		}
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		if resp.StatusCode == http.StatusUnauthorized {
 			return nil, errCredentialRejected
 		}
 		return nil, fmt.Errorf("%w: status %d", errUpstream, resp.StatusCode)

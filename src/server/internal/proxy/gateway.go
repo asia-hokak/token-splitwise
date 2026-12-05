@@ -307,7 +307,8 @@ func writeError(w http.ResponseWriter, r *http.Request, res result, err error) {
 		fail(w, http.StatusBadGateway, v1Error{Code: "credential_rejected",
 			Message: "The provider rejected the lender's credential; ask them to re-enter or reconnect it in the dashboard."})
 	case errors.Is(err, errUpstream), errors.Is(err, context.Canceled):
-		if mayHaveBilled(res) {
+		// A provider's 403 (access, plan, policy or region) is final, but no credential problem.
+		if mayHaveBilled(res) || res.UpstreamStatus == http.StatusForbidden {
 			w.Header().Set("x-should-retry", "false")
 		}
 		fail(w, http.StatusBadGateway, v1Error{Code: "upstream_error", Message: msgUpstreamError})
