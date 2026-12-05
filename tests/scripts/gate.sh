@@ -17,7 +17,9 @@ usage() {
 Usage: tests/scripts/gate.sh <server-worktree>
        tests/scripts/gate.sh --list
 
-Release gate: runs every tests/**/*.test.ts, one run per file and mode, from $ROOT.
+Release gate: first checks, as CI does, that src/sdk's generated schema matches the contract
+(bun run --cwd src/sdk check:generated; in shard 1 only when sharded), then runs every
+tests/**/*.test.ts, one run per file and mode, from $ROOT.
   offline       a file that neither mentions TS_E2E_BASE_URL nor imports a */helpers module:
                 bun test ./<file>, no server
   live          every other file: e2e-env.sh <server-worktree> -- bun test ./<file>, a fresh
@@ -94,6 +96,7 @@ case ${GATE_DASHBOARD_CSP:-0} in
   1) files+=("$CSP_SMOKE") ;;
   *) usage_error "GATE_DASHBOARD_CSP must be 0 or 1, got '$GATE_DASHBOARD_CSP'" ;;
 esac
+shard=1
 if [[ -v GATE_SHARD ]]; then
   [[ $GATE_SHARD =~ ^([1-9][0-9]{0,5})/([1-9][0-9]{0,5})$ ]] && ((BASH_REMATCH[1] <= BASH_REMATCH[2])) ||
     usage_error "GATE_SHARD must be i/N with integers 1 <= i <= N, got '$GATE_SHARD'"
@@ -111,6 +114,11 @@ fi
 
 if ! bun "$SCRIPT_DIR/check-local-packages.ts"; then
   printf 'gate: error: refusing to start: the tests would not run against %s/src\n' "$ROOT" >&2
+  exit 1
+fi
+# Shard 1 only, so it runs once per sharded gate; stdout stays one line per run.
+if ((shard == 1)) && ! bun run --cwd src/sdk check:generated >&2; then
+  printf 'gate: error: the generated SDK check failed; see above\n' >&2
   exit 1
 fi
 
