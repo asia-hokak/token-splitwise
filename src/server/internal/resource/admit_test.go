@@ -875,3 +875,63 @@ func TestUsableModelsCarryTheShareTerms(t *testing.T) {
 		t.Fatalf("alice's own models = %v, want no end and no limit", got)
 	}
 }
+
+// Every path that locks several share rows takes them in id order, so two such paths cannot deadlock.
+func TestMultiShareUpdatesLockSharesInIDOrder(t *testing.T) {
+	f := newFixture(t)
+	alice, bob := f.user("alice"), f.user("bob")
+	f.befriend(alice, bob)
+	p, q := f.provider(alice, visibilityFriends), f.provider(alice, visibilityFriends)
+	expiring := f.terms()
+	expiring.EndsAt = f.now.Add(30 * time.Minute)
+	first := f.share(alice, p.ID, toUser(bob), approvalAuto, expiring)
+	starting := f.terms()
+	start := f.now.Add(40 * time.Minute)
+	starting.StartsAt = &start
+	second := f.share(alice, p.ID, toUser(bob), approvalAuto, starting)
+	if first.ID >= second.ID {
+		t.Fatalf("share ids %s, %s are not ascending", first.ID, second.ID)
+	}
+	// Non-HOT updates move first's row and index entries behind second's, so a scan meets second first.
+	f.exec(`UPDATE shares SET provider_id = $2 WHERE id = $1`, first.ID, q.ID)
+	f.exec(`UPDATE shares SET provider_id = $2 WHERE id = $1`, first.ID, p.ID)
+	f.now = f.now.Add(time.Hour)
+
+	steps := []struct {
+		name string
+		run  func() error
+	}{
+		{"RevokeDirectShares", func() error {
+			tx, err := f.pool.Begin(f.ctx)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback(f.ctx) }()
+			return f.s.RevokeDirectShares(f.ctx, tx, alice, bob)
+		}},
+		{"sweep", func() error { return f.s.sweep(f.ctx) }},
+	}
+	for _, step := range steps {
+		holder, err := f.pool.Begin(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := holder.Exec(f.ctx, `SELECT 1 FROM shares WHERE id = $1 FOR NO KEY UPDATE`, first.ID); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- step.run() }()
+		f.waitForLockWaiter()
+		_, held := f.pool.Exec(f.ctx, `SELECT 1 FROM shares WHERE id = $1 FOR NO KEY UPDATE NOWAIT`, second.ID)
+		_ = holder.Rollback(f.ctx)
+		if err := <-done; err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if held != nil {
+			t.Fatalf("%s held the higher share id while waiting for the lower: %v", step.name, held)
+		}
+	}
+	if f.shareStatus(first.ID) != statusExpired || f.shareStatus(second.ID) != statusActive {
+		t.Fatalf("statuses = %s, %s; want expired, active", f.shareStatus(first.ID), f.shareStatus(second.ID))
+	}
+}
