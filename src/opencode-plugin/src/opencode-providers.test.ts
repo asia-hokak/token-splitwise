@@ -729,6 +729,37 @@ describe('lend: share a provider from OpenCode', () => {
     expect(result.stored.get('keep-fresh')).toBeUndefined()
   })
 
+  test('maps model ids named like Object.prototype members only to their own wire API', async () => {
+    const ids = ['constructor', '__proto__', 'toString']
+    const result = await run(
+      [
+        'Share a provider from OpenCode',
+        'GitHub Copilot',
+        'Continue',
+        true,
+        undefined,
+      ],
+      server(),
+      {
+        ...OPENCODE,
+        models: [
+          ...ids.map((id) =>
+            model('github-copilot', id, { package: COMPATIBLE })
+          ),
+          model('github-copilot', 'valueOf', {
+            package: '@opencode/ai/providers/google',
+          }),
+        ],
+      }
+    )
+
+    const sent = await body(result.creates[0])
+    expect(sent.models).toEqual(ids)
+    expect(Object.entries(sent.wire_apis)).toEqual(
+      ids.map((id) => [id, 'chat_completions'])
+    )
+  })
+
   test('sends a Copilot endpoint the server allows, and does not share one it refuses', async () => {
     const copilotAt = (baseURL: string) => ({
       ...OPENCODE,
