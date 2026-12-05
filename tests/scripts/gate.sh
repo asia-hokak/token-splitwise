@@ -6,6 +6,7 @@ ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd -P)
 readonly SCRIPT_DIR ROOT
 readonly E2E=$SCRIPT_DIR/e2e-env.sh
 readonly CSP_SMOKE=tests/scripts/dashboard-csp-smoke.sh
+readonly GUI_HOST=tests/gui-host/run.sh
 readonly LIVE_PATTERN='TS_E2E_BASE_URL|from "[^"]*/helpers"'
 readonly RUN_TIMEOUT=${GATE_RUN_TIMEOUT:-900}
 readonly TRUSTED_PROXIES=127.0.0.1/32
@@ -44,11 +45,16 @@ tests/**/*.test.ts, one run per file and mode, from $ROOT.
   dashboard-csp opt-in, only with GATE_DASHBOARD_CSP=1: $CSP_SMOKE <server-worktree>,
                 which builds the real dashboard and loads it in headless Firefox under the
                 server's CSP; counted as one test, passed if it exits 0
+  gui-host      opt-in, only with GATE_GUI_HOST=1: $GUI_HOST <server-worktree>, which
+                runs the plugin's GUI in OpenCode's own web app in headless Firefox; counted
+                as one test, passed if it exits 0, skipped if it prints "gui-host: SKIP"
+                (no OpenCode checkout at the pinned tag; see tests/gui-host/README.md)
 
 GATE_SHARD=i/N runs only the i-th of every N files of the sorted list, with all of each
 file's modes, so every run is in exactly one shard (integers, 1 <= i <= N; a shard with no
 files is an error). --list prints the files the gate (or the shard) would run, and exits;
-with GATE_DASHBOARD_CSP=1 the sorted list ends with $CSP_SMOKE.
+with GATE_DASHBOARD_CSP=1 or GATE_GUI_HOST=1 the sorted list ends with $CSP_SMOKE or
+$GUI_HOST.
 
 GATE_JOBS=n (default 2) runs up to n runs at once, each with its own server and containers;
 GATE_JOBS=1 runs them one at a time. The gate stops if a finished run left a container
@@ -57,7 +63,7 @@ e2e-env.sh cleans up; exit 124.
 
 Prints one line per run, in run order (verdict, file, mode, counts, exit code, server log or
 run log), and a total. A run fails if it exits non-zero, times out, reports a failure, or
-neither passes nor fails a test.
+neither passes nor fails a test (a gui-host run that skipped does not fail).
 
 The server is built once into \$ROOT/tmp/runtime/gate-<id>/server, removed at exit, and
 passed to every run but dns-stub as TS_E2E_SERVER_BIN.
@@ -95,6 +101,11 @@ case ${GATE_DASHBOARD_CSP:-0} in
   0) ;;
   1) files+=("$CSP_SMOKE") ;;
   *) usage_error "GATE_DASHBOARD_CSP must be 0 or 1, got '$GATE_DASHBOARD_CSP'" ;;
+esac
+case ${GATE_GUI_HOST:-0} in
+  0) ;;
+  1) files+=("$GUI_HOST") ;;
+  *) usage_error "GATE_GUI_HOST must be 0 or 1, got '$GATE_GUI_HOST'" ;;
 esac
 shard=1
 if [[ -v GATE_SHARD ]]; then
@@ -168,6 +179,7 @@ modes() { # <file>: the modes the gate runs it in, one per line, in order
     tests/e2e/upstream-errors.test.ts) echo idle-timeout ;;
     tests/e2e/credential-key.test.ts) echo new-key ;;
     "$CSP_SMOKE") echo dashboard-csp ;;
+    "$GUI_HOST") echo gui-host ;;
     *)
       if ! grep -qE "$LIVE_PATTERN" "$1"; then
         echo offline
@@ -197,7 +209,7 @@ command_of() { # <file> <mode>: sets cmd to the run's command
     no-dashboard) cmd=("$E2E" --no-dashboard "$worktree" -- "${bun_test[@]}") ;;
     https-public-url) cmd=("$E2E" --https-public-url "$worktree" -- "${bun_test[@]}") ;;
     trusted-proxies) cmd=("$E2E" --trusted-proxies "$TRUSTED_PROXIES" "$worktree" -- "${bun_test[@]}") ;;
-    dashboard-csp) cmd=("./$1" "$worktree") ;;
+    dashboard-csp | gui-host) cmd=("./$1" "$worktree") ;;
   esac
 }
 
@@ -210,22 +222,25 @@ start() { # <n>: starts run n (from 0) in the background
 }
 
 finish() { # <n> <exit code>: checks the finished run n and records its line
-  local n=$1 rc=$2 file=${run_file[$1]} log=$LOG_DIR/$(($1 + 1)).log pass skip fail where id verdict=ok
+  local n=$1 rc=$2 file=${run_file[$1]} log=$LOG_DIR/$(($1 + 1)).log pass skip fail where id verdict=ok skipped=0
   ((rc != 130 && rc != 143)) || halt TERM "$rc"
   id=$(sed -nE 's/^e2e-env: starting .* as ts-test-e2e-([0-9a-f]+)$/\1/p' "$log")
   if [[ -n $id && -n $(docker ps -aq --filter "name=$id") ]]; then
     printf 'gate: error: run %d (%s) left containers named *%s*; stopping\n' $((n + 1)) "$file" "$id" >&2
     halt TERM 1
   fi
-  if [[ ${run_mode[n]} == dashboard-csp ]]; then
-    pass=$((rc == 0)) skip=0 fail=$((rc != 0))
-  else
-    pass=$(count pass "$log") skip=$(count skip "$log") fail=$(count fail "$log")
-  fi
+  case ${run_mode[n]} in
+    dashboard-csp) pass=$((rc == 0)) skip=0 fail=$((rc != 0)) ;;
+    gui-host)
+      grep -q '^gui-host: SKIP: ' "$log" && skipped=1
+      pass=$((rc == 0 && !skipped)) skip=$skipped fail=$((rc != 0))
+      ;;
+    *) pass=$(count pass "$log") skip=$(count skip "$log") fail=$(count fail "$log") ;;
+  esac
   where=$(sed -n 's/^e2e-env: server log: //p' "$log" | tail -n 1)
   where=${where:-$log}
   ((rc != 124)) || where="TIMED OUT after ${RUN_TIMEOUT}s; $where"
-  if ((rc != 0 || fail != 0 || pass + fail == 0)); then
+  if ((rc != 0 || fail != 0 || (pass + fail == 0 && !skipped))); then
     verdict=FAIL
     failed=$((failed + 1))
   fi
