@@ -32,14 +32,17 @@ function load({
   localStorage = { getItem: (key: string) => storage.get(key) ?? null },
   observer = FakeObserver as unknown,
   sdk = { Command: COMMAND } as unknown,
+  solid = undefined as unknown,
 }: {
   storage?: Map<string, string>
   localStorage?: unknown
   observer?: unknown
   sdk?: unknown
+  solid?: unknown
 } = {}) {
   const module = { exports: {} as Plugin }
   const documentElement = { dataset: {} }
+  const createElement = (tag: string) => ({ tag, style: {}, textContent: '' })
   const interval: { tick?: () => void; ms?: number; cleared: boolean } = {
     cleared: false,
   }
@@ -68,11 +71,12 @@ function load({
   )(
     (name: string) => {
       if (name === '@opencode/plugin/gui') return sdk
+      if (name === 'solid-js' && solid !== undefined) return solid
       throw new Error(`the host does not share ${name}`)
     },
     module,
     module.exports,
-    { documentElement },
+    { documentElement, createElement },
     localStorage,
     observer,
     setInterval,
@@ -577,4 +581,389 @@ describe('gui.cjs open dashboard', () => {
       ).resolves.toBeUndefined()
     }
   )
+})
+
+interface Element {
+  type: string
+  props: Record<string, unknown> & {
+    children?: Element | Element[] | string
+    footer?: Element[]
+  }
+}
+
+interface Shown {
+  kind: 'select' | 'confirm' | 'open'
+  options?: Record<string, unknown>
+  element?: Element
+  dismiss(): void
+}
+
+type Action = (dialog: Shown) => unknown
+
+const props = (element: unknown) => (element as Element).props
+const call = (element: unknown, name: string, ...args: unknown[]) =>
+  (props(element)[name] as (...args: unknown[]) => void)(...args)
+
+/** The user's side of a custom dialog: its text field and its footer buttons. */
+const field = (dialog: Shown) => props(dialog.element).children as Element
+const button = (dialog: Shown, label: string) => {
+  const found = props(dialog.element).footer?.find(
+    (each) => props(each).children === label
+  )
+  if (found === undefined) throw new Error(`no ${label} button`)
+  return found
+}
+const NEVER: Action = () => new Promise(() => {})
+
+/**
+ * A desktop window for the flow commands: the RPC answers with `replies` in order (an Error throws),
+ * and each dialog the plugin opens is handed to the next of `actions`.
+ */
+function flowWindow(replies: unknown[], actions: Action[] = []) {
+  const sent = {
+    start: [] as unknown[],
+    answer: [] as unknown[],
+    cancel: [] as unknown[],
+  }
+  const shown: unknown[] = []
+  const dialogs: Shown[] = []
+  const added: Item[] = []
+  let owner: (() => void)[] | undefined
+  const solid = {
+    createComponent: (component: (props: unknown) => unknown, props: unknown) =>
+      component(props),
+    createSignal: <T>(value: T) => [
+      () => value,
+      (next: T) => void (value = next),
+    ],
+    onCleanup: (cleanup: () => void) => void owner?.push(cleanup),
+  }
+  const reply = async () => {
+    const next = replies.shift()
+    if (next instanceof Error) throw next
+    return next
+  }
+  const act = (dialog: Shown) => {
+    dialogs.push(dialog)
+    return actions.shift()?.(dialog)
+  }
+  const element =
+    (type: string) =>
+    (props: Element['props']): Element => ({ type, props })
+  const ctx = {
+    appearance: { mode: () => 'dark' },
+    add: (_token: unknown, item: Item) => void added.push(item),
+    toast: {
+      show: (options: unknown) => void shown.push(options),
+    },
+    client: {
+      rpc: () => ({
+        theme: async () => ({}),
+        flowStart: async (input: unknown) => {
+          sent.start.push(input)
+          return reply()
+        },
+        flowAnswer: async (input: unknown) => {
+          sent.answer.push(input)
+          return reply()
+        },
+        flowCancel: async (input: unknown) => {
+          sent.cancel.push(input)
+          return {}
+        },
+      }),
+    },
+    dialogs: {
+      select: async (options: Record<string, unknown>) =>
+        act({ kind: 'select', options, dismiss: () => {} }),
+      confirm: async (options: Record<string, unknown>) =>
+        act({ kind: 'confirm', options, dismiss: () => {} }),
+      // As the host does, closing the dialog in any way disposes what its render registered.
+      open: (render: (handle: { close(): void }) => unknown) => {
+        const cleanups: (() => void)[] = []
+        const handle = { close: () => cleanups.splice(0).forEach((c) => c()) }
+        owner = cleanups
+        const rendered = render(handle) as Element
+        owner = undefined
+        queueMicrotask(() =>
+          act({ kind: 'open', element: rendered, dismiss: handle.close })
+        )
+        return handle
+      },
+    },
+    ui: {
+      Dialog: element('Dialog'),
+      TextInput: element('TextInput'),
+      Button: element('Button'),
+    },
+  }
+  const { plugin } = load({ solid })
+  const cleanup = plugin.setup(ctx)
+  const command = (id: string) => {
+    const item = added.find((each) => each.id === id)
+    if (item === undefined) throw new Error(`no ${id} command`)
+    return item.run()
+  }
+  return {
+    ctx,
+    sent,
+    shown,
+    dialogs,
+    added,
+    cleanup,
+    command,
+  }
+}
+
+const step = (seq: number, body: Record<string, unknown>, toasts = []) => ({
+  flow: 'f1',
+  seq,
+  step: body,
+  toasts,
+})
+const DONE = { done: true, toasts: [] }
+const SELECT = {
+  kind: 'select',
+  title: 'Friends',
+  placeholder: 'Search',
+  current: 1,
+  options: [
+    { title: 'Add a friend' },
+    { title: 'Ann', description: 'friend · 2 groups', group: 'Friends' },
+  ],
+}
+const PROMPT = {
+  kind: 'prompt',
+  title: 'Group description',
+  description: 'Leave blank for none.',
+  placeholder: 'Optional',
+}
+
+describe('gui.cjs flow commands', () => {
+  test('adds Borrow, Lend, Splitwise and Friends with their slash commands and no keybind', () => {
+    const win = flowWindow([])
+
+    const flows = win.added.filter((item) => item.id !== 'open-dashboard')
+    expect(flows.map(({ id, slash, bind }) => ({ id, slash, bind }))).toEqual([
+      { id: 'borrow', slash: { name: 'borrow' }, bind: undefined },
+      { id: 'lend', slash: { name: 'lend' }, bind: undefined },
+      { id: 'splitwise', slash: { name: 'splitwise' }, bind: undefined },
+      { id: 'friends', slash: { name: 'friends' }, bind: undefined },
+    ])
+    expect(flows.map((item) => item.title)).toEqual([
+      'Borrow: providers shared with you',
+      'Lend: share your providers',
+      'Splitwise: balances, expenses and settle up',
+      'Friends: requests, friends and groups',
+    ])
+    expect(flows[0]).toMatchObject({ group: 'Token Splitwise' })
+  })
+
+  test('a select sends the picked index with its seq, and a dismissed one sends null', async () => {
+    const win = flowWindow(
+      [step(1, SELECT), step(2, SELECT), DONE],
+      [() => 1, () => undefined]
+    )
+
+    await win.command('friends')
+
+    expect(win.sent.start).toEqual([{ command: 'friends' }])
+    expect(win.dialogs[0]?.options).toEqual({
+      title: 'Friends',
+      placeholder: 'Search',
+      current: 1,
+      options: [
+        { title: 'Add a friend', value: 0 },
+        {
+          title: 'Ann',
+          value: 1,
+          description: 'friend · 2 groups',
+          group: 'Friends',
+        },
+      ],
+    })
+    expect(win.sent.answer).toEqual([
+      { flow: 'f1', seq: 1, answer: 1 },
+      { flow: 'f1', seq: 2, answer: null },
+    ])
+    expect(win.sent.cancel).toEqual([])
+  })
+
+  test('a dismissed confirm sends false, a confirmed one true', async () => {
+    const confirm = {
+      kind: 'confirm',
+      title: 'Remove Ann?',
+      message: 'Ann stops seeing your groups.',
+      confirm: 'Remove',
+    }
+    const win = flowWindow(
+      [step(1, confirm), step(2, confirm), DONE],
+      [() => false, () => true]
+    )
+
+    await win.command('friends')
+
+    expect(win.dialogs[0]?.options).toEqual({
+      title: 'Remove Ann?',
+      description: 'Ann stops seeing your groups.',
+      confirm: 'Remove',
+    })
+    expect(win.sent.answer).toEqual([
+      { flow: 'f1', seq: 1, answer: false },
+      { flow: 'f1', seq: 2, answer: true },
+    ])
+  })
+
+  test('the prompt submits a blank field and a typed value; Cancel and a dismiss send null', async () => {
+    const win = flowWindow(
+      [
+        step(1, PROMPT),
+        step(2, PROMPT),
+        step(3, PROMPT),
+        step(4, PROMPT),
+        DONE,
+      ],
+      [
+        (dialog) => call(field(dialog), 'onSubmit', ''),
+        (dialog) => {
+          call(field(dialog), 'onInput', 'Weekend trip')
+          call(button(dialog, 'Submit'), 'onClick')
+        },
+        (dialog) => call(button(dialog, 'Cancel'), 'onClick'),
+        (dialog) => dialog.dismiss(),
+      ]
+    )
+
+    await win.command('friends')
+
+    expect(props(win.dialogs[0]?.element)).toMatchObject({
+      title: 'Group description',
+      description: 'Leave blank for none.',
+    })
+    expect(props(field(win.dialogs[0] as Shown))).toMatchObject({
+      label: 'Group description',
+      placeholder: 'Optional',
+      autofocus: true,
+    })
+    expect(win.sent.answer).toEqual([
+      { flow: 'f1', seq: 1, answer: '' },
+      { flow: 'f1', seq: 2, answer: 'Weekend trip' },
+      { flow: 'f1', seq: 3, answer: null },
+      { flow: 'f1', seq: 4, answer: null },
+    ])
+  })
+
+  test("an alert keeps its message's newlines, as selectable text, and OK sends null", async () => {
+    const message = 'Ready to use:\n  claude-sonnet · Ann\n  gpt-5 · Ann'
+    const win = flowWindow(
+      [step(1, { kind: 'alert', title: 'Borrowing', message }), DONE],
+      [(dialog) => call(button(dialog, 'OK'), 'onClick')]
+    )
+
+    await win.command('borrow')
+
+    const text = props(win.dialogs[0]?.element).children as unknown as {
+      textContent: string
+      style: Record<string, string>
+    }
+    expect(text.textContent).toBe(message)
+    expect(text.style).toEqual({ whiteSpace: 'pre-wrap', userSelect: 'text' })
+    expect(win.sent.answer).toEqual([{ flow: 'f1', seq: 1, answer: null }])
+  })
+
+  test('shows the toasts of every reply, mapping their variants', async () => {
+    const win = flowWindow(
+      [
+        step(1, SELECT, [
+          { title: 'Token Splitwise', message: 'Saved', variant: 'success' },
+          { title: 'Token Splitwise', message: 'Heads up', variant: 'warning' },
+        ] as never),
+        {
+          done: true,
+          toasts: [
+            { title: 'Token Splitwise', message: 'Failed', variant: 'error' },
+            { title: 'Token Splitwise', message: 'Note', variant: 'info' },
+          ],
+        },
+      ],
+      [() => 0]
+    )
+
+    await win.command('friends')
+
+    expect(win.shown).toEqual([
+      { title: 'Token Splitwise', description: 'Saved', variant: 'success' },
+      { title: 'Token Splitwise', description: 'Heads up', icon: 'warning' },
+      { title: 'Token Splitwise', description: 'Failed', variant: 'error' },
+      { title: 'Token Splitwise', description: 'Note' },
+    ])
+  })
+
+  test('a refused answer shows an error toast and cancels the flow', async () => {
+    const win = flowWindow(
+      [step(1, SELECT), new Error('rpc.internal')],
+      [() => 0]
+    )
+
+    await win.command('friends')
+
+    expect(win.shown).toEqual([
+      expect.objectContaining({ title: 'Token Splitwise', variant: 'error' }),
+    ])
+    expect(win.sent.cancel).toEqual([{ flow: 'f1' }])
+  })
+
+  test('a failed start shows an error toast and has no flow to cancel', async () => {
+    const win = flowWindow([new Error('rpc.unavailable')])
+
+    await win.command('friends')
+
+    expect(win.shown).toEqual([expect.objectContaining({ variant: 'error' })])
+    expect(win.sent.cancel).toEqual([])
+  })
+
+  test('the plugin going away cancels the running flow', async () => {
+    const win = flowWindow([step(1, SELECT)], [NEVER])
+    void win.command('friends')
+    await waitFor(() => win.dialogs.length === 1)
+
+    win.cleanup?.()
+
+    expect(win.sent.cancel).toEqual([{ flow: 'f1' }])
+  })
+
+  test('a second command while a flow runs starts none and says one is open', async () => {
+    const win = flowWindow([step(1, SELECT)], [NEVER])
+    void win.command('friends')
+    await waitFor(() => win.dialogs.length === 1)
+
+    await win.command('borrow')
+
+    expect(win.sent.start).toEqual([{ command: 'friends' }])
+    expect(win.shown).toEqual([
+      expect.objectContaining({ title: 'Token Splitwise' }),
+    ])
+    win.cleanup?.()
+  })
+
+  test('after a flow ends, the next command starts a new one', async () => {
+    const win = flowWindow([DONE, DONE])
+
+    await win.command('friends')
+    await win.command('lend')
+
+    expect(win.sent.start).toEqual([
+      { command: 'friends' },
+      { command: 'lend' },
+    ])
+  })
+
+  test('an unknown step kind ends the flow with an error toast and a cancel', async () => {
+    const win = flowWindow([step(1, { kind: 'upload', title: 'x' })])
+
+    await win.command('friends')
+
+    expect(win.shown).toEqual([expect.objectContaining({ variant: 'error' })])
+    expect(win.sent.cancel).toEqual([{ flow: 'f1' }])
+  })
 })
