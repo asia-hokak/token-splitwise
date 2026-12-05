@@ -507,12 +507,22 @@ func (s *Service) sweep(ctx context.Context) error {
 	var expired []string
 	err := storage.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		now := s.clock()
-		if err := startShares(ctx, tx, now, `true`); err != nil {
+		// One lock pass in id order for both updates, as in revokeRows.
+		rows, err := tx.Query(ctx, `SELECT s.id::text FROM shares s WHERE s.status NOT IN ('revoked', 'expired')
+			AND (s.ends_at <= $1 OR s.status = 'scheduled' AND s.starts_at <= $1) ORDER BY s.id FOR NO KEY UPDATE`, now)
+		if err != nil {
+			return fmt.Errorf("resource: lock due shares: %w", err)
+		}
+		due, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return fmt.Errorf("resource: lock due shares: %w", err)
+		}
+		if err := startShares(ctx, tx, now, `s.id = ANY($2::uuid[])`, due); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `UPDATE shares s SET status = 'expired', updated_at = $1
-			WHERE s.status NOT IN ('revoked', 'expired') AND s.ends_at <= $1
-			RETURNING s.id::text, s.lender_id::text, COALESCE(s.grantee_user_id::text, ''), COALESCE(s.grantee_group_id::text, '')`, now)
+		rows, err = tx.Query(ctx, `UPDATE shares s SET status = 'expired', updated_at = $1
+			WHERE s.status NOT IN ('revoked', 'expired') AND s.ends_at <= $1 AND s.id = ANY($2::uuid[])
+			RETURNING s.id::text, s.lender_id::text, COALESCE(s.grantee_user_id::text, ''), COALESCE(s.grantee_group_id::text, '')`, now, due)
 		if err != nil {
 			return fmt.Errorf("resource: expire shares: %w", err)
 		}

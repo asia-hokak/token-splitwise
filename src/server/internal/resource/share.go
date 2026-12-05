@@ -680,10 +680,13 @@ func collectParties(rows pgx.Rows) ([]shareParties, error) {
 	})
 }
 
-// where is a fixed SQL fragment over shares s, never user input.
+// where is a fixed SQL fragment over shares s, never user input. Paths that lock several shares
+// lock them in id order, at the strength the UPDATE takes, so they cannot deadlock each other.
 func revokeRows(ctx context.Context, tx pgx.Tx, where string, args []any) ([]shareParties, error) {
-	rows, err := tx.Query(ctx, `UPDATE shares s SET status = 'revoked', updated_at = now()
-		WHERE s.status NOT IN ('revoked', 'expired') AND (`+where+`) RETURNING `+partiesSQL, args...)
+	rows, err := tx.Query(ctx, `WITH locked AS MATERIALIZED (SELECT s.id FROM shares s
+			WHERE s.status NOT IN ('revoked', 'expired') AND (`+where+`) ORDER BY s.id FOR NO KEY UPDATE)
+		UPDATE shares s SET status = 'revoked', updated_at = now() FROM locked WHERE s.id = locked.id
+		RETURNING `+partiesSQL, args...)
 	if err != nil {
 		return nil, fmt.Errorf("resource: revoke shares: %w", err)
 	}
