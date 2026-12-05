@@ -396,10 +396,7 @@ function kindOf(
   const { id } = provider
   if (integration === 'anthropic' && id === 'anthropic') return 'anthropic'
   if (integration === 'openai' && id === 'openai')
-    return credential?.type === 'oauth' &&
-      CODEX_METHODS.has(String(credential.methodID))
-      ? 'chatgpt_codex'
-      : 'openai'
+    return isCodexLogin(credential) ? 'chatgpt_codex' : 'openai'
   if (integration === 'github-copilot' && id === 'github-copilot')
     return 'github_copilot'
   if (id === 'opencode-go') return 'opencode_go'
@@ -445,6 +442,15 @@ function baseUrlFor(
   return host.endsWith('.githubcopilot.com')
     ? { baseUrl: url }
     : { reason: 'Copilot endpoint not allowed' }
+}
+
+/** Whether OpenCode holds this credential value as a ChatGPT (Codex) sign-in that may be shared. */
+export function isCodexLogin(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    value.type === 'oauth' &&
+    CODEX_METHODS.has(String(value.methodID))
+  )
 }
 
 /** OpenCode's ChatGPT (Codex) sign-in as the server takes it, or why it cannot be shared. */

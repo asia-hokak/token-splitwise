@@ -1,5 +1,5 @@
 import { type ApiClient, ApiError, unwrap } from '@token-splitwise/sdk'
-import { codexSignIn, records } from './opencode-providers'
+import { codexSignIn, isCodexLogin, records } from './opencode-providers'
 import type { TuiContext } from './tui'
 
 const KEY = 'keep-fresh'
@@ -134,7 +134,8 @@ export async function startKeepFresh({
       const credential = credentials.find(
         (item) => item.id === login.credential
       )
-      if (credential === undefined) continue
+      // Skipped, not dropped: OpenCode can rewrite a credential's method under the same id.
+      if (credential === undefined || !isCodexLogin(credential.value)) continue
       try {
         await refresh(login, credential.value)
         retries.delete(login.provider)
