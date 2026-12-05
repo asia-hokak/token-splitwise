@@ -1,6 +1,7 @@
 import { ApiError } from '@token-splitwise/sdk'
 import { describe, expect, test } from 'bun:test'
 import { CommandError, failureMessage } from './errors'
+import { HOSTILE, KEY, SESSION } from './test-support'
 
 describe('failureMessage', () => {
   test.each([
@@ -43,7 +44,11 @@ describe('failureMessage', () => {
   })
 
   test('a 400 without fields shows the message as bounded plain text', () => {
-    const error = new ApiError(400, 'bad', `line\none\u0007${'x'.repeat(300)}`)
+    const error = new ApiError(
+      400,
+      'validation_failed',
+      `line\none\u0007${'x'.repeat(300)}`
+    )
     const message = failureMessage(error)
     expect(message).toStartWith('The server rejected the request: line one x')
     expect(message).not.toContain('\n')
@@ -78,6 +83,16 @@ describe('failureMessage', () => {
       )
     }
   )
+
+  test.each([
+    [400, 'not_validation'],
+    [409, 'not_a_conflict'],
+  ])('a %i with the unknown code %p shows no server text', (status, code) => {
+    const error = new ApiError(status, code, `${HOSTILE}${SESSION}`, {
+      [KEY]: HOSTILE,
+    })
+    expect(failureMessage(error)).toBe(`The request failed (HTTP ${status}).`)
+  })
 
   test('passes a CommandError message through unchanged', () => {
     expect(failureMessage(new CommandError('Pick a model first.'))).toBe(

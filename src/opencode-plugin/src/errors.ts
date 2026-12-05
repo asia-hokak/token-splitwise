@@ -12,6 +12,9 @@ export function failureMessage(error: unknown): string {
   return 'Something unexpected went wrong. Try again, or use the dashboard.'
 }
 
+// The codes the server answers 409 with; another code's text is not shown.
+const CONFLICT_CODES = ['conflict', 'idempotency_conflict']
+
 function apiErrorMessage(error: ApiError): string {
   const { status } = error
   if (status === 401) {
@@ -19,7 +22,7 @@ function apiErrorMessage(error: ApiError): string {
   }
   if (status === 403 || status === 404)
     return 'That item does not exist or is not visible to you.'
-  if (status === 409)
+  if (status === 409 && CONFLICT_CODES.includes(error.code))
     return plain(
       error.message,
       'That changed in the meantime. Run the command again.'
@@ -29,7 +32,7 @@ function apiErrorMessage(error: ApiError): string {
       ? 'Too many requests. Try again shortly.'
       : `Too many requests. Try again in ${error.retryAfterSeconds} s.`
   }
-  if (status === 400)
+  if (status === 400 && error.code === 'validation_failed')
     return `The server rejected the request: ${plain(validationDetail(error), 'invalid input')}`
   if (status >= 500)
     return `The Token Splitwise server failed (HTTP ${status}). Try again later.`
