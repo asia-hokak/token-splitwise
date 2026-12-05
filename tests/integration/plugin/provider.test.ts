@@ -5,6 +5,7 @@ import {
   PRICED_MODEL,
   TEST_TIMEOUT_MS,
   call,
+  createShare,
   expectStreamError,
   friendsPair,
   lend,
@@ -101,6 +102,43 @@ describe.skipIf(!BASE)("the plugin's provider against the server", () => {
       const usage = await resolvedUsageEvent(borrower, seen, PRICED_MODEL);
       expect(usage.share_id).toBe(share.id);
       expect(nano(usage.cost)).toBe(COST_NANO);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "names the models of two shares of one provider apart by end date from the model list, and a chat through each is billed to its own share",
+    async () => {
+      const mock = await mockUpstream();
+      mock.setScenario(PRICED_MODEL, { content: "twin", usage: USAGE });
+      const pair = await friendsPair();
+      const { share: first, provider } = await lend(pair, [PRICED_MODEL], { models: [PRICED_MODEL] });
+      const second = await createShare(pair.lender, provider.id, pair.borrower, {
+        models: [PRICED_MODEL],
+        ends_at: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+      });
+      const name = (share: Json) =>
+        `${PRICED_MODEL} · ${pair.lender.handle}'s ${provider.display_name} · until ${new Date(share.terms.ends_at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+      const { info, models, headers } = await addedProvider(pair.borrower.key);
+      expect(models.map((m) => [m.id, m.name]).sort()).toEqual(
+        [
+          [`${first.id}/${PRICED_MODEL}`, name(first)],
+          [`${second.id}/${PRICED_MODEL}`, name(second)],
+        ].sort(),
+      );
+
+      for (const share of [first, second]) {
+        const seen = await usageIds(pair.borrower);
+        const res = await fetch(`${info.settings.baseURL}/chat/completions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ model: `${share.id}/${PRICED_MODEL}`, messages: [{ role: "user", content: "plugin ping" }] }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        expect(res.status).toBe(200);
+        expect((await resolvedUsageEvent(pair.borrower, seen, PRICED_MODEL)).share_id).toBe(share.id);
+      }
     },
     TEST_TIMEOUT_MS,
   );

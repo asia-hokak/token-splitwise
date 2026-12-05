@@ -107,6 +107,31 @@ describe.skipIf(!BASE)("/borrow against the server", () => {
   );
 
   test(
+    "lists two usable shares of one provider as two rows, newest first, each with its own USD left and end, and How to use it names the picked share's model apart by its end",
+    async () => {
+      const own = await friendsPair();
+      const { provider, share: first } = await lend(own, [PRICED_MODEL], { models: [PRICED_MODEL] });
+      const second = await createShare(own.lender, provider.id, own.borrower, {
+        models: [PRICED_MODEL],
+        ends_at: new Date(Date.now() + 7 * DAY_MS).toISOString(),
+        usd_limit: usd(2_000_000_000n),
+      });
+      const until = (share: Json) => `until ${new Date(share.terms.ends_at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+      const tui = await slash(own.borrower, "borrow", [provider.display_name, "How to use it"]);
+
+      expect(selectOptions(tui.shown, "Shared with you").map((o) => [o.title, o.description?.split(" · ").slice(1, 3), o.footer])).toEqual([
+        [provider.display_name, ["$2.00 left", until(second)], "ready, Ask"],
+        [provider.display_name, ["no USD cap", until(first)], "ready, Ask"],
+      ]);
+      expect(tui.shown.at(-1)?.message).toContain(
+        `\n  ${PRICED_MODEL} · ${own.lender.handle}'s ${provider.display_name} · ${until(second)}\n`,
+      );
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     "Ask lists a model with no display name by its id alone, and with a USD limit creates a pending request the lender sees with the same terms",
     async () => {
       const asked = Date.now();
