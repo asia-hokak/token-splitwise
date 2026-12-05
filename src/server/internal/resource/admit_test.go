@@ -424,6 +424,13 @@ func TestLimitAndExpiryBodies(t *testing.T) {
 	want(alice, direct.ID, "share_limit_reached", "Share limit reached: Bob's share of your Mock OpenAI reached its USD limit.")
 	want(bob, direct.ID, "share_limit_near", "Share limit almost used: Your share of Mock OpenAI from Alice is close to its USD limit.")
 	want(bob, direct.ID, "share_limit_reached", "Share limit reached: Your share of Mock OpenAI from Alice reached its USD limit.")
+	revoke := func(id string) {
+		t.Helper()
+		if _, err := f.s.changeShareState(f.ctx, alice, id, actionRevoke); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revoke(direct.ID)
 
 	terms = f.terms()
 	terms.RequestLimit = intp(5)
@@ -439,6 +446,7 @@ func TestLimitAndExpiryBodies(t *testing.T) {
 		want(u, group.ID, "share_limit_near", "Share limit almost used: Your share of Mock OpenAI from Alice is close to its request limit."+inGroup)
 		want(u, group.ID, "share_limit_reached", "Share limit reached: Your share of Mock OpenAI from Alice reached its request limit."+inGroup)
 	}
+	revoke(group.ID)
 
 	short := f.terms()
 	short.EndsAt = f.now.Add(30 * time.Minute)
@@ -453,6 +461,97 @@ func TestLimitAndExpiryBodies(t *testing.T) {
 	want(alice, group.ID, "share_expired", "Share expired: The share of your Mock OpenAI expired."+inGroup)
 	for _, u := range []string{bob, carol} {
 		want(u, group.ID, "share_expired", "Share expired: Your share of Mock OpenAI from Alice expired."+inGroup)
+	}
+}
+
+func TestTwinShareNoticesNameTheEnd(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
+	f.exec(`UPDATE users SET display_name = initcap(handle) WHERE id IN ($1, $2, $3)`, alice, bob, carol)
+	f.befriend(alice, bob)
+	f.befriend(alice, carol)
+	g := f.group("Night Shift", alice, bob, carol)
+	p, q := f.provider(alice, visibilityFriends), f.provider(alice, visibilityFriends)
+	f.exec(`UPDATE providers SET display_name = 'Mock OpenAI' WHERE id = $1`, p.ID)
+	f.exec(`UPDATE providers SET display_name = 'Mock Claude' WHERE id = $1`, q.ID)
+	const inGroup = ` The share is with the group "Night Shift".`
+	want := func(user, shareID, kind string, w ...string) {
+		t.Helper()
+		if got, w := f.notices(user, shareID, kind), strings.Join(w, " | "); got != w {
+			t.Fatalf("%s for %s = %q, want %q", kind, user, got, w)
+		}
+	}
+	must := func(_ share, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ending := func(end time.Time, usdLimit *accounting.Money, requestLimit *int) shareTerms {
+		terms := f.terms()
+		terms.EndsAt, terms.USDLimit, terms.RequestLimit = end, usdLimit, requestLimit
+		return terms
+	}
+	end := f.now.Add(48 * time.Hour)
+	until := " until " + end.UTC().Format("2006-01-02 15:04") + " UTC"
+
+	f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms())
+	f.share(alice, q.ID, toUser(carol), approvalAuto, f.terms())
+	revoked := f.share(alice, p.ID, toUser(carol), approvalAuto, f.terms())
+	must(f.s.changeShareState(f.ctx, alice, revoked.ID, actionRevoke))
+
+	group := f.share(alice, p.ID, toGroup(g), approvalAuto, ending(end, nil, intp(5)))
+	must(f.s.changeShareState(f.ctx, alice, group.ID, actionPause))
+	must(f.s.changeShareState(f.ctx, alice, group.ID, actionResume))
+	for range 5 {
+		if _, err := f.s.Admit(f.ctx, carol, group.ID, "model-a", AdmitRequest{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(f.s.changeShareState(f.ctx, alice, group.ID, actionRevoke))
+	want(bob, group.ID, "share_limit_near", "Share limit almost used: Your share of Mock OpenAI"+until+" from Alice is close to its request limit."+inGroup)
+	want(bob, group.ID, "share_limit_reached", "Share limit reached: Your share of Mock OpenAI"+until+" from Alice reached its request limit."+inGroup)
+	want(bob, group.ID, "share_changed",
+		"Share paused: Alice paused your share of Mock OpenAI"+until+"."+inGroup,
+		"Share resumed: Alice resumed your share of Mock OpenAI"+until+"."+inGroup,
+		"Share revoked: Alice revoked your share of Mock OpenAI"+until+"."+inGroup)
+	want(carol, group.ID, "share_limit_near", "Share limit almost used: Your share of Mock OpenAI from Alice is close to its request limit."+inGroup)
+	want(carol, group.ID, "share_limit_reached", "Share limit reached: Your share of Mock OpenAI from Alice reached its request limit."+inGroup)
+	want(carol, group.ID, "share_changed",
+		"Share paused: Alice paused your share of Mock OpenAI."+inGroup,
+		"Share resumed: Alice resumed your share of Mock OpenAI."+inGroup,
+		"Share revoked: Alice revoked your share of Mock OpenAI."+inGroup)
+	want(alice, group.ID, "share_limit_near", "Share limit almost used: The share of your Mock OpenAI is close to its request limit."+inGroup)
+	want(alice, group.ID, "share_limit_reached", "Share limit reached: The share of your Mock OpenAI reached its request limit."+inGroup)
+
+	direct := f.share(alice, p.ID, toUser(bob), approvalAuto, ending(end, usd("1"), nil))
+	f.settle(direct.ID, 0, usd("0.85"))
+	f.settle(direct.ID, 0, usd("0.2"))
+	must(f.s.updateShare(f.ctx, alice, direct.ID, shareUpdate{SetUSDLimit: true, USDLimit: usd("5")}))
+	must(f.s.changeShareState(f.ctx, alice, direct.ID, actionPause))
+	must(f.s.changeShareState(f.ctx, alice, direct.ID, actionResume))
+	must(f.s.changeShareState(f.ctx, alice, direct.ID, actionRevoke))
+	want(bob, direct.ID, "share_limit_near", "Share limit almost used: Your share of Mock OpenAI"+until+" from Alice is close to its USD limit.")
+	want(bob, direct.ID, "share_limit_reached", "Share limit reached: Your share of Mock OpenAI"+until+" from Alice reached its USD limit.")
+	want(bob, direct.ID, "share_changed",
+		"Share updated: Alice changed the terms of your share of Mock OpenAI.",
+		"Share paused: Alice paused your share of Mock OpenAI"+until+".",
+		"Share resumed: Alice resumed your share of Mock OpenAI"+until+".",
+		"Share revoked: Alice revoked your share of Mock OpenAI"+until+".")
+	want(alice, direct.ID, "share_limit_near", "Share limit almost used: Bob's share of your Mock OpenAI is close to its USD limit.")
+	want(alice, direct.ID, "share_limit_reached", "Share limit reached: Bob's share of your Mock OpenAI reached its USD limit.")
+
+	soon := f.now.Add(30 * time.Minute)
+	expiring := f.share(alice, p.ID, toUser(bob), approvalAuto, ending(soon, nil, nil))
+	both := []share{f.share(alice, p.ID, toUser(carol), approvalAuto, ending(soon, nil, nil)), f.share(alice, p.ID, toUser(carol), approvalAuto, ending(soon, nil, nil))}
+	f.now = f.now.Add(time.Hour)
+	if err := f.s.sweep(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	want(bob, expiring.ID, "share_expired", "Share expired: Your share of Mock OpenAI until "+soon.UTC().Format("2006-01-02 15:04")+" UTC from Alice expired.")
+	want(alice, expiring.ID, "share_expired", "Share expired: Bob's share of your Mock OpenAI expired.")
+	for _, sh := range both {
+		want(carol, sh.ID, "share_expired", "Share expired: Your share of Mock OpenAI from Alice expired.")
 	}
 }
 
@@ -520,8 +619,9 @@ func TestShareStartedOnceOnEveryPath(t *testing.T) {
 		}
 	}
 	sweep()
-	want(bob, admitted.ID, started, "Share paused: Alice paused your share of Mock OpenAI.",
-		"Share resumed: Alice resumed your share of Mock OpenAI.")
+	until := " until " + soon.EndsAt.UTC().Format("2006-01-02 15:04") + " UTC"
+	want(bob, admitted.ID, started, "Share paused: Alice paused your share of Mock OpenAI"+until+".",
+		"Share resumed: Alice resumed your share of Mock OpenAI"+until+".")
 }
 
 // admitConcurrently runs n Admit calls at once and returns how many were admitted; any

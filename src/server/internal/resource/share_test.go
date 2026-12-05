@@ -644,9 +644,10 @@ func TestShareChangedBodies(t *testing.T) {
 		t.Fatal(err)
 	}
 	notices(bob, direct.ID, "Share revoked: Alice deleted Mock OpenAI, so your share of it ended.")
-	for _, u := range []string{bob, carol} {
+	until := " until " + group.Terms.EndsAt.UTC().Format("2006-01-02 15:04") + " UTC"
+	for u, paused := range map[string]string{bob: until, carol: ""} {
 		notices(u, group.ID,
-			"Share paused: Alice paused your share of Mock OpenAI."+inGroup,
+			"Share paused: Alice paused your share of Mock OpenAI"+paused+"."+inGroup,
 			"Share revoked: Alice deleted Mock OpenAI, so your share of it ended."+inGroup)
 	}
 	notices(alice, group.ID)
