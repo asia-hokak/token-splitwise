@@ -380,6 +380,21 @@ func TestBorrowListsEachUsableShare(t *testing.T) {
 		t.Fatalf("borrow in group = %v, want %v", got, want)
 	}
 
+	carol, dave := f.user("carol"), f.user("dave")
+	f.befriend(carol, dave)
+	theirs := f.share(carol, f.provider(carol, visibilityPrivate).ID, toUser(dave), approvalAuto, f.terms())
+	rest := describe(all[4:])
+	for name, cursor := range map[string]string{"another user's share": theirs.ID, "an unknown id": "01ffffff-ffff-7fff-bfff-ffffffffffff"} {
+		page, err := f.s.borrow(f.ctx, bob, "", 100, cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := describe(page); !slices.Equal(got, rest) {
+			t.Fatalf("cursor of %s =\n%s\nwant only the items that are not usable\n%s", name,
+				strings.Join(got, "\n"), strings.Join(rest, "\n"))
+		}
+	}
+
 	f.now = f.now.Add(25 * time.Hour)
 	ended, err := f.s.borrow(f.ctx, bob, "", 100, "")
 	if err != nil {
