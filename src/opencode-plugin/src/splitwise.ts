@@ -15,6 +15,7 @@ import {
   day,
   firstPage,
   info,
+  isRecord,
   label,
   listAll,
   num,
@@ -422,7 +423,7 @@ function pricingStatus(event: UsageEvent): string {
 }
 
 function tokenSummary(tokens: TokenUsage | undefined): string {
-  if (tokens === undefined) return 'token counts missing'
+  if (!isRecord(tokens)) return 'token counts missing'
   const counts: [string, number][] = [
     ['input', tokens.input],
     ['output', tokens.output],
