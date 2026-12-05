@@ -380,7 +380,6 @@ func anthropicRequestBody(req parsedRequest) ([]byte, error) {
 
 	var system []anthropicBlock
 	var turns []anthropicTurn
-	toolHistory := false
 	appendTurn := func(role string, blocks []anthropicBlock) {
 		// Anthropic requires alternating roles.
 		if n := len(turns); n > 0 && turns[n-1].Role == role {
@@ -406,10 +405,8 @@ func anthropicRequestBody(req parsedRequest) ([]byte, error) {
 		case "assistant":
 			blocks, err = assistantBlocks(m)
 			appendTurn("assistant", blocks)
-			toolHistory = toolHistory || len(m.ToolCalls) > 0
 		case "tool":
 			blocks, err = toolResultBlock(m)
-			toolHistory = true
 			appendTurn("user", blocks)
 		default:
 			err = invalid("messages", fmt.Sprintf("role %q is not supported for Anthropic providers", m.Role))
@@ -436,13 +433,6 @@ func anthropicRequestBody(req parsedRequest) ([]byte, error) {
 	tools, choice, err := anthropicTools(req.Fields)
 	if err != nil {
 		return nil, err
-	}
-	if tools == nil && toolHistory {
-		// Anthropic refuses tool_use and tool_result blocks unless tools are defined, so declare one
-		// placeholder and make it uncallable.
-		tools = []map[string]any{{"name": "_noop", "description": "Placeholder; never call it.",
-			"input_schema": map[string]any{"type": "object", "properties": map[string]any{}}}}
-		choice = map[string]any{"type": "none"}
 	}
 	if tools != nil {
 		body["tools"] = tools
