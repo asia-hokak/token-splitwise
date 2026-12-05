@@ -62,6 +62,7 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 	if err != nil {
 		return nil, err
 	}
+	// Only a share granted to the caller is a share cursor, so the page reveals nothing of others' share ids.
 	rows, err := s.pool.Query(ctx, `WITH visible AS (
 			SELECT p.id, EXISTS (SELECT 1 FROM friendships f
 				WHERE f.user_a = least(p.owner_id, $1::uuid) AND f.user_b = greatest(p.owner_id, $1::uuid)) AS friends
@@ -87,7 +88,8 @@ func (s *Service) borrow(ctx context.Context, userID, groupID string, limit int,
 			JOIN groups g ON g.id = vgs.group_id
 			WHERE vgs.provider_id = p.id AND p.visibility = 'groups'
 			ORDER BY g.id LIMIT 1) vg ON true
-		WHERE $3::uuid IS NULL OR CASE WHEN EXISTS (SELECT 1 FROM shares WHERE id = $3)
+		WHERE $3::uuid IS NULL OR CASE WHEN EXISTS (SELECT 1 FROM shares cur WHERE cur.id = $3 AND (cur.grantee_user_id = $1
+				OR EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = cur.grantee_group_id AND gm.user_id = $1)))
 			THEN i.key < $3 OR NOT i.usable ELSE NOT i.usable AND i.key < $3 END
 		ORDER BY i.usable DESC, i.key DESC LIMIT $4`, userID, group, after, limit+1, s.clock())
 	if err != nil {
