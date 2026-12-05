@@ -87,6 +87,7 @@ func (h *handler) routes() []api.Route {
 	return []api.Route{
 		{Pattern: "GET /v1/models", Auth: api.ProxyKey, RateLimit: api.ProxyLimit, Handler: h.models},
 		{Pattern: "POST /v1/chat/completions", Auth: api.ProxyKey, RateLimit: api.ProxyLimit, Handler: h.chat},
+		{Pattern: "POST /v1/responses", Auth: api.ProxyKey, RateLimit: api.ProxyLimit, Handler: h.responses},
 	}
 }
 
@@ -160,6 +161,10 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, parseChatRequest)
 }
 
+func (h *handler) responses(w http.ResponseWriter, r *http.Request) {
+	h.serve(w, r, parseResponsesRequest)
+}
+
 func (h *handler) serve(w http.ResponseWriter, r *http.Request, parse func(body []byte) (parsedRequest, error)) {
 	start := time.Now()
 	userID := api.UserID(r.Context())
@@ -208,7 +213,7 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, parse func(body 
 		}
 		return
 	}
-	req.UpstreamModel, req.MaxOutputTokens = model, adm.MaxOutputTokens
+	req.UpstreamModel, req.MaxOutputTokens, req.CallerID = model, adm.MaxOutputTokens, userID
 
 	ctx, cancel := context.WithCancelCause(r.Context())
 	defer cancel(nil)
@@ -390,6 +395,7 @@ func promptTokenBound(req parsedRequest) int64 {
 	if present(req.Fields, "tools") || present(req.Fields, "functions") {
 		n += toolPromptTokens
 	}
+	n += int64(req.Attachments) * attachmentPromptTokens
 	for _, m := range req.Messages {
 		for _, p := range m.Parts {
 			if p.Type != "text" {

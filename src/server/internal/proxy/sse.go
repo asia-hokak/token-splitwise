@@ -13,22 +13,46 @@ import (
 	"github.com/asia-hokak/token-splitwise/server/internal/resource"
 )
 
-type sseReader struct{ sc *bufio.Scanner }
+type sseReader struct {
+	sc *bufio.Scanner
+	// With keepRaw, next also returns at a blank line that ends no event, such as one after a
+	// comment, and raw holds every byte it read, line endings included, until the next call.
+	keepRaw bool
+	raw     []byte
+}
 
 func newSSEReader(r io.Reader) *sseReader {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), maxEventBytes)
+	sc.Split(scanLineWithEnding)
 	return &sseReader{sc: sc}
+}
+
+func scanLineWithEnding(data []byte, atEOF bool) (int, []byte, error) {
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		return i + 1, data[:i+1], nil
+	}
+	if atEOF && len(data) > 0 {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
 }
 
 // An incomplete trailing event is discarded, as the SSE format requires.
 func (s *sseReader) next() ([]byte, error) {
 	var data []byte
 	seen := false
+	s.raw = s.raw[:0]
 	for s.sc.Scan() {
-		line := s.sc.Bytes()
+		if s.keepRaw {
+			if len(s.raw)+len(s.sc.Bytes()) > 2*maxEventBytes {
+				return nil, fmt.Errorf("%w: stream event too large", errUpstream)
+			}
+			s.raw = append(s.raw, s.sc.Bytes()...)
+		}
+		line := bytes.TrimSuffix(bytes.TrimSuffix(s.sc.Bytes(), []byte("\n")), []byte("\r"))
 		if len(line) == 0 {
-			if seen {
+			if seen || s.keepRaw {
 				return data, nil
 			}
 			continue
@@ -59,6 +83,8 @@ type sseWriter struct {
 	w       http.ResponseWriter
 	rc      *http.ResponseController
 	started bool
+	// Ends a stream with the Responses API's error event instead of chat completions' one.
+	responsesErrors bool
 }
 
 var errClientGone = errors.New("client write failed")
@@ -68,6 +94,10 @@ func newSSEWriter(w http.ResponseWriter) *sseWriter {
 }
 
 func (s *sseWriter) send(data []byte) error {
+	return s.write(fmt.Appendf(nil, "data: %s\n\n", data))
+}
+
+func (s *sseWriter) write(b []byte) error {
 	if !s.started {
 		h := s.w.Header()
 		h.Set("Content-Type", "text/event-stream")
@@ -75,7 +105,7 @@ func (s *sseWriter) send(data []byte) error {
 		s.w.WriteHeader(http.StatusOK)
 		s.started = true
 	}
-	if _, err := fmt.Fprintf(s.w, "data: %s\n\n", data); err != nil {
+	if _, err := s.w.Write(b); err != nil {
 		return errClientGone
 	}
 	if err := s.rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
@@ -86,6 +116,16 @@ func (s *sseWriter) send(data []byte) error {
 
 // Upstream error details never reach the client.
 func (s *sseWriter) sendError(code, message string) {
+	if s.responsesErrors {
+		b, _ := json.Marshal(struct {
+			Type    string  `json:"type"`
+			Code    string  `json:"code"`
+			Message string  `json:"message"`
+			Param   *string `json:"param"`
+		}{"error", code, message, nil})
+		_ = s.write(fmt.Appendf(nil, "event: error\ndata: %s\n\n", b))
+		return
+	}
 	b, _ := json.Marshal(map[string]map[string]string{"error": {"message": message, "type": sseErrorType(code), "code": code}})
 	_ = s.send(b)
 }

@@ -1,6 +1,6 @@
-// Package proxy forwards OpenAI-shaped chat completions to upstream providers. Prompts,
-// responses and credentials are never logged or stored; upstream error bodies never reach
-// the client.
+// Package proxy forwards OpenAI-shaped chat completions, and Responses API requests, to upstream
+// providers. Prompts, responses and credentials are never logged or stored; upstream error bodies
+// never reach the client.
 package proxy
 
 import (
@@ -113,10 +113,15 @@ type parsedRequest struct {
 	Model     string // client-facing id, echoed in responses
 	Stream    bool
 	MaxTokens int // 0 when unspecified
+	// A Responses API body for POST /v1/responses, forwarded as it is but for the contract's edits.
+	Passthrough bool
+	// Image and file parts of a Passthrough body.
+	Attachments int
 
 	// Set by the gateway after admission.
 	UpstreamModel   string
 	MaxOutputTokens int
+	CallerID        string
 }
 
 type result struct {
@@ -175,10 +180,10 @@ func parseChatRequest(body []byte) (parsedRequest, error) {
 	}
 	req := parsedRequest{Fields: fields}
 
-	if json.Unmarshal(fields["model"], &req.Model) != nil || req.Model == "" || utf8.RuneCountInString(req.Model) > maxModelChars {
-		return parsedRequest{}, invalid("model", "must be a string of 1 to 193 characters")
-	}
 	var err error
+	if req.Model, err = parseModel(fields); err != nil {
+		return parsedRequest{}, err
+	}
 	if req.Messages, err = parseMessages(fields["messages"]); err != nil {
 		return parsedRequest{}, err
 	}
@@ -233,6 +238,14 @@ func parseChatRequest(body []byte) (parsedRequest, error) {
 		}
 	}
 	return req, nil
+}
+
+func parseModel(fields map[string]json.RawMessage) (string, error) {
+	var model string
+	if json.Unmarshal(fields["model"], &model) != nil || model == "" || utf8.RuneCountInString(model) > maxModelChars {
+		return "", invalid("model", "must be a string of 1 to 193 characters")
+	}
+	return model, nil
 }
 
 // parseMessages decodes one element at a time, so a body over the caps is rejected before
@@ -313,12 +326,16 @@ func (u upstream) do(ctx context.Context, w http.ResponseWriter, req parsedReque
 		return result{}, err
 	}
 	var res result
-	switch wire {
-	case wireResponses:
+	switch {
+	case req.Passthrough && wire != wireResponses:
+		return result{}, invalid("model", "not served over the Responses API; use /v1/chat/completions")
+	case req.Passthrough:
+		res, err = u.doPassthrough(ctx, w, req, endpoint)
+	case wire == wireResponses:
 		res, err = u.doResponses(ctx, w, req, endpoint)
-	case wireChatCompletions:
+	case wire == wireChatCompletions:
 		res, err = u.doOpenAI(ctx, w, req, endpoint)
-	case wireAnthropicMessages:
+	case wire == wireAnthropicMessages:
 		res, err = u.doAnthropic(ctx, w, req, endpoint)
 	}
 	if res.Outcome != outcomeCompleted {
