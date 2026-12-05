@@ -24,7 +24,7 @@ import {
   userName,
   width,
 } from './format'
-import { rememberLogin } from './keep-fresh'
+import { rememberLogin } from './logins'
 import { fromOpenCode } from './opencode-providers'
 import type { CommandContext, SelectOption, Ui } from './tui'
 

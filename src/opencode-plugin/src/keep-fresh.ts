@@ -1,42 +1,9 @@
 import { type ApiClient, ApiError, unwrap } from '@token-splitwise/sdk'
+import { KEY, type Login, type Logins, type Storage } from './logins'
 import { codexSignIn, isCodexLogin, records } from './opencode-providers'
-import type { TuiContext } from './tui'
 
-const KEY = 'keep-fresh'
 const POLL_MS = 60_000
 const MAX_BACKOFF = 16
-
-/** A Codex provider registered from OpenCode: ids and an expiry time only, never a token. */
-export interface Login {
-  readonly origin: string
-  /** A hash of the server and the session that saved it; absent on logins saved before. */
-  readonly owner?: string
-  readonly provider: string
-  readonly credential: string
-  readonly expires?: number
-}
-
-interface Logins {
-  logins: Login[]
-}
-
-type Storage = TuiContext['storage']
-
-export async function rememberLogin(
-  storage: Storage,
-  login: Login
-): Promise<void> {
-  const [, save] = storage.store<Logins>(KEY, { initial: { logins: [] } })
-  await save((draft) => {
-    draft.logins = [
-      ...draft.logins.filter(
-        (other) =>
-          other.origin !== login.origin || other.provider !== login.provider
-      ),
-      login,
-    ]
-  })
-}
 
 /**
  * While OpenCode runs, sends each remembered Codex provider the token OpenCode renewed. It only

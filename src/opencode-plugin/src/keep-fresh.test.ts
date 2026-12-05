@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createApiClient } from './config'
-import { type Login, rememberLogin, startKeepFresh } from './keep-fresh'
+import { startKeepFresh } from './keep-fresh'
+import { type Login, rememberLogin } from './logins'
 import { KEY, SESSION, fakeContext, stubFetch, waitFor } from './test-support'
 
 const ORIGIN = 'https://splitwise.test'
