@@ -249,12 +249,41 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 // Bounds follow the database: provider display names <= 64 chars, handles <= 32.
-export function modelName(item: Record<string, unknown>, id: string): string {
+export function modelName(
+  item: Record<string, unknown>,
+  id: string,
+  twin?: string
+): string {
   const provider = plain(item.provider_display_name, '', 64)
   const model = id.slice(id.indexOf('/') + 1)
   if (provider === '' || model === '' || typeof item.own !== 'boolean')
     return id
   if (item.own) return `${model} · Your ${provider}`
   const owner = plain(item.owned_by, '', 32)
-  return owner === '' ? id : `${model} · ${owner}'s ${provider}`
+  if (owner === '') return id
+  const name = `${model} · ${owner}'s ${provider}`
+  return twin === undefined ? name : `${name}${DETAIL_SEPARATOR}${twin}`
+}
+
+export interface Twin {
+  readonly id: string
+  readonly terms?: { readonly ends_at: string; readonly usd_limit?: Money }
+}
+
+/** Labels that tell apart shares whose models would get the same name; none for one share. */
+export function twinLabels(shares: readonly Twin[]): Map<string, string> {
+  if (shares.length < 2) return new Map()
+  const until = ({ terms }: Twin) => `until ${day(terms?.ends_at ?? '')}`
+  const limit = ({ terms }: Twin) =>
+    terms?.usd_limit ? `${usd(terms.usd_limit)} limit` : 'no USD cap'
+  // Share ids are UUIDv7: twins created close together share their leading characters.
+  const idTail = ({ id }: Twin) =>
+    `share ${Array.from(plain(id)).slice(-4).join('')}`
+  const known = shares.every(
+    ({ terms }) => terms !== undefined && day(terms.ends_at) !== undefined
+  )
+  const tellsApart = (label: (share: Twin) => string) =>
+    known && new Set(shares.map(label)).size === shares.length
+  const label = [until, limit].find(tellsApart) ?? idTail
+  return new Map(shares.map((share) => [share.id, label(share)]))
 }

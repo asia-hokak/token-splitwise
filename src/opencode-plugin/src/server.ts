@@ -5,7 +5,7 @@ import {
   type ReloadResult,
   SETTINGS_RPC,
 } from './constants'
-import { isRecord, modelName } from './format'
+import { type Twin, isRecord, modelName, twinLabels } from './format'
 import { type Feed, type GuiToast, createFeed, sharedFeed } from './gui-feed'
 import { FlowRefused, type FlowReply, createFlows } from './gui-flows'
 import { readSettings } from './settings-file'
@@ -402,24 +402,61 @@ export function parseModelList(body: unknown): ModelList {
     return { ok: false, reason: 'GET /v1/models returned an unexpected body' }
   }
   const models = new Map<string, ListedModel>()
+  // Two shares of one owner's provider give a model the same name; their terms tell them apart.
+  const twins = new Map<
+    string,
+    { item: Record<string, unknown>; modelId: string; twin: Twin }[]
+  >()
   for (const item of body.data) {
     if (models.size === MAX_MODELS) break
     if (
-      isRecord(item) &&
-      typeof item.id === 'string' &&
-      MODEL_ID.test(item.id) &&
-      !models.has(item.id)
+      !isRecord(item) ||
+      typeof item.id !== 'string' ||
+      !MODEL_ID.test(item.id) ||
+      models.has(item.id)
     )
-      models.set(item.id, {
-        id: item.id,
-        name: modelName(item, item.id),
-        capabilities: modelCapabilities(item.capabilities),
-      })
+      continue
+    const name = modelName(item, item.id)
+    models.set(item.id, {
+      id: item.id,
+      name,
+      capabilities: modelCapabilities(item.capabilities),
+    })
+    if (item.own === false && item.id.includes('/') && name !== item.id)
+      twins.set(name, [
+        ...(twins.get(name) ?? []),
+        { item, modelId: item.id, twin: listedTwin(item, item.id) },
+      ])
+  }
+  for (const group of twins.values()) {
+    const labels = twinLabels(group.map(({ twin }) => twin))
+    for (const { item, modelId, twin } of group) {
+      const model = models.get(modelId)
+      const label = labels.get(twin.id)
+      if (model !== undefined && label !== undefined)
+        models.set(modelId, { ...model, name: modelName(item, modelId, label) })
+    }
   }
   return {
     ok: true,
     models: [...models.values()],
     skipped: body.data.length - models.size,
+  }
+}
+
+function listedTwin(item: Record<string, unknown>, modelId: string): Twin {
+  const id = modelId.slice(0, modelId.indexOf('/'))
+  if (typeof item.ends_at !== 'string') return { id }
+  const limit = item.usd_limit
+  const usdLimit =
+    isRecord(limit) &&
+    typeof limit.amount === 'string' &&
+    limit.currency === 'USD'
+      ? { amount: limit.amount, currency: 'USD' as const }
+      : undefined
+  return {
+    id,
+    terms: { ends_at: item.ends_at, ...(usdLimit && { usd_limit: usdLimit }) },
   }
 }
 

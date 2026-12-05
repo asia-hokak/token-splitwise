@@ -21,6 +21,7 @@ import {
   plain,
   selectWide,
   success,
+  twinLabels,
   usd,
   userName,
 } from './format'
@@ -52,6 +53,9 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
       ? undefined
       : requests.get(item.pending_request_id)
   const groupOf = (item: Borrowable) => groupName(requestOf(item))
+  const usableShares = page.items.flatMap((item) =>
+    item.usable && item.share ? [item.share] : []
+  )
   if (page.items.length === 0) {
     info(
       ui,
@@ -80,13 +84,20 @@ export async function borrow(ui: Ui, client: ApiClient): Promise<void> {
     })
     if (next === undefined) return
     if (next === 'use') {
-      await ui.dialog.alert(readyNotice(item, item.share))
+      await ui.dialog.alert(readyNotice(item, item.share, usableShares))
       return
     }
   }
   const request = requestOf(item)
   if (request?.status === 'countered' && request.counter_terms) {
-    await answerCounter(ui, client, item, request, request.counter_terms)
+    await answerCounter(
+      ui,
+      client,
+      item,
+      request,
+      request.counter_terms,
+      usableShares
+    )
     return
   }
   if (item.pending_request_id !== undefined) {
@@ -138,18 +149,38 @@ export function toOption(
   }
 }
 
-// GET /v1/models sends the lender's handle as owned_by.
+// Names a share's model as the provider's model list does, which gets the lender's handle as
+// owned_by, and tells it apart from usable shares whose model gets the same name.
+function listedName(
+  share: Share,
+  model: string,
+  usableShares: readonly Share[]
+): string {
+  const listed = (of: Share) => ({
+    owned_by: of.lender.handle,
+    provider_display_name: of.provider.display_name,
+    own: false,
+  })
+  const nameOf = (of: Share) =>
+    modelName(listed(of), `${plain(of.id)}/${plain(model)}`)
+  const name = nameOf(share)
+  const twins = usableShares.filter(
+    (other) => other.terms.models.includes(model) && nameOf(other) === name
+  )
+  return modelName(
+    listed(share),
+    `${plain(share.id)}/${plain(model)}`,
+    twinLabels(twins).get(share.id)
+  )
+}
+
 function readyNotice(
   item: Borrowable,
-  share: Share
+  share: Share,
+  usableShares: readonly Share[]
 ): { title: string; message: string } {
-  const listed = {
-    owned_by: share.lender.handle,
-    provider_display_name: share.provider.display_name,
-    own: false,
-  }
   const choices = share.terms.models.map(
-    (model) => `  ${modelName(listed, `${plain(share.id)}/${plain(model)}`)}`
+    (model) => `  ${listedName(share, model, usableShares)}`
   )
   return {
     title: `${providerName(item)} is ready to use`,
@@ -487,7 +518,8 @@ async function answerCounter(
   client: ApiClient,
   item: Borrowable,
   request: ShareRequest,
-  terms: ShareTerms
+  terms: ShareTerms,
+  usableShares: readonly Share[]
 ): Promise<void> {
   const owner = userName(item.owner)
   const provider = providerName(item)
@@ -569,7 +601,10 @@ async function answerCounter(
   // Nothing is spent on a share created just now.
   if (share?.status === 'active')
     await ui.dialog.alert(
-      readyNotice({ ...item, remaining: share.terms.usd_limit }, share)
+      readyNotice({ ...item, remaining: share.terms.usd_limit }, share, [
+        ...usableShares.filter((other) => other.id !== share.id),
+        share,
+      ])
     )
 }
 
