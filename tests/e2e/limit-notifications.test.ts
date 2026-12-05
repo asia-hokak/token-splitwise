@@ -50,7 +50,7 @@ function told(kind: Kind, shareId: string, names: Names, limit?: Limit, granteeU
   const notice = (body: string) => ({ kind, title: TITLES[kind], body: body + suffix, subject: { type: "share", id: shareId } });
   return {
     lender: notice(`${whose} of your ${names.provider} ${what}.`),
-    grantee: notice(`Your share of ${names.provider}${granteeUntil} from ${names.lender} ${what}.`),
+    grantee: notice(`Your share of ${names.provider} from ${names.lender}${granteeUntil} ${what}.`),
   };
 }
 

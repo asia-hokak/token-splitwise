@@ -509,8 +509,8 @@ func TestTwinShareNoticesNameTheEnd(t *testing.T) {
 		}
 	}
 	must(f.s.changeShareState(f.ctx, alice, group.ID, actionRevoke))
-	want(bob, group.ID, "share_limit_near", "Share limit almost used: Your share of Mock OpenAI"+until+" from Alice is close to its request limit."+inGroup)
-	want(bob, group.ID, "share_limit_reached", "Share limit reached: Your share of Mock OpenAI"+until+" from Alice reached its request limit."+inGroup)
+	want(bob, group.ID, "share_limit_near", "Share limit almost used: Your share of Mock OpenAI from Alice"+until+" is close to its request limit."+inGroup)
+	want(bob, group.ID, "share_limit_reached", "Share limit reached: Your share of Mock OpenAI from Alice"+until+" reached its request limit."+inGroup)
 	want(bob, group.ID, "share_changed",
 		"Share paused: Alice paused your share of Mock OpenAI"+until+"."+inGroup,
 		"Share resumed: Alice resumed your share of Mock OpenAI"+until+"."+inGroup,
@@ -531,8 +531,8 @@ func TestTwinShareNoticesNameTheEnd(t *testing.T) {
 	must(f.s.changeShareState(f.ctx, alice, direct.ID, actionPause))
 	must(f.s.changeShareState(f.ctx, alice, direct.ID, actionResume))
 	must(f.s.changeShareState(f.ctx, alice, direct.ID, actionRevoke))
-	want(bob, direct.ID, "share_limit_near", "Share limit almost used: Your share of Mock OpenAI"+until+" from Alice is close to its USD limit.")
-	want(bob, direct.ID, "share_limit_reached", "Share limit reached: Your share of Mock OpenAI"+until+" from Alice reached its USD limit.")
+	want(bob, direct.ID, "share_limit_near", "Share limit almost used: Your share of Mock OpenAI from Alice"+until+" is close to its USD limit.")
+	want(bob, direct.ID, "share_limit_reached", "Share limit reached: Your share of Mock OpenAI from Alice"+until+" reached its USD limit.")
 	want(bob, direct.ID, "share_changed",
 		"Share updated: Alice changed the terms of your share of Mock OpenAI.",
 		"Share paused: Alice paused your share of Mock OpenAI"+until+".",
@@ -548,7 +548,7 @@ func TestTwinShareNoticesNameTheEnd(t *testing.T) {
 	if err := f.s.sweep(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	want(bob, expiring.ID, "share_expired", "Share expired: Your share of Mock OpenAI until "+soon.UTC().Format("2006-01-02 15:04")+" UTC from Alice expired.")
+	want(bob, expiring.ID, "share_expired", "Share expired: Your share of Mock OpenAI from Alice until "+soon.UTC().Format("2006-01-02 15:04")+" UTC expired.")
 	want(alice, expiring.ID, "share_expired", "Share expired: Bob's share of your Mock OpenAI expired.")
 	for _, sh := range both {
 		want(carol, sh.ID, "share_expired", "Share expired: Your share of Mock OpenAI from Alice expired.")

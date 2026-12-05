@@ -589,6 +589,27 @@ func TestShareUpdatedToAsk(t *testing.T) {
 	want(alice, group.ID)
 }
 
+func TestTwinHeldThroughAnotherGroupNamesTheEnd(t *testing.T) {
+	f := newFixture(t)
+	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
+	f.exec(`UPDATE users SET display_name = initcap(handle) WHERE id IN ($1, $2, $3)`, alice, bob, carol)
+	g1, g2 := f.group("Night Shift", alice, bob, carol), f.group("Day Shift", alice, bob)
+	p := f.provider(alice, visibilityFriends)
+	f.exec(`UPDATE providers SET display_name = 'Mock OpenAI' WHERE id = $1`, p.ID)
+	notified := f.share(alice, p.ID, toGroup(g1), approvalAuto, f.terms())
+	f.share(alice, p.ID, toGroup(g2), approvalAuto, f.terms())
+	if _, err := f.s.changeShareState(f.ctx, alice, notified.ID, actionPause); err != nil {
+		t.Fatal(err)
+	}
+	until := " until " + notified.Terms.EndsAt.UTC().Format("2006-01-02 15:04") + " UTC"
+	for u, end := range map[string]string{bob: until, carol: ""} {
+		want := "Share paused: Alice paused your share of Mock OpenAI" + end + `. The share is with the group "Night Shift".`
+		if got := f.notices(u, notified.ID, "share_changed"); got != want {
+			t.Fatalf("notices = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestShareChangedBodies(t *testing.T) {
 	f := newFixture(t)
 	alice, bob, carol := f.user("alice"), f.user("bob"), f.user("carol")
