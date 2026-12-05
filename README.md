@@ -72,9 +72,11 @@ In the OpenCode TUI, run `/splitwise` and choose **Settings**:
 
 The values apply without a restart. The environment variables `TOKEN_SPLITWISE_URL`,
 `TOKEN_SPLITWISE_API_KEY` and `TOKEN_SPLITWISE_SESSION_TOKEN` still work and win over saved
-values, but need a restart. The OpenCode web UI gets the shared models only; the desktop app
-also shows notifications as toasts and has an **Open Token Splitwise dashboard** command. The
-commands below are TUI-only. See [docs/install.md](docs/install.md#opencode-plugin).
+values, but need a restart. The OpenCode web UI gets the shared models only. The desktop app
+also shows notifications as toasts, has an **Open Token Splitwise dashboard** command, and runs
+`/borrow`, `/lend`, `/splitwise` and `/friends` in its own dialogs, except Lend's share from
+OpenCode and Settings, which stay in the TUI. See
+[docs/install.md](docs/install.md#opencode-plugin).
 
 Then in OpenCode:
 
