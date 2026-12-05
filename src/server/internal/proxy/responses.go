@@ -525,62 +525,9 @@ func responsesAssistantItems(m openAIMessage) ([]map[string]any, error) {
 	return items, nil
 }
 
+// An empty tools array is no tools: OpenCode sends one when tool history remains but no tool is
+// active.
 func responsesTools(fields map[string]json.RawMessage, body map[string]any) error {
-	if present(fields, "tools") {
-		var defs []struct {
-			Type     string `json:"type"`
-			Function struct {
-				Name        string          `json:"name"`
-				Description string          `json:"description"`
-				Parameters  json.RawMessage `json:"parameters"`
-				Strict      bool            `json:"strict"`
-			} `json:"function"`
-		}
-		if json.Unmarshal(fields["tools"], &defs) != nil || len(defs) == 0 {
-			return invalid("tools", "must be a non-empty array of function tools")
-		}
-		tools := make([]map[string]any, 0, len(defs))
-		for _, d := range defs {
-			if d.Type != "function" || d.Function.Name == "" {
-				return invalid("tools", "each tool must be a function with a name")
-			}
-			schema := d.Function.Parameters
-			if !hasContent(schema) {
-				schema = json.RawMessage(`{"type":"object","properties":{}}`)
-			}
-			var obj map[string]json.RawMessage
-			if json.Unmarshal(schema, &obj) != nil || obj == nil {
-				return invalid("tools", "function parameters must be a JSON schema object")
-			}
-			// Sent even when false: Responses makes omitted strict strict where it can; chat does not.
-			t := map[string]any{"type": "function", "name": d.Function.Name, "parameters": schema, "strict": d.Function.Strict}
-			if d.Function.Description != "" {
-				t["description"] = d.Function.Description
-			}
-			tools = append(tools, t)
-		}
-		body["tools"] = tools
-	}
-	if present(fields, "tool_choice") {
-		var s string
-		if json.Unmarshal(fields["tool_choice"], &s) == nil {
-			if s != "auto" && s != "none" && s != "required" {
-				return invalid("tool_choice", `must be "auto", "none", "required" or a function`)
-			}
-			body["tool_choice"] = s
-		} else {
-			var named struct {
-				Type     string `json:"type"`
-				Function struct {
-					Name string `json:"name"`
-				} `json:"function"`
-			}
-			if json.Unmarshal(fields["tool_choice"], &named) != nil || named.Type != "function" || named.Function.Name == "" {
-				return invalid("tool_choice", `must be "auto", "none", "required" or a function`)
-			}
-			body["tool_choice"] = map[string]string{"type": "function", "name": named.Function.Name}
-		}
-	}
 	if present(fields, "parallel_tool_calls") {
 		var parallel bool
 		if json.Unmarshal(fields["parallel_tool_calls"], &parallel) != nil {
@@ -588,5 +535,66 @@ func responsesTools(fields map[string]json.RawMessage, body map[string]any) erro
 		}
 		body["parallel_tool_calls"] = parallel
 	}
+	var defs []struct {
+		Type     string `json:"type"`
+		Function struct {
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			Parameters  json.RawMessage `json:"parameters"`
+			Strict      bool            `json:"strict"`
+		} `json:"function"`
+	}
+	if present(fields, "tools") && json.Unmarshal(fields["tools"], &defs) != nil {
+		return invalid("tools", "must be an array of function tools")
+	}
+	if len(defs) == 0 {
+		var s string
+		if present(fields, "tool_choice") && (json.Unmarshal(fields["tool_choice"], &s) != nil || s != "auto" && s != "none") {
+			return invalid("tool_choice", "requires tools")
+		}
+		return nil
+	}
+	tools := make([]map[string]any, 0, len(defs))
+	for _, d := range defs {
+		if d.Type != "function" || d.Function.Name == "" {
+			return invalid("tools", "each tool must be a function with a name")
+		}
+		schema := d.Function.Parameters
+		if !hasContent(schema) {
+			schema = json.RawMessage(`{"type":"object","properties":{}}`)
+		}
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(schema, &obj) != nil || obj == nil {
+			return invalid("tools", "function parameters must be a JSON schema object")
+		}
+		// Sent even when false: Responses makes omitted strict strict where it can; chat does not.
+		t := map[string]any{"type": "function", "name": d.Function.Name, "parameters": schema, "strict": d.Function.Strict}
+		if d.Function.Description != "" {
+			t["description"] = d.Function.Description
+		}
+		tools = append(tools, t)
+	}
+	body["tools"] = tools
+	if !present(fields, "tool_choice") {
+		return nil
+	}
+	var s string
+	if json.Unmarshal(fields["tool_choice"], &s) == nil {
+		if s != "auto" && s != "none" && s != "required" {
+			return invalid("tool_choice", `must be "auto", "none", "required" or a function`)
+		}
+		body["tool_choice"] = s
+		return nil
+	}
+	var named struct {
+		Type     string `json:"type"`
+		Function struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	}
+	if json.Unmarshal(fields["tool_choice"], &named) != nil || named.Type != "function" || named.Function.Name == "" {
+		return invalid("tool_choice", `must be "auto", "none", "required" or a function`)
+	}
+	body["tool_choice"] = map[string]string{"type": "function", "name": named.Function.Name}
 	return nil
 }
