@@ -19,6 +19,8 @@ const DEFAULT_THEME = 'oc-2'
 // The server half skips a body it already saved, so a resend costs no PUT; it retries a PUT that
 // failed and picks up a session token saved after the window opened.
 const RESEND_MS = 30_000
+// OpenCode serves RPC before the server half has registered it, so a first report can fail.
+const FIRST_RETRY_MS = 2_000
 const RETRY_MS = 5_000
 
 function show(ctx, toast) {
@@ -122,9 +124,11 @@ module.exports = {
       }
     }
     let timer
+    let retry
     let observer
     try {
       report()
+      retry = setTimeout(report, FIRST_RETRY_MS)
       timer = setInterval(() => report(true), RESEND_MS)
       observer = new MutationObserver(() => report())
       observer.observe(document.documentElement, {
@@ -154,6 +158,7 @@ module.exports = {
     return () => {
       following.abort()
       clearInterval(timer)
+      clearTimeout(retry)
       if (observer) observer.disconnect()
     }
   },
