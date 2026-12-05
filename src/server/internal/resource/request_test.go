@@ -3,6 +3,7 @@ package resource
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -142,28 +143,38 @@ func TestShareRequestForGroupNeedsVisibilityThroughIt(t *testing.T) {
 }
 
 // Accepting different terms, the owner's answer to a request or the requester's to a counter, adds a
-// share and leaves the one the borrower already has as it was.
-func TestShareRequestAcceptKeepsExistingShare(t *testing.T) {
+// share and leaves the ones the borrower already has, `auto` or `ask`, as they were.
+func TestShareRequestAcceptKeepsExistingShares(t *testing.T) {
 	f := newFixture(t)
 	alice, bob := f.user("alice"), f.user("bob")
 	f.befriend(alice, bob)
 	p := f.provider(alice, visibilityFriends)
-	existing := f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms("model-a"))
-	snapshot := func() (share, time.Time) {
-		t.Helper()
-		sh, err := f.s.getShare(f.ctx, bob, existing.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var updated time.Time
-		if err := f.pool.QueryRow(f.ctx, `SELECT updated_at FROM shares WHERE id = $1`, existing.ID).Scan(&updated); err != nil {
-			t.Fatal(err)
-		}
-		return sh, updated
+	existing := []string{
+		f.share(alice, p.ID, toUser(bob), approvalAuto, f.terms("model-a")).ID,
+		f.share(alice, p.ID, toUser(bob), approvalAsk, f.terms("model-a")).ID,
 	}
-	before, updatedBefore := snapshot()
-	if before.Status != statusActive {
-		t.Fatalf("existing share status = %q, want active", before.Status)
+	type snapshot struct {
+		share   share
+		updated time.Time
+	}
+	snapshots := func() []snapshot {
+		t.Helper()
+		out := make([]snapshot, len(existing))
+		for i, id := range existing {
+			sh, err := f.s.getShare(f.ctx, bob, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[i].share = sh
+			if err := f.pool.QueryRow(f.ctx, `SELECT updated_at FROM shares WHERE id = $1`, id).Scan(&out[i].updated); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out
+	}
+	before := snapshots()
+	if before[0].share.Status != statusActive || before[1].share.ApprovalMode != approvalAsk {
+		t.Fatalf("existing shares = %+v", before)
 	}
 
 	for _, countered := range []bool{false, true} {
@@ -181,13 +192,11 @@ func TestShareRequestAcceptKeepsExistingShare(t *testing.T) {
 		if r, err = f.s.acceptShareRequest(f.ctx, decider, r.ID); err != nil {
 			t.Fatal(err)
 		}
-		if r.ShareID == "" || r.ShareID == existing.ID {
+		if r.ShareID == "" || slices.Contains(existing, r.ShareID) {
 			t.Fatalf("countered=%v: accepted request share = %q, want a new share", countered, r.ShareID)
 		}
-		after, updatedAfter := snapshot()
-		if !reflect.DeepEqual(after, before) || !updatedAfter.Equal(updatedBefore) {
-			t.Fatalf("countered=%v: existing share changed:\n%+v (updated %v)\nwant\n%+v (updated %v)",
-				countered, after, updatedAfter, before, updatedBefore)
+		if after := snapshots(); !reflect.DeepEqual(after, before) {
+			t.Fatalf("countered=%v: existing shares changed:\n%+v\nwant\n%+v", countered, after, before)
 		}
 	}
 }
