@@ -1198,9 +1198,9 @@ paths:
         otherwise (`upstream_error`).
         Errors that a retry cannot fix (400, 402, 403, 404, and 502 `credential_unavailable`,
         `credential_expired`, `credential_rejected` or `upstream_blocked`)
-        carry `x-should-retry: false`. So does `upstream_error` once the upstream may have
-        accepted the request (a timeout, reset or broken response after it was sent, or the
-        maximum duration), because a retry could be billed twice. `upstream_error` for any
+        carry `x-should-retry: false`. So does `upstream_error` for a provider's 403, and once
+        the upstream may have accepted the request (a timeout, reset or broken response after it
+        was sent, or the maximum duration), because a retry could be billed twice. `upstream_error` for any
         other upstream error status, or before the request was sent, `upstream_rate_limited` and
         `rate_limited` do not.
         The server sends each request to the upstream at most once: it never retries an upstream
@@ -1336,7 +1336,8 @@ components:
     UpstreamError:
       description: |
         The upstream could not be used; upstream error bodies are never passed through. Code
-        `upstream_error`: the provider failed, timed out or sent an invalid response.
+        `upstream_error`: the provider failed, timed out or sent an invalid response, or refused
+        the request with 403 (access, plan, policy or region).
         `upstream_blocked`: the provider address resolved to a non-public address at connect
         time (DNS rebinding); nothing was sent.
         `credential_unavailable`: the provider's stored credential cannot be decrypted with the
@@ -1346,10 +1347,10 @@ components:
         `credential_expired`: the provider's sign-in token passed `credential_expires_at`;
         nothing was sent, no usage event is recorded and the reservation is released. It works
         again once the owner's OpenCode, which renews the token while it runs, sends a new one.
-        `credential_rejected`: the provider answered 401 or 403, so the stored credential is
-        invalid, expired or lacks access. Like any provider rejection it costs nothing and
-        releases its reservation. A retry cannot fix it; the provider's owner must re-enter or
-        reconnect the credential.
+        `credential_rejected`: the provider answered 401, so the stored credential is invalid or
+        expired. Like any provider rejection it costs nothing and releases its reservation. A
+        retry cannot fix it; the provider's owner must re-enter or reconnect the credential. A
+        403 is not a credential problem: it is `upstream_error`, with no owner notice.
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   schemas:
@@ -1650,7 +1651,9 @@ components:
           description: |
             When the access token stops working. Required for `chatgpt_codex`, not allowed for
             any other kind. From that moment the server stops calling the provider and answers
-            502 `credential_expired` until a PATCH brings a newer token and time.
+            502 `credential_expired` until a PATCH brings a newer token and time. It must be no
+            earlier than 5 minutes before the server's current time and no later than 30 days
+            after it; any other value is 400 `validation_failed` naming `credential_expires_at`.
         credential_account_id:
           type: string
           writeOnly: true
@@ -1680,7 +1683,7 @@ components:
         credential: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
         credential_expires_at:
           allOf: [{ $ref: "#/components/schemas/Timestamp" }]
-          description: For `chatgpt_codex`, required with `credential` and not allowed without it; not allowed for other kinds.
+          description: For `chatgpt_codex`, required with `credential` and not allowed without it; not allowed for other kinds. Bounded as on create.
         credential_account_id: { type: string, writeOnly: true, description: "For `chatgpt_codex` only, 1 to 256 characters; optional with `credential`, keeping the stored one when omitted." }
         wire_apis:
           type: object
