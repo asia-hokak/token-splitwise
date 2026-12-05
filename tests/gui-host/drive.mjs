@@ -2,11 +2,12 @@
 // A failed check is reported and the run goes on; a step that cannot happen ends it.
 import { createRequire } from "node:module";
 
-const { GUI_HOST_REF, GUI_HOST_LOGS, GUI_HOST_C_HANDLE: C, FIREFOX, OPENCODE_PASSWORD } = process.env;
+const { GUI_HOST_REF, GUI_HOST_LOGS, GUI_HOST_C_HANDLE: C, FIREFOX, OPENCODE_PASSWORD, TOKEN_SPLITWISE_API_KEY: KEY } = process.env;
 const { firefox, expect } = createRequire(`${GUI_HOST_REF}/packages/app/package.json`)("@playwright/test");
 const APP = "http://127.0.0.1:3000";
 const SERVE = "http://127.0.0.1:4096";
 const STEP_MS = 15_000;
+const AUTH = { Authorization: `Basic ${btoa(`opencode:${OPENCODE_PASSWORD}`)}` };
 
 const failures = [];
 async function check(what, assertion) {
@@ -129,11 +130,31 @@ async function borrowReady() {
   await closed();
 }
 
+// OpenCode serves these to every client with its password, the desktop window included.
+async function apiKeyNotServed() {
+  if (!KEY?.startsWith("tsk_")) throw new Error("the seed gave the plugin no API key");
+  const lists = {
+    "/api/provider": (data) => data?.some?.((p) => p.id === "token-splitwise"),
+    "/api/provider/token-splitwise": (data) => data?.id === "token-splitwise",
+    "/api/model": (data) => data?.some?.((m) => m.providerID === "token-splitwise"),
+  };
+  for (const [path, listsOurs] of Object.entries(lists)) {
+    const body = async () => {
+      const res = await fetch(`${SERVE}${path}`, { headers: AUTH });
+      return res.ok ? res.text() : "{}";
+    };
+    await check(`GET ${path} serves token-splitwise`, () =>
+      expect.poll(async () => listsOurs(JSON.parse(await body()).data) === true, { timeout: STEP_MS }).toBe(true),
+    );
+    await check(`GET ${path} holds the plugin's API key 0 times`, async () => expect((await body()).split(KEY).length - 1).toBe(0));
+  }
+}
+
 async function friendsBySlash() {
   const { serverKey } = await page.evaluate(() => window.__guiHost);
   const res = await fetch(`${SERVE}/api/session`, {
     method: "POST",
-    headers: { Authorization: `Basic ${btoa(`opencode:${OPENCODE_PASSWORD}`)}`, "Content-Type": "application/json" },
+    headers: { ...AUTH, "Content-Type": "application/json" },
     body: "{}",
   });
   if (!res.ok) throw new Error(`create session: HTTP ${res.status}: ${await res.text()}`);
@@ -155,7 +176,7 @@ async function friendsBySlash() {
 let status = 0;
 try {
   await goto("/");
-  for (const flow of [friendsByPalette, splitwiseBalances, borrowReady, friendsBySlash]) {
+  for (const flow of [apiKeyNotServed, friendsByPalette, splitwiseBalances, borrowReady, friendsBySlash]) {
     console.log(`--- ${flow.name}`);
     await flow();
   }

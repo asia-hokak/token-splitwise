@@ -13,6 +13,9 @@ Nothing in the checkout is edited.
 
 Checks (`drive.mjs`, then `seed.ts check` on the server):
 
+- `GET /api/provider`, `/api/provider/token-splitwise` and `/api/model` on `opencode serve` list
+  the plugin's provider and models, and hold its API key (the seeded user's, made by the
+  throwaway server) 0 times: the plugin sends it from a `model.request` hook, not in settings.
 - `/friends` from the palette (Ctrl+K): the select, the "Add a friend" prompt with a 404 handle
   and then a real one, and the remove-friend confirm, which is cancelled. The `/friends` slash
   command in a session's composer opens the same select.
