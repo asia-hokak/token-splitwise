@@ -316,6 +316,40 @@ func TestUpdateSubscriptionProviderValidation(t *testing.T) {
 	}
 }
 
+func TestCredentialExpiryIsBounded(t *testing.T) {
+	f := newFixture(t)
+	alice := f.user("alice")
+	codex := f.codexProvider(alice, f.now.Add(time.Hour))
+	day := 24 * time.Hour
+
+	for _, tc := range []struct {
+		offset time.Duration
+		ok     bool
+	}{
+		{-time.Hour, false},
+		{-5*time.Minute - time.Second, false},
+		{-5 * time.Minute, true},
+		{-time.Minute, true},
+		{29 * day, true},
+		{30 * day, true},
+		{30*day + time.Second, false},
+		{31 * day, false},
+	} {
+		at := f.now.Add(tc.offset).Format(time.RFC3339)
+		create := fmt.Sprintf(`{"kind": "chatgpt_codex", "display_name": "Codex", "credential": "synthetic-credential",
+			"models": ["m"], "visibility": "private", "subscription": true, "credential_type": "oauth",
+			"credential_expires_at": %q, "credential_account_id": "synthetic-account"}`, at)
+		patch := fmt.Sprintf(`{"credential": "synthetic-2", "credential_expires_at": %q}`, at)
+		if tc.ok {
+			f.want(http.StatusCreated, alice, "POST", "/providers", create)
+			f.want(http.StatusOK, alice, "PATCH", "/providers/"+codex.ID, patch)
+		} else {
+			f.invalid("credential_expires_at", alice, "POST", "/providers", create)
+			f.invalid("credential_expires_at", alice, "PATCH", "/providers/"+codex.ID, patch)
+		}
+	}
+}
+
 func TestAccountIDCannotBeSwappedWithTheCredential(t *testing.T) {
 	s := newTestSealer(t)
 	credCT, credNonce, version, err := s.seal(testProviderID, testCredential)
