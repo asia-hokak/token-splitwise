@@ -1283,15 +1283,21 @@ paths:
         own headers (auth, and for `chatgpt_codex` the ones its backend needs, including
         `chatgpt-account-id`); none of the client's headers are forwarded.
         A request that would reach the lender's account state beyond one stateless call is
-        400 `validation_failed`, with `param` naming the field: `previous_response_id`,
-        `conversation`, `background`, `prompt`, `user`, `store: true`; an `include` value other
-        than `reasoning.encrypted_content` or `message.output_text.logprobs`; a tool whose
-        `type` is not `function` or `custom`, or a `tool_choice` naming one; an input item of
-        type `item_reference`, a content part with a `file_id`, or an `image_url` or `file_url`
-        that is not https or a `data:` URL. `chatgpt_codex` also needs `stream: true`; `stream`
-        false or absent there is 400 `validation_failed`. Nothing else is refused: item ids,
-        `reasoning` items with or without `encrypted_content`, and every other field go through.
-        The upstream's response body or SSE events are returned as they are. Usage is read from
+        400 `validation_failed`, with `fields` naming the field: any value of
+        `previous_response_id`, `conversation`, `background`, `prompt` or `user` (`null` counts
+        as absent); `store: true`; an `include` value other than `reasoning.encrypted_content`
+        or `message.output_text.logprobs`; a tool whose `type` is not `function` or `custom`,
+        or a `tool_choice` naming one; an input item with neither `type` nor `role`, or of type
+        `item_reference`; a content part with a `file_id`; an `image_url` or `file_url` that is
+        not https or a `data:` URL. So is a `service_tier` other than `auto` or `default`, and
+        a key that appears twice in the body or in one input item. `chatgpt_codex` also needs
+        `stream: true`; `stream` false or absent there is 400 `validation_failed`. Nothing else
+        is refused: item ids, `reasoning` items with or without `encrypted_content`, and every
+        other field go through.
+        The upstream's response body or SSE events are returned as they are, except that an
+        upstream `error` or `response.failed` event ends the stream with the server's own
+        `event: error` below, code `upstream_error`, since its text can describe the lender's
+        account; that request's usage is then unresolved. Usage is read from
         the response's `usage` (`response.completed` when streaming) and priced as for
         /v1/chat/completions. Admission, limits and reservations, rate limits, the in-flight
         caps, timeouts, cancellation on revoke, expiry, exhaustion or leaving a group,
