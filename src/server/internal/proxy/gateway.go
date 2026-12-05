@@ -149,6 +149,10 @@ const (
 )
 
 func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
+	h.serve(w, r, parseChatRequest)
+}
+
+func (h *handler) serve(w http.ResponseWriter, r *http.Request, parse func(body []byte) (parsedRequest, error)) {
 	start := time.Now()
 	userID := api.UserID(r.Context())
 	if !h.slots.acquire(userID) {
@@ -172,7 +176,7 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	req, err := parseChatRequest(body)
+	req, err := parse(body)
 	if err != nil {
 		writeError(w, r, result{}, err)
 		return

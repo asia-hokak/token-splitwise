@@ -40,16 +40,8 @@ func (u upstream) doResponses(ctx context.Context, w http.ResponseWriter, req pa
 	if err != nil {
 		return result{}, err
 	}
-	if codex {
-		body = zstdEncoder.EncodeAll(body, nil)
-	}
 	var res result
-	resp, err := u.send(ctx, &res, endpoint, body, func(h http.Header) {
-		h.Set("Authorization", "Bearer "+string(u.Credential))
-		if codex {
-			h.Set("Content-Encoding", "zstd")
-		}
-	})
+	resp, err := u.sendResponses(ctx, &res, endpoint, body)
 	if err != nil {
 		return failed(ctx, res, err)
 	}
@@ -191,6 +183,19 @@ func (u upstream) doResponses(ctx context.Context, w http.ResponseWriter, req pa
 		res.UnmodelledPricing = openAITierUnmodelled(final.ServiceTier)
 	}
 	return res, err
+}
+
+func (u upstream) sendResponses(ctx context.Context, res *result, endpoint string, body []byte) (*http.Response, error) {
+	codex := u.Kind == kindChatGPTCodex
+	if codex {
+		body = zstdEncoder.EncodeAll(body, nil)
+	}
+	return u.send(ctx, res, endpoint, body, func(h http.Header) {
+		h.Set("Authorization", "Bearer "+string(u.Credential))
+		if codex {
+			h.Set("Content-Encoding", "zstd")
+		}
+	})
 }
 
 type responsesEvent struct {
