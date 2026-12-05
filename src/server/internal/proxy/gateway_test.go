@@ -334,11 +334,20 @@ func (f *fakeResources) Release(ctx context.Context, shareID string, reserved in
 	return err
 }
 
+const uncappedShareID = "0190f1c2-0000-7000-8000-0000000000aa"
+
 func (f *fakeResources) UsableModels(_ context.Context, userID string) ([]resource.UsableModel, error) {
 	switch userID {
 	case f.g.borrower:
+		limit, err := accounting.ParseUSD("12.5")
+		if err != nil {
+			return nil, err
+		}
+		end := time.Date(2030, 1, 2, 3, 4, 5, 0, time.FixedZone("UTC+8", 8*3600))
 		return []resource.UsableModel{{ID: f.g.shareID + "/" + modelPriced, ShareID: f.g.shareID, ProviderID: f.g.provider,
-			ProviderKind: f.kind, Model: modelPriced, OwnedBy: "lender", ProviderDisplayName: "p"}}, nil
+			ProviderKind: f.kind, Model: modelPriced, OwnedBy: "lender", ProviderDisplayName: "p", EndsAt: &end, USDLimit: &limit},
+			{ID: uncappedShareID + "/" + modelPriced, ShareID: uncappedShareID, ProviderID: f.g.provider,
+				ProviderKind: f.kind, Model: modelPriced, OwnedBy: "lender", ProviderDisplayName: "p", EndsAt: &end}}, nil
 	case f.g.lender:
 		return []resource.UsableModel{{ID: f.g.provider + "/" + modelPriced, ProviderID: f.g.provider, ProviderKind: f.kind,
 			Model: modelPriced, OwnedBy: "lender", ProviderDisplayName: "p", Own: true},
@@ -1292,8 +1301,10 @@ func TestGatewayModels(t *testing.T) {
 	entry := `{"id":"%s/%s","object":"model","created":0,"owned_by":"lender","provider_display_name":"p","own":%t%s}`
 	list := `{"object":"list","data":[%s]}`
 	known := `,"capabilities":{"tools":true,"image_input":true,"context_tokens":1000000,"max_output_tokens":128000}`
+	end := `,"ends_at":"2030-01-01T19:04:05Z"`
 	for user, want := range map[string]string{
-		g.borrower: fmt.Sprintf(list, fmt.Sprintf(entry, g.shareID, modelPriced, false, "")),
+		g.borrower: fmt.Sprintf(list, fmt.Sprintf(entry, g.shareID, modelPriced, false, end+`,"usd_limit":{"amount":"12.5","currency":"USD"}`)+","+
+			fmt.Sprintf(entry, uncappedShareID, modelPriced, false, end)),
 		g.lender: fmt.Sprintf(list, fmt.Sprintf(entry, g.provider, modelPriced, true, "")+","+
 			fmt.Sprintf(entry, g.provider, modelKnown, true, known)),
 	} {
