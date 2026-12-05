@@ -259,6 +259,7 @@ describe('Server', () => {
       title: 'Change the server',
       message:
         'Changing the server removes the saved API key and session token from this computer, revokes the API key it created, if any, and signs that session out. Continue?',
+      danger: true,
     })
     expect(requests.map((request) => [request.method, request.url])).toEqual([
       ['POST', `${ORIGIN}/api/auth/logout`],
@@ -479,6 +480,7 @@ describe('Forget saved settings', () => {
       title: 'Forget saved settings',
       message:
         "Forget the saved server, API key and session token? The API key this computer created is revoked; a pasted one is not, so revoke it in the dashboard's Settings → API keys if this computer should lose access.",
+      danger: true,
     })
     expect(requests.map((request) => [request.method, request.url])).toEqual([
       ['POST', `${ORIGIN}/api/auth/logout`],

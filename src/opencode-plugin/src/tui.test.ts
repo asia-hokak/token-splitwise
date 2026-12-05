@@ -1,10 +1,10 @@
 import { unwrap } from '@token-splitwise/sdk'
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { chmodSync } from 'node:fs'
+import { chmodSync, existsSync } from 'node:fs'
 import type { Config } from './config'
 import { followTerminalWidth } from './format'
 import { SETTINGS } from './settings'
-import { saveSettings } from './settings-file'
+import { readSettings, saveSettings } from './settings-file'
 import {
   ENV,
   KEY,
@@ -859,7 +859,7 @@ describe('commands open the Settings screen', () => {
   function registered(answers: (string | boolean | undefined)[]) {
     const tui = fakeContext(answers)
     let commands: readonly SlashCommand[] = []
-    const { env } = tempDataHome()
+    const { env, path } = tempDataHome()
     setupCommands(
       {
         ...tui.ctx,
@@ -871,7 +871,7 @@ describe('commands open the Settings screen', () => {
     )
     const run = (name: string) =>
       commands.find((command) => command.slash.name === name)?.run()
-    return { ...tui, run }
+    return { ...tui, env, path, run }
   }
 
   test.each([
@@ -887,6 +887,68 @@ describe('commands open the Settings screen', () => {
     expect(shown).toHaveLength(2)
     expect(shown[1]?.title).toBe('Token Splitwise settings')
   })
+
+  test.each([
+    ['Cancel', false],
+    [undefined, false],
+    ['Forget settings', true],
+  ])(
+    'Forget saved settings asks with Cancel first; %p forgets: %p',
+    async (answer, forgotten) => {
+      const { shown, env, path, run } = registered([
+        'Settings',
+        'Forget saved settings',
+        answer,
+        undefined,
+      ])
+      saveSettings(env, { url: 'https://splitwise.test', apiKey: KEY })
+
+      await run('splitwise')
+
+      expect(shown[2]).toEqual({
+        kind: 'select',
+        title:
+          "Forget saved settings\nForget the saved server, API key and session token? The API key this computer created is revoked; a pasted one is not, so revoke it in the dashboard's Settings → API keys if this computer should lose access.",
+        options: [
+          { title: 'Cancel', value: false },
+          { title: 'Forget settings', value: true },
+        ],
+      })
+      expect(existsSync(path)).toBe(!forgotten)
+    }
+  )
+
+  test.each([
+    ['Cancel', 'https://splitwise.test'],
+    [undefined, 'https://splitwise.test'],
+    ['Change server', 'https://other.test'],
+  ])(
+    'Change the server asks with Cancel first; %p leaves the server at %p',
+    async (answer, url) => {
+      const { shown, env, run } = registered([
+        'Settings',
+        'Server',
+        'Change the server',
+        'https://other.test',
+        answer,
+        undefined,
+      ])
+      saveSettings(env, { url: 'https://splitwise.test', apiKey: KEY })
+
+      await run('splitwise')
+
+      expect(shown[4]).toEqual({
+        kind: 'select',
+        title:
+          'Change the server\nChanging the server removes the saved API key and session token from this computer, revokes the API key it created, if any, and signs that session out. Continue?',
+        options: [
+          { title: 'Cancel', value: false },
+          { title: 'Change server', value: true },
+        ],
+      })
+      expect(readSettings(env).settings.url).toBe(url)
+    }
+  )
 })
 
 describe('a destructive confirm in the TUI', () => {
