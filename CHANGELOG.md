@@ -239,8 +239,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   session token, and configuration warnings as toasts, asks for attention on a share request,
   and adds **Open Token Splitwise dashboard** to its command palette. Notifications that
   arrived while the app was closed are counted, not shown one by one, and nothing is marked
-  read. The commands stay TUI-only, and the web UI still loads only the provider. The session
-  token and API key never reach the app's window.
+  read. Borrow, Lend, Splitwise and Friends run there too, from the command palette or as
+  `/borrow`, `/lend`, `/splitwise` and `/friends`, in OpenCode's own dialogs, one at a time and
+  closing after 10 minutes idle. The flows run in the plugin's server half, so the session token
+  and API key never reach the app's window; Lend's share from OpenCode and Settings stay in the
+  TUI. A borrowed model appears in the model list as soon as a flow ends. The web UI still loads
+  only the provider.
 - **OpenCode plugin, Dashboard:** with a session token, the plugin reports OpenCode's theme and
   light or dark mode to the server: the TUI's `/theme` choice, checked every 5 seconds, and the
   desktop app's saved theme. Settings › Appearance in the dashboard has Mode, Theme and a Match
