@@ -542,6 +542,24 @@ describe('/splitwise', () => {
     })
   })
 
+  test.each([null, HOSTILE])(
+    'lists and opens an expense whose tokens are %p as token counts missing',
+    async (tokens) => {
+      const { ctx, shown, toasts } = fakeContext([
+        'Expenses',
+        'claude-sonnet-4-5 · $0.004125',
+      ])
+      const { fetchImpl } = server({
+        usage: [usage({ tokens: tokens as unknown as UsageEvent['tokens'] })],
+      })
+
+      await runCommand(ctx, ENV, fetchImpl, splitwise)
+
+      expect(toasts).toEqual([])
+      expect(shown[2]?.message).toEndWith('\ntoken counts missing')
+    }
+  )
+
   test('Settle up posts the exact decimal amount with an Idempotency-Key after confirmation', async () => {
     const { ctx, shown, toasts } = fakeContext([
       'Settle up',
