@@ -380,6 +380,7 @@ func anthropicRequestBody(req parsedRequest) ([]byte, error) {
 
 	var system []anthropicBlock
 	var turns []anthropicTurn
+	toolHistory := false
 	appendTurn := func(role string, blocks []anthropicBlock) {
 		// Anthropic requires alternating roles.
 		if n := len(turns); n > 0 && turns[n-1].Role == role {
@@ -405,8 +406,10 @@ func anthropicRequestBody(req parsedRequest) ([]byte, error) {
 		case "assistant":
 			blocks, err = assistantBlocks(m)
 			appendTurn("assistant", blocks)
+			toolHistory = toolHistory || len(m.ToolCalls) > 0
 		case "tool":
 			blocks, err = toolResultBlock(m)
+			toolHistory = true
 			appendTurn("user", blocks)
 		default:
 			err = invalid("messages", fmt.Sprintf("role %q is not supported for Anthropic providers", m.Role))
@@ -433,6 +436,13 @@ func anthropicRequestBody(req parsedRequest) ([]byte, error) {
 	tools, choice, err := anthropicTools(req.Fields)
 	if err != nil {
 		return nil, err
+	}
+	if tools == nil && toolHistory {
+		// Anthropic refuses tool_use and tool_result blocks unless tools are defined, so declare one
+		// placeholder and make it uncallable.
+		tools = []map[string]any{{"name": "_noop", "description": "Placeholder; never call it.",
+			"input_schema": map[string]any{"type": "object", "properties": map[string]any{}}}}
+		choice = map[string]any{"type": "none"}
 	}
 	if tools != nil {
 		body["tools"] = tools
@@ -575,16 +585,8 @@ func imageBlock(url string) (anthropicBlock, error) {
 	return anthropicBlock{Type: "image", Source: &imageSource{Type: "base64", MediaType: mediaType, Data: data}}, nil
 }
 
+// An empty tools array is no tools, as in responsesTools.
 func anthropicTools(fields map[string]json.RawMessage) (tools []map[string]any, choice map[string]any, err error) {
-	if !present(fields, "tools") {
-		if present(fields, "tool_choice") {
-			var s string
-			if json.Unmarshal(fields["tool_choice"], &s) != nil || (s != "auto" && s != "none") {
-				return nil, nil, invalid("tool_choice", "requires tools")
-			}
-		}
-		return nil, nil, nil
-	}
 	var defs []struct {
 		Type     string `json:"type"`
 		Function struct {
@@ -593,8 +595,15 @@ func anthropicTools(fields map[string]json.RawMessage) (tools []map[string]any, 
 			Parameters  json.RawMessage `json:"parameters"`
 		} `json:"function"`
 	}
-	if json.Unmarshal(fields["tools"], &defs) != nil || len(defs) == 0 {
-		return nil, nil, invalid("tools", "must be a non-empty array of function tools")
+	if present(fields, "tools") && json.Unmarshal(fields["tools"], &defs) != nil {
+		return nil, nil, invalid("tools", "must be an array of function tools")
+	}
+	if len(defs) == 0 {
+		var s string
+		if present(fields, "tool_choice") && (json.Unmarshal(fields["tool_choice"], &s) != nil || s != "auto" && s != "none") {
+			return nil, nil, invalid("tool_choice", "requires tools")
+		}
+		return nil, nil, nil
 	}
 	for _, d := range defs {
 		if d.Type != "function" || d.Function.Name == "" {
